@@ -442,3 +442,28 @@ def test_leaving_with_no_while_the_disk_hangs_keeps_the_newest_text(terminal, tm
     assert not list(tmp_path.glob(".tracker-live-*"))
     t = terminal("--port", "/dev/ptmx", str(path))
     t.wait_for(RECOVER)
+
+
+def test_leaving_with_no_when_no_copy_can_be_kept(terminal, tmp_path):
+    path, folder = tmp_path / "set1.tidal", tmp_path / ".local/state/tracker-live/recovery"
+    path.write_text("old")
+    folder.mkdir(parents=True)
+    folder.chmod(0o555)
+    t = terminal("--port", "/dev/ptmx", str(path), code=HANGS + MAIN)
+    t.wait_for("set1.tidal")
+    t.type(b"a\x0fbc\x18")
+    t.wait_for("Save changes? (Still writing; no copy can be kept)")
+    t.type(b"n")
+    assert t.ended() == 0 and t.is_clean()
+    assert path.read_text() == "old" and not list(folder.iterdir())
+
+
+def test_a_signal_when_every_disk_hangs(terminal, tmp_path):
+    (tmp_path / "set1.tidal").write_text("old")
+    code = "import time\nfrom tracker_live import files\nfiles.flush = lambda fd: time.sleep(600)\n"
+    t = terminal("--port", "/dev/ptmx", str(tmp_path / "set1.tidal"), code=code + MAIN)
+    t.wait_for("set1.tidal")
+    t.type(b"a\x0fb")
+    t.wait_for("set1.tidal *")
+    t.process.send_signal(signal.SIGTERM)
+    assert t.ended() == 128 + signal.SIGTERM and t.is_clean()

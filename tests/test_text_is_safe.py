@@ -383,6 +383,124 @@ async def test_no_while_the_disk_hangs(tmp_path, disk, monkeypatch, links, ends)
         assert texts(tmp_path) == []
 
 
+NO_COPY = "Save changes? (Still writing; no copy can be kept) Yes / No / Cancel"
+
+
+@pytest.fixture
+def broken(tmp_path, monkeypatch):
+    """broken(how): from now on no recovery file can be written. `broken.tried`: somebody has tried."""
+    folder, right, go = tmp_path / FOLDER, files.flush, threading.Event()
+
+    def hang(fd):
+        broken.tried.set()
+        go.wait(60)
+        right(fd)
+
+    def broken(how):
+        if how == "hangs":
+            monkeypatch.setattr(files, "flush", hang)
+        else:
+            folder.chmod(0o555)
+
+    broken.tried = threading.Event()
+    yield broken
+    folder.chmod(0o700)
+    go.set()
+
+
+@pytest.fixture(params=[1, 2], ids=["rename", "in place"])
+async def hung(request, tmp_path, disk, monkeypatch):
+    """A save that hangs; its text is in the recovery file."""
+    monkeypatch.setattr("tracker_live.ui.filing.PATIENCE", 0.1)
+    a = tmp_path / "a.tidal"
+    a.write_text("old a\n")
+    if request.param == 2:
+        os.link(a, tmp_path / "other")
+    async with alone(tmp_path, a) as d:
+        disk.slow()
+        await d.press("N", "ctrl+o")
+        await until(lambda: disk.waits)
+        await until(lambda: texts(tmp_path) == ["Nold a\n"])
+        d.file, d.left = a, "old a\n" if request.param == 1 else "N"
+        yield d
+
+
+@pytest.mark.parametrize("how", ["read-only", "hangs"])
+async def test_no_copy_is_promised_that_cannot_be_kept(tmp_path, hung, broken, how):
+    d = hung
+    broken(how)
+    await d.press("M", "ctrl+x")
+    if how == "hangs":
+        await until(broken.tried.is_set)
+        await d.press("L")  # typing goes on
+        assert d.area.text == "NMLold a\n"
+    await d.asked(NO_COPY)
+    await d.press("n")
+    await ended(d)
+    assert d.file.read_text() == d.left and texts(tmp_path) == ["Nold a\n"]
+
+
+async def test_a_recovery_folder_that_was_never_writable(tmp_path, disk, two, broken, monkeypatch):
+    a, _ = two
+    monkeypatch.setattr("tracker_live.ui.filing.PATIENCE", 0.1)
+    (tmp_path / FOLDER).mkdir(parents=True)
+    broken("read-only")
+    async with alone(tmp_path, a) as d:
+        disk.slow()
+        await d.press("N", "ctrl+o")
+        await until(lambda: disk.waits)
+        await d.press("M", "ctrl+x")
+        await answer(d, NO_COPY, "escape")
+        await closed(d)
+        (tmp_path / FOLDER).chmod(0o700)
+        await d.press("ctrl+x")
+        await answer(d, STILL_WRITING, "n")  # now it can
+        await ended(d)
+    assert a.read_text() == "old a\n" and texts(tmp_path) == ["NMold a\n"]
+
+
+@pytest.mark.parametrize("how", ["read-only", "hangs"])
+async def test_a_promise_that_breaks_after_the_question(tmp_path, hung, broken, how):
+    d = hung
+    await d.press("M", "ctrl+x")
+    await d.asked(STILL_WRITING)
+    assert texts(tmp_path) == ["NMold a\n"]  # it is there already
+    for file in (tmp_path / FOLDER).iterdir():
+        file.unlink()
+    broken(how)
+    await d.press("n")
+    await d.says("The copy can't be kept after all, so the editor is still open")
+    await closed(d)
+    assert d.app.is_running and d.area.text == "NMold a\n" and texts(tmp_path) == []
+    await d.press("ctrl+x")
+    await answer(d, NO_COPY, "n")
+    await ended(d)
+    assert d.file.read_text() == d.left and texts(tmp_path) == []
+
+
+async def test_a_copy_that_was_deleted_is_written_again(tmp_path, hung):
+    d = hung
+    await d.press("M", "ctrl+x")
+    await d.asked(STILL_WRITING)
+    for file in (tmp_path / FOLDER).iterdir():
+        file.unlink()
+    await d.press("n")
+    await ended(d)
+    assert texts(tmp_path) == ["NMold a\n"]
+    assert Recovery(tmp_path / FOLDER).find(d.file) is None  # the save still runs, and has it
+
+
+@pytest.mark.parametrize("how", ["read-only", "hangs"])
+async def test_a_promise_holds_if_only_the_folder_breaks(tmp_path, hung, broken, how):
+    d = hung
+    await d.press("M", "ctrl+x")
+    await d.asked(STILL_WRITING)
+    broken(how)
+    await d.press("n")
+    await ended(d)
+    assert d.file.read_text() == d.left and texts(tmp_path) == ["NMold a\n"]
+
+
 async def test_leaving_when_the_recovery_files_disk_hangs_too(tmp_path, disk, two, monkeypatch):
     a, _ = two
     monkeypatch.setattr("tracker_live.ui.filing.PATIENCE", 0.1)
@@ -394,7 +512,7 @@ async def test_leaving_when_the_recovery_files_disk_hangs_too(tmp_path, disk, tw
         right, go = files.flush, threading.Event()
         monkeypatch.setattr(files, "flush", lambda fd: (go.wait(60), right(fd)))
         await d.press("M", "ctrl+x")
-        await answer(d, STILL_WRITING, "n")
+        await answer(d, "Still writing", "n")
         await ended(d)
         go.set()
 
@@ -514,6 +632,7 @@ class Walk:
         self.refused = set()
         self.whole = {letter * 3 for letter in "abc"}  # every text that the editor had
         self.offered = None
+        self.no_copy = False  # the last answer was No, with the question saying that the text goes
         self.steps = []
         self.start = "a.tidal"
         self.names = 0
@@ -541,11 +660,15 @@ class Walk:
                 await self.questions(d)
                 if d.app.is_running:
                     does = [self.type] * 3 + [self.save] * 2 + [self.disk_changes] * 2 + [self.undo, self.redo]
-                    if d.app.filing._writing:  # the disk is slow: the time for trouble
+                    if self.disk.waiting and self.random.random() < 0.4:
+                        does = [self.leave_without_recovery]
+                    elif d.app.filing._writing:  # the disk is slow: the time for trouble
                         does = [self.type, self.undo, self.save, self.disk_changes] + [self.open, self.leave] * 2
                     else:
                         does += [self.give_up_a_save] * 2
-                    step = self.random.choice([*does, self.open, self.leave])
+                    if does != [self.leave_without_recovery]:
+                        does += [self.open, self.leave]
+                    step = self.random.choice(does)
                     self.steps.append(f"{step.__name__} {self.name(d)}")
                     await step(d)
                 await self.check(d)
@@ -554,7 +677,8 @@ class Walk:
             else:
                 await self.signal(d)
             text, name = d.area.text, self.name(d)
-            hangs = self.disk.waiting > 0
+            hangs = self.disk.waiting > 0 and not self.no_copy
+            self.no_copy = False
             if hangs:
                 assert self.is_kept(text), (text, self.steps)  # also if it was refused
             fails = hangs and self.random.random() < 0.5
@@ -611,6 +735,25 @@ class Walk:
                 await d.pilot.pause(0.05)
                 self.disk.free(self.random.choice(["ok", "full"]))
 
+    async def leave_without_recovery(self, d):
+        """The last change can't be written to the recovery file."""
+        folder = self.folder / FOLDER
+        folder.chmod(0o555)
+        try:
+            await self.type(d)
+            await d.press("ctrl+x")
+            await until(lambda: d.app.filing._question or not d.app.filing._leaving)
+            if d.app.filing._question:
+                screen = d.app.screen
+                await until(lambda: d.bottom)
+                await d.pilot.pause()
+                await self.answer(d, d.bottom, self.name(d), d.area.text, "nnnyc")
+                await until(lambda: not d.app.is_running or d.app.screen is not screen)
+                await until(lambda: not d.app.is_running or d.app.filing._question or not d.app.filing._leaving
+                            or d.app.filing._leaving_waits)
+        finally:
+            folder.chmod(0o700)
+
     async def disk_changes(self, d):
         self.disk.free(self.random.choice(["ok", "ok", "full"]))
         if self.random.random() < 0.3:
@@ -647,7 +790,7 @@ class Walk:
             await until(lambda: not d.app.is_running or d.app.screen is not screen)
         raise AssertionError(("too many questions", self.steps))
 
-    async def answer(self, d, asked, name, text):
+    async def answer(self, d, asked, name, text, on_leaving="ync"):
         if asked.startswith("Save as:"):
             new = asked.removeprefix("Save as:").strip()
             key = self.random.choice(["enter"] * 4 + ["escape"])
@@ -659,7 +802,7 @@ class Walk:
             key = new
             keys = ["ctrl+u", *new, "enter"]
         else:
-            choices = "sddc" if "first?" in asked else "yyne" if "Recover" in asked else "ync"
+            choices = "sddc" if "first?" in asked else "yyne" if "Recover" in asked else on_leaving
             key = self.random.choice(choices)
             keys = ["escape" if key == "e" else key]
             if "Recover" in asked:
@@ -667,6 +810,7 @@ class Walk:
                     self.decide(self.offered)
             elif key != "c":
                 self.decide_on_recovered(d)
+                self.no_copy = key == "n" and "no copy" in asked
                 if key in "dn" and "Save changes" in asked:
                     self.refused.add(text)
         self.steps.append(f"{asked} {key}")
@@ -709,6 +853,7 @@ class Walk:
 async def test_a_walk(tmp_path, disk, monkeypatch, seed):
     monkeypatch.setattr(recovery, "DELAY", 0.01)
     monkeypatch.setattr(recovery, "INTERVAL", 0.02)
+    monkeypatch.setattr(recovery, "RETRY", 0.02)
     monkeypatch.setattr("tracker_live.ui.filing.PATIENCE", 0.1)
     walk, offer_text = Walk(tmp_path, disk, seed), Filing._offer_text
 

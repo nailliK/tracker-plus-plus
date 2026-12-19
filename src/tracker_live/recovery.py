@@ -12,6 +12,7 @@ The rules, for every way through the editor:
    or when the user gives it up with No. But No keeps it, with the newest text, if a save still runs, or ran
    when the question was asked and failed since: the user may have said No only because the disk hangs. Then it
    goes if that save ends well before the editor has gone; if not, it stays and is offered again.
+   The question promises this copy only when the newest text is in the file already (`ensure`).
    Whatever the user says, it stays while the document's file is written in place, and when that ended badly
    (`held`): the file may be cut off, and this is the only whole text.
 3. A lost text of another editor (`Claim`) is deleted only by No, by a save after it was recovered, or if the
@@ -41,7 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tracker_live import files
-from tracker_live.background import in_thread
+from tracker_live.background import at_most, in_thread
 from tracker_live.faults import guarded
 
 DELAY = 0.3  # seconds from a change until it is written
@@ -153,6 +154,22 @@ class Recovery:
             if not self._closed and not self.held:
                 self._remove()
 
+    def ensure(self, path: Path | None, text: str, order: int, replaces: tuple[str, ...] = ()) -> None:
+        """When this returns, the text is in the recovery file, which was looked at. Raises OSError if it can't be."""
+        with self._turn:
+            if self._closed:
+                raise OSError(errno.ECANCELED, "the document is closed")
+            if self.written == (self.held or path, text) and self._is_there(text):
+                return
+            if not self._lock_file.exists():  # somebody has deleted it
+                self._give_up_lock()
+            self._write(self.held or path, text, max(order, self._order), replaces)
+
+    def _is_there(self, text: str) -> bool:
+        with suppress(OSError, ValueError):
+            return self._file is not None and _contents(self._file)[2] == text
+        return False
+
     def begin(self) -> None:
         """A save of the document begins. `saved` or `failed` must follow. Doesn't wait for other threads."""
         self._runs, self._has_failed = True, False
@@ -220,6 +237,11 @@ class Recovery:
     @property
     def runs(self) -> bool:
         return self._runs
+
+    @property
+    def has_failed(self) -> bool:
+        """The last save."""
+        return self._has_failed
 
     def find(self, path: Path | None) -> Claim | None:
         """The newest text of this document that an editor has left behind."""
@@ -353,11 +375,16 @@ class Keeper:
             replaces = self._replaces()
             last = self._wanted()
             keep = last is not None
-        with guarded():
+
+        @guarded()
+        def write() -> None:
             try:
                 self._recovery.close(last, keep, replaces)
             except OSError as e:
                 _log.info("the last change is lost: %s", e)
+
+        with guarded():
+            at_most(2 * PATIENCE, write)
 
     async def _run(self) -> None:
         clock = asyncio.get_running_loop().time

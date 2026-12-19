@@ -8,7 +8,9 @@ Whose text is where, and when a recovery file may go, is written down in recover
 - A write goes on if whoever waits for it is cancelled. Until it has really ended, no other save and no
   opening begins, and the document counts as unsaved. Typing and ^K don't wait for it, and ^X only a moment.
 - While a write runs, No (and "Don't save") doesn't delete the unsaved text: it stays in the recovery file
-  unless the write ends well before the editor has gone. The question says so.
+  unless the write ends well before the editor has gone. The question on leaving promises that only if the
+  newest text is in that file already, and else says that there will be no copy. The promise is checked again
+  before leaving: if it can't be kept, the editor stays open, once, and the next question doesn't promise.
 - Recovered text that stands is decided on together with the document's. If it was undone, it is kept.
 """
 
@@ -43,6 +45,7 @@ _log = logging.getLogger(__name__)
 UNTITLED = "untitled.tidal"
 YES_NO = [("y", "Yes"), ("n", "No")]
 YES_NO_CANCEL = [*YES_NO, ("c", "Cancel")]
+COPY_PATIENCE = 1.0  # seconds that a question waits for the recovery file
 PATIENCE = 2.0  # seconds that leaving waits for a save or a hush
 
 
@@ -64,7 +67,9 @@ class _Document:
         self.writing = False
         self.closed = False
         self.torn = False  # writing in place failed in the middle
-        self.promised = False  # the user was told that No keeps a copy if the write fails
+        self.asked_in_write = False  # the last question on leaving came while a write ran
+        self.promised = False  # and it said that No keeps a copy if the write fails
+        self.broke_promise = False  # during this write
         self.recovered: list[_Recovered] = []
         self.recovery = recovery
         self.keeper: Keeper
@@ -80,7 +85,7 @@ class _Document:
         """Its text is saved, or `refused` with No. `keeper.stop` comes before. Can be called in a thread."""
         self.closed = True
         last = None if refused is None else (self.path, refused)
-        promised = self.promised and refused is not None
+        promised = self.asked_in_write and refused is not None
         gone = False
         try:
             gone = self.recovery.close(last, keep=False, replaces=self.replaces(), promised=promised)
@@ -302,6 +307,7 @@ class Filing:
                 return data
 
         doc.recovery.begin()
+        doc.broke_promise = False
         doc.writing = True
         try:
             data = await in_thread(write, name="save")
@@ -480,12 +486,16 @@ class Filing:
     async def _may_leave(self) -> bool:
         given_up: tuple[_Document, str] | None = None
         while True:
-            now = self.doc, self._app.document_text
-            if self.unsaved and now != given_up:
-                self.doc.promised = self.doc.writing
-                question = "Save changes?"
-                if self.doc.promised:
-                    question += " (Still writing; No keeps a copy if it fails)"
+            if self.unsaved and (self.doc, self._app.document_text) != given_up:
+                doc, question = self.doc, "Save changes?"
+                doc.asked_in_write, doc.promised = doc.writing, False
+                if doc.writing:
+                    doc.promised = not doc.broke_promise and await self._copy(doc)
+                    if doc is not self.doc or not doc.writing:
+                        continue
+                    copy = "No keeps a copy if it fails" if doc.promised else "no copy can be kept"
+                    question += f" (Still writing; {copy})"
+                now = doc, self._app.document_text
                 answer = await self.ask(ChoiceScreen(question, YES_NO_CANCEL))
                 if answer == "y":
                     self._leaving_waits = True
@@ -506,8 +516,37 @@ class Filing:
                 elif answer != "n":
                     return False
             # While it waited for the disk or the Tracker, something may have been typed.
-            if not self.unsaved or (self.doc, self._app.document_text) == given_up:
+            if not self.unsaved:
                 return True
+            if (self.doc, self._app.document_text) == given_up:
+                if not await self._keeps_promise(self.doc):
+                    return False
+                if not self.unsaved or (self.doc, self._app.document_text) == given_up:
+                    return True
+
+    async def _keeps_promise(self, doc: _Document) -> bool:
+        """The user has said No. Whether the copy is there, if one was promised and is still needed."""
+
+        def is_needed() -> bool:
+            return doc.promised and (doc.recovery.runs or doc.recovery.has_failed)
+
+        text = self._app.document_text
+        if not is_needed() or await self._copy(doc) or not is_needed() or self._app.document_text != text:
+            return True
+        doc.broke_promise = True
+        self._app.show("The copy can't be kept after all, so the editor is still open", error=True)
+        return False
+
+    async def _copy(self, doc: _Document) -> bool:
+        """Put the text into the recovery file, with a time limit. Whether it is there, as it is now."""
+        with suppress(TimeoutError, OSError):
+            async with asyncio.timeout(COPY_PATIENCE):
+                while True:
+                    text, order = self._app.document_text, doc.recovery.next_order()
+                    await in_thread(doc.recovery.ensure, doc.path, text, order, doc.replaces())
+                    if self._app.document_text == text:
+                        return True
+        return False
 
     def keep_text(self) -> None:
         """The editor ends without having asked: write the last change to the recovery file."""
