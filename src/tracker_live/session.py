@@ -727,6 +727,10 @@ class Session:
         known = self.slots.get(slot) if slot is not None else None
         return known is not None and known.state == "playing" and not known.muted
 
+    def plays(self) -> bool:
+        """Whether there is music: a pattern that sounds, or that will at the next cycle."""
+        return any(s.state in ("playing", "queued") and not s.muted for s in self.slots.values())
+
     def lit_spans(self, m: Message, blocks: list[Block]) -> list[tuple[int, int, int]]:
         """(start, end, ms to stay lit) in the document, for steps of slots that sound.
 

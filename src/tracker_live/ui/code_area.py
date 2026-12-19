@@ -13,8 +13,13 @@ from rich.cells import cell_len
 from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
+from textual import events
 from textual.app import App
 from textual.binding import Binding
+from textual.document._document import Document, EditResult, Location
+from textual.document._document_navigator import DocumentNavigator
+from textual.document._wrapped_document import WrappedDocument
+from textual.geometry import Size
 from textual.message import Message
 from textual.strip import Strip
 from textual.timer import Timer
@@ -33,6 +38,40 @@ UNDO_STEPS = 10_000
 
 # Gap kept between the code and a row marker.
 MARKER_GAP = 2
+
+
+# Control characters are drawn as a sign: they would move the terminal's cursor, or worse.
+_SIGNS = {c: 0x2400 + c for c in range(0x20) if c != ord("\t")}
+_SIGNS |= {c: "·" for c in (*range(0x80, 0xA0), 0x2028, 0x2029)} | {0x7F: 0x2421}
+
+
+class LineDocument(Document):
+    """Only \\n ends a line, as for the engine. Textual's own turns form feeds, U+2028 and others into line ends."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__("")
+        self._lines = text.split("\n")
+
+    def get_size(self, tab_width: int) -> Size:
+        """As the lines are drawn, with signs."""
+        widths = (
+            cell_len(line if line.isprintable() else line.translate(_SIGNS).expandtabs(tab_width))
+            for line in self._lines
+        )
+        return Size(max(widths, default=0), len(self._lines))
+
+    def replace_range(self, start: Location, end: Location, text: str) -> EditResult:
+        (top_row, top_column), (bottom_row, bottom_column) = sorted((start, end))
+        replaced = self.get_text_range(start, end)
+        lines = self._lines
+        before = lines[top_row][:top_column] if top_row < len(lines) else ""
+        after = lines[bottom_row][bottom_column:] if bottom_row < len(lines) else ""
+        new = text.split("\n")
+        new[0] = before + new[0]
+        end_column = len(new[-1])
+        new[-1] += after
+        lines[top_row : bottom_row + 1] = new
+        return EditResult((top_row + len(new) - 1, end_column), replaced)
 
 
 @dataclass(eq=False)
@@ -121,6 +160,62 @@ class CodeArea(TextArea):
         self.scroll_cursor_visible()
         self.refresh()
 
+    # -- the document -----------------------------------------------------
+
+    def _set_document(self, text: str, language: str | None) -> None:
+        # TextArea's, but with a LineDocument and without languages
+        self._highlight_query = None
+        self.document = LineDocument(text)
+        self.wrapped_document = WrappedDocument(self.document, tab_width=self.indent_width)
+        self.navigator = DocumentNavigator(self.wrapped_document)
+        self._build_highlight_map()
+        self.move_cursor((0, 0))
+        self._rewrap_and_refresh_virtual_size()
+
+    def replace_all(self, text: str) -> None:
+        """Put another text in place of the whole one, as one step for undo."""
+        self.history.checkpoint()
+        self.replace(text, (0, 0), self.document.end, maintain_selection_offset=False)
+        self.history.checkpoint()
+        self.move_cursor((0, 0))
+
+    # -- paste ------------------------------------------------------------
+
+    def _on_paste(self, event: events.Paste) -> None:
+        event.stop()
+        event.prevent_default()  # TextArea has a handler too
+        with guarded(asked=True):
+            self.paste(event.text)
+
+    def action_paste(self) -> None:
+        with guarded(asked=True):
+            self.paste(self.app.clipboard)
+
+    def paste(self, text: str) -> None:
+        """Put the text in place of the selection, as one step for undo."""
+        text = text.replace("\r\n", "\n").replace("\r", "\n")  # terminals send \r
+        if not text:
+            return
+        self.history.checkpoint()
+        result = self.replace(text, *self.selection, maintain_selection_offset=False)
+        self.history.checkpoint()
+        self.move_cursor(result.end_location)
+
+    def paste_at(self, text: str, before: str, selection: tuple[int, int]) -> None:
+        """`paste` as it would have been when the document was `before`, if that can still be told."""
+        start = min(selection)
+        if self.text == before or not self.text.startswith(before[:start]):
+            self.paste(text)
+            return
+        # Something was typed there meanwhile, in place of the selection: it belongs behind.
+        cursor = self.location_to_offset(self.cursor_location)
+        length = len(self.text)
+        self.move_cursor(self.offset_to_location(start))
+        self.paste(text)
+        if cursor >= start:
+            cursor += len(self.text) - length
+        self.move_cursor(self.offset_to_location(cursor))
+
     # -- offsets ----------------------------------------------------------
 
     _starts: list[int] | None = None  # None: not known since the last change
@@ -205,7 +300,7 @@ class CodeArea(TextArea):
         self.refresh()
 
     def get_line(self, line_index: int) -> Text:
-        line = super().get_line(line_index)
+        line = Text(self.document.get_line(line_index).translate(_SIGNS), end="", no_wrap=True)
         with guarded():
             self._stylize(line, line_index)
         return line

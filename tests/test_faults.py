@@ -12,7 +12,7 @@ from tracker_live.faults import LOGGER, FaultLog, guarded
 from tracker_live.session import Session
 from tracker_live.ui.app import TrackerLiveApp
 
-pytestmark = pytest.mark.faults
+pytestmark = pytest.mark.faults("injected")
 
 TWO = 'd1 $ s "bd_01*8"\n\nd2 $ s "sn_01*8"'
 
@@ -121,7 +121,7 @@ async def test_in_the_link_state_callback(desk):
         await still_works(d)
 
 
-TEXT_FAULTS = ["split_blocks", "_show", "superseded", "check", "Evaluations", "MessageLine", "text_changed", "stay"]
+TEXT_FAULTS = ["split_blocks", "_show", "superseded", "check", "Evaluations", "MessageLine", "text_changed"]
 
 
 @pytest.mark.parametrize("what", TEXT_FAULTS)
@@ -146,9 +146,8 @@ async def test_hush_and_exit_work_whatever_else_fails(desk, monkeypatch, what):
         await until(lambda: ("hush",) in sent)
         await until(lambda: d.app.session.slots[1].state == "stopped")
         await d.press("ctrl+x")
-        await d.pilot.pause(0.1)  # whatever still comes must not take the first press back
-        assert d.app.is_running
-        await d.press("ctrl+x")
+        await d.asked("Save changes?")
+        await d.press("n")
         await until(lambda: not d.app.is_running)
         assert (d.app.state_dir / "errors.log").exists()
 
@@ -191,18 +190,16 @@ async def test_a_fault_at_the_start_does_not_keep_the_tracker_away(built, tmp_pa
 async def test_the_message_is_there_to_be_read(desk):
     async with desk(text=TWO) as d:
         d.area.flash = boom
+        drawn, draw = [], d.app._draw_line
+        d.app._line._draw = lambda line: (drawn.append(line.text), draw(line))
+        waits, later = [], d.app._line._later
+        d.app._line._later = lambda seconds, callback: (waits.append(drawn[-1:]), later(seconds, callback))
         await d.press("ctrl+a")
         await is_told(d)
-        shown, clock = [d.app.status_text], asyncio.get_running_loop().time
-        begin = clock()
-
-        def look():
-            if d.app.status_text != shown[-1]:
-                shown.append(d.app.status_text)
-            return shown[-1] == "All: 2 patterns"
-
-        await until(look)
-        assert len(shown) == 2 and clock() - begin > 1.5
+        fault = d.app.status_text
+        await d.says("All: 2 patterns")
+        # the success came while the fault was there, and is shown only behind it, when the time to read it is up
+        assert drawn[drawn.index(fault) :] == [fault, "All: 2 patterns"] and len(waits) == 1
 
 
 async def test_undo_and_redo(desk):
@@ -221,6 +218,7 @@ def test_an_error_that_cannot_even_be_formatted(faults, monkeypatch):
     assert len(faults[1]) == 1 and faults[1][0].startswith("Something went wrong")
 
 
+@pytest.mark.faults("not a colour")
 async def test_while_drawing(tmp_path):
     async with alone(tmp_path, text="abc\n\ndef") as d:
         await d.pilot.pause()
@@ -232,6 +230,7 @@ async def test_while_drawing(tmp_path):
         assert d.app.is_running
 
 
+@pytest.mark.faults("can't restart", "later")
 async def test_other_errors_of_ours_are_in_the_file_too(tmp_path):
     async with alone(tmp_path) as d:
         logging.getLogger("tracker_live.simproc").error("can't restart")

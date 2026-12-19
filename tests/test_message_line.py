@@ -103,3 +103,30 @@ def test_a_line_that_cannot_be_drawn_does_not_hold_others_back_for_ever():
     b.wait(3)
     b.line.show(Line("d1 ok"))
     assert b.drawn == ["d1 ok"]
+
+
+def test_an_error_that_a_fault_replaced_comes_back():
+    b = Bench()
+    b.line.show(Line("d1 is wrong", error=True))
+    b.line.fault(FAULT)
+    b.wait(1.9)
+    assert b.drawn == ["d1 is wrong", FAULT]
+    b.wait(10)
+    assert b.drawn == ["d1 is wrong", FAULT, "d1 is wrong"]
+
+
+def test_a_second_fault_does_not_lose_the_error_nor_bring_back_the_first():
+    b = Bench()
+    b.line.show(Line("d1 is wrong", error=True))
+    b.line.fault(FAULT)
+    b.line.fault("Another")
+    b.wait(10)
+    assert b.drawn == ["d1 is wrong", FAULT, "Another", "d1 is wrong"]
+    b.line.fault(FAULT)
+    b.wait(10)
+    b.line.show(Line(""))
+    b.line.fault(FAULT)
+    b.wait(10)  # it was read, and stays
+    b.line.fault("Another")
+    b.wait(10)
+    assert b.drawn[-2:] == [FAULT, "Another"]

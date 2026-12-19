@@ -8,10 +8,14 @@ import asyncio
 import os
 import signal
 import sys
+from codecs import getincrementaldecoder
 from collections.abc import Callable
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
 from subprocess import DEVNULL, Popen
+
+from textual.drivers import linux_driver
 
 from tracker_live import simproc
 from tracker_live.link import find_tracker
@@ -42,6 +46,11 @@ def _parser() -> _Parser:
     where.add_argument("--sim", action="store_true", help="start a simulated Tracker and connect to it")
     parser.add_argument("file", nargs="?", type=Path, help="the .tidal file to open; it doesn't have to exist yet")
     return parser
+
+
+def accept_any_input() -> None:
+    """Bytes on the keyboard that aren't UTF-8 become U+FFFD. Textual's input thread would end with them."""
+    linux_driver.getincrementaldecoder = lambda name: partial(getincrementaldecoder(name), errors="replace")
 
 
 async def build_simulator() -> None:
@@ -96,15 +105,19 @@ async def _run(args: argparse.Namespace) -> int:
         nonlocal code
         first, code = not code, 128 + number
         if app:
-            app.exit(return_code=code)
+            app.leave_at_once(code)
         elif first:  # a second one must not cut off the cleaning up
             main_task.cancel()
 
     async def edit(find_port: Callable[[], str | None]) -> int:
         nonlocal app
         app = TrackerLiveApp(args.file, find_port, STATE_DIR)
-        await app.run_async()
-        return app.return_code or 0
+        accept_any_input()
+        try:
+            await app.run_async()
+        finally:
+            app.filing.keep_text()  # does nothing if the app got as far as that
+        return 1 if app.return_code is None else app.return_code  # None: Textual gave up by itself
 
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         asyncio.get_running_loop().add_signal_handler(number, stop, number)

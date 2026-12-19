@@ -8,6 +8,12 @@ from contextlib import asynccontextmanager
 from tracker_live.simproc import SimProcess
 from tracker_live.ui.app import TrackerLiveApp
 from tracker_live.ui.code_area import ERROR_STYLE, LIT_STYLE, CodeArea
+from tracker_live.ui.screens import Bottom
+
+
+def _text(strip):
+    return "".join(s.text for s in strip)
+
 
 LIMIT = 15.0  # seconds; generous, as no test is about speed
 
@@ -26,13 +32,37 @@ class Desk:
 
     def __init__(self, app, pilot, sim=None, notes_file=None):
         self.app, self.pilot, self.sim, self._notes_file = app, pilot, sim, notes_file
-        self.area = app.query_one(CodeArea)
+        self.area = app.screen_stack[0].query_one(CodeArea)  # a question can be over it
         self.press = pilot.press
 
     def write(self, text, cursor=None):
         """Replace the text, as a paste would; the cursor goes to the end or to `cursor`."""
         self.area.replace(text, (0, 0), self.area.document.end)
         self.area.move_cursor(self.area.document.end if cursor is None else cursor)
+
+    def screen(self):
+        """The lines of the whole screen, as drawn."""
+        rows = self.app.screen._compositor.render_strips(self.app.size)
+        if isinstance(self.app.screen, Bottom):
+            return [self._under(y) if y != self.app.size.height - 2 else _text(r) for y, r in enumerate(rows)]
+        return [_text(r) for r in rows]
+
+    def _under(self, y):
+        return _text(self.app.screen_stack[0]._compositor.render_strips(self.app.size)[y])
+
+    @property
+    def bottom(self):
+        """The line above the keys: a message, a question or a prompt."""
+        lines = self.screen()
+        return lines[-2].strip() if len(lines) > 1 else ""  # none before a new screen was drawn
+
+    async def asked(self, question):
+        """Wait until a question or a prompt is there and takes keys."""
+        await until(lambda: len(self.app.screen_stack) > 1 and question in self.bottom)
+        await self.pilot.pause()
+
+    def recovery_files(self):
+        return list((self.app.state_dir / "recovery").glob("*.json"))
 
     def row(self, y):
         return "".join(s.text for s in self.area.render_line(y)).rstrip()

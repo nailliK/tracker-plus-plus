@@ -459,7 +459,7 @@ async def test_events_before_hello_are_dropped(host, device):
     assert h.names == ["connected"] and [e.fields["slot"] for e in h.events] == ["4"]
 
 
-@pytest.mark.faults
+@pytest.mark.faults("bad callback")
 async def test_callbacks_that_raise(device, caplog):
     loop_thread = threading.get_ident()
     threads = set()
@@ -523,7 +523,7 @@ async def test_stop_before_connected(host, device, when):
     assert time.monotonic() - before < 1 and not link_threads() and h.states == []
 
 
-@pytest.mark.faults
+@pytest.mark.faults("OSError: no")
 async def test_find_port_that_raises(host, device):
     d = device()
     results = [OSError("no"), d.path]
@@ -662,7 +662,7 @@ async def test_sim_process(built, host, tmp_path):
     await until(lambda: h.names[-1] == "searching")
 
 
-@pytest.mark.faults
+@pytest.mark.faults("is missing")
 async def test_dead_sim_leaves_no_link(built, host, monkeypatch, tmp_path):
     """macOS gives the name of its port to the next terminal window, which is none of our business."""
     built("tracker-sim")
@@ -697,7 +697,7 @@ async def test_port_of_a_sim_that_just_died(built):
         assert not os.path.lexists(sim.port)
 
 
-@pytest.mark.faults
+@pytest.mark.faults("bad luck", "worse luck")
 async def test_restart_that_fails(built, monkeypatch, caplog):
     built("tracker-sim")
     async with SimProcess() as sim:

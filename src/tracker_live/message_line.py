@@ -44,6 +44,7 @@ class MessageLine:
         self._now = Line("")
         self._next: Line | None = None  # for when the fault was read
         self._fault = ""  # not read yet
+        self._fault_line: Line | None = None  # the last one on the line
         self._wait_number = 0
         self.reading = False  # the fault is on the line
 
@@ -65,13 +66,15 @@ class MessageLine:
         if self._asking():
             self._wait()
         else:
-            self._show_fault(then=self._next)
+            # An error comes back when the fault was read, but not a fault that was read before.
+            error = self._now if self._now.error and self._now is not self._fault_line else None
+            self._show_fault(then=self._next if self.reading else error)
 
     def _show_fault(self, then: Line | None) -> None:
         self._next = then
         self.reading = True
         self._wait()  # before drawing, which can fail
-        self._now = Line(self._fault, error=True)
+        self._now = self._fault_line = Line(self._fault, error=True)
         self._draw(self._now)
 
     def _wait(self) -> None:

@@ -3,6 +3,7 @@
 
 import asyncio
 import fcntl
+import json
 import os
 import pty
 import select
@@ -182,8 +183,10 @@ def test_with_the_simulator(built, terminal, tmp_path):
     t.type(b'd1 $ s "bd_01"\x05')
     t.wait_for("d1 ok")
     t.type(b"\x18")
-    t.wait_for("Unsaved text")
-    t.type(b"\x18")
+    t.wait_for("Save changes?")
+    t.type(b"n")
+    t.wait_for("Stop the music?")
+    t.type(b"y")
     assert t.ended() == 0 and t.is_clean()
 
 
@@ -280,7 +283,7 @@ def test_an_exception_in_textual_leaves_the_terminal_clean(built, terminal):
     assert b"a bug" in t.output
 
 
-@pytest.mark.faults
+@pytest.mark.faults("a bug")
 def test_an_exception_of_ours_does_not_end_the_editor(built, terminal, tmp_path):
     built("tracker-sim")
     t = terminal("--sim", code=BUG + "from tracker_live.ui.app import TrackerLiveApp as A\nA.command_help = bug\n" + MAIN)
@@ -309,3 +312,104 @@ def test_the_script_is_declared():
 
     project = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())["project"]
     assert project["scripts"] == {"tracker-live": "tracker_live.cli:main"}
+
+
+RECOVER = "Recover unsaved text of set1.tidal from "
+
+
+def texts_kept(home):
+    folder = home / ".local/state/tracker-live/recovery"
+    return [json.loads(f.read_text())["text"] for f in folder.glob("*.json")]
+
+
+def test_after_a_kill_the_text_is_offered(terminal, tmp_path):
+    path = tmp_path / "set1.tidal"
+    path.write_text("old")
+    t = terminal("--port", "/dev/ptmx", str(path))
+    t.wait_for("set1.tidal")
+    t.type(b"new ")
+    wait_until(lambda: texts_kept(tmp_path) == ["new old"])
+    t.process.kill()
+    t.process.wait()
+    t = terminal("--port", "/dev/ptmx", str(path))
+    t.wait_for(RECOVER)
+    t.type(b"y")
+    t.wait_for("new")
+    wait_until(lambda: texts_kept(tmp_path) == ["new old"])
+    t.type(b"\x0f")  # ^O
+    t.wait_for("Saved set1.tidal")
+    assert path.read_text() == "new old\n"
+    t.type(b"\x18")
+    assert t.ended() == 0 and t.is_clean()
+    assert texts_kept(tmp_path) == []
+
+
+@pytest.mark.parametrize("sig", SIGNALS)
+def test_a_signal_keeps_the_last_change(terminal, tmp_path, sig):
+    path = tmp_path / "set1.tidal"
+    path.write_text("old")
+    t = terminal("--port", "/dev/ptmx", str(path))
+    t.wait_for("set1.tidal")
+    t.type(b"zyx")
+    t.wait_for("set1.tidal *")
+    t.process.send_signal(sig)
+    assert t.ended() == 128 + sig and t.is_clean()
+    assert texts_kept(tmp_path) == ["zyxold"] or texts_kept(tmp_path) in (["zold"], ["zyold"])  # as far as it came
+    assert path.read_text() == "old"
+
+
+def test_a_crash_of_textual_keeps_the_last_change(terminal, tmp_path):
+    t = terminal("--port", "/dev/ptmx", code=BUG + "from textual.widgets import TextArea\nTextArea.action_cursor_left = bug\n" + MAIN)
+    t.wait_for("untitled.tidal")
+    t.type(b"abc\x1b[D")
+    assert t.ended() == 1 and t.is_clean()
+    assert texts_kept(tmp_path) == ["abc"]
+
+
+def test_a_crash_in_textuals_input_thread_is_no_success(terminal, tmp_path):
+    code = BUG + "from textual._xterm_parser import XTermParser\nold = XTermParser.feed\n"
+    code += "XTermParser.feed = lambda self, data: bug() if '#' in data else old(self, data)\n"
+    t = terminal("--port", "/dev/ptmx", code=code + MAIN)
+    t.wait_for("untitled.tidal")
+    t.type(b"abc")
+    wait_until(lambda: texts_kept(tmp_path) == ["abc"])
+    t.type(b"#")
+    assert t.ended() == 1
+    assert texts_kept(tmp_path) == ["abc"]
+
+
+def test_invalid_bytes_on_the_keyboard_do_no_harm(terminal, tmp_path):
+    t = terminal("--port", "/dev/ptmx")
+    t.wait_for("untitled.tidal")
+    t.type(b"a\xe9b\xff\xfec")
+    wait_until(lambda: any("c" in text for text in texts_kept(tmp_path)))
+    (text,) = texts_kept(tmp_path)
+    assert text.replace("\ufffd", "") == "abc"
+    t.type(b"\x18")
+    t.wait_for("Save changes?")
+    t.type(b"n")
+    assert t.ended() == 0 and t.is_clean()
+    assert texts_kept(tmp_path) == []
+
+
+def test_a_kill_at_any_moment_of_a_save_leaves_a_whole_text(tmp_path):
+    """The old or the new one, in the file itself."""
+    path = tmp_path / "a.tidal"
+    old, new = "old\n" * 20_000, "new!\n" * 30_000
+    code = (
+        "import sys\nfrom pathlib import Path\nfrom tracker_live import files\np = Path(sys.argv[1])\n"
+        "known = p.read_bytes()\nprint('go', flush=True)\n"
+        "while True:\n for t in (sys.argv[2] * 30_000, sys.argv[3] * 20_000):\n"
+        "  known = files.save(p, t, files.Style(), known, lambda: None)\n"
+    )
+    path.write_text(old)
+    seen = set()
+    for n in range(25):
+        process = subprocess.Popen([sys.executable, "-c", code, str(path), "new!\n", "old\n"], stdout=subprocess.PIPE)
+        process.stdout.readline()
+        time.sleep(0.003 * n)  # any moment will do
+        process.kill()
+        process.communicate()
+        seen.add(path.read_text())
+        assert seen <= {old, new}
+    assert seen == {old, new}

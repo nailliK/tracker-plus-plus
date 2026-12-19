@@ -496,7 +496,11 @@ async def test_the_tracker_plays_on_after_exit(built, tmp_path):
             d.write(GOOD)
             await d.press("ctrl+e")
             await until(lambda: d.notes(1))
-            await d.press("ctrl+x", "ctrl+x")
+            await d.press("ctrl+x")
+            await d.asked("Save changes?")
+            await d.press("n")
+            await d.asked("Stop the music?")
+            await d.press("n")
             await until(lambda: not app.is_running)
         await d.goes_on(1)
 
@@ -541,6 +545,7 @@ async def test_a_file_with_absurd_numbers_is_opened(desk, tmp_path):
         await until(lambda: "1 more problem" in d.app.status_text)
         await d.press("ctrl+k")
         await d.says("hush ok")
+        await until(lambda: not d.app.session.plays())
         await d.press("ctrl+x")
         await until(lambda: not d.app.is_running)
 
@@ -567,7 +572,7 @@ async def test_a_file_that_cannot_be_read_is_not_opened(tmp_path):
 
 async def test_keys_that_come_later_say_so(tmp_path):
     async with alone(tmp_path, text="abc") as d:
-        for letter in "orfgp":
+        for letter in "fgp":
             d.app._show("")
             await d.press(f"ctrl+{letter}")
             assert f"^{letter.upper()}" in d.app.status_text and "yet" in d.app.status_text
@@ -580,40 +585,6 @@ async def test_exit_at_once_with_nothing_unsaved(tmp_path, key):
         await d.press(key)
         await until(lambda: not d.app.is_running)
         assert d.app.return_code == 0
-
-
-async def test_exit_with_unsaved_text_takes_two_presses(tmp_path):
-    warning = "Unsaved text: press ^X again to leave without saving"
-    async with alone(tmp_path, text="abc\n") as d:
-        for other in ("ctrl+u", "left", "ctrl+t", "escape", "x"):
-            await d.press("ctrl+x")
-            assert d.app.status_text == warning
-            await d.press(other)
-            assert d.app.is_running and d.app.status_text != warning
-        await d.press("ctrl+x", "ctrl+x")
-        await until(lambda: not d.app.is_running)
-
-
-async def test_a_message_in_place_of_the_prompt_cancels_the_exit(desk):
-    async with desk(text=BAD) as d:
-        gate = d.hold_replies()
-        await d.press("ctrl+e", "ctrl+x")
-        assert d.app.status_text.startswith("Unsaved text")
-        gate.set()
-        await until(lambda: "fats" in d.app.status_text)
-        await d.press("left")
-        assert "fats" in d.app.status_text
-        await d.press("ctrl+x")
-        assert d.app.is_running and d.app.status_text.startswith("Unsaved text")
-        await d.press("ctrl+x")
-        await until(lambda: not d.app.is_running)
-
-
-async def test_emptying_a_saved_file_counts_as_unsaved_text(tmp_path):
-    (tmp_path / "a.tidal").write_text("abc")
-    async with alone(tmp_path, tmp_path / "a.tidal", text="") as d:
-        await d.press("ctrl+x")
-        assert d.app.status_text.startswith("Unsaved text")
 
 
 async def test_the_keyboard_stays_with_the_text(tmp_path):

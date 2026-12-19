@@ -31,5 +31,5 @@ asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 markers = [
     "project(text): the simulator runs with this project file",
-    "faults: the test causes exceptions that the editor logs",
+    "faults(text, ...): the test causes errors that the editor logs, each with one of these texts",
 ]

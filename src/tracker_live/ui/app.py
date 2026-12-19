@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Callable, Coroutine
@@ -12,12 +13,14 @@ from pathlib import Path
 
 from rich.cells import cell_len, set_cell_size
 from rich.text import Text
-from textual import events
 from textual.app import ComposeResult, RenderResult
+from textual.binding import Binding
 from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import Static, TextArea
+from textual.worker import Worker
 
+from tracker_live.clipboard import Clipboard
 from tracker_live.document import Block, block_at, parse_synth
 from tracker_live.evaluations import Evaluation, Evaluations
 from tracker_live.faults import LOGGER, FaultLog, guarded
@@ -28,11 +31,11 @@ from tracker_live.notices import SEPARATOR, Notices
 from tracker_live.protocol import PROTOCOL_VERSION, Message
 from tracker_live.session import NOT_CONNECTED, NOT_SENT, Outcome, Session
 from tracker_live.ui.code_area import CodeArea, CodeAreaApp
+from tracker_live.ui.filing import Filing
+from tracker_live.ui.screens import Bottom
 
 KEYS = " ^E Eval  ^A All  ^T Mute  ^K Hush  ^O Save  ^X Exit  ^G Help"
-UNTITLED = "untitled.tidal"
 SEARCHING = "○ Looking for a Tracker…"
-UNSAVED = "Unsaved text: press ^X again to leave without saving"
 NOTHING_HERE = "Nothing to evaluate here"
 EVALUATING_ALL = "Evaluating all…"
 
@@ -50,8 +53,6 @@ MARKERS = {
 
 # Commands that have no `command_` method yet.
 NOT_YET = {
-    "save": "^O (save)",
-    "open": "^R (open)",
     "find": "^F (find)",
     "help": "^G (help)",
     "browse": "^P (browse)",
@@ -117,16 +118,14 @@ class _Editor(CodeArea):
     @guarded()
     def on_text_area_changed(self, message: TextArea.Changed) -> None:
         message.stop()
+        with guarded():
+            self.app.filing.changed()  # first, as nothing else may keep it from being written
         self.app.text_changed()
 
-    @guarded()
-    def on_key(self, event: events.Key) -> None:
-        self.app.stay()
-
-    def action_cut(self) -> None:
-        with guarded():
-            self.app.stay()  # ^U is a priority binding: it never comes to on_key
-        super().action_cut()
+    def action_paste(self) -> None:
+        with guarded(asked=True):
+            before, selection = self.text, tuple(map(self.location_to_offset, self.selection))
+            self.app.paste_from_clipboard(lambda text: self.paste_at(text, before, selection))
 
 
 class TrackerLiveApp(CodeAreaApp):
@@ -135,6 +134,10 @@ class TrackerLiveApp(CodeAreaApp):
     Whatever is called from outside, by Textual or by the link, and every worker is `guarded`.
     """
 
+    BINDINGS = [
+        Binding("ctrl+k", "code_area_command('hush')", show=False, priority=True),
+        Binding("ctrl+x", "code_area_command('exit')", show=False, priority=True),
+    ]
     CSS = """
     _Header { height: 1; }
     _Editor, _Editor:focus {
@@ -152,27 +155,12 @@ class TrackerLiveApp(CodeAreaApp):
     def __init__(self, path: Path | None, find_port: Callable[[], str | None], state_dir: Path) -> None:
         super().__init__()
         self.state_dir = state_dir
-        self.path = path  # None: the document has no name yet
         self.status_text = ""  # the message line
-        text, problem = "", ""
-        self._saved: str | None = None  # the text as it is in the file; None: there is no file
-        if path is not None:
-            try:
-                text = self._saved = path.read_text(encoding="utf-8-sig")
-            except FileNotFoundError:
-                pass
-            except UnicodeDecodeError:
-                problem = f"{path.name} was not opened: it isn't UTF-8 text"
-            except (OSError, ValueError) as e:
-                problem = f"{path.name} was not opened: {getattr(e, 'strerror', None) or e}"
-        if problem:
-            self.path = None  # so that saving can't overwrite what was not opened
-        self._problem = problem
+        self.filing = Filing(self, path, state_dir)
+        self._clipboard_of_system = Clipboard()
 
         self._header = _Header()
-        self._area = _Editor(text)
-        if self._saved is not None:
-            self._saved = self._area.text  # unusual line breaks become ordinary ones
+        self._area = _Editor(self.filing.text)
         self._message = Static("", id="message", markup=False)
 
         self.link = Link(find_port, self._on_event, self._on_link_state)
@@ -180,13 +168,12 @@ class TrackerLiveApp(CodeAreaApp):
         self._evaluations = Evaluations(
             self._evaluate,
             self._evaluated,
-            self._spawn,
+            self.spawn,
             evaluate_all=self.session.eval_all,
             answered=self._answered_of_all,
             progress=self._show_progress,
             all_finished=self._all_evaluated,
         )
-        self._seen_text = self._area.text  # for `stay`; `Evaluations` has its own, which can be older after a fault
         with guarded():
             self._evaluations.set_text(self._area.text)
         self._progress_text = ""  # the last thing said of an "evaluate all" that is under way
@@ -196,7 +183,7 @@ class TrackerLiveApp(CodeAreaApp):
         self._line = MessageLine(
             self._draw_line,
             lambda seconds, callback: self.set_timer(seconds, guarded()(callback)),
-            lambda: self._leaving,
+            lambda: len(self.screen_stack) > 1,
             lambda: self._notices.check(),
         )
         self._notices = Notices(
@@ -206,7 +193,6 @@ class TrackerLiveApp(CodeAreaApp):
         )
         self._error_stands: Callable[[], bool] = _no  # the message line shows an error that is still marked
         self._play_errors: dict[int, tuple[str, int]] = {}  # the last one seen of each slot
-        self._leaving = False  # the message line asks for a second ^X
         self._faults = FaultLog(
             state_dir / "errors.log",
             # Later: it can be in the middle of anything.
@@ -223,12 +209,16 @@ class TrackerLiveApp(CodeAreaApp):
         logging.getLogger(LOGGER).addHandler(self._faults)
         with guarded():
             self._refresh_header()
-            if self._problem:
-                self._show(self._problem, error=True)
+            if self.filing.problem or self.filing.note:
+                self._show(self.filing.problem or self.filing.note, error=bool(self.filing.problem))
+        with guarded():
+            self.filing.start()
         with guarded():
             await self.link.start()
 
     async def on_unmount(self) -> None:
+        with guarded():
+            self.filing.keep_text()  # does nothing if it was saved or given up
         # Nothing is sent: the Tracker plays on.
         with guarded():
             await self.link.stop()
@@ -236,12 +226,12 @@ class TrackerLiveApp(CodeAreaApp):
             self.session.disconnected()
         logging.getLogger(LOGGER).removeHandler(self._faults)
 
-    def _spawn(self, coroutine: Coroutine[None, None, None]) -> None:
+    def spawn(self, coroutine: Coroutine[None, None, None]) -> Worker[None]:
         async def run() -> None:
             with guarded(asked=True):
                 await coroutine
 
-        self.run_worker(run(), exclusive=False)
+        return self.run_worker(run(), exclusive=False)
 
     # ---- what the screen shows -----------------------------------------------------------------
 
@@ -259,7 +249,6 @@ class TrackerLiveApp(CodeAreaApp):
         self._line.show(Line(" ".join(message.split()), error, marked), answer)
 
     def _draw_line(self, line: Line) -> None:
-        self._leaving = False
         self._error_stands = line.marked
         self.status_text = line.text
         self._message.set_class(line.error, "error")
@@ -268,8 +257,8 @@ class TrackerLiveApp(CodeAreaApp):
             self._notices.superseded()
 
     def _refresh_header(self) -> None:
-        self._header.file_name = self.path.name if self.path else UNTITLED
-        self._header.unsaved = self._area.text != self._saved
+        self._header.file_name = self.filing.name
+        self._header.unsaved = self._area.text != self.filing.saved
         self._header.cps = self.session.cps
         self._header.refresh()
 
@@ -312,7 +301,8 @@ class TrackerLiveApp(CodeAreaApp):
 
     @guarded()
     def _next_picture(self) -> None:
-        self.text_changed()
+        with guarded():  # if this fails, the lights must go out nevertheless
+            self.text_changed()
         self._draw_lit()
         if not self._lighting and self._lit_timer:
             self._lit_timer.stop()
@@ -328,10 +318,6 @@ class TrackerLiveApp(CodeAreaApp):
         message about the last edit may still be on its way.
         """
         text = self._area.text
-        if text != self._seen_text:
-            self._seen_text = text
-            with guarded():
-                self.stay()
         if text == self._evaluations.text:
             return
         self._lighting.follow(self._evaluations.set_text(text))
@@ -358,7 +344,7 @@ class TrackerLiveApp(CodeAreaApp):
             self._header.connection = f"● {fields.get('device', 'Tracker')}"
             for task in (self._ask_for_lit, partial(self.session.sync, fields)):
                 with guarded():  # neither depends on the other
-                    self._spawn(task())
+                    self.spawn(task())
         elif state == "version_mismatch":
             self._header.connection = (
                 f"○ Tracker speaks protocol {fields.get('proto', '?')}, this editor speaks {PROTOCOL_VERSION}"
@@ -389,7 +375,8 @@ class TrackerLiveApp(CodeAreaApp):
     @guarded()
     def _session_changed(self) -> None:
         self._refresh_due = False
-        self.text_changed()
+        with guarded():  # if this fails, the markers must not claim that music plays
+            self.text_changed()
         self._refresh_header()
         for number, slot in self.session.slots.items():
             error = (slot.error, slot.error_hash)
@@ -410,9 +397,6 @@ class TrackerLiveApp(CodeAreaApp):
             self.command_hush()
         with guarded(asked=True):
             self.text_changed()
-        if name != "exit":
-            with guarded():
-                self.stay()
         if name == "hush":
             return
         command = getattr(self, f"command_{name}", None)
@@ -558,21 +542,102 @@ class TrackerLiveApp(CodeAreaApp):
             outcome = await action
             self._show(outcome.message, error=not outcome.ok)
 
-        self._spawn(run())
+        self.spawn(run())
+
+    def command_save(self) -> None:
+        self.filing.save()
+
+    def command_open(self) -> None:
+        self.filing.open()
 
     def command_exit(self) -> None:
-        if self._leaving or self._area.text == (self._saved or ""):
-            self.exit()
-            return
-        with guarded(asked=True):
-            self._show(UNSAVED, answer=True)
-        self._leaving = True
+        self.filing.leave()
 
-    def stay(self) -> None:
-        """Any key but ^X takes the question away. Any other message has done so already."""
-        if self._leaving:
-            self._leaving = False
-            self._show("")
+    def leave_at_once(self, return_code: int) -> None:
+        """Without a question: the music goes on, and unsaved text goes to the recovery file."""
+        with guarded():
+            self.filing.keep_text()
+        self.exit(return_code=return_code)
+
+    def action_code_area_command(self, name: str) -> None:
+        """^K and ^X, whatever is on the screen. In the editor they wait for the keys before them."""
+        with guarded(asked=True):
+            if not isinstance(self.screen, Bottom):
+                self._area.action_command(name)
+            elif name == "hush":
+                self.command_hush()
+            else:
+                self.screen.action_cancel()
+
+    # ---- for `filing` and the clipboard --------------------------------------------------------
+
+    @property
+    def path(self) -> Path | None:
+        return self.filing.path
+
+    @property
+    def document_text(self) -> str:
+        return self._area.text
+
+    def show(self, message: str, error: bool = False) -> None:
+        """The answer to a key."""
+        self._show(message, error, answer=True)
+
+    def load_document(self, text: str) -> None:
+        """Another document, without a way back to this one."""
+        self._area.load_text(text)
+        with guarded():
+            self.text_changed()
+        self.document_renamed()
+
+    def replace_document(self, text: str) -> None:
+        """Another text for this document; ^Z brings the old one back."""
+        self._area.replace_all(text)
+        with guarded():
+            self.text_changed()
+        self.document_renamed()
+
+    @guarded()
+    def document_renamed(self) -> None:
+        """Its name is another one, or what is in the file."""
+        self._refresh_header()
+
+    def music_plays(self) -> bool:
+        with guarded():
+            return self.session.plays()
+        return False
+
+    async def stop_the_music(self, patience: float) -> bool:
+        """Hush. If the Tracker doesn't confirm it in time, say so."""
+        hush = asyncio.create_task(self.session.hush())
+        with guarded(asked=True):
+            self._evaluations.drop_for_hush()
+        await asyncio.wait([hush], timeout=patience)
+        if not hush.done():
+            self.show("The Tracker did not answer: the music may still be playing", error=True)
+            return False
+        if not hush.result().ok:
+            self.show(f"The music may still be playing: {hush.result().message}", error=True)
+        return hush.result().ok
+
+    def copy_to_clipboard(self, text: str) -> None:
+        if not text:
+            return  # what is there is worth more
+        self._clipboard = text
+
+        async def copy() -> None:
+            if not await self._clipboard_of_system.copy(text):
+                super(TrackerLiveApp, self).copy_to_clipboard(text)
+
+        with guarded(asked=True):
+            self.spawn(copy())
+
+    def paste_from_clipboard(self, put: Callable[[str], object]) -> None:
+        async def paste() -> None:
+            text = await self._clipboard_of_system.paste()
+            put(self.clipboard if text is None else text)
+
+        self.spawn(paste())
 
 
 def _visible(block: Block, span: tuple[int, int]) -> tuple[int, int]:
