@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import pytest
+from textual.app import ComposeResult
+
+from tracker_live.ui.code_area import CodeArea, CodeAreaApp
+
+TEXT = 'd1 $ s "kick*4"\nabc'
+
+
+class Host(CodeAreaApp):
+    def __init__(self, text: str = TEXT) -> None:
+        super().__init__()
+        self.text = text
+        self.received: list[str] = []
+
+    def compose(self) -> ComposeResult:
+        yield CodeArea(self.text)
+
+    def on_code_area_command(self, message: CodeArea.Command) -> None:
+        self.received.append(message.name)
+
+
+def cells(area: CodeArea, row: int):
+    """(char, background colour) for every cell of a rendered row."""
+    out = []
+    for segment in area.render_line(row):
+        for char in segment.text:
+            out.append((char, segment.style.bgcolor if segment.style else None))
+    return out
+
+
+def text_of(area: CodeArea, row: int) -> str:
+    return "".join(s.text for s in area.render_line(row))
+
+
+async def test_lit_range_changes_background_and_clears():
+    app = Host()
+    async with app.run_test(size=(60, 10)) as pilot:
+        area = app.query_one(CodeArea)
+        before = cells(area, 0)
+        area.set_lit([(8, 12)])  # the word kick
+        await pilot.pause()
+        lit = cells(area, 0)
+        assert [i for i, (a, b) in enumerate(zip(before, lit)) if a != b] == [8, 9, 10, 11]
+        area.set_lit([])
+        await pilot.pause()
+        assert cells(area, 0) == before
+
+
+async def test_lit_range_spanning_lines_lights_both_rows():
+    app = Host()
+    async with app.run_test(size=(60, 10)) as pilot:
+        area = app.query_one(CodeArea)
+        before = cells(area, 1)
+        area.set_lit([(14, 18)])  # last char of row 0, newline, "ab"
+        await pilot.pause()
+        lit = cells(area, 1)
+        assert [i for i, (a, b) in enumerate(zip(before, lit)) if a != b] == [0, 1]
+
+
+async def test_error_and_flash_style_then_flash_expires():
+    app = Host()
+    async with app.run_test(size=(60, 10)) as pilot:
+        area = app.query_one(CodeArea)
+        before = cells(area, 0)
+        area.set_error((0, 2))
+        await pilot.pause()
+        assert cells(area, 0) != before
+        area.set_error(None)
+        area.flash(0, 2, True)
+        await pilot.pause()
+        assert cells(area, 0) != before
+        await pilot.pause(0.4)
+        assert cells(area, 0) == before
+
+
+async def test_marker_is_right_aligned_and_hidden_when_it_would_cover_code():
+    app = Host()
+    async with app.run_test(size=(60, 10)) as pilot:
+        area = app.query_one(CodeArea)
+        area.set_markers({0: ("▶ playing", "green")})
+        await pilot.pause()
+        assert text_of(area, 0).rstrip().endswith("▶ playing")
+        assert area.text == TEXT
+        area.text = "d1 $ " + "x" * 50
+        await pilot.pause()
+        assert "playing" not in text_of(area, 0)
+
+
+async def test_offsets_round_trip_across_lines_and_emoji():
+    app = Host()
+    async with app.run_test(size=(60, 10)) as pilot:
+        area = app.query_one(CodeArea)
+        area.text = "a🎹b\ncd"
+        assert area.offset_to_location(4) == (1, 0)
+        assert all(area.location_to_offset(area.offset_to_location(i)) == i for i in range(7))
+
+
+@pytest.mark.parametrize(
+    "key,name",
+    [
+        ("ctrl+e", "eval"),
+        ("ctrl+a", "eval_all"),
+        ("ctrl+t", "mute"),
+        ("ctrl+k", "hush"),
+        ("ctrl+p", "browse"),
+        ("ctrl+f", "find"),
+        ("ctrl+o", "save"),
+        ("ctrl+r", "open"),
+        ("ctrl+g", "help"),
+        ("ctrl+x", "exit"),
+        ("ctrl+q", "exit"),
+    ],
+)
+async def test_keys_send_commands_and_leave_text_alone(key, name):
+    app = Host()
+    async with app.run_test(size=(60, 10)) as pilot:
+        area = app.query_one(CodeArea)
+        area.focus()
+        await pilot.press(key)
+        await pilot.pause()
+        assert app.received == [name]
+        assert area.text == TEXT
+
+
+async def test_cut_takes_selection_or_whole_line():
+    app = Host()
+    async with app.run_test(size=(60, 10)) as pilot:
+        area = app.query_one(CodeArea)
+        area.focus()
+        area.selection = ((1, 0), (1, 3))
+        await pilot.press("ctrl+u")
+        assert area.text == 'd1 $ s "kick*4"\n'
+        assert app.clipboard == "abc"
+        area.move_cursor((0, 0))
+        await pilot.press("ctrl+u")
+        assert area.text == ""
+        assert app.received == []

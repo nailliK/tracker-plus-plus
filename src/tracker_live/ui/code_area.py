@@ -1,0 +1,182 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Text editing widget with per-word highlighting and right-aligned row markers."""
+
+from __future__ import annotations
+
+from bisect import bisect_right
+from itertools import accumulate
+
+from rich.cells import cell_len
+from rich.segment import Segment
+from rich.style import Style
+from rich.text import Text
+from textual.app import App
+from textual.binding import Binding
+from textual.message import Message
+from textual.strip import Strip
+from textual.timer import Timer
+from textual.widgets import TextArea
+
+LIT_STYLE = Style.parse("black on #ff8700")
+ERROR_STYLE = Style.parse("white on #d70000")
+FLASH_OK_STYLE = Style.parse("white on #008700")
+FLASH_ERROR_STYLE = Style.parse("white on #d70000")
+FLASH_SECONDS = 0.2
+
+# Gap kept between the code and a row marker.
+MARKER_GAP = 2
+
+
+class CodeArea(TextArea):
+    """A TextArea whose words can be lit up, flagged as errors or flashed."""
+
+    BINDINGS = [
+        Binding("ctrl+e", "command('eval')", "Eval", priority=True),
+        Binding("ctrl+a", "command('eval_all')", "Eval all", priority=True),
+        Binding("ctrl+t", "command('mute')", "Mute", priority=True),
+        Binding("ctrl+k", "command('hush')", "Hush", priority=True),
+        Binding("ctrl+p", "command('browse')", "Browse", priority=True),
+        Binding("ctrl+f", "command('find')", "Find", priority=True),
+        Binding("ctrl+o", "command('save')", "Save", priority=True),
+        Binding("ctrl+r", "command('open')", "Open", priority=True),
+        Binding("ctrl+g", "command('help')", "Help", priority=True),
+        Binding("ctrl+x", "command('exit')", "Exit", priority=True),
+        Binding("ctrl+q", "command('exit')", "Exit", priority=True),
+        # Cut is TextArea's own: the selection, or the whole line.
+        Binding("ctrl+u", "cut", "Cut", priority=True),
+    ]
+
+    class Command(Message):
+        """A key command the owner of the editor should carry out."""
+
+        def __init__(self, name: str) -> None:
+            super().__init__()
+            self.name = name
+
+    def __init__(self, text: str = "", **kwargs) -> None:
+        super().__init__(
+            text,
+            soft_wrap=False,
+            show_line_numbers=False,
+            **kwargs,
+        )
+        # The cursor-line style covers the whole row and is applied after
+        # get_line, so it would paint over lit words on the cursor's row.
+        self.highlight_cursor_line = False
+        self._lit: list[tuple[int, int]] = []
+        self._error: tuple[int, int] | None = None
+        self._flash: tuple[int, int, bool] | None = None
+        self._flash_timer: Timer | None = None
+        self._markers: dict[int, tuple[str, str]] = {}
+
+    # -- commands ---------------------------------------------------------
+
+    def action_command(self, name: str) -> None:
+        self.post_message(self.Command(name))
+
+    # -- offsets ----------------------------------------------------------
+
+    def _line_starts(self) -> list[int]:
+        """Character offset of the start of every line."""
+        lengths = (len(line) + 1 for line in self.document.lines)
+        return [0, *accumulate(lengths)][:-1]
+
+    def offset_to_location(self, offset: int) -> tuple[int, int]:
+        """Convert a character offset in the text to (row, column)."""
+        starts = self._line_starts()
+        row = max(bisect_right(starts, offset) - 1, 0)
+        return row, offset - starts[row]
+
+    def location_to_offset(self, loc: tuple[int, int]) -> int:
+        """Convert (row, column) to a character offset in the text."""
+        row, column = loc
+        return self._line_starts()[row] + column
+
+    # -- highlighting -----------------------------------------------------
+
+    def set_lit(self, ranges: list[tuple[int, int]]) -> None:
+        """Light up the given (start, end) character ranges."""
+        self._lit = list(ranges)
+        self._restyle()
+
+    def set_error(self, range: tuple[int, int] | None) -> None:
+        """Mark one character range as an error, or clear it with None."""
+        self._error = range
+        self._restyle()
+
+    def flash(self, start: int, end: int, ok: bool) -> None:
+        """Briefly flash a range green (ok) or red."""
+        if self._flash_timer is not None:
+            self._flash_timer.stop()
+        self._flash = (start, end, ok)
+        self._flash_timer = self.set_timer(FLASH_SECONDS, self._end_flash)
+        self._restyle()
+
+    def _end_flash(self) -> None:
+        self._flash = None
+        self._flash_timer = None
+        self._restyle()
+
+    def set_markers(self, markers: dict[int, tuple[str, str]]) -> None:
+        """Show (text, colour) at the right edge of the given rows."""
+        self._markers = dict(markers)
+        self._restyle()
+
+    def _restyle(self) -> None:
+        # render_line caches strips by state that does not include our
+        # styling, so the cache has to be dropped by hand.
+        self._line_cache.clear()
+        self.refresh()
+
+    def get_line(self, line_index: int) -> Text:
+        line = super().get_line(line_index)
+        start = self._line_starts()[line_index]
+        end = start + len(line.plain)
+        styled: list[tuple[tuple[int, int], Style]] = [
+            (r, LIT_STYLE) for r in self._lit
+        ]
+        if self._error is not None:
+            styled.append((self._error, ERROR_STYLE))
+        if self._flash is not None:
+            f_start, f_end, ok = self._flash
+            styled.append(((f_start, f_end), FLASH_OK_STYLE if ok else FLASH_ERROR_STYLE))
+        for (r_start, r_end), style in styled:
+            lo, hi = max(r_start, start), min(r_end, end)
+            if lo < hi:
+                line.stylize(style, lo - start, hi - start)
+        return line
+
+    # -- markers ----------------------------------------------------------
+
+    def render_line(self, y: int) -> Strip:
+        strip = super().render_line(y)
+        scroll_x, scroll_y = self.scroll_offset
+        row = scroll_y + y
+        marker = self._markers.get(row)
+        if marker is None or scroll_x or row >= self.document.line_count:
+            return strip
+        text, colour = marker
+        width = self.size.width
+        code_width = cell_len(self.document.get_line(row).expandtabs(self.indent_width))
+        marker_width = cell_len(text)
+        if code_width + MARKER_GAP + marker_width > width:
+            return strip
+        left = strip.crop(0, width - marker_width)
+        return Strip([*left, Segment(text, Style(color=colour))], width)
+
+
+class CodeAreaApp(App):
+    """Base App for hosting a CodeArea.
+
+    An App's priority bindings are checked before any widget's, so Textual's
+    ctrl+q (quit) and ctrl+p (command palette) would never reach CodeArea.
+    This hands both keys to the focused CodeArea instead.
+    """
+
+    ENABLE_COMMAND_PALETTE = False
+    BINDINGS = [Binding("ctrl+q", "code_area_command('exit')", show=False, priority=True)]
+
+    def action_code_area_command(self, name: str) -> None:
+        focused = self.focused
+        if isinstance(focused, CodeArea):
+            focused.action_command(name)
