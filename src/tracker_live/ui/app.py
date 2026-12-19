@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
+from functools import partial
 from pathlib import Path
 
 from rich.cells import cell_len, set_cell_size
@@ -16,7 +17,8 @@ from textual.widgets import Static, TextArea
 from tracker_live.document import Block, block_at
 from tracker_live.evaluations import Evaluation, Evaluations
 from tracker_live.link import Link, LinkState
-from tracker_live.protocol import PROTOCOL_VERSION
+from tracker_live.notices import Notices
+from tracker_live.protocol import PROTOCOL_VERSION, Message
 from tracker_live.session import Outcome, Session
 from tracker_live.ui.code_area import CodeArea, CodeAreaApp
 
@@ -42,6 +44,10 @@ NOT_YET = {
     "help": "^G (help)",
     "browse": "^P (browse)",
 }
+
+
+def _no() -> bool:
+    return False
 
 
 class _Header(Widget):
@@ -141,13 +147,14 @@ class TrackerLiveApp(CodeAreaApp):
             self._saved = self._area.text  # unusual line breaks become ordinary ones
         self._message = Static("", id="message", markup=False)
 
-        self.link = Link(find_port, lambda message: self.session.on_event(message), self._on_link_state)
+        self.link = Link(find_port, self._on_event, self._on_link_state)
         self.session = Session(self.link.request, self._on_session_change)
         self._evaluations = Evaluations(self.session.eval_block, self._evaluated, self._spawn)
         self._evaluations.set_text(self._area.text)
         self._flashing: Evaluation | None = None
         self._refresh_due = False
-        self._notice = ""  # the last one seen
+        self._notices = Notices(self._show, lambda: self._error_stands())
+        self._error_stands: Callable[[], bool] = _no  # the message line shows an error that is still marked
         self._play_errors: dict[int, tuple[str, int]] = {}  # the last one seen of each slot
         self._leaving = False  # ^X was pressed, and nothing since
 
@@ -177,8 +184,10 @@ class TrackerLiveApp(CodeAreaApp):
     def header_text(self) -> str:
         return self._header.text
 
-    def _show(self, message: str, error: bool = False) -> None:
-        """Put this on the message line."""
+    def _show(self, message: str, error: bool = False, marked: Callable[[], bool] = _no) -> None:
+        """Put this on the message line. While `marked()`, no warning of the device replaces it."""
+        self._error_stands = marked
+        self._notices.superseded()
         self.status_text = " ".join(message.split())
         self._message.set_class(error, "error")
         self._message.update(self.status_text)
@@ -211,6 +220,7 @@ class TrackerLiveApp(CodeAreaApp):
             else:
                 b = blocks[self._flashing.index]
                 self._area.move_flash(b.start, b.end)
+        self._notices.check()
 
     def text_changed(self) -> None:
         """Take in the text as it is now. Does nothing if it is the same.
@@ -227,6 +237,15 @@ class TrackerLiveApp(CodeAreaApp):
 
     # ---- the Tracker ---------------------------------------------------------------------------
 
+    def _on_event(self, message: Message) -> None:
+        self.session.on_event(message)
+        if message.name != "lit":
+            self.call_later(self._notices.on_event, message)
+
+    def _play_error_is_marked(self, number: int) -> bool:
+        blocks = self._evaluations.blocks
+        return any(b.slot == number and self.session.marker(b, blocks) == "error" for b in blocks)
+
     def _on_link_state(self, state: LinkState, fields: dict[str, str]) -> None:
         if state == "connected":
             self._header.connection = f"● {fields.get('device', 'Tracker')}"
@@ -238,6 +257,7 @@ class TrackerLiveApp(CodeAreaApp):
         else:
             self._header.connection = SEARCHING
             self.session.disconnected()
+            self.call_later(self._notices.clear)
         self._on_session_change()
 
     def _on_session_change(self) -> None:
@@ -249,16 +269,13 @@ class TrackerLiveApp(CodeAreaApp):
         self._refresh_due = False
         self.text_changed()
         self._refresh_header()
-        self._refresh_marks()
-        if self.session.notice != self._notice:
-            self._notice = self.session.notice
-            if self._notice:
-                self._show(self._notice)
         for number, slot in self.session.slots.items():
             error = (slot.error, slot.error_hash)
             if slot.error and self._play_errors.get(number) != error:
-                self._show(f"d{number}: {slot.error}", error=True)
+                marked = partial(self._play_error_is_marked, number)
+                self._show(f"d{number}: {slot.error}", error=True, marked=marked)
             self._play_errors[number] = error
+        self._refresh_marks()
 
     # ---- commands ------------------------------------------------------------------------------
 
@@ -289,8 +306,12 @@ class TrackerLiveApp(CodeAreaApp):
         self._evaluations.submit(self._evaluations.blocks.index(block), self._cursor() - block.start)
 
     def _evaluated(self, evaluation: Evaluation, outcome: Outcome) -> None:
+        self._show(
+            outcome.message,
+            error=not outcome.ok,
+            marked=lambda: evaluation.index in self._evaluations.rejected,
+        )
         self.text_changed()
-        self._show(outcome.message, error=not outcome.ok)
         if evaluation.index is not None and not outcome.unanswered:
             block = self._evaluations.blocks[evaluation.index]
             self._flashing = evaluation

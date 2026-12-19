@@ -151,7 +151,6 @@ class Session:
         self.library = Library()
         self.limits: dict[str, int] = {}
         self.cps: float | None = None
-        self.notice = ""
         self._loads: dict[int, list[_Load]] = {}  # in order; one `synth` event ends the oldest armed one
         # Slots that may be loading although no load of ours waits for it: we gave up waiting, or the device said
         # `busy`. Until the next event. A load started on the device itself is unknown here until then, so a
@@ -231,9 +230,6 @@ class Session:
             self._synth_event(m)
         elif m.name == "library":
             self._fetch_soon()
-        elif m.name == "warn":
-            self.notice = f.get("msg", "")
-            self._on_change()
 
     def _synth_event(self, m: Message) -> None:
         try:

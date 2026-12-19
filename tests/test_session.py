@@ -205,11 +205,6 @@ def test_bad_events_are_ignored(session):
     assert session.slots == {}
 
 
-def test_warn_is_the_notice(session):
-    session.on_event(event("warn", code="voices", slot=4, msg="dropped oldest note"))
-    assert session.notice == "dropped oldest note"
-
-
 async def test_library_event_fetches_the_lists_again(fake, session):
     fake.handlers["list"] = lambda args, body: ok({"name": args[0]})
     session.on_event(event("library"))

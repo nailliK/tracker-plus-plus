@@ -11,6 +11,7 @@ import pytest
 from textual import events
 
 from tracker_live.document import fnv1a, split_blocks
+from tracker_live.protocol import Message
 from tracker_live.simproc import SimProcess
 from tracker_live.ui.app import TrackerLiveApp, _visible
 from tracker_live.ui.code_area import ERROR_STYLE, FLASH_OK_STYLE, CodeArea
@@ -315,6 +316,92 @@ async def test_a_warning_shows_until_the_next_outcome(desk):
         d.write(GOOD)
         await d.press("ctrl+e")
         await d.says("d1 ok")
+
+
+async def test_repeating_warnings_leave_an_error_alone(desk):
+    """Two patterns with an unknown name each, on the simulator, which repeats both warnings."""
+    one, two = (f"no instrument or synth named '{name}'" for name in ("nope", "zilch"))
+    text = 'setcps 2\n\nd1 $ s "nope*2"\n\nd2 $ s "zilch*2"\n\n' + BAD.replace("d1", "d3")
+    async with desk(text=text, cursor=(0, 0)) as d:
+        heard, said = [], []
+        on_event, show = d.app.session.on_event, d.app._notices._show
+
+        def listen(message):
+            if message.name == "warn":
+                heard.append(message.fields["msg"])
+            on_event(message)
+
+        def note(message):
+            said.append(message)
+            show(message)
+
+        async def repeated():
+            """Both warnings come twice more."""
+            heard.clear()
+            await until(lambda: heard.count(one) >= 2 and heard.count(two) >= 2)
+            await d.pilot.pause()
+
+        d.app.session.on_event, d.app._notices._show = listen, note
+        await d.press("ctrl+e")
+        for row in (2, 4):
+            d.area.move_cursor((row, 0))
+            await d.press("ctrl+e")
+        await until(lambda: one in said and two in said)
+        await repeated()
+        assert said.count(one) == said.count(two) == 1
+
+        d.area.move_cursor((6, 0))
+        await d.press("ctrl+e")
+        await until(lambda: "fats" in d.app.status_text)
+        error = d.app.status_text
+        await repeated()
+        assert d.app.status_text == error and d.marker(6) == "error"
+
+        d.area.move_cursor((2, 0))
+        await d.press("ctrl+e")  # the same text again
+        await until(lambda: said.count(one) == 2)
+        await repeated()
+        assert said.count(one) == 2 and said.count(two) == 1
+
+
+async def test_a_warning_held_back_by_an_error_comes_when_it_is_edited_away(desk):
+    async with desk(text=BAD + '\n\nd2 $ s "nope"', cursor=(2, 0)) as d:
+        warning = "no instrument or synth named 'nope'"
+        heard, on_event = [], d.app.session.on_event
+        d.app.session.on_event = lambda m: (heard.append(m.fields.get("msg")), on_event(m))
+        gate = d.hold_replies()  # so that the error is there before the warning
+        await d.press("ctrl+e")
+        d.app._notices.on_event, pass_on = (lambda m: None), d.app._notices.on_event
+        d.area.move_cursor((0, 0))
+        await d.press("ctrl+e")
+        gate.set()
+        await until(lambda: d.marker(0) == "error" and "fats" in d.app.status_text)
+        d.app._notices.on_event = pass_on
+        heard.clear()
+        await until(lambda: warning in heard)
+        await d.pilot.pause()
+        assert "fats" in d.app.status_text
+        d.area.insert("0", (0, len(BAD)))
+        await d.says(warning)
+
+
+async def test_an_error_while_playing_holds_warnings_back_too(desk):
+    late = 'd1 $ n "<' + "0 " * 18 + "c'mni7>\" # s \"syn1\""
+    async with desk(text="setcps 8\n\n" + late, cursor=(0, 0)) as d:
+        await d.press("ctrl+e")
+        d.area.move_cursor((2, 0))
+        await d.press("ctrl+e")
+        await until(lambda: d.marker(2) == "error")
+        warn = Message("event", None, "warn", {"code": "load", "msg": "too much at once"})
+        d.app._on_event(warn)
+        await d.pilot.pause()
+        assert d.app.status_text.startswith("d1: chord name")
+        await d.press("ctrl+k")  # clears the error
+        await d.says("hush ok")
+        await until(lambda: d.marker(2) == "")
+        assert d.app.status_text == "hush ok"  # newer than the warning
+        d.app._on_event(warn)
+        await d.says("too much at once")
 
 
 # ---- mute and hush -----------------------------------------------------------------------------
