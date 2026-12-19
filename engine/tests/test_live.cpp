@@ -1132,6 +1132,51 @@ void testChordModifiers() {
     expectNotesOf(cases);
 }
 
+// Every mode of arp for c'maj (0 4 7) and c'maj'4 (0 4 7 12).
+void testArpModes() {
+    static const char* const modes[][3] = {
+        {"up", "0|4|7", "0|4|7|12"},
+        {"down", "7|4|0", "12|7|4|0"},
+        {"updown", "0|4|7|4", "0|4|7|12|7|4"},
+        {"downup", "7|4|0|4", "12|7|4|0|4|7"},
+        {"up&down", "0|4|7|7|4|0", "0|4|7|12|12|7|4|0"},
+        {"down&up", "7|4|0|0|4|7", "12|7|4|0|0|4|7|12"},
+        {"converge", "0|7|4", "0|12|4|7"},
+        {"diverge", "4|7|0", "7|4|12|0"},
+        {"disconverge", "0|7|4|7|0", "0|12|4|7|4|12|0"},
+        {"pinkyup", "0|7|4|7", "0|12|4|12|7|12"},
+        {"pinkyupdown", "0|7|4|7|4|7", "0|12|4|12|7|12|7|12|4|12"},
+        {"thumbup", "0|4|0|7", "0|4|0|7|0|12"},
+        {"thumbupdown", "0|4|0|7|0|4", "0|4|0|7|0|12|0|7|0|4"},
+    };
+    for (auto& m : modes)
+        for (int k = 1; k <= 2; k++) {
+            const std::string code = std::string("arp \"") + m[0] + "\" $ n \"c'maj" + (k == 2 ? "'4" : "") + "\"";
+            const std::string got = notesOf(code);
+            LEXPECT(got == m[k], "%s: [%s], want [%s]", code.c_str(), got.c_str(), m[k]);
+        }
+    static const char kKnown[] = "! no such arp mode: up down updown downup up&down down&up converge diverge disconverge pinkyup "
+                                 "pinkyupdown thumbup thumbupdown @ ";
+    static const std::string unknown = std::string(kKnown) + "\"upp\"", later = std::string(kKnown) + "\"<up upp>\"";
+    static const NotesCase cases[] = {
+        // the how-to's; each chord has half a cycle
+        {"arp \"<pinkyup down thumbup up>\" $ n \"c'maj e'min\"",
+         "0|7|4|7|4|11|7|11|7|4|0|11|7|4|0|4|0|7|4|7|4|11|0|4|7|4|7|11", 4},
+        {"arp \"[up down]\" $ n \"c'maj\"", "0|4|0"},  // each mode gives its half of the cycle
+        {"n (arp \"thumbup\" \"c'maj'i\")", "4|7|4|12"},
+        {"arp \"converge\" $ n \"c'maj'5\"", "0|16|4|12|7"},
+        {"arp \"up&down\" $ n \"3\"", "3|3"},
+        {"arp \"updown\" $ n \"3 [0,4]\"", "0|4"},  // of one note these modes leave none
+        {"arp \"pinkyupdown\" $ n \"3 [0,4]\"", "0|4"},
+        {"arp \"thumbup\" $ n \"3 [0,4]\"", "0|4"},
+        {"arp \"upp\" $ n \"c'maj\"", unknown.c_str()},
+        {"arp \"<up upp>\" $ n \"c'maj\"", later.c_str(), 2},
+        {"arp \"up\" $ n \"0*300\"", "! arp: more than 256 notes at once @ ?"},
+        {"arp \"up&\" $ n \"c'maj\"", "! mini-notation: unexpected character @ &\" $ n \"c'maj\""},
+    };
+    expectNotesOf(cases);
+}
+
 // What the parser makes of them, with its text, and that a sounding note names the whole chord.
 void testChordNodes() {
     auto tree = [](const std::string& t) {
@@ -1775,6 +1820,7 @@ void testLive(int& pass, int& fail) {
     testLongSessionOfChords();
     testChordModifiers();
     testChordNodes();
+    testArpModes();
     testLargePool();
     LEXPECT(gVoice.wrongBegin == 0, "%d notes mapped with another version's begin()", gVoice.wrongBegin);
     testSynthNames();

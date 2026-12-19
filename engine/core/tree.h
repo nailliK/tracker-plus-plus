@@ -113,11 +113,12 @@ struct Rational {
 };
 Rational makeRational(int64_t num, int64_t den);  // normalised; den 0 -> 0/1
 
+constexpr int kMaxMsg = 160;  // with the terminator; arp names its modes
 struct Error {
     bool failed = false;
     int pos = -1;   // character position in source text, if any
     uint16_t node = 0;
-    char msg[96] = {0};
+    char msg[kMaxMsg] = {0};
     void set(int p, const char* fmt, ...);
 };
 

@@ -34,6 +34,9 @@ def at_cursor(marked: str):
         ('d1 $ s "a" # n (slow 2 "0") # s "ki|"', "sound", "ki"),
         ("d1 $ (rev.fa|", "function", "fa"),
         ('d1 $ s "a\\b ki|"', "sound", "ki"),
+        ('d1 $ arp "pin|" $ n "0"', "arp", "pin"),
+        ('d1 $ n (arp "<up down&|', "arp", "down&"),
+        ('d1 $ arp (slow 2 "|', "arp", ""),
     ],
 )
 def test_context(text, kind, prefix):
@@ -185,6 +188,14 @@ def test_ambiguous_patch_is_offered_with_its_engine():
     assert [c.text for c in got] == ["fat/glass_pad", "vap/glass_pad", "bass"]
     assert got[2].detail == "FAT · Bass"
     assert [c.text for c in candidates(Context("patch", "glass", 0), lib)] == ["fat/glass_pad", "vap/glass_pad"]
+
+
+def test_arp_modes():
+    got = candidates(Context("arp", "up", 0), Library(instruments=[{"name": "upright"}]))
+    assert [c.text for c in got[:3]] == ["up", "updown", "up&down"]
+    assert {c.text for c in got[3:]} == {"downup", "down&up", "pinkyup", "pinkyupdown", "thumbup", "thumbupdown"}
+    text, offset = at_cursor('d1 $ arp "<u|p&down down>"')
+    assert text[name_end(text, offset, "arp") :] == ' down>"'
 
 
 def test_limit():

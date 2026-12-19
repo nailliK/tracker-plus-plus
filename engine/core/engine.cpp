@@ -592,6 +592,8 @@ void engineUseMemory(void* storage, int events, int ctls, int params) {
 int engineEventBytes() { return (int)sizeof(Ev); }
 int engineCtlHighWater() { return gCtlHighWater; }
 
+enum class ArpMode : uint8_t;
+
 class Eval {
 public:
     Eval(const Program& p, Error& e) : P(p), err(e) {}
@@ -789,7 +791,7 @@ private:
     void qPly(const Pat& x, Q n, bool chop, Arc a);
     void qDegrade(const Pat& x, float p, bool invert, uint32_t seed, Arc a);
     uint32_t miniSeed(uint16_t n);
-    void qArp(const Pat& x, const Val& mode, Arc a);
+    void qArp(const Pat& x, const Val& mode, uint16_t at, Arc a);
     void qSplice(const Pat& bits, const Pat& idx, const Pat& x, Arc a, bool speed = true);
     int listPats(uint16_t list, Pat* out, int cap);
     int listLen(uint16_t list);
@@ -808,7 +810,7 @@ private:
     __attribute__((noinline)) void qSelect(Fn fn, const Pat& sel, uint16_t list, const Pat* x, Arc a);
     __attribute__((noinline)) void qEchoWith(const Pat& x, int64_t count, Q t, uint16_t f, Arc a);
     __attribute__((noinline)) void qPlyWith(const Pat& x, int64_t count, uint16_t f, Arc a);
-    void arpeggiate(int m, bool down);
+    void arpeggiate(int m, ArpMode mode);
     __attribute__((noinline)) void qRolled(const Pat& x, Q t, Arc a);
     __attribute__((noinline)) void qToScale(uint16_t list, const Pat& idx, int64_t octave, Arc a);
     __attribute__((noinline)) void qChoose(Fn fn, const Pat* sel, uint16_t list, Arc a);
@@ -1657,22 +1659,76 @@ void Eval::qPly(const Pat& x, Q n, bool chop, Arc a) {
     drop(m, e);
 }
 
-// arp: notes sharing a whole (a chord) are spread across it in turn.
-void Eval::qArp(const Pat& x, const Val& mode, Arc a) {
-    if (mode.t != VT::Str) return fail("arp mode must be a name");
-    const char* name = valStr(P, mode.str);
-    bool down = !strcmp(name, "down");
-    if (!down && strcmp(name, "up")) return fail("arp mode not supported yet (up, down)");
-    const int m = top;
-    query(x, a);
-    arpeggiate(m, down);
+// arp's modes: in which order the n notes of a chord are played, by their number. Each is made from a simpler
+// one: `turn` goes through a sequence of `len` notes and back, without repeating the notes at both ends.
+static const char* const kArpModes[] = {"up", "down", "updown", "downup", "up&down", "down&up", "converge", "diverge",
+                                        "disconverge", "pinkyup", "pinkyupdown", "thumbup", "thumbupdown"};
+enum class ArpMode : uint8_t {
+    Up, Down, UpDown, DownUp, UpAndDown, DownAndUp, Converge, Diverge, Disconverge, PinkyUp, PinkyUpDown, ThumbUp,
+    ThumbUpDown
+};
+static int arpLength(ArpMode mode, int n) {
+    const int pairs = 2 * (n - 1);  // the other notes, each with the thumb or the pinky
+    switch (mode) {
+        case ArpMode::UpDown:
+        case ArpMode::DownUp:
+        case ArpMode::PinkyUp:
+        case ArpMode::ThumbUp: return pairs;
+        case ArpMode::UpAndDown:
+        case ArpMode::DownAndUp: return 2 * n;
+        case ArpMode::Disconverge: return 2 * n - 1;
+        case ArpMode::PinkyUpDown:
+        case ArpMode::ThumbUpDown: return pairs ? 2 * (pairs - 1) : 0;
+        default: return n;
+    }
+}
+static int arpNote(ArpMode mode, int n, int j) {
+    auto turn = [](int len, int k) { return k < len ? k : 2 * (len - 1) - k; };
+    auto converge = [n](int k) { return k % 2 ? n - 1 - k / 2 : k / 2; };  // from both ends to the middle
+    auto pinky = [n](int k) { return k % 2 ? n - 1 : k / 2; };
+    auto thumb = [](int k) { return k % 2 ? k / 2 + 1 : 0; };
+    switch (mode) {
+        case ArpMode::Up: return j;
+        case ArpMode::Down: return n - 1 - j;
+        case ArpMode::UpDown: return turn(n, j);
+        case ArpMode::DownUp: return n - 1 - turn(n, j);
+        case ArpMode::UpAndDown: return j < n ? j : 2 * n - 1 - j;
+        case ArpMode::DownAndUp: return j < n ? n - 1 - j : j - n;
+        case ArpMode::Converge: return converge(j);
+        case ArpMode::Diverge: return converge(n - 1 - j);
+        case ArpMode::Disconverge: return converge(turn(n, j));
+        case ArpMode::PinkyUp: return pinky(j);
+        case ArpMode::PinkyUpDown: return pinky(turn(2 * (n - 1), j));
+        case ArpMode::ThumbUp: return thumb(j);
+        case ArpMode::ThumbUpDown: return thumb(turn(2 * (n - 1), j));
+    }
+    return 0;
 }
 
-// Events from m up: those with the same whole share it in turn (in their
-// order, or reversed with `down`): Tidal's arpeggiate.
-void Eval::arpeggiate(int m, bool down) {
+// arp: notes sharing a whole (a chord) are spread across it in turn. `at`: the mode's node.
+void Eval::qArp(const Pat& x, const Val& mode, uint16_t at, Arc a) {
+    if (mode.t != VT::Str) return fail("arp mode must be a name", at);
+    const char* name = valStr(P, mode.str);
+    int found = -1;
+    constexpr int kModes = sizeof kArpModes / sizeof kArpModes[0];
+    for (int i = 0; i < kModes; i++)
+        if (!strcmp(name, kArpModes[i])) found = i;
+    if (found < 0) {
+        char msg[sizeof err.msg];
+        int len = snprintf(msg, sizeof msg, "no such arp mode:");
+        for (const char* known : kArpModes) len += snprintf(msg + len, sizeof msg - (size_t)len, " %s", known);
+        return fail(msg, at);
+    }
+    const int m = top;
+    query(x, a);
+    arpeggiate(m, (ArpMode)found);
+}
+
+// Events from m up: those with the same whole share it in turn, in the
+// mode's order (Up: theirs, Tidal's arpeggiate).
+void Eval::arpeggiate(int m, ArpMode mode) {
     int e = top, n = e - m;
-    if (n > 256) return fail("too many notes for arp");
+    if (n > 256) return fail("arp: more than 256 notes at once");
     int order[256];
     for (int i = 0; i < n; i++) order[i] = m + i;
     // stable sort by whole
@@ -1691,9 +1747,9 @@ void Eval::arpeggiate(int m, bool down) {
         while (h < n && gArena[order[h]].whole.s == gArena[order[g]].whole.s &&
                gArena[order[h]].whole.e == gArena[order[g]].whole.e)
             h++;
-        int d = h - g;
+        const int d = arpLength(mode, h - g);
         for (int j = 0; j < d; j++) {
-            const Ev& src = gArena[order[down ? h - 1 - j : g + j]];
+            const Ev& src = gArena[order[g + arpNote(mode, h - g, j)]];
             if (!src.hasWhole) continue;
             Q dur = (src.whole.e - src.whole.s) / qint(d);
             Arc w{gArena[order[g]].whole.s + dur * qint(j), Q{0, 1}}, part;
@@ -2119,7 +2175,7 @@ void Eval::qPlyWith(const Pat& x, int64_t count, uint16_t f, Arc a) {
     }
     const int m = top;
     query(lv[count > 1 ? count - 1 : 0], a);
-    arpeggiate(m, false);
+    arpeggiate(m, ArpMode::Up);
 }
 
 // rolledBy t: events sharing a whole start one after another over t of it
@@ -3146,7 +3202,8 @@ void Eval::callLib(int id, const Pat* args, int nargs, const Pat* extra, uint16_
         case Fn::Arp: {
             if (!need(2)) return;
             const Pat& x = all[1];
-            withParam(all[0], a, [&](const Val& v, Arc sub) { qArp(x, v, sub); });
+            const uint16_t modeAt = all[0].k == Pat::Node ? all[0].node : 0;
+            withParam(all[0], a, [&](const Val& v, Arc sub) { qArp(x, v, modeAt, sub); });
             return;
         }
         case Fn::OpUnionR:

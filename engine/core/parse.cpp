@@ -92,6 +92,8 @@ struct MiniParser {
             const char p = s[at - 1];
             if (isalnum((unsigned char)p) || p == '_' || p == '-') return true;
         }
+        // '&' between letters: arp's "up&down"
+        if (c == '&' && at > 0 && isalpha((unsigned char)s[at - 1]) && at + 1 < len) return isalpha((unsigned char)s[at + 1]) != 0;
         // '.' inside a word only when followed by an alphanumeric ("bd.x")
         if (c == '.' && at + 1 < len && isalnum((unsigned char)s[at + 1])) return true;
         return false;

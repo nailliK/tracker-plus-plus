@@ -17,12 +17,17 @@ _SEPARATORS = set(" \t[]<>(){}*!~,|@?%/:")
 _NUMBER_AFTER = set("*!@?%/:")
 _NUMBER = re.compile(r"(?:[0-9]+(?:\.[0-9]+)?)?")  # also empty
 _NAME = re.compile(r"[A-Za-z0-9_']*\Z")
+# `arp "upp"` gets an error that names the same ones.
+ARP_MODES = (
+    "up", "down", "updown", "downup", "up&down", "down&up", "converge", "diverge", "disconverge",
+    "pinkyup", "pinkyupdown", "thumbup", "thumbupdown",
+)  # fmt: skip
 _NAME_REST = re.compile(r"[A-Za-z0-9_']*")
 
 
 @dataclass(frozen=True)
 class Context:
-    kind: Literal["sound", "patch", "function"]
+    kind: Literal["sound", "arp", "patch", "function"]
     prefix: str
     start: int  # offset where the prefix begins; accepting replaces text[start:offset]
 
@@ -68,9 +73,8 @@ def _block_start(text: str, begin: int) -> int:
     return begin
 
 
-def _is_sound_string(code: str) -> bool:
-    """Whether a string that follows `code` holds sound names: it is the argument of `s` or `sound`."""
-    names = ("s", "sound")
+def _is_string_of(names: tuple[str, ...], code: str) -> bool:
+    """Whether a string that follows `code` is the first argument of one of these functions."""
     head = code.rstrip(" \t\n$")
     if _NAME.search(head).group() in names:  # type: ignore[union-attr]
         return True
@@ -97,9 +101,10 @@ def context_at(text: str, offset: int) -> Context | None:
             return Context("patch", inside, begin + quote + 1)
         before = text[start:begin]
         earlier = " ".join(_code(l)[0] for l in before.split("\n"))
-        if not _is_sound_string(earlier + " " + code):
-            return None
-        return _sound(inside, offset)
+        code = earlier + " " + code
+        if _is_string_of(("s", "sound"), code):
+            return _word("sound", inside, offset)
+        return _word("arp", inside, offset) if _is_string_of(("arp",), code) else None
     if commented or text.startswith("synth", start):
         return None
     prefix = _NAME.search(code).group()  # type: ignore[union-attr]
@@ -131,7 +136,7 @@ def on_synth_line(text: str, offset: int) -> bool:
     return line.strip() != "" and text.startswith("synth", _block_start(text, begin))
 
 
-def _sound(inside: str, offset: int) -> Context | None:
+def _word(kind: Literal["sound", "arp"], inside: str, offset: int) -> Context | None:
     if inside.count("(") > inside.count(")"):
         return None  # a Euclidean rhythm: numbers
     i = len(inside)
@@ -141,7 +146,7 @@ def _sound(inside: str, offset: int) -> Context | None:
         return None
     if _NUMBER.fullmatch(inside[i:]) and _numbers_group(inside):
         return None  # inside kick*<2 3>: numbers, not names
-    return Context("sound", inside[i:], offset - (len(inside) - i))
+    return Context(kind, inside[i:], offset - (len(inside) - i))
 
 
 def _numbers_group(inside: str) -> bool:
@@ -165,6 +170,8 @@ def candidates(ctx: Context, lib: Library, limit: int = 50) -> list[Candidate]:
         synths = [s for s in lib.synths if "name" in s]
         found += [(s["name"], _synth_detail(s)) for s in synths]
         found += [(f"syn{s['slot']}", _synth_detail(s)) for s in synths if "slot" in s]
+    elif ctx.kind == "arp":
+        found = [(mode, "arp") for mode in ARP_MODES]
     elif ctx.kind == "patch":
         counts: dict[str, int] = {}
         for p in lib.patches:

@@ -12,6 +12,7 @@ from contextlib import contextmanager
 import pytest
 import serial
 
+from tracker_live.complete import ARP_MODES
 from tracker_live.protocol import encode_request, parse_line
 
 CYCLE_MS = 1000 / 0.575
@@ -327,6 +328,22 @@ def test_a_chord_at_once_with_modifiers(sim):
     notes = synth_notes(sim, 'd1 $ n "c\'<maj min>\'<5 i>" # s "syn4"')
     cycles = [sorted(n for ms, n in notes if round(ms / 1000) == c) for c in (0, 1)]
     assert sorted(cycles) == [[60, 64, 67, 72, 76], [63, 67, 72]]  # it can begin in an odd cycle
+
+
+def test_arp_modes_as_in_the_how_to(sim):
+    """The four modes take turns, one cycle each, whichever of them is the first to be heard."""
+    notes = synth_notes(sim, 'd1 $ arp "<pinkyup down thumbup up>" $ n "c\'maj e\'min" # s "syn4"', cycles=4)
+    cycles = [[60, 67, 64, 67, 64, 71, 67, 71], [67, 64, 60, 71, 67, 64], [60, 64, 60, 67, 64, 67, 64, 71], [60, 64, 67, 64, 67, 71]]
+    played = [n for _, n in notes]
+    assert played in [sum(cycles[i:] + cycles[:i], []) for i in range(4)]
+
+
+def test_the_editor_and_the_tracker_know_the_same_arp_modes(sim):
+    c = sim().connect()
+    for mode in ARP_MODES:
+        c.eval(f'd1 $ arp "{mode}" $ n "c\'maj" # s "syn1"')
+    reply, _ = c.ask("eval", body=b'd1 $ arp "upp" $ n "0" # s "syn1"')
+    assert reply.fields["msg"] == "no such arp mode: " + " ".join(ARP_MODES)
 
 
 # ---- loading ---------------------------------------------------------------------------------------

@@ -53,7 +53,7 @@ struct EvalResult {
     float cps;
     const char* code;
     tc::SrcRange pos;
-    char msg[96];
+    char msg[tc::kMaxMsg];
 };
 
 struct LoadResult {
@@ -66,7 +66,7 @@ struct SlotStatus {
     enum S : uint8_t { Stopped, Queued, Playing } state;
     uint32_t hash, next;   // the version playing now, and the one waiting to start; 0 = none
     bool muted;
-    char err[96];          // the last failure while playing, "" = none
+    char err[tc::kMaxMsg]; // the last failure while playing, "" = none
     uint32_t errHash;      // the version that failed
     tc::SrcRange errPos;   // in the body of errHash
 };
@@ -82,7 +82,7 @@ public:
     virtual void lit(int slot, uint32_t hash, tc::SrcRange r, uint32_t atMs, uint32_t durMs) = 0;
 };
 
-// About 1 MB (1,004,368 bytes on a 64-bit host; see the assert below): too big for a device's fast
+// About 1 MB (1,015,632 bytes on a 64-bit host; see the assert below): too big for a device's fast
 // memory. Most of it is read on the main loop only, but tick() works in sched_ and pool_ (12 KB)
 // in every audio block, and those should be in fast memory; the entries and lit steps it reads once
 // per note may be slow. They are members here, so a device that places the whole object in slow
@@ -145,7 +145,7 @@ private:
         bool set;
         uint32_t hash;
         tc::SrcRange pos;
-        char msg[96];
+        char msg[tc::kMaxMsg];
     };
     // Queued but not heard yet: from `sample` on the slot plays this version.
     struct Start {

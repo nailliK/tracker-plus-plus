@@ -93,5 +93,9 @@ Every change to a vendored file is listed here.
   - `core/check.h`, `core/check.cpp`: `ChordMod`, `parseChordMod`; modifiers are checked when evaluating. A chord in a
     range (`c'maj .. e`) is refused; it was read as 0.
   - `core/engine.cpp`: `qChordPart`, `revoice`, `findChord`. `atomOrder` counts such a chord as one step.
+- All of Tidal's arp modes (upstream: `up` and `down`), written from the notes they give.
+  - `core/engine.cpp`: `ArpMode`, `kArpModes`, `arpLength`, `arpNote`; `qArp` gets the mode's node, for errors.
+  - `core/parse.cpp`: `&` between two letters is part of a word (`up&down`).
+  - `core/tree.h`: an error's text has `kMaxMsg` (160) bytes instead of 96, for the names of the modes.
 - `tests/test_core.cpp`: calls `testLive`, `testVoices`, `testRuntime` and `testServer`.
 - Added, not upstream: `tests/test_live.cpp`, `tests/test_voices.cpp`, `tests/test_runtime.cpp`, `tests/blocks_main.cpp` (the `blocks` tool), `Makefile` at the repo root.
