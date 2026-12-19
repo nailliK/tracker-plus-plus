@@ -76,10 +76,19 @@ class CodeArea(TextArea):
 
     # -- offsets ----------------------------------------------------------
 
+    _starts: list[int] | None = None  # None: not known since the last change
+
+    def _build_highlight_map(self) -> None:
+        # TextArea calls this after every change of the text: edits, undo, redo and a new document.
+        self._starts = None
+        super()._build_highlight_map()
+
     def _line_starts(self) -> list[int]:
         """Character offset of the start of every line."""
-        lengths = (len(line) + 1 for line in self.document.lines)
-        return [0, *accumulate(lengths)][:-1]
+        if self._starts is None:
+            lengths = (len(line) + 1 for line in self.document.lines)
+            self._starts = [0, *accumulate(lengths)][:-1]
+        return self._starts
 
     def offset_to_location(self, offset: int) -> tuple[int, int]:
         """Convert a character offset in the text to (row, column)."""

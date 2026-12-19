@@ -108,6 +108,34 @@ async def test_of_two_equal_blocks_the_evaluated_one_is_followed():
     assert b.e.rejected == {}
 
 
+@pytest.mark.parametrize("marked", [0, 1])
+async def test_of_two_equal_blocks_the_one_that_is_left_has_the_mark(marked):
+    """The text doesn't tell which of them was deleted."""
+    b = Bench(C, A, A, B)
+    await b.submit(1 + marked)
+    await b.answer(A, BAD)
+    b.write(C, A, B)
+    assert b.e.rejected == {1: (0, 2)}
+    b.write(C, B)
+    assert b.e.rejected == {}
+
+
+async def test_equal_groups_of_blocks():
+    b = Bench(A, B, A, B)
+    await b.submit(3)
+    await b.answer(B, BAD)
+    b.write(A, B)
+    assert b.e.rejected == {1: (0, 2)}
+
+
+async def test_an_equal_block_elsewhere_does_not_get_the_mark_of_a_deleted_one():
+    b = Bench(A, B, A)
+    await b.submit(0)
+    await b.answer(A, BAD)
+    b.write(B, A)
+    assert b.e.rejected == {}
+
+
 async def test_a_block_edited_in_flight_is_lost_and_one_that_moved_is_found():
     b = Bench(A, B)
     await b.submit(0)

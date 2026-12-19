@@ -40,7 +40,8 @@ def _follow(old: list[Block], new: list[Block]) -> dict[int, int]:
     """Where the unchanged blocks of `old` are in `new`, by index.
 
     Equal blocks are told apart by what is around them: those before and after the change are matched
-    first, and only the rest by text alone, which finds a block that was moved.
+    first, and only the rest by text alone, which finds a block that was moved. Where the text doesn't
+    tell which of several equal blocks was deleted, the one that is left is the new place of all.
     """
     found: dict[int, int] = {}
     most = min(len(old), len(new))
@@ -58,6 +59,12 @@ def _follow(old: list[Block], new: list[Block]) -> dict[int, int]:
         if match is not None:
             found[i] = match
             free.remove(match)
+    end = len(old) - last + 1
+    if len(old) - len(new) == end - first:  # only deleted: perhaps as well some blocks further up
+        for shift in range(1, first + 1):
+            if old[first - shift].body != old[end - shift].body:
+                break
+            found.setdefault(end - shift, found[first - shift])
     return found
 
 

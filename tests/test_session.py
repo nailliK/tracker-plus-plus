@@ -166,6 +166,15 @@ def test_muted_and_error_win(session):
     assert [session.marker(x, [a, b]) for x in (a, b)] == [None, "error"]
 
 
+def test_markers_of_all_blocks(session):
+    blocks = blocks_of('d1 $ s "a"\n\nd2 $ s "b"\n\nd1 $ s "c"\n\nsetcps 1\n\nd1 $ s "a"\n\nd9 $ s "x"')
+    put(session, 1, hash=fnv1a(blocks[0].body), next=fnv1a(blocks[2].body))
+    put(session, 2, hash=fnv1a("old"))
+    put(session, 7)
+    assert session.markers(blocks) == {1: "edited", 2: "queued", 4: "playing"}
+    assert [session.marker(b, blocks) for b in blocks] == [None, "edited", "queued", None, "playing", None]
+
+
 def test_error_span_in_characters(session):
     (a,) = blocks_of('d1 $ s "é😀" # fats')
     start = a.body.index("fats")

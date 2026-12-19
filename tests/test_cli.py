@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The command line. What needs a terminal runs in a pseudo-terminal."""
 
+import asyncio
 import fcntl
 import os
 import pty
@@ -24,7 +25,7 @@ MAIN = "import sys; from tracker_live import cli; sys.exit(cli.main(sys.argv[1:]
 class Terminal:
     """A program in a terminal of its own, of 80x24."""
 
-    def __init__(self, home, *args, code=MAIN):
+    def __init__(self, home, *args, code=MAIN, controlling=False):
         self.master, self.slave = pty.openpty()
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         self.before = termios.tcgetattr(self.slave)
@@ -32,12 +33,17 @@ class Terminal:
         self.process = subprocess.Popen(
             [sys.executable, "-c", code, *args],
             stdin=self.slave, stdout=self.slave, stderr=self.slave, env=env, start_new_session=True,
+            # so that ^C typed in it gives SIGINT
+            preexec_fn=(lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) if controlling else None,
         )
         self.home, self.output = home, b""
 
     def read(self):
         while select.select([self.master], [], [], 0.02)[0]:
-            self.output += os.read(self.master, 65536)
+            data = os.read(self.master, 65536)
+            if not data:  # the session the terminal controlled has ended
+                return
+            self.output += data
 
     def wait_for(self, text, since=0):
         end = time.monotonic() + LIMIT
@@ -125,20 +131,14 @@ def test_a_simulator_that_cannot_be_built(capsys, monkeypatch, tmp_path):
     assert last.startswith("tracker-live: ") and "make sim" in last and str(tmp_path) in last
 
 
-def test_a_missing_simulator_is_built(built, monkeypatch, tmp_path):
-    built("tracker-sim")
-    calls = []
-
-    def run(command, **kw):
-        calls.append((command, kw["cwd"]))
-        (tmp_path / "tracker-sim").write_text("")
-        return subprocess.CompletedProcess(command, 0, "", "")
-
+def test_a_missing_simulator_is_built(capfd, monkeypatch, tmp_path):
+    (tmp_path / "Makefile").write_text("sim:\n\techo noise; echo built >> tracker-sim\n")
+    monkeypatch.setattr(simproc, "ROOT", tmp_path)
     monkeypatch.setattr(simproc, "PROGRAM", tmp_path / "tracker-sim")
-    monkeypatch.setattr(cli.subprocess, "run", run)
-    cli.build_simulator()
-    cli.build_simulator()  # it is there now
-    assert calls == [(["make", "sim"], simproc.ROOT)]
+    asyncio.run(cli.build_simulator())
+    asyncio.run(cli.build_simulator())  # it is there now
+    assert (tmp_path / "tracker-sim").read_text() == "built\n"
+    assert "noise" not in "".join(capfd.readouterr())
 
 
 def test_a_simulator_that_does_not_start(capsys, monkeypatch, tmp_path):
@@ -188,6 +188,59 @@ def test_a_signal_leaves_the_terminal_clean(built, terminal, sig):
     t.wait_for("tracker-sim")
     t.process.send_signal(sig)
     assert t.ended() == 128 + sig and t.is_clean()
+    assert b"Traceback" not in t.output
+
+
+SIGNALS = [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]
+REPLACED = """
+import os, pathlib
+from tracker_live import simproc
+home = pathlib.Path(os.environ["HOME"])
+simproc.ROOT, simproc.PROGRAM = home, home / "tracker-sim"
+"""
+
+
+def gone(pid):
+    """Whether the process has ended, also if its parent hasn't collected it."""
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return not state or state.startswith("Z")
+
+
+def wait_until(check):
+    end = time.monotonic() + LIMIT
+    while not check():
+        assert time.monotonic() < end, "waited too long"
+        time.sleep(0.01)
+
+
+@pytest.mark.parametrize("how", [*SIGNALS, "ctrl+c"])
+def test_a_signal_during_the_build_ends_make_and_its_children(terminal, tmp_path, how):
+    pids = tmp_path / "pids"
+    (tmp_path / "Makefile").write_text(f"sim:\n\t(echo $$$$; echo $$PPID) > {pids}.new; mv {pids}.new {pids}; sleep 100; true\n")
+    t = terminal("--sim", code=REPLACED + MAIN, controlling=True)
+    wait_until(pids.exists)
+    shell, make = (int(pid) for pid in pids.read_text().split())
+    if how == "ctrl+c":
+        t.type(b"\x03")
+    else:
+        t.process.send_signal(how)
+    assert t.ended() == 128 + (signal.SIGINT if how == "ctrl+c" else how)
+    wait_until(lambda: gone(shell) and gone(make))
+    assert b"Traceback" not in t.output
+
+
+@pytest.mark.parametrize("sig", SIGNALS)
+def test_a_signal_while_the_simulator_starts_leaves_nothing(terminal, tmp_path, sig):
+    program = tmp_path / "tracker-sim"
+    program.write_text(f"#!/bin/sh\necho $$ > {tmp_path}/pid\nread line\n")  # ends with its standard input
+    program.chmod(0o755)
+    t = terminal("--sim", code=REPLACED + MAIN)
+    wait_until(lambda: (tmp_path / "pid").exists() and (tmp_path / "pid").read_text().strip())
+    assert list(tmp_path.glob("tracker-live-*"))
+    t.process.send_signal(sig)
+    assert t.ended() == 128 + sig
+    assert not list(tmp_path.glob("tracker-live-*"))
+    assert gone(int((tmp_path / "pid").read_text()))
     assert b"Traceback" not in t.output
 
 

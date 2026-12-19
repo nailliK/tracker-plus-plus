@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import time
+
 import pytest
 from textual.app import ComposeResult
 
@@ -94,6 +96,51 @@ async def test_offsets_round_trip_across_lines_and_emoji():
         area.text = "a🎹b\ncd"
         assert area.offset_to_location(4) == (1, 0)
         assert all(area.location_to_offset(area.offset_to_location(i)) == i for i in range(7))
+
+
+async def test_offsets_follow_every_kind_of_change():
+    app = Host()
+    async with app.run_test(size=(60, 10)) as pilot:
+        area = app.query_one(CodeArea)
+
+        def right():
+            lines = area.text.split("\n")
+            starts = [sum(len(x) + 1 for x in lines[:i]) for i in range(len(lines))]
+            return [area.location_to_offset((i, 0)) for i in range(len(lines))] == starts
+
+        assert right()
+        area.insert("one\ntwo", (0, 3))
+        assert right()
+        area.undo()
+        assert right() and area.text == TEXT
+        area.redo()
+        assert right() and area.text != TEXT
+        area.delete((0, 1), (1, 2))
+        assert right()
+        area.text = "a\nbb\nccc"
+        assert right()
+        area.focus()
+        await pilot.press("x", "enter", "ctrl+u")
+        assert right()
+
+
+async def test_drawing_a_line_takes_no_longer_in_a_long_text():
+    app = Host()
+    async with app.run_test(size=(60, 10)) as pilot:
+        area = app.query_one(CodeArea)
+
+        def fastest(lines):
+            area.text = "x\n" * lines
+            times = []
+            for _ in range(20):
+                start = time.perf_counter()
+                for row in range(30):
+                    area.get_line(row)
+                times.append(time.perf_counter() - start)
+            return min(times)
+
+        # 100 times the lines: without remembering the line starts, about as much slower
+        assert fastest(20_000) < 10 * fastest(200)
 
 
 @pytest.mark.parametrize(

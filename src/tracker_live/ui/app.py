@@ -153,10 +153,10 @@ class TrackerLiveApp(CodeAreaApp):
         self._evaluations.set_text(self._area.text)
         self._flashing: Evaluation | None = None
         self._refresh_due = False
-        self._notices = Notices(self._show, lambda: self._error_stands())
+        self._notices = Notices(self._show, lambda: self._error_stands(), lambda: self._message.content_size.width)
         self._error_stands: Callable[[], bool] = _no  # the message line shows an error that is still marked
         self._play_errors: dict[int, tuple[str, int]] = {}  # the last one seen of each slot
-        self._leaving = False  # ^X was pressed, and nothing since
+        self._leaving = False  # the message line asks for a second ^X
 
     def compose(self) -> ComposeResult:
         yield self._header
@@ -186,6 +186,7 @@ class TrackerLiveApp(CodeAreaApp):
 
     def _show(self, message: str, error: bool = False, marked: Callable[[], bool] = _no) -> None:
         """Put this on the message line. While `marked()`, no warning of the device replaces it."""
+        self._leaving = False
         self._error_stands = marked
         self._notices.superseded()
         self.status_text = " ".join(message.split())
@@ -201,12 +202,13 @@ class TrackerLiveApp(CodeAreaApp):
     def _refresh_marks(self) -> None:
         """Markers, errors and the flash, at the places where their blocks are now."""
         blocks = self._evaluations.blocks
+        playing = self.session.markers(blocks)
         markers, errors = {}, []
         for i, b in enumerate(blocks):
             if i in self._evaluations.rejected:
                 marker, span = "error", self._evaluations.rejected[i]
             else:
-                marker = self.session.marker(b, blocks)
+                marker = playing.get(i)
                 span = self.session.error_span(b) if marker == "error" else None
             if marker:
                 markers[self._area.offset_to_location(b.start)[0]] = MARKERS[marker]
@@ -244,7 +246,7 @@ class TrackerLiveApp(CodeAreaApp):
 
     def _play_error_is_marked(self, number: int) -> bool:
         blocks = self._evaluations.blocks
-        return any(b.slot == number and self.session.marker(b, blocks) == "error" for b in blocks)
+        return any(m == "error" and blocks[i].slot == number for i, m in self.session.markers(blocks).items())
 
     def _on_link_state(self, state: LinkState, fields: dict[str, str]) -> None:
         if state == "connected":
@@ -322,8 +324,10 @@ class TrackerLiveApp(CodeAreaApp):
 
     def _cursor_is_still_at(self, evaluation: Evaluation, block: Block) -> bool:
         """In the block, or where it was at the evaluation: that can be a blank line below the block."""
+        if self._block_under_cursor() != block:
+            return False
         cursor = self._cursor()
-        return block.comment_start <= cursor <= block.end or cursor - block.start == evaluation.cursor
+        return cursor <= block.end or cursor - block.start == evaluation.cursor
 
     def command_mute(self) -> None:
         block = self._block_under_cursor()
@@ -349,13 +353,12 @@ class TrackerLiveApp(CodeAreaApp):
         if self._leaving or self._area.text == (self._saved or ""):
             self.exit()
             return
-        self._leaving = True
         self._show(UNSAVED)
+        self._leaving = True
 
     def stay(self) -> None:
-        """Any key but ^X: the next ^X asks again."""
+        """Any key but ^X takes the question away. Any other message has done so already."""
         if self._leaving:
-            self._leaving = False
             self._show("")
 
 

@@ -604,12 +604,21 @@ class Session:
     # ---- what the screen shows -----------------------------------------------------------------
 
     def marker(self, b: Block, blocks: list[Block]) -> Marker | None:
-        slot = self.slots.get(b.slot) if b.kind == "pattern" and b.slot is not None else None
-        if slot is None:
-            return None
-        mine = [x for x in blocks if x.kind == "pattern" and x.slot == b.slot]
-        shown = self._shown(slot, mine)
-        return shown.get(id(b))
+        """The marker of one of `blocks`. For all of them, `markers` is much faster."""
+        return self.markers(blocks).get(next(i for i, x in enumerate(blocks) if x is b))
+
+    def markers(self, blocks: list[Block]) -> dict[int, Marker]:
+        """The markers of all blocks that have one, by index."""
+        by_slot: dict[int, list[Block]] = {}
+        index: dict[int, int] = {}
+        for i, b in enumerate(blocks):
+            if b.kind == "pattern" and b.slot in self.slots:
+                by_slot.setdefault(b.slot, []).append(b)
+                index[id(b)] = i
+        shown: dict[int, Marker] = {}
+        for number, mine in by_slot.items():
+            shown |= {index[key]: marker for key, marker in self._shown(self.slots[number], mine).items()}
+        return shown
 
     def _shown(self, slot: Slot, mine: list[Block]) -> dict[int, Marker]:
         """The marker of each block of one slot, by id. Of identical blocks, the last one has it."""

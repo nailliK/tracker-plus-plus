@@ -12,6 +12,7 @@ from textual import events
 
 from tracker_live.document import fnv1a, split_blocks
 from tracker_live.protocol import Message
+from tracker_live.session import Slot
 from tracker_live.simproc import SimProcess
 from tracker_live.ui.app import TrackerLiveApp, _visible
 from tracker_live.ui.code_area import ERROR_STYLE, FLASH_OK_STYLE, CodeArea
@@ -88,6 +89,20 @@ class Desk:
         self.app.session._request = held
         return gate
 
+    def hushed_at(self):
+        """A list that gets the device's time at each hush: of a `status` sent right behind it."""
+        times, request = [], self.app.session._request
+
+        async def followed(command, *args, **kw):
+            if command != "hush":
+                return await request(command, *args, **kw)
+            reply, status = await asyncio.gather(request("hush"), request("status"))
+            times.append(int(status.fields["now"]))
+            return reply
+
+        self.app.session._request = followed
+        return times
+
     def count_requests(self):
         sent, request = [], self.app.session._request
 
@@ -134,14 +149,13 @@ async def alone(tmp_path, path=None, text=None, size=(80, 24)):
 
 
 async def test_type_a_block_and_evaluate_it(desk):
-    async with desk(text='d2 $ s "hh_closed*4"\n\n') as d:
-        await d.press("ctrl+e")
-        await until(lambda: d.marker(0) == "▶ playing")  # a cycle has just begun: there is time until the next
-        await d.press(*GOOD, "ctrl+e")
-        assert d.area.text.endswith(GOOD)
+    block = 'jumpIn 1 2 $ s "bd_01*4"'  # queued for two cycles at least, whenever the key is pressed
+    async with desk() as d:
+        await d.press(*block, "ctrl+e")
+        assert d.area.text == block
         await d.says("d1 ok")
-        await until(lambda: d.marker(2) == "… queued")
-        await until(lambda: d.marker(2) == "▶ playing")
+        await until(lambda: d.marker(0) == "… queued")
+        await until(lambda: d.marker(0) == "▶ playing")
         await until(lambda: len(d.notes(1)) >= 4)
         assert "0.5" in d.app.header_text and "cps" in d.app.header_text
 
@@ -213,6 +227,15 @@ async def test_the_cursor_stays_when_writing_goes_on_below_the_block(desk):
         await until(lambda: "fats" in d.app.status_text)
         assert d.area.cursor_location == (2, 0)
         await until(lambda: d.errors(0) == "fats")
+
+
+async def test_the_cursor_stays_in_a_new_block_where_the_blank_line_was(desk):
+    async with desk(text=BAD + "\n\n", cursor=(2, 0)) as d:
+        gate = d.hold_replies()
+        await d.press("ctrl+e", *"d2 $ y", "home")
+        gate.set()
+        await until(lambda: "fats" in d.app.status_text)
+        assert d.marker(0) == "error" and d.area.cursor_location == (2, 0)
 
 
 async def test_a_block_edited_in_flight_gets_the_message_only(desk):
@@ -332,13 +355,13 @@ async def test_repeating_warnings_leave_an_error_alone(desk):
             on_event(message)
 
         def note(message):
-            said.append(message)
             show(message)
+            said.append(d.app.status_text)
 
         async def repeated():
-            """Both warnings come twice more."""
+            """Both warnings come four times more: three seconds at least, as each comes once a second at most."""
             heard.clear()
-            await until(lambda: heard.count(one) >= 2 and heard.count(two) >= 2)
+            await until(lambda: heard.count(one) >= 4 and heard.count(two) >= 4)
             await d.pilot.pause()
 
         d.app.session.on_event, d.app._notices._show = listen, note
@@ -346,9 +369,12 @@ async def test_repeating_warnings_leave_an_error_alone(desk):
         for row in (2, 4):
             d.area.move_cursor((row, 0))
             await d.press("ctrl+e")
-        await until(lambda: one in said and two in said)
+        await until(lambda: one in d.app.status_text and two in d.app.status_text)
+        together = d.app.status_text
+        assert together in (f"{one} · {two}", f"{two} · {one}")
         await repeated()
-        assert said.count(one) == said.count(two) == 1
+        assert d.app.status_text == together and len(said) <= 2
+        said.clear()
 
         d.area.move_cursor((6, 0))
         await d.press("ctrl+e")
@@ -359,9 +385,9 @@ async def test_repeating_warnings_leave_an_error_alone(desk):
 
         d.area.move_cursor((2, 0))
         await d.press("ctrl+e")  # the same text again
-        await until(lambda: said.count(one) == 2)
+        await d.says(one)
         await repeated()
-        assert said.count(one) == 2 and said.count(two) == 1
+        assert d.app.status_text == one and said == [one]
 
 
 async def test_a_warning_held_back_by_an_error_comes_when_it_is_edited_away(desk):
@@ -404,6 +430,45 @@ async def test_an_error_while_playing_holds_warnings_back_too(desk):
         await d.says("too much at once")
 
 
+def warning(slot, text):
+    return Message("event", None, "warn", {"code": "name", "slot": str(slot), "msg": text})
+
+
+async def test_warnings_that_come_together_share_the_line(tmp_path):
+    async with alone(tmp_path) as d:
+        d.app._on_event(warning(1, "no nope"))
+        d.app._on_event(warning(2, "no zilch"))
+        await d.pilot.pause()
+        assert d.app.status_text == "no nope · no zilch"
+        d.app._on_event(warning(3, "x" * 100))
+        await d.pilot.pause()
+        assert d.app.status_text == "no nope · no zilch · " + "x" * 56 + "…"  # 78 columns
+        line = "".join(s.text for s in d.app.screen._compositor.render_strips(d.app.size)[22])
+        assert line.strip() == d.app.status_text
+
+
+async def test_the_work_per_key_grows_no_faster_than_the_text(tmp_path):
+    async with alone(tmp_path) as d:
+
+        def fastest(count):
+            """Seconds to take in one change, with 8 slots playing."""
+            bodies = [f'd{i % 8 + 1} $ s "bd*{i}"' for i in range(count)]
+            d.write("\n\n".join(bodies))
+            for n in range(1, 9):
+                d.app.session.slots[n] = Slot("playing", fnv1a(bodies[n - 1]), 0, False, "")
+            times = []
+            for _ in range(15):
+                d.area.insert("x", (count, 0))
+                start = time.perf_counter()
+                d.app.text_changed()
+                times.append(time.perf_counter() - start)
+            assert len(d.area._markers) == 8
+            return min(times)
+
+        few, many = fastest(250), fastest(2000)
+        assert many < 24 * few  # 8 times the text; it was 64 times the work
+
+
 # ---- mute and hush -----------------------------------------------------------------------------
 
 
@@ -426,8 +491,9 @@ async def test_hush_stops_every_note_and_clears_the_markers(desk):
     async with desk(text=text) as d:
         await d.press("up", "up", "up", "up", "ctrl+e")
         await d.says("2 cps")
+        device_now = d.hushed_at()
         delays = []
-        for _ in range(8):  # the best of a few, as the computer may be busy
+        for _ in range(5):
             for row in (2, 4):
                 d.area.move_cursor((row, 0))
                 await d.press("ctrl+e")
@@ -443,10 +509,11 @@ async def test_hush_stops_every_note_and_clears_the_markers(desk):
             while int((await d.app.link.request("status")).fields["now"]) < before + 700:
                 await asyncio.sleep(0.05)
             assert len(d.notes(1)) + len(d.notes(2)) == count
-            delays.append(max(d.notes(1)[-1], d.notes(2)[-1]) - pressed)
-            if delays[-1] < 100:
-                break
-        assert min(delays) < 100
+            last = max(d.notes(1)[-1], d.notes(2)[-1])
+            assert last <= device_now[-1]  # every time: nothing after the device had the hush
+            delays.append(last - pressed)
+        # From the key on, with the time the test itself takes. One may be slow on a busy computer.
+        assert sorted(delays)[len(delays) // 2] < 100, delays
 
 
 async def test_hush_and_mute_do_not_wait_and_hush_drops_what_waits(desk):
@@ -604,6 +671,21 @@ async def test_exit_with_unsaved_text_takes_two_presses(tmp_path):
             await d.press(other)
             assert d.app.is_running and d.app.status_text != warning
         await d.press("ctrl+x", "ctrl+x")
+        await until(lambda: not d.app.is_running)
+
+
+async def test_a_message_in_place_of_the_prompt_cancels_the_exit(desk):
+    async with desk(text=BAD) as d:
+        gate = d.hold_replies()
+        await d.press("ctrl+e", "ctrl+x")
+        assert d.app.status_text.startswith("Unsaved text")
+        gate.set()
+        await until(lambda: "fats" in d.app.status_text)
+        await d.press("left")
+        assert "fats" in d.app.status_text
+        await d.press("ctrl+x")
+        assert d.app.is_running and d.app.status_text.startswith("Unsaved text")
+        await d.press("ctrl+x")
         await until(lambda: not d.app.is_running)
 
 

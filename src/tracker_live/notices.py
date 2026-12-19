@@ -3,9 +3,15 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 
+from rich.cells import cell_len, set_cell_size
+
 from tracker_live.protocol import Message
+
+READING_TIME = 2.0  # seconds on the line until a warning counts as seen
+SEPARATOR = " · "
 
 type _Place = tuple[str, str | None]  # ("pattern" or "synth", slot), or ("", None) without a slot
 type _Warning = tuple[str, _Place, str]  # code, place, message
@@ -14,18 +20,30 @@ _ANYWHERE: _Place = ("", None)
 
 
 class Notices:
-    """The device repeats a warning as long as its cause goes on. Each is shown once.
+    """The device repeats a warning as long as its cause goes on. Each is shown until it was seen once.
 
     It can be shown again when what its slot was last given plays or is loaded (any slot's, if it names
-    none), and after `clear`. It never replaces an error that `error_stands`: it is held back until `check`
-    finds the error gone, or dropped, still unseen, if something else is shown first (`superseded`).
+    none), and after `clear`. Warnings that come together, or soon after each other, share the line. One
+    that had no room, or was replaced before it could be read, comes back when the device repeats it.
+
+    None replaces an error that `error_stands`: they are held back until `check` finds the error gone, or
+    dropped if something else is shown first. `superseded` must be called for everything on the line.
     """
 
-    def __init__(self, show: Callable[[str], None], error_stands: Callable[[], bool]) -> None:
+    def __init__(
+        self,
+        show: Callable[[str], None],
+        error_stands: Callable[[], bool],
+        width: Callable[[], int],
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._show = show
         self._error_stands = error_stands
-        self._seen: set[_Warning] = set()
-        self._held: _Warning | None = None  # the newest one
+        self._width = width  # of the line, in cells
+        self._clock = clock
+        self._on_line: dict[_Warning, float] = {}  # with room, and since when
+        self._shown: dict[_Warning, bool] = {}  # was on the line before; whether long enough to be seen
+        self._held: list[_Warning] = []
         self._starting: set[_Place] = set()  # an older version still plays there, and may still warn
 
     def on_event(self, m: Message) -> None:
@@ -50,30 +68,51 @@ class Notices:
             self._present(self._held)
 
     def superseded(self) -> None:
-        """Something else is on the message line now."""
-        self._held = None
+        """The message line gets something else now."""
+        now = self._clock()
+        for warning, since in self._on_line.items():
+            self._shown[warning] = now - since >= READING_TIME
+        self._on_line = {}
+        self._held = []
 
     def clear(self) -> None:
         """The connection was lost."""
-        self._seen.clear()
-        self._starting.clear()
-        self._held = None
+        self._on_line = {}
+        self._shown = {}
+        self._held = []
+        self._starting = set()
 
     def _warn(self, f: dict[str, str]) -> None:
         code, slot = f.get("code", ""), f.get("slot")
         kind = "synth" if code == "voices" else "pattern"
-        warning = (code, _ANYWHERE if slot is None else (kind, slot), f["msg"])
-        if warning in self._seen:
+        place = _ANYWHERE if slot is None else (kind, slot)
+        warning = (code, place, " ".join(f["msg"].split()))
+        if warning in self._on_line or warning in self._held:
+            return
+        if warning in self._shown and (self._shown[warning] or place in self._starting):
             return
         if self._error_stands():
-            self._held = warning
-        else:
-            self._present(warning)
+            self._held.append(warning)
+            return
+        now = self._clock()
+        self._present([*(w for w, since in self._on_line.items() if now - since < READING_TIME), warning])
 
-    def _present(self, warning: _Warning) -> None:
-        self._held = None
-        self._seen.add(warning)
-        self._show(warning[2])
+    def _present(self, warnings: list[_Warning]) -> None:
+        now, before = self._clock(), self._on_line
+        text, room_for = _fit([message for _, _, message in warnings], self._width())
+        self._show(text)  # calls `superseded`
+        self._on_line = {w: before.get(w, now) for w in warnings[:room_for]}
 
     def _evaluated(self, place: _Place) -> None:
-        self._seen = {w for w in self._seen if w[1] not in (place, _ANYWHERE)}
+        self._shown = {w: seen for w, seen in self._shown.items() if w[1] not in (place, _ANYWHERE)}
+
+
+def _fit(messages: list[str], width: int) -> tuple[str, int]:
+    """One line of at most `width` cells, and how many messages have room. The first counts even if cut."""
+    text = SEPARATOR.join(messages)
+    if not width or cell_len(text) <= width:  # 0: there is no screen yet
+        return text, len(messages)
+    count = 1
+    while cell_len(SEPARATOR.join(messages[: count + 1])) < width:
+        count += 1
+    return set_cell_size(text, width - 1).rstrip() + "…", count
