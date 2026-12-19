@@ -910,7 +910,8 @@ async def test_the_older_of_two_lists_under_way_does_not_undo_the_newer(fake, se
     session.on_event(synth_ok(2, "b"))
     session.on_event(event("library"))
     await ticks()
-    assert len(lists.waiting("synths")) == 2
+    assert len(lists.waiting("synths")) == 3  # sync's, the one after the failure, the `library` event's
+    await lists.answer("synths", held(2, "b"), which=2)
     await lists.answer("synths", held(2, "b"), which=1)
     for name in ("instruments", "patches", "functions"):
         await lists.answer(name, which=1)
@@ -1161,6 +1162,83 @@ async def test_a_load_that_was_never_sent_is_not_under_way(fake, session):
     (b,) = blocks_of('synth 1 "b"')
     assert not (await session.eval_block(b)).ok
     assert await loads_of(fake, session, BACK) == []
+
+
+async def reconnect_and_eval_all(fake, session):
+    """The link is back and the Tracker holds what `BACK` asks for: the slots that `^A` loads."""
+    here = [held(1, "a"), held(2, "c")]
+    fake.handlers["list"] = lambda args, body: ok(*(here if args[0] == "synths" else []))
+    fake.handlers["synth"] = lambda args, body: ok()
+    await session.sync()
+    return await loads_of(fake, session, BACK)
+
+
+@pytest.mark.parametrize("press", ["^A", "^E"])
+async def test_what_was_pressed_offline_leaves_no_mark(fake, session, press):
+    await loaded(fake, session, (1, "E", "a", 4), (2, "E", "c", 4))
+    session.disconnected()
+    for command in ("list", "synth", "eval", "status"):
+        fake.handlers[command] = lambda args, body: LinkDown("gone")
+    blocks = blocks_of(BACK)
+    if press == "^A":
+        assert [o.message for _, o in await session.eval_all(blocks)] == [DOWN] * 3
+    else:
+        assert (await session.eval_block(blocks[0])).message == DOWN
+    assert await reconnect_and_eval_all(fake, session) == []
+
+
+@pytest.mark.parametrize("first", ["disconnected()", "the exception"])
+@pytest.mark.parametrize("during", ["the request", "the load"])
+async def test_a_load_cut_off_by_the_link_leaves_no_mark(fake, session, during, first):
+    await loaded(fake, session, (1, "E", "a", 4), (2, "E", "c", 4))
+    reply = asyncio.get_running_loop().create_future()
+
+    async def synth(args, body):
+        return await reply
+
+    fake.handlers["synth"] = synth
+    (b,) = blocks_of('synth 1 "a"')
+    task = asyncio.create_task(session.eval_block(b))
+    await ticks()
+    if during == "the load":
+        reply.set_result(ok())
+        await ticks()
+        cut = session._loads[1][0].future
+    else:
+        cut = reply
+    if first == "the exception":
+        cut.set_exception(LinkDown("gone"))
+        await ticks()
+        session.disconnected()
+    else:
+        session.disconnected()
+        await ticks()
+        if not cut.done():
+            cut.set_exception(LinkDown("gone"))
+    assert (await task).message == DOWN
+    assert await reconnect_and_eval_all(fake, session) == []
+
+
+@pytest.mark.parametrize("code,asked", [("check", True), ("range", False)])
+async def test_a_refusal_for_the_patch_says_that_nothing_loads(fake, session, code, asked):
+    await loaded(fake, session, (1, "E", "a", 4), (2, "E", "c", 4))
+    replies = [err(code="busy", msg="loading"), err(code=code, msg="no")]
+    fake.handlers["synth"] = lambda args, body: replies.pop(0)
+    (b,) = blocks_of('synth 1 "x"')
+    for _ in range(2):
+        assert not (await session.eval_block(b)).ok
+    fake.handlers["synth"] = lambda args, body: ok()
+    # The list tells what the load left there. `range` can come before the device looks whether it is busy.
+    assert await loads_of(fake, session, BACK) == ([] if asked else [1])
+    assert (("list", "synths") in fake.sent) == asked
+
+
+async def test_a_failed_load_asks_only_for_the_synths(fake, session):
+    await loaded(fake, session, (1, "E", "a", 4))
+    fake.sent.clear()
+    session.on_event(event("synth", slot=1, ok=0, err="no memory"))
+    await ticks()
+    assert fake.sent == [("list", "synths")]
 
 
 async def test_one_failed_status_does_not_make_another_miss_events(fake, session):

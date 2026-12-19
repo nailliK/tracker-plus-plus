@@ -293,6 +293,9 @@ section 8). `VOICES` 1 to `voices`, or 0.
 - Errors at once: `range` (bad slot or voices), `check` (unknown patch, or a
   name that two engines share without `engine/`), `busy` (this slot is already
   loading). The slot keeps its previous patch whenever possible.
+- They are checked in this order: the slot and `VOICES` against `synths` and
+  `voices` (`range`), then `busy`, then the patch (`check`), then `VOICES` against
+  the engine's maximum (`range`). So `check` also says that the slot isn't loading.
 
 ```
 > 30 synth 4 0 9

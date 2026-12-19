@@ -165,6 +165,7 @@ class Session:
         self._status_watchers: list[set[int]] = []  # slots whose event came while `status` was asked
         self._fetching: asyncio.Task[None] | None = None
         self._fetch_again = False
+        self._asking: set[asyncio.Task[None]] = set()  # only to keep the tasks alive
         self._epoch = 0  # counts disconnections
 
     # ---- what the device says ------------------------------------------------------------------
@@ -201,6 +202,8 @@ class Session:
             self._fetching.cancel()
             self._fetching = None  # it may take a moment to end: an event must not count on it
         self._fetch_again = False
+        for task in self._asking:
+            task.cancel()
         self._on_change()
 
     def on_event(self, m: Message) -> None:
@@ -246,7 +249,9 @@ class Session:
             self._on_change()
         else:
             # The slot has its previous patch "if possible", or none. No `library` event follows: ask.
-            self._fetch_soon()
+            task = asyncio.get_running_loop().create_task(self._learn_synths([number]))
+            self._asking.add(task)
+            task.add_done_callback(self._asking.discard)
         # The device replies to a load before it sends its event, but an event can wait in its queue while
         # later replies go first: a success must name what was asked, or it is an earlier load's. A failure
         # has no name, so a late one can't be told apart: it goes to the oldest load.
@@ -465,7 +470,7 @@ class Session:
                     except TimeoutError:
                         return too_late
                     break
-            except ValueError:  # it breaks a limit and was not sent
+            except (ValueError, LinkDown):  # not sent, or on a connection that is gone: nothing to wait for
                 refused = True
                 raise
             finally:
@@ -476,6 +481,11 @@ class Session:
                     load.future.exception()  # seen, even if nobody waited for it
                 elif not refused and epoch == self._epoch:
                     self._maybe_loading.add(slot)  # it can still go through
+            if reply.fields.get("code") == "check" and epoch == self._epoch and slot in self._maybe_loading:
+                # The device looks for the patch only if nothing loads there (not so for `range`, which can come
+                # first). So that load has ended, but its event may still be on its way: what it left is unknown.
+                self._maybe_loading.discard(slot)
+                self._synths_heard[slot] = False
             if reply.fields.get("code") != "busy" or epoch != self._epoch:
                 return _failure(reply)
             self._maybe_loading.add(slot)
