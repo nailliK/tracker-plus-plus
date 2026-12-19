@@ -212,6 +212,19 @@ async def test_nothing_to_evaluate(tmp_path, text):
         assert d.app.status_text == "Nothing to evaluate here"
 
 
+@pytest.mark.parametrize("text, says", [
+    ('d1 $ s "bd_01"\n\nwhat is this', "Not connected to a Tracker"),
+    ("what is this", "Not a statement the Tracker understands"),
+])  # fmt: skip
+async def test_evaluate_all_that_ends_at_once(tmp_path, text, says):
+    """Without a Tracker there is nothing to wait for."""
+    async with alone(tmp_path, text=text) as d:
+        for _ in range(2):
+            said = d.messages()
+            await d.press("ctrl+a")
+            assert said == ["Evaluating all…", says]
+
+
 async def test_hush_cancels_the_rest(desk):
     async with desk("--load-time", "1000", text=SET) as d:
         sent = d.count_requests()

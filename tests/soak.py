@@ -34,7 +34,7 @@ from random import Random
 from statistics import median
 
 import conftest  # first: from here on the home folder and the clipboard are not the user's
-from desk import Desk, until
+from desk import Desk, as_in_the_program, until
 from textual import events
 
 from tracker_live import link
@@ -714,6 +714,7 @@ def _megabytes(pid):
 
 
 async def soak(minutes, seed, folder):
+    as_in_the_program()
     (folder / "a.tidal").write_text(FIRST)
     cable, notes = folder / "cable", folder / "notes"
     ledger = Ledger()

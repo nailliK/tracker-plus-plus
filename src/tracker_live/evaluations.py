@@ -181,10 +181,11 @@ class Evaluations:
         this = _All(evaluations, older, keys)
         if self._all:
             self._next_all = this
+            self._show_progress(self._all)
         else:
             self._all = this
+            self._show_progress(this)  # first: the task can start at once, and end at once without a Tracker
             self._spawn(self._run_all())
-        self._show_progress(self._all)
         return True
 
     def drop_for_hush(self) -> None:

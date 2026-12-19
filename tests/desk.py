@@ -27,6 +27,11 @@ async def until(check, seconds=LIMIT):
     return value
 
 
+def as_in_the_program():
+    """Tasks start at once, up to the first thing they wait for. Textual sets this in `run`, but not in `run_test`."""
+    asyncio.get_running_loop().set_task_factory(asyncio.eager_task_factory)
+
+
 class Desk:
     """The running app, with what a person would see and do."""
 
@@ -180,6 +185,7 @@ class Desk:
 
 @asynccontextmanager
 async def at_the_simulator(tmp_path, *args, path=None, text=None, cursor=None, size=(80, 24), connected=True):
+    as_in_the_program()
     notes = tmp_path / "notes"
     async with SimProcess("--notes", str(notes), *args) as sim:
         app = TrackerLiveApp(path, lambda: sim.port, tmp_path / "state")
@@ -195,6 +201,7 @@ async def at_the_simulator(tmp_path, *args, path=None, text=None, cursor=None, s
 @asynccontextmanager
 async def alone(tmp_path, path=None, text=None, size=(80, 24)):
     """The app with no Tracker to be found."""
+    as_in_the_program()
     app = TrackerLiveApp(path, lambda: None, tmp_path / "state")
     async with app.run_test(size=size) as pilot:
         d = Desk(app, pilot)

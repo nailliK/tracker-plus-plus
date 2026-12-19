@@ -13,7 +13,7 @@ import time
 from contextlib import asynccontextmanager
 from statistics import median
 
-from desk import Desk, until
+from desk import Desk, as_in_the_program, until
 from test_cli import terminal  # noqa: F401
 
 from tracker_live.ui.app import TrackerLiveApp
@@ -162,6 +162,7 @@ async def by_itself(program, link, notes):
 
 
 async def test_6_killing_and_restarting_the_simulator(built, tmp_path):
+    as_in_the_program()
     program, port, path = built("tracker-sim"), tmp_path / "port", tmp_path / "set.tidal"
     path.write_text('synth 4 "acid"\n\nd1 $ s "bd_01*4"\n\nd2 $ n "0*4" # s "syn4"\n')
     app = TrackerLiveApp(path, lambda: str(port) if port.exists() else None, tmp_path / "state")
