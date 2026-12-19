@@ -669,9 +669,15 @@ class TrackerLiveApp(CodeAreaApp):
             self.spawn(copy())
 
     def paste_from_clipboard(self, put: Callable[[str], object]) -> None:
+        """For ^V: the keys behind it wait until this is done, but not for long."""
+        this = self.keys.pasting()
+
         async def paste() -> None:
-            text = await self._clipboard_of_system.paste()
-            put(self.clipboard if text is None else text)
+            try:
+                text = await self._clipboard_of_system.paste()
+                put(self.clipboard if text is None else text)
+            finally:
+                self.keys.done(this)
 
         self.spawn(paste())
 

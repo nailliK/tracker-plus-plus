@@ -9,6 +9,8 @@ handed it back to the app. Two things go wrong if keys come faster than that:
 - A key that opens or closes something takes a moment, and what is typed then would go to the widget before it.
   So the app holds back the keys behind such a key: `KeyOrder`. What opens gets them. If nothing opens, or not
   within `PATIENCE`, they are text like any other, where they can be seen and undone.
+- ^V has to ask the system for its clipboard. So the keys behind it are held back too, until the text is in or
+  will not come. If that takes longer than `PATIENCE`, they go first, and `CodeArea.paste_at` finds the place.
 
 ^K is never held back. It takes effect at once, and again in its turn if something was evaluated in between:
 what was pressed before it must not sound after it.
@@ -25,7 +27,8 @@ from typing import TYPE_CHECKING
 from textual import events
 
 from tracker_live.faults import guarded
-from tracker_live.ui.screens import CANCELS, ChoiceScreen, Over
+from tracker_live.ui.code_area import CodeArea
+from tracker_live.ui.screens import CANCELS, ChoiceScreen, Over, PromptLine
 
 if TYPE_CHECKING:
     from tracker_live.ui.app import TrackerLiveApp
@@ -34,6 +37,7 @@ PATIENCE = 0.5  # seconds that keys are held back, at most
 
 # Keys of the editor whose command opens something. Save does only if it asks for a name.
 OPENS = {"ctrl+p": "browse", "ctrl+f": "find", "ctrl+r": "open", "ctrl+g": "help", "ctrl+o": "save"}
+PASTE = "paste"  # no command of the app's: the widget does it
 
 
 @dataclass(eq=False)
@@ -41,7 +45,7 @@ class _Hold:
     """Keys are held back until this is over."""
 
     command: str | None  # that it waits for. None: it began with a key that can close what is open
-    work: object | None = None  # of `Filing`, which asks and opens
+    work: object | None = None  # of `Filing`, which asks and opens, or a paste
     over: bool = False
 
 
@@ -83,6 +87,8 @@ class KeyOrder:
             command = None if isinstance(screen, Over) else OPENS.get(key)
             if command and (command != "save" or self._app.filing.asks_name):
                 self._begin(command)
+            if key == "ctrl+v" and isinstance(self._app.focused, CodeArea | PromptLine):
+                self._begin(PASTE)
             await self._dispatch(event)
 
     def _hush_in_turn(self, evaluated: int) -> None:
@@ -120,7 +126,14 @@ class KeyOrder:
             else:
                 await self._send(held)
 
-    # ---- what `Filing` and the screens tell ----------------------------------------------------
+    # ---- what `Filing`, the screens and a paste tell -------------------------------------------
+
+    def pasting(self) -> object:
+        """A ^V asks for the clipboard now. Returns what to call `done` with when it has had its effect."""
+        work, hold = object(), self._hold  # of this ^V, or already of a later key
+        if hold and hold.work is None and hold.command == PASTE:
+            hold.work = work
+        return work
 
     def belongs_to(self, work: object) -> None:
         """The command that has just begun asks for this work."""
@@ -129,7 +142,7 @@ class KeyOrder:
             hold.work = work
 
     def done(self, work: object) -> None:
-        """This work opens nothing more, or only after a while."""
+        """This work opens nothing more, or only after a while. Or this paste is over."""
         hold = self._hold
         if hold and (hold.command is None if hold.work is None else hold.work is work):
             self._end(hold)

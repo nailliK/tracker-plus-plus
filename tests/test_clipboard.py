@@ -76,7 +76,7 @@ async def test_typing_goes_on_while_pbpaste_is_slow(tmp_path, clipboard, monkeyp
     monkeypatch.setenv("PATH", str(tmp_path / "bin"), prepend=":")
     async with alone(tmp_path, text="one two") as d:
         await d.press("left", "left", "left", "ctrl+v", "x", "y")
-        assert d.area.text == "one xytwo"
+        await shows(d, "one xytwo")  # they wait for the paste, but not for long
         (tmp_path / "go").touch()
         await shows(d, "one pastedxytwo")  # where the cursor was at the key
         await d.press("z")
@@ -93,6 +93,13 @@ def slow(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path / "bin"), prepend=":")
     yield (tmp_path / "go").touch
     (tmp_path / "go").touch()
+
+
+async def press_behind(d, *keys):
+    """Keys behind ^V that don't wait for it any more: it takes too long."""
+    await d.press("ctrl+v")
+    await until(lambda: not d.app.keys.holding)
+    await d.press(*keys)
 
 
 async def test_a_slow_paste_does_not_land_in_another_document(tmp_path, slow):
@@ -136,7 +143,7 @@ async def test_a_slow_paste_after_a_question(tmp_path, slow, key, is_open):
 async def test_a_slow_paste_goes_where_the_cursor_was(tmp_path, slow, keys, text, then):
     async with alone(tmp_path, text="one two\nthree") as d:
         d.area.move_cursor((0, 4))
-        await d.press("ctrl+v", *keys)
+        await press_behind(d, *keys)
         slow()
         await shows(d, text)
         if keys[0] == "down":
@@ -147,7 +154,8 @@ async def test_a_slow_paste_goes_where_the_cursor_was(tmp_path, slow, keys, text
 
 async def test_a_slow_paste_replaces_what_was_selected(tmp_path, slow):
     async with alone(tmp_path, text="one two") as d:
-        await d.press("shift+left", "shift+left", "shift+left", "ctrl+v", "home")
+        await d.press("shift+left", "shift+left", "shift+left")
+        await press_behind(d, "home")
         slow()
         await shows(d, "one PASTED")
         assert d.area.cursor_location == (0, 0)
@@ -171,7 +179,7 @@ async def test_a_slow_paste_never_replaces_what_was_typed_since(tmp_path, slow, 
         d.area.move_cursor((0, 2))
         await d.press("shift+right")
         assert d.area.selected_text == "\n"
-        await d.press("ctrl+v", *keys)
+        await press_behind(d, *keys)
         slow()
         await shows(d, text)
 
