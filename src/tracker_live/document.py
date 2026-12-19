@@ -41,7 +41,7 @@ def _is_comment(line: str) -> bool:
     return line.lstrip(_SPACE).startswith("--")
 
 
-def _starts_statement(line: str) -> bool:
+def starts_statement(line: str) -> bool:
     if not line or line[0] in _SPACE:
         return False
     if line[0] == "d" and line[1:2].isascii() and line[1:2].isdigit():
@@ -93,7 +93,7 @@ def split_blocks(text: str) -> list[Block]:
             if com_a < 0:
                 com_a = a
         else:
-            if _starts_statement(line) and stmt_a >= 0:
+            if starts_statement(line) and stmt_a >= 0:
                 flush()
             if stmt_a < 0:
                 stmt_a = a

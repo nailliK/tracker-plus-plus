@@ -468,7 +468,8 @@ async def test_eval_all_in_order(fake, session):
     fake.handlers["eval"] = lambda args, body: ok(cps="0.6") if body.startswith("setcps") else ok(slot=body[1], hash="1")
 
     def accept(args, body):
-        done = lambda: session.on_event(event("synth", slot=args[0], ok=1, engine="FAT", patch="P", name=body, voices=3))
+        name = body.rpartition("/")[2]
+        done = lambda: session.on_event(event("synth", slot=args[0], ok=1, engine="FAT", patch="P", name=name, voices=3))
         asyncio.get_running_loop().call_later(0.01, done)
         return ok()
 
@@ -508,13 +509,15 @@ async def test_eval_all_goes_on_when_a_load_fails_or_never_answers(fake, session
 
     def accept(args, body):
         if args[0] == 1:
-            session.on_event(event("synth", slot=1, ok=0, err="no patch 'a'"))
+            asyncio.get_running_loop().call_soon(session.on_event, event("synth", slot=1, ok=0, err="no patch 'a'"))
         return ok()  # slot 2: no event, ever
 
     fake.handlers["synth"] = accept
     begin = time.monotonic()
     results = await session.eval_all(blocks)
     assert time.monotonic() - begin < 1
+    assert [o.message for _, o in results][0] == "synth 1: no patch 'a'"
+    assert "synth 2: no answer" in results[1][1].message
     assert [o.ok for _, o in results] == [False, False, True]
     assert fake.commands()[-1] == "eval"
 
@@ -530,10 +533,13 @@ async def test_eval_all_reports_synth_lines_it_cannot_read(fake, session):
 async def test_eval_all_matches_synths_by_engine_when_given(fake, session):
     await loaded(fake, session, (2, "FAT", "bass", 3), (3, "VAP", "bass", 3))
     blocks = blocks_of('synth 2 "fat/bass" 3\n\nsynth 3 "fat/bass"')
-    fake.handlers["synth"] = lambda args, body: (session.on_event(event("synth", slot=args[0], ok=1)), ok())[1]
+    fake.handlers["synth"] = lambda args, body: (
+        asyncio.get_running_loop().call_soon(session.on_event, event("synth", slot=3, ok=1, engine="FAT", name="bass")),
+        ok(),
+    )[1]
     fake.sent.clear()
-    await session.eval_all(blocks)
-    assert fake.sent == [("synth", 3, 0, "fat/bass")]
+    results = await session.eval_all(blocks)
+    assert fake.sent == [("synth", 3, 0, "fat/bass")] and [o.ok for _, o in results] == [True]
 
 
 async def test_one_event_ends_one_load_the_oldest(fake, session):
@@ -559,6 +565,69 @@ async def test_one_event_ends_one_load_the_oldest(fake, session):
     assert not second.done()
     session.on_event(event("synth", slot=2, ok=0, err="no memory"))
     assert await second == Outcome(False, "synth 2: no memory")
+
+
+async def test_a_late_event_of_an_earlier_load_is_not_credited(fake, session):
+    # x's reply timed out, y was accepted; x's event waited in the device and comes after y's reply
+    x, y = blocks_of('synth 2 "x"\n\nsynth 2 "y"')
+    replies = [RequestTimeout("slow"), ok()]
+    fake.handlers["synth"] = lambda args, body: replies.pop(0)
+    assert not (await session.eval_block(x)).ok
+    second = asyncio.create_task(session.eval_block(y))
+    await settle(lambda: len(fake.sent) == 2)
+    await asyncio.sleep(0.01)
+    session.on_event(event("synth", slot=2, ok=1, engine="E", patch="X", name="x", voices=4))
+    await asyncio.sleep(0.02)
+    assert not second.done()
+    session.on_event(event("synth", slot=2, ok=1, engine="E", patch="Y", name="y", voices=4))
+    assert await second == Outcome(True, "synth 2 ok")
+
+
+async def test_an_engine_in_the_line_must_match_the_event(fake, session):
+    (b,) = blocks_of('synth 2 "fat/bass"')
+    fake.handlers["synth"] = lambda args, body: ok()
+    task = asyncio.create_task(session.eval_block(b))
+    await settle(lambda: fake.sent)
+    await asyncio.sleep(0.01)
+    session.on_event(event("synth", slot=2, ok=1, engine="VAP", patch="Bass", name="bass", voices=4))
+    await asyncio.sleep(0.02)
+    assert not task.done()
+    session.on_event(event("synth", slot=2, ok=1, engine="FAT", patch="Bass", name="bass", voices=4))
+    assert (await task).ok
+
+
+async def test_stale_synths_are_not_trusted_after_busy(fake, session):
+    # the Tracker restarted, the list never came; busy; the other load fails: nothing is there
+    await loaded(fake, session, (2, "FAT", "x", 4))
+    session.disconnected()
+    fake.handlers["list"] = lambda args, body: LinkDown("gone")
+    await session.sync()
+    blocks = blocks_of('synth 2 "x"')
+    fake.handlers["synth"] = lambda args, body: err(code="busy", msg="slot 2 is loading")
+    task = asyncio.create_task(session.eval_all(blocks))
+    await settle(lambda: "synth" in fake.commands())
+    await asyncio.sleep(0.01)
+    session.on_event(event("synth", slot=2, ok=0, err="no memory"))
+    results = await asyncio.wait_for(task, 1)
+    assert not results[0][1].ok
+
+
+async def test_eval_all_without_synth_lines_does_not_wait_for_the_lists(fake, session):
+    session.disconnected()
+    gate = asyncio.Event()
+
+    async def slow(args, body):
+        await gate.wait()
+        return ok()
+
+    fake.handlers["list"] = slow
+    fake.handlers["eval"] = lambda args, body: ok(slot=1)
+    syncing = asyncio.create_task(session.sync())
+    await settle(lambda: "list" in fake.commands())
+    results = await asyncio.wait_for(session.eval_all(blocks_of('d1 $ s "a"')), 1)
+    assert results[0][1].ok
+    gate.set()
+    await syncing
 
 
 async def test_eval_all_waits_for_a_load_it_did_not_start(fake, session):

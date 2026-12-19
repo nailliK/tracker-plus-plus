@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""What to suggest at the cursor. Looks at the cursor's line only, so it is fast in a long file."""
+"""What to suggest at the cursor. Reads the cursor's line and the block it is in, not the whole
+document, so it is fast in a long file."""
 
 from __future__ import annotations
 
@@ -7,7 +8,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from tracker_live.document import _starts_statement
+from tracker_live.document import starts_statement
 from tracker_live.session import Library, short_name
 
 # In mini-notation these end a word; `.` does too, when it stands alone.
@@ -30,8 +31,9 @@ class Candidate:
     detail: str
 
 
-def _code(line: str) -> tuple[str, int | None]:
-    """The line without comments and with its strings emptied (`""`), and where a string is left open.
+def _code(line: str) -> tuple[str, int | None, bool]:
+    """The line without comments and with its strings emptied (`""`), where a string is left open,
+    and whether a comment began.
 
     A string doesn't go on over a line break, and a backslash in it is nothing special. The open
     string's quote is not in the code; its place in `line` is the second value. A comment inside it
@@ -43,20 +45,20 @@ def _code(line: str) -> tuple[str, int | None]:
         if line[i] == '"':
             end = line.find('"', i + 1)
             if end < 0:
-                return "".join(out), i
+                return "".join(out), i, False
             out.append('""')
             i = end + 1
         elif line.startswith("--", i):
-            break
+            return "".join(out), None, True
         else:
             out.append(line[i])
             i += 1
-    return "".join(out), None
+    return "".join(out), None, False
 
 
 def _block_start(text: str, begin: int) -> int:
     """Where the block holding the line that begins at `begin` starts: only its own lines are read."""
-    while begin > 0 and not _starts_statement(text[begin : begin + 8]):
+    while begin > 0 and not starts_statement(text[begin : begin + 8]):
         before = text.rfind("\n", 0, begin - 1) + 1
         if text[before : begin - 1].strip(" \t\v\f\r") == "":
             break
@@ -85,7 +87,7 @@ def context_at(text: str, offset: int) -> Context | None:
     offset = max(0, min(offset, len(text)))
     begin = text.rfind("\n", 0, offset) + 1
     line = text[begin:offset]
-    code, quote = _code(line)
+    code, quote, commented = _code(line)
     start = _block_start(text, begin)
     if quote is not None:
         inside = line[quote + 1 :]
@@ -96,7 +98,7 @@ def context_at(text: str, offset: int) -> Context | None:
         if not _is_sound_string(earlier + " " + code):
             return None
         return _sound(inside, offset)
-    if text.startswith("synth", start) or line.lstrip().startswith("--"):
+    if commented or text.startswith("synth", start):
         return None
     prefix = _NAME.search(code).group()  # type: ignore[union-attr]
     if not prefix or prefix[0].isdigit() or len(prefix) == len(line):
@@ -115,9 +117,20 @@ def _sound(inside: str, offset: int) -> Context | None:
         i -= 1
     if i > 0 and (inside[i - 1] in _NUMBER_AFTER or _lone_dot(inside, i - 1)):
         return None
-    if inside[i:].isdigit():
-        return None  # a number
+    if (inside[i:] == "" or inside[i:].isdigit()) and _numbers_group(inside):
+        return None  # inside kick*<2 3>: numbers, not names
     return Context("sound", inside[i:], offset - (len(inside) - i))
+
+
+def _numbers_group(inside: str) -> bool:
+    """Whether the cursor is in a group that follows a number operator, as in `kick*<2 3`."""
+    openers: list[int] = []
+    for i, c in enumerate(inside):
+        if c in "<[":
+            openers.append(i)
+        elif c in ">]" and openers:
+            openers.pop()
+    return any(i > 0 and inside[i - 1] in _NUMBER_AFTER for i in openers)
 
 
 def _lone_dot(s: str, i: int) -> bool:

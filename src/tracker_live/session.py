@@ -34,6 +34,7 @@ class _Load:
     """A `synth` request of ours that the device has accepted, and waits for its event."""
 
     future: asyncio.Future[Message]
+    name: str  # as the line gave it: `name` or `engine/name`
     armed: bool = False  # set when the reply says ok: an event before that is an older load's
 
 
@@ -71,6 +72,14 @@ def short_name(name: str) -> str:
 @lru_cache(maxsize=4096)
 def _hash(body: str) -> int:
     return fnv1a(body)
+
+
+def _same_patch(name: str, entry: dict[str, str]) -> bool:
+    """Whether a synth line's `name` or `engine/name` is the patch of this list entry or event."""
+    engine, _, patch = name.rpartition("/")
+    if entry.get("name") != short_name(patch):
+        return False
+    return not engine or short_name(entry.get("engine", "")) == short_name(engine)
 
 
 def _hex(fields: dict[str, str], key: str) -> int:
@@ -206,10 +215,12 @@ class Session:
             others = [s for s in self.library.synths if s.get("slot") != str(number)]
             self.library.synths = sorted([*others, entry], key=lambda s: int(s.get("slot", "0")))
             self._on_change()
-        # The device replies to a load before it sends its event, so one event is the oldest load's.
+        # The device replies to a load before it sends its event, but an event can wait in its queue while
+        # later replies go first: a success must name what was asked, or it is an earlier load's. A failure
+        # has no name, so a late one can't be told apart: it goes to the oldest load.
         waiting = self._loads.get(number, [])
         for i, load in enumerate(waiting):
-            if load.armed:
+            if load.armed and (m.fields.get("ok") != "1" or _same_patch(load.name, m.fields)):
                 del waiting[i]
                 if not load.future.done():
                     load.future.set_result(m)
@@ -347,7 +358,7 @@ class Session:
         too_late = Outcome(False, f"synth {slot}: no answer from the Tracker after {self.synth_timeout:g} s")
         while True:
             # Register before asking: the event may come at once.
-            load = _Load(loop.create_future())
+            load = _Load(loop.create_future(), name)
             seen: asyncio.Future[Message] = loop.create_future()
             self._loads.setdefault(slot, []).append(load)
             self._observers.setdefault(slot, []).append(seen)
@@ -360,7 +371,7 @@ class Session:
                         break
                     if not (patient and reply.fields.get("code") == "busy"):
                         return _failure(reply)
-                    await asyncio.wait_for(seen, max(0.0, deadline - loop.time()))  # someone else's load
+                    other = await asyncio.wait_for(seen, max(0.0, deadline - loop.time()))  # someone else's load
                 except TimeoutError:
                     return too_late
             finally:
@@ -371,7 +382,8 @@ class Session:
                 for future in (load.future, seen):
                     if future.done() and not future.cancelled():
                         future.exception()  # seen, even if nobody waited for it
-            if self._has_synth(slot, name, voices):
+            # What the library holds counts if it is the Tracker's now, or if that load's event just said so.
+            if (self._synths_known or other.fields.get("ok") == "1") and self._has_synth(slot, name, voices):
                 return Outcome(True, f"synth {slot} ok")
         if event.fields.get("ok") == "1":
             return Outcome(True, f"synth {slot} ok")
@@ -401,7 +413,7 @@ class Session:
                 results[index[id(b)]] = Outcome(False, str(e))
                 continue
             loads[line.slot] = (b, line.name, line.voices)
-        known = await self._synths_current()
+        known = await self._synths_current() if loads else True
         loads = {
             slot: load for slot, load in loads.items() if not (known and self._has_synth(slot, load[1], load[2]))
         }
@@ -430,11 +442,8 @@ class Session:
         return [(blocks[i], results[i]) for i in sorted(results)]
 
     def _has_synth(self, slot: int, name: str, voices: int | None) -> bool:
-        engine, _, patch = name.rpartition("/")
         for s in self.library.synths:
-            if s.get("slot") != str(slot) or s.get("name") != short_name(patch):
-                continue
-            if engine and short_name(s.get("engine", "")) != short_name(engine):
+            if s.get("slot") != str(slot) or not _same_patch(name, s):
                 continue
             if voices is None or s.get("voices") == str(voices):
                 return True
