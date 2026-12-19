@@ -24,17 +24,26 @@ from textual.document._wrapped_document import WrappedDocument
 from textual.geometry import Size
 from textual.message import Message
 from textual.strip import Strip
+from textual.theme import Theme
 from textual.timer import Timer
 from textual.widgets import TextArea
-from textual.widgets.text_area import Selection
+from textual.widgets.text_area import Selection, TextAreaTheme
 
 from tracker_live.faults import guarded
 from tracker_live.ui.bindings import run_bindings
 
-LIT_STYLE = Style.parse("black on #ff8700")
-ERROR_STYLE = Style.parse("white on #d70000")
-FLASH_OK_STYLE = Style.parse("white on #008700")
-FLASH_ERROR_STYLE = Style.parse("white on #d70000")
+# Only the terminal's own colours: the default ones and the 16 with names. Nobody here knows what they look like,
+# so coloured blocks are in reverse video: their text is the background's colour, and as readable on the block as
+# the block's colour is on the background. The shapes differ too, for NO_COLOR and for similar colours.
+# `on default` is needed: without it, a style would keep the colour of the one it is put over.
+LIT_STYLE = Style.parse("magenta on default reverse underline")
+ERROR_STYLE = Style.parse("red bold underline")
+FLASH_OK_STYLE = Style.parse("green on default reverse")
+FLASH_ERROR_STYLE = Style.parse("red on default reverse bold")
+SELECTION_STYLE = Style.parse("default on default reverse")
+CURSOR_STYLE = SELECTION_STYLE
+SELECTING_CURSOR_STYLE = Style.parse("default on default not reverse bold underline")
+BRACKET_STYLE = Style.parse("underline")
 FLASH_SECONDS = 0.2
 
 # TextArea's own limit, 50, is used up by 50 new lines.
@@ -168,6 +177,10 @@ class CodeArea(TextArea):
         # The cursor-line style covers the whole row and is applied after
         # get_line, so it would paint over lit words on the cursor's row.
         self.highlight_cursor_line = False
+        self.register_theme(
+            TextAreaTheme("terminal", selection_style=SELECTION_STYLE, bracket_matching_style=BRACKET_STYLE)
+        )
+        self.theme = "terminal"
         self._lit: dict[int, list[tuple[int, int]]] = {}  # columns, by row
         self._errors: list[tuple[int, int]] = []
         self._flashes: list[_Flash] = []
@@ -416,6 +429,8 @@ class CodeArea(TextArea):
     # -- markers ----------------------------------------------------------
 
     def render_line(self, y: int) -> Strip:
+        # At the edge of a selection, only another look shows where the cursor is.
+        self._theme.cursor_style = CURSOR_STYLE if self.selection.is_empty else SELECTING_CURSOR_STYLE
         strip = super().render_line(y)
         with guarded():
             return self._with_marker(strip, y)
@@ -434,15 +449,32 @@ class CodeArea(TextArea):
         if code_width + MARKER_GAP + marker_width > width:
             return strip
         left = strip.crop(0, width - marker_width)
-        # Keep the row's own background (it depends on the theme): the blank
-        # cell just before the marker has it.
-        row_style = list(left)[-1].style
-        background = row_style.bgcolor if row_style else None
-        return Strip([*left, Segment(text, Style(color=colour, bgcolor=background))], width)
+        return Strip([*left, Segment(text, Style(color=colour, bgcolor="default"))], width)
+
+
+TERMINAL_THEME = Theme(
+    "terminal",
+    ansi=True,
+    primary="ansi_default",
+    error="ansi_red",
+    foreground="ansi_default",
+    background="ansi_default",
+    variables={
+        "ansi-background": "ansi_default",
+        "ansi-foreground": "ansi_default",
+        "scrollbar": "ansi_default",
+        "scrollbar-hover": "ansi_cyan",
+        "scrollbar-active": "ansi_cyan",
+        "scrollbar-background": "ansi_default",
+        "scrollbar-background-hover": "ansi_default",
+        "scrollbar-background-active": "ansi_default",
+        "input-cursor-text-style": "reverse",
+    },
+)
 
 
 class CodeAreaApp(App):
-    """Base App for hosting a CodeArea.
+    """Base App for hosting a CodeArea, in the terminal's own colours.
 
     An App's priority bindings are checked before any widget's, so Textual's
     ctrl+q (quit) and ctrl+p (command palette) would never reach CodeArea.
@@ -451,6 +483,16 @@ class CodeAreaApp(App):
 
     ENABLE_COMMAND_PALETTE = False
     BINDINGS = [Binding("ctrl+q", "code_area_command('exit')", show=False, priority=True)]
+    # Textual would dim the screen behind a question, and draw text selected with the mouse as black on cyan.
+    DEFAULT_CSS = """
+    Screen:ansi.-screen-suspended { text-style: none; }
+    Screen > .screen--selection { background: ansi_default; color: ansi_default; text-style: reverse; }
+    """
+
+    def __init__(self) -> None:
+        super().__init__(ansi_color=True)  # already here, as NO_COLOR is set up by it
+        self.register_theme(TERMINAL_THEME)
+        self.theme = TERMINAL_THEME.name
 
     @guarded(asked=True)
     def action_code_area_command(self, name: str) -> None:

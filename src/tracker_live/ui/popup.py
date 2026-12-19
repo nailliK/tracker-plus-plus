@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from rich.cells import cell_len, set_cell_size
+from rich.style import Style
 from rich.text import Text
 from textual import events
 from textual.app import RenderResult
@@ -47,11 +48,9 @@ class Names(Widget, can_focus=False):
     """Names with their details, one of them chosen. Scrolls so that this one is seen."""
 
     ALLOW_SELECT = False
-    COMPONENT_CLASSES = {"names--chosen", "names--detail"}
-    DEFAULT_CSS = """
-    Names > .names--chosen { background: $primary; color: $text; text-style: bold; }
-    Names > .names--detail { color: $text-muted; }
-    """
+    ROW_STYLE = Style()
+    CHOSEN_STYLE = Style(bold=True, reverse=True)
+    EDGE_STYLE = CHOSEN_STYLE  # of the blank at both ends of the chosen row
 
     def __init__(self) -> None:
         super().__init__()
@@ -110,22 +109,30 @@ class Names(Widget, can_focus=False):
         self._top = max(self._chosen - height + 1, min(self._top, self._chosen, max(0, len(self.rows) - height)))
         name_width = min(self._name_width, width - 2)
         detail_width = width - name_width - 4
-        detail_style = self.get_component_rich_style("names--detail", partial=True)
         lines = Text(no_wrap=True, end="")
         for i, row in enumerate(self.rows[self._top : self._top + height], self._top):
             line = Text(f" {_cell(row.text, name_width)}")
             if detail_width > 0:
-                line.append(f"  {_cell(row.detail, detail_width)}", detail_style)
+                line.append(f"  {_cell(row.detail, detail_width)}")
             line.append(" " * (width - line.cell_len))
             if i == self._chosen:
-                line.stylize(self.get_component_rich_style("names--chosen"))
+                line.stylize(self.EDGE_STYLE, 0, 1)
+                line.stylize(self.CHOSEN_STYLE, 1, len(line) - 1)
+                line.stylize(self.EDGE_STYLE, len(line) - 1)
+            else:
+                line.stylize(self.ROW_STYLE)
             lines.append_text(line).append("\n" if i + 1 < self._top + height else "")
         return lines
 
 
 class CompletionPopup(Names):
+    """In reverse video, as the code behind it has the same background. The chosen row is not, but for its ends."""
+
+    ROW_STYLE = Style(reverse=True)
+    CHOSEN_STYLE = Style(bold=True)
+    EDGE_STYLE = Style(bold=True, reverse=True)
     DEFAULT_CSS = """
-    CompletionPopup { layer: popup; display: none; background: $panel; color: $foreground; }
+    CompletionPopup { layer: popup; display: none; background: $background; color: $foreground; }
     """
 
     def __init__(self) -> None:

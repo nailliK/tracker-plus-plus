@@ -12,6 +12,7 @@ from tracker_live.ui.code_area import (
     FLASH_ERROR_STYLE,
     FLASH_OK_STYLE,
     LIT_STYLE,
+    SELECTION_STYLE,
     CodeArea,
     CodeAreaApp,
 )
@@ -33,12 +34,17 @@ class Host(CodeAreaApp):
 
 
 def cells(area: CodeArea, row: int):
-    """(char, background colour) for every cell of a rendered row."""
+    """(char, what its style looks like) for every cell of a rendered row."""
     out = []
     for segment in area.render_line(row):
         for char in segment.text:
-            out.append((char, segment.style.bgcolor if segment.style else None))
+            out.append((char, segment.style))
     return out
+
+
+def has(style, part):
+    """Whether `part` can be seen in the style."""
+    return style + part == style
 
 
 def text_of(area: CodeArea, row: int) -> str:
@@ -79,9 +85,10 @@ async def test_a_lit_word_is_under_an_error_and_the_selection():
         area.set_lit([(8, 12)])
         area.set_errors([(9, 10)])
         area.selection = Selection((0, 11), (0, 13))
-        colours = [colour for _, colour in cells(area, 0)[8:13]]
-        assert colours[:3] == [LIT_STYLE.bgcolor, ERROR_STYLE.bgcolor, LIT_STYLE.bgcolor]
-        assert colours[3] == colours[4] not in (LIT_STYLE.bgcolor, plain)
+        looks = [style for _, style in cells(area, 0)[8:13]]
+        assert [has(style, LIT_STYLE) for style in looks] == [True, False, True, False, False]
+        assert [has(style, ERROR_STYLE) for style in looks] == [False, True, False, False, False]
+        assert has(looks[3], SELECTION_STYLE) and has(looks[4], SELECTION_STYLE) and looks[4] != plain
 
 
 async def test_lighting_draws_only_the_lines_that_changed():
@@ -102,7 +109,7 @@ async def test_lighting_draws_only_the_lines_that_changed():
 
         def on_screen():
             strips = app.screen._compositor.render_strips(app.size)
-            return [y for y, strip in enumerate(strips) if any(s.style and s.style.bgcolor == LIT_STYLE.bgcolor for s in strip)]
+            return [y for y, strip in enumerate(strips) if any(s.style and has(s.style, LIT_STYLE) for s in strip)]
 
         top = area.content_region.y
         assert await light(22, 25) == [2, 5] and on_screen() == [top + 2, top + 5]
@@ -120,15 +127,15 @@ async def test_several_flashes_move_and_end_by_themselves():
         area.flash(0, 2, True, "one")
         area._flash_timer.pause()
         area.flash(15, 18, False, "two")
-        assert cells(area, 0)[0][1] == FLASH_OK_STYLE.bgcolor
-        assert cells(area, 1)[0][1] == FLASH_ERROR_STYLE.bgcolor
+        assert has(cells(area, 0)[0][1], FLASH_OK_STYLE)
+        assert has(cells(area, 1)[0][1], FLASH_ERROR_STYLE)
         area.move_flashes(lambda owner: {"one": (3, 4), "two": (15, 18)}[owner])
-        assert [cells(area, 0)[i][1] == FLASH_OK_STYLE.bgcolor for i in (0, 3)] == [False, True]
+        assert [has(cells(area, 0)[i][1], FLASH_OK_STYLE) for i in (0, 3)] == [False, True]
         deadline = time.monotonic() + 10
-        while cells(area, 1)[0][1] == FLASH_ERROR_STYLE.bgcolor:
+        while has(cells(area, 1)[0][1], FLASH_ERROR_STYLE):
             assert time.monotonic() < deadline
             await pilot.pause(0.01)
-        assert cells(area, 0)[3][1] == FLASH_OK_STYLE.bgcolor
+        assert has(cells(area, 0)[3][1], FLASH_OK_STYLE)
 
 
 async def test_error_and_flash_style_then_flash_expires():
@@ -264,9 +271,9 @@ async def test_marker_keeps_the_row_background_and_uses_its_colour():
         await pilot.pause()
         row = cells(area, 1)
         marker_start = len(row) - len("▶ playing")
-        blank_bg = row[marker_start - 1][1]
+        blank_bg = row[marker_start - 1][1].bgcolor
         assert blank_bg is not None
-        assert {bg for _, bg in row[marker_start:]} == {blank_bg}
+        assert {style.bgcolor for _, style in row[marker_start:]} == {blank_bg}
         marker_segment = list(area.render_line(1))[-1]
         assert marker_segment.text == "▶ playing"
         assert marker_segment.style.color.name == "green"

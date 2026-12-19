@@ -56,8 +56,7 @@ class BrowserScreen(Over):
     BrowserScreen { background: transparent; }
     BrowserScreen Vertical {
         margin: 1 0 2 0; background: $background;
-        border-top: solid $foreground 40%; border-bottom: solid $foreground 40%;
-        border-subtitle-color: $text-muted;
+        border-top: solid $foreground; border-bottom: solid $foreground;
     }
     BrowserScreen Horizontal { height: 1; padding: 0 1; }
     BrowserScreen Static { width: auto; height: 1; }

@@ -75,7 +75,7 @@ class Desk:
     def styled(self, style, y):
         """The text of a row drawn in this style."""
         return "".join(
-            s.text for s in self.area.render_line(y) if s.style and s.style.bgcolor == style.bgcolor
+            s.text for s in self.area.render_line(y) if s.style and s.style + style == s.style
         )
 
     def lit(self, y):

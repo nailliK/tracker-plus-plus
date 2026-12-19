@@ -19,6 +19,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.geometry import Region
 from textual.screen import ModalScreen
 from textual.widgets import Input, Static
+from textual.widgets.input import Selection
 
 from tracker_live.faults import guarded
 from tracker_live.ui.bindings import run_bindings
@@ -104,6 +105,16 @@ class Bottom(Over):
 
 class PromptLine(Input):
     """Pastes the first line of the system's clipboard. Every key has its effect before the next one."""
+
+    DEFAULT_CSS = """
+    PromptLine:ansi > .input--cursor { background: ansi_default; color: ansi_default; text-style: reverse; }
+    PromptLine:ansi.-selecting > .input--cursor { text-style: not reverse bold underline; }
+    PromptLine > .input--selection { background: ansi_default; color: ansi_default; text-style: reverse; }
+    """
+
+    @guarded()
+    def watch_selection(self, selection: Selection) -> None:
+        self.set_class(not selection.is_empty, "-selecting")
 
     @guarded()
     def on_resize(self) -> None:
@@ -206,7 +217,7 @@ class HelpScreen(Over):
     HelpScreen { background: $background; }
     HelpScreen Static { height: auto; padding: 0 1; }
     HelpScreen VerticalScroll {
-        height: 1fr; border-top: solid $foreground 40%; border-bottom: solid $foreground 40%;
+        height: 1fr; border-top: solid $foreground; border-bottom: solid $foreground;
     }
     """
     BINDINGS = [Binding("ctrl+g", "cancel", show=False, priority=True)]

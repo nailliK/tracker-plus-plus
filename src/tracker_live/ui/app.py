@@ -49,11 +49,11 @@ LIT_INTERVAL = 1 / 30  # seconds between two pictures while something is lit
 _log = logging.getLogger(__name__)
 
 MARKERS = {
-    "playing": ("▶ playing", "#00af5f"),
-    "queued": ("… queued", "#5f87ff"),
-    "edited": ("● edited", "#d78700"),
-    "muted": ("muted", "#8a8a8a"),
-    "error": ("error", "#ff5f5f"),
+    "playing": ("▶ playing", "green"),
+    "queued": ("… queued", "cyan"),
+    "edited": ("● edited", "yellow"),
+    "muted": ("muted", "default"),
+    "error": ("error", "red"),
 }
 
 
@@ -148,14 +148,14 @@ class TrackerLiveApp(CodeAreaApp):
     _Header { height: 1; }
     _Editor, _Editor:focus {
         border: none;
-        border-top: solid $foreground 40%;
-        border-bottom: solid $foreground 40%;
+        border-top: solid $foreground;
+        border-bottom: solid $foreground;
         padding: 0 1;
         background: $background;
     }
     #message { height: 1; padding: 0 1; text-wrap: nowrap; text-overflow: ellipsis; }
-    #message.error { color: $text-error; }
-    #keys { height: 1; text-wrap: nowrap; color: $text-muted; }
+    #message.error { color: $text-error; text-style: bold; }
+    #keys { height: 1; text-wrap: nowrap; }
     """
 
     def __init__(self, path: Path | None, find_port: Callable[[], str | None], state_dir: Path) -> None:
