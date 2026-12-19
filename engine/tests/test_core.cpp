@@ -273,6 +273,49 @@ static void testParseErrors() {
     parseFails("n 0.1234567891", "out of range");
 }
 
+static void testSplitBlocks() {
+    const char* f =
+        "-- kick\n"            // 0..7
+        "d1 $ s \"bd\"\n"       // 8..19
+        "  # speed 2\n"        // 20..31
+        "\n"
+        "-- lone\n"
+        "\n"
+        "hush\n"
+        "d2 $ s \"sn\"";       // no trailing newline
+    const int len = (int)strlen(f);
+    BlockSpan s[8];
+    int n = splitBlocks(f, len, s, 8);
+    EXPECT(n == 3, "splitBlocks: 3 blocks, got %d", n);
+    if (n == 3) {
+        EXPECT(s[0].commentStart == 0 && s[0].commentEnd == 8 && s[0].start == 8 && s[0].end == 31,
+               "block 1 span %d..%d comment %d..%d", s[0].start, s[0].end, s[0].commentStart,
+               s[0].commentEnd);
+        EXPECT(s[1].commentStart == -1 && s[1].commentEnd == -1 && strncmp(f + s[1].start, "hush", 4) == 0,
+               "block 2 has no comment (blank line detaches it)");
+        EXPECT(s[2].end == len && strncmp(f + s[2].start, "d2", 2) == 0, "block 3 runs to the end");
+    }
+    EXPECT(splitBlocks(f, len, s, 2) == -1, "splitBlocks: -1 over cap");
+    EXPECT(splitBlocks(f, len, s, 3) == 3, "splitBlocks: exactly cap");
+    EXPECT(splitBlocks("", 0, s, 8) == 0, "splitBlocks: empty text");
+
+    // parseFile keeps its limit: the 33rd dN block is the error, reported where it starts;
+    // setcps and hush do not count.
+    std::string many;
+    for (int i = 0; i < kMaxBlocks + 1; i++) many += "d1 silence\nhush\n";
+    Error e;
+    EXPECT(!parseFile(gProg, many.c_str(), (int)many.size(), e) && strstr(e.msg, "too many blocks"),
+           "parseFile: too many blocks: %s", e.msg);
+    EXPECT(e.pos == (int)(kMaxBlocks * strlen("d1 silence\nhush\n")), "too-many error position %d", e.pos);
+    many.resize(many.size() - strlen("d1 silence\nhush\n"));
+    e = Error();
+    EXPECT(parseFile(gProg, many.c_str(), (int)many.size(), e), "parseFile: %d blocks fit: %s", kMaxBlocks, e.msg);
+    // an error in block 1 comes before anything about the rest
+    const char* bad = "d1 $ nope\nd99 silence\n";
+    e = Error();
+    EXPECT(!parseFile(gProg, bad, (int)strlen(bad), e) && e.pos < 10, "first error wins (pos %d)", e.pos);
+}
+
 static void testFiles() {
     const char* f =
         "setcps (135/60/4)\n"
@@ -1045,6 +1088,7 @@ int main() {
     testRoundTrips();
     testParseErrors();
     testFiles();
+    testSplitBlocks();
     testTypes();
     testRefinement();
     testGolden();

@@ -17,6 +17,16 @@ uint16_t parseMini(Program& prog, const char* text, int len, Error& err, int bas
 // by blank lines or by a new statement starting in column 0.
 bool parseFile(Program& prog, const char* text, int len, Error& err);
 
+// A block's byte span in the text: the statement (its lines, last newline excluded) and
+// the comment lines directly above it (commentStart/commentEnd are -1 when there are none).
+struct BlockSpan {
+    int start, end, commentStart, commentEnd;
+};
+
+// Split text into blocks the way parseFile does (statements only, nothing is parsed).
+// Returns the block count, or -1 if there are more than `cap`.
+int splitBlocks(const char* text, int len, BlockSpan* out, int cap);
+
 // Convert an error position into 1-based line and column.
 void errorLineCol(const char* text, int pos, int& line, int& col);
 

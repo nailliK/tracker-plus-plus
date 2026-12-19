@@ -1,0 +1,5 @@
+-- crlf
+d1 $ s "bd"
+  # speed 2
+
+d2 $ s "sn"

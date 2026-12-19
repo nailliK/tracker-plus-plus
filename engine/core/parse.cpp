@@ -1006,17 +1006,18 @@ static bool parseStatement(Program& prog, const char* text, int a, int b, int co
     return false;
 }
 
-bool parseFile(Program& prog, const char* text, int len, Error& err) {
-    prog.clear();
-    int i = 0;
+// Next block at or after `pos` (a line start); advances `pos` past it. Returns false at the end.
+// No allocation: parseFile and splitBlocks both walk the text through this one scanner.
+static bool nextBlock(const char* text, int len, int& pos, BlockSpan& out) {
+    int i = pos;
     int stmtA = -1, stmtB = -1;          // current statement range
     int comA = -1, comB = -1;            // comment lines above it
-    auto flush = [&]() -> bool {
-        bool r = true;
-        if (stmtA >= 0) r = parseStatement(prog, text, stmtA, stmtB, comA < 0 ? 0 : comA,
-                                           comA < 0 ? 0 : comB, err);
-        stmtA = stmtB = comA = comB = -1;
-        return r;
+    auto emit = [&]() {
+        out.start = stmtA;
+        out.end = stmtB;
+        out.commentStart = comA;
+        out.commentEnd = comA < 0 ? -1 : comB;
+        pos = i;
     };
     while (i < len) {
         int a = i;
@@ -1024,7 +1025,11 @@ bool parseFile(Program& prog, const char* text, int len, Error& err) {
         int b = i;
         if (i < len) i++;  // newline
         if (lineBlank(text, a, b)) {
-            if (!flush()) return false;
+            if (stmtA >= 0) {
+                emit();
+                return true;
+            }
+            comA = comB = -1;  // comments not touching a statement are dropped
             continue;
         }
         if (lineIsComment(text, a, b) && stmtA < 0) {
@@ -1033,12 +1038,42 @@ bool parseFile(Program& prog, const char* text, int len, Error& err) {
             continue;
         }
         if (startsStatement(text, a, b) && stmtA >= 0) {
-            if (!flush()) return false;
+            i = a;  // this line begins the next block
+            emit();
+            return true;
         }
         if (stmtA < 0) stmtA = a;
         stmtB = b;
     }
-    return flush();
+    pos = i;
+    if (stmtA < 0) return false;
+    emit();
+    return true;
+}
+
+int splitBlocks(const char* text, int len, BlockSpan* out, int cap) {
+    int n = 0, pos = 0;
+    BlockSpan s;
+    while (nextBlock(text, len, pos, s)) {
+        if (n >= cap) return -1;
+        out[n++] = s;
+    }
+    return n;
+}
+
+bool parseFile(Program& prog, const char* text, int len, Error& err) {
+    prog.clear();
+    int pos = 0;
+    BlockSpan s;
+    // Statements are parsed one by one as they are found, so an error in one block is
+    // reported before the next block is looked at, and no block list is kept.
+    while (nextBlock(text, len, pos, s)) {
+        const bool hasComment = s.commentStart >= 0;
+        if (!parseStatement(prog, text, s.start, s.end, hasComment ? s.commentStart : 0,
+                            hasComment ? s.commentEnd : 0, err))
+            return false;
+    }
+    return true;
 }
 
 }  // namespace tc
