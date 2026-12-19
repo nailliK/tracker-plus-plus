@@ -33,7 +33,7 @@ from tracker_live import files
 from tracker_live.background import at_most, in_thread
 from tracker_live.faults import guarded
 from tracker_live.files import Conflict, NotOpened, NotSaved, Opened, Style
-from tracker_live.recovery import Claim, Keeper, Recovery
+from tracker_live.recovery import Claim, Keeper, Outdated, Recovery
 from tracker_live.ui.code_area import Replacement
 from tracker_live.ui.screens import ChoiceScreen, Over, PromptScreen
 
@@ -543,7 +543,10 @@ class Filing:
             async with asyncio.timeout(COPY_PATIENCE):
                 while True:
                     text, order = self._app.document_text, doc.recovery.next_order()
-                    await in_thread(doc.recovery.ensure, doc.path, text, order, doc.replaces())
+                    try:
+                        await in_thread(doc.recovery.ensure, doc.path, text, order, doc.replaces())
+                    except Outdated:
+                        continue
                     if self._app.document_text == text:
                         return True
         return False

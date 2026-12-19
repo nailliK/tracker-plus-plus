@@ -490,6 +490,25 @@ async def test_a_copy_that_was_deleted_is_written_again(tmp_path, hung):
     assert Recovery(tmp_path / FOLDER).find(d.file) is None  # the save still runs, and has it
 
 
+async def test_a_copy_is_promised_although_a_newer_text_came_first(tmp_path, hung):
+    d = hung
+    r, path, ensure = d.app.filing.doc.recovery, d.app.filing.path, d.app.filing.doc.recovery.ensure
+    typed = threading.Event()
+
+    def late(*args):
+        if not typed.is_set():
+            asyncio.run_coroutine_threadsafe(d.press("L"), loop).result(10)
+            r.write(path, "NMLold a\n", r.next_order())
+            typed.set()
+        ensure(*args)
+
+    loop, r.ensure = asyncio.get_running_loop(), late
+    await d.press("M", "ctrl+x")
+    await answer(d, STILL_WRITING, "n")
+    await ended(d)
+    assert texts(tmp_path) == ["NMLold a\n"]
+
+
 @pytest.mark.parametrize("how", ["read-only", "hangs"])
 async def test_a_promise_holds_if_only_the_folder_breaks(tmp_path, hung, broken, how):
     d = hung

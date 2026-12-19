@@ -82,6 +82,10 @@ def _lock_of(file: Path) -> Path:
     return file.with_name(f"{file.stem.rpartition('-')[2]}.lock")
 
 
+class Outdated(OSError):
+    """A newer text was written or saved first."""
+
+
 @dataclass(eq=False)
 class Claim:
     """The lost text of an editor that has ended. No other editor offers it until it is released."""
@@ -155,15 +159,20 @@ class Recovery:
                 self._remove()
 
     def ensure(self, path: Path | None, text: str, order: int, replaces: tuple[str, ...] = ()) -> None:
-        """When this returns, the text is in the recovery file, which was looked at. Raises OSError if it can't be."""
+        """When this returns, the text is in the recovery file, which was looked at.
+
+        Raises OSError if it can't be, and Outdated if a newer one was written, or this or a newer one saved.
+        """
         with self._turn:
             if self._closed:
                 raise OSError(errno.ECANCELED, "the document is closed")
             if self.written == (self.held or path, text) and self._is_there(text):
                 return
+            if order < self._order or (order == self._order and not self.written):
+                raise Outdated(errno.ECANCELED, "a newer text came first")
             if not self._lock_file.exists():  # somebody has deleted it
                 self._give_up_lock()
-            self._write(self.held or path, text, max(order, self._order), replaces)
+            self._write(self.held or path, text, order, replaces)
 
     def _is_there(self, text: str) -> bool:
         with suppress(OSError, ValueError):

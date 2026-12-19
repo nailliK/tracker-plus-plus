@@ -11,7 +11,7 @@ import pytest
 from desk import until
 
 from tracker_live import recovery
-from tracker_live.recovery import Keeper, Recovery
+from tracker_live.recovery import Keeper, Outdated, Recovery
 
 
 @pytest.fixture
@@ -217,6 +217,24 @@ def test_an_older_text_that_comes_late_does_not_count(tmp_path, editor):
     a.saved(third)
     a.write(None, "second", second)
     assert a.written is None and files_in(tmp_path) == []
+
+
+def test_an_older_text_is_not_ensured(tmp_path, editor):
+    a = editor()
+    first, second, third, fourth = (a.next_order() for _ in range(4))
+    a.write(None, "second", second)
+    with pytest.raises(Outdated):
+        a.ensure(None, "first", first)
+    assert a.written == (None, "second")
+    a.ensure(None, "second", first)  # it is there, and nothing newer
+    a.ensure(None, "third", third)
+    a.saved(third)
+    for text, order in (("second", second), ("third", third)):
+        with pytest.raises(Outdated):
+            a.ensure(None, text, order)
+    assert a.written is None and files_in(tmp_path) == []
+    a.ensure(None, "fourth", fourth)
+    assert a.written == (None, "fourth")
 
 
 async def test_the_keeper_says_once_that_it_cannot_write_and_goes_on_trying(tmp_path, editor, monkeypatch):
