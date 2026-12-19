@@ -1174,6 +1174,47 @@ async def test_lists_are_asked_for_again_one_at_a_time_and_ever_more_seldom(fake
     assert set(timeouts[4:]) == {8.0}  # for a device that is only slow
 
 
+@pytest.mark.parametrize("name", ALL_LISTS)
+async def test_an_older_answer_does_not_hide_that_a_newer_list_is_missing(fake, session, soon, name):
+    """A list is asked for again, a `library` event comes, its request gets no answer, and then the older one does."""
+    lists = Lists(fake)
+    syncing = asyncio.create_task(session.sync())
+    await ticks()
+    lists.waiting(name)[0].set_result(RequestTimeout("slow"))
+    for other in ALL_LISTS:
+        if other != name:
+            await lists.answer(other, {"slot": "1", "name": "first"})
+    await syncing
+    await settle(lambda: lists.waiting(name))  # asked for again
+    session.on_event(event("library"))
+    await ticks()
+    assert len(lists.waiting(name)) == 2
+    lists.waiting(name)[1].set_result(RequestTimeout("slow"))
+    for other in ALL_LISTS:
+        if other != name:
+            await lists.answer(other, {"slot": "1", "name": "new"})
+    await ticks()
+    await lists.answer(name, {"slot": "1", "name": "old"})
+    assert name == "synths" or getattr(session.library, name) == []
+    await settle(lambda: lists.waiting(name))
+    await lists.answer(name, {"slot": "1", "name": "new"})
+    assert [x["name"] for n in ALL_LISTS for x in getattr(session.library, n)] == ["new"] * 4
+    await asyncio.sleep(0.1)
+    assert not any(lists.waiting(n) for n in ALL_LISTS)
+
+
+@pytest.mark.parametrize("older", [RequestTimeout("slow"), ok({"name": "old"})])
+async def test_an_older_answer_changes_nothing_after_the_newer_one(fake, session, older):
+    lists = Lists(fake)
+    both = [asyncio.create_task(session._load_list("patches")) for _ in range(2)]
+    await ticks()
+    lists.waiting("patches")[1].set_result(ok({"name": "new"}))
+    await ticks()
+    lists.waiting("patches")[0].set_result(older)
+    await asyncio.gather(*both, return_exceptions=True)
+    assert session.library.patches == [{"name": "new"}] and session._missing == []
+
+
 async def test_the_connection_ends_while_a_list_is_asked_for_again(fake, session, soon):
     asked, _ = unanswered(fake, *ALL_LISTS, times=100)
     await session.sync()

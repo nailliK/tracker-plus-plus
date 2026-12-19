@@ -232,6 +232,7 @@ class Session:
         self._fetching: asyncio.Task[None] | None = None
         self._fetch_again = False
         self._missing: list[str] = []  # the lists that the device did not give when last asked
+        self._list_requests: dict[str, int] = {}  # how often each list was asked for: the last one counts
         self._asking_again: asyncio.Task[None] | None = None
         self._asking: set[asyncio.Task[None]] = set()  # only to keep the tasks alive
         self._mute_locks: dict[int, asyncio.Lock] = {}
@@ -432,17 +433,26 @@ class Session:
                 self._on_change()
 
     async def _load_list(self, name: str, timeout: float = REPLY_TIMEOUT) -> None:
+        """Only the newest request says whether the list is missing: an older answer can be out of date.
+
+        It isn't used either. But `_load_synths` uses its own, as events tell it what has changed since.
+        """
         epoch, loaded = self._epoch, False
+        number = self._list_requests[name] = self._list_requests.get(name, 0) + 1
+
+        def is_newest() -> bool:
+            return epoch == self._epoch and number == self._list_requests[name]
+
         try:
             if name == "synths":
                 loaded = await self._load_synths(timeout)
             else:
                 reply = await self._ask("list", name, timeout=timeout)
                 loaded = reply.ok
-                if loaded and epoch == self._epoch:
+                if loaded and is_newest():
                     setattr(self.library, name, reply.items)
         finally:
-            if epoch == self._epoch:
+            if is_newest():
                 self._missing = [n for n in self._missing if n != name] + ([] if loaded else [name])
 
     async def _load_synths(self, timeout: float = REPLY_TIMEOUT) -> bool:
