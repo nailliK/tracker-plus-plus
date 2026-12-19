@@ -12,7 +12,8 @@ from typing import Literal
 # C isspace() in the "C" locale.
 _SPACE = " \t\n\v\f\r"
 _WORD = re.compile(r"[A-Za-z0-9_]+")
-_SLOT = re.compile(r"\s*(\d{1,4})")
+# The engine reads 1 to 4 ASCII digits, then whitespace, `$` or the end of the statement.
+_SLOT = re.compile(r"\s*([0-9]{1,4})(?=[\s$]|\Z)", re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -119,7 +120,7 @@ def last_patterns(blocks: list[Block]) -> list[Block]:
     return [b for b in blocks if id(b) in keep]
 
 
-_SYNTH = re.compile(r'synth\s+(\d+)\s+"([^"]+)"(?:\s+(\d+))?\s*')
+_SYNTH = re.compile(r'\s*synth\s+([0-9]+)\s+"([^"\r\n]+)"(?:\s+([0-9]+))?\s*', re.ASCII)
 
 
 def parse_synth(body: str) -> SynthLine:

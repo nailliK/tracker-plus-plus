@@ -88,3 +88,47 @@ def test_parse_synth():
     for bad in ('synth "x"', 'synth 0 "x"', 'synth 4 x', 'synth 4 "x" 0', 'synth 4 "x" 2 2'):
         with pytest.raises(ValueError, match='synth 4 "name"'):
             parse_synth(bad)
+
+
+def test_jump_slot_is_one_to_four_ascii_digits_then_space_dollar_or_end():
+    for body, slot in (
+        ("jumpMod 12 4 $ s \"a\"", 12),
+        ("jumpIn 1234 4", 1234),
+        ("jumpMod 3$ s \"a\"", 3),
+        ("jumpMod 3", 3),
+        ("jumpMod\t3\t4", 3),
+    ):
+        assert bodies(body) == [("pattern", slot, body)]
+    for body in ("jumpMod 12345 4", "jumpMod 3x 4", "jumpMod 3\u0663 4", "jumpIn x", "jumpMod 3\u00a04"):
+        assert bodies(body) == [("pattern", None, body)], body
+
+
+def test_jump_without_slot_is_left_out_of_last_patterns():
+    bs = split_blocks('d1 $ s "a"\n\njumpMod x 4 $ s "b"\n\njumpMod 12345 4')
+    assert [b.body for b in last_patterns(bs)] == ['d1 $ s "a"']
+
+
+def test_vertical_tab_and_form_feed_make_a_line_blank():
+    assert len(split_blocks('d1 $ s "a"\n\v\nd1 $ s "b"')) == 2
+    assert len(split_blocks('d1 $ s "a"\n\f\n# x')) == 2
+
+
+def test_parse_synth_accepts_leading_whitespace_and_crlf():
+    assert parse_synth('  synth 4 "x"') == SynthLine(4, "x", None)
+    assert parse_synth('\tsynth 4 "x" 2\r') == SynthLine(4, "x", 2)
+    kind = split_blocks('d1 $ s "a"\n\n  synth 4 "x"')[1]
+    assert kind.kind == "synth" and parse_synth(kind.body) == SynthLine(4, "x", None)
+
+
+def test_parse_synth_is_ascii_only_and_single_line():
+    for bad in (
+        'synth 4 "a\nb"',
+        'synth 4 "a\r"',
+        'synth\u00a04 "x"',
+        'synth 4\u00a0"x"',
+        'synth \u0664 "x"',
+        'synth 4 "x" \u0663',
+        'synth 4 "x"\n# gain 1',
+    ):
+        with pytest.raises(ValueError, match='synth 4 "name"'):
+            parse_synth(bad)
