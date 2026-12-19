@@ -14,6 +14,8 @@ constexpr int kMaxBlockNodes = 512;
 constexpr int kMaxDepth = 32;
 constexpr int kMaxChildren = 64;
 constexpr int kMaxSeqSteps = 64;
+constexpr int kMaxChordNotes = 16;    // c'maj'16
+constexpr int kMaxChordMods = 8;      // modifiers of one chord
 constexpr int kMaxStrings = 256;
 constexpr int kMaxStringLen = 15;     // chars, excluding terminator
 constexpr int kMaxTypes = 255;
@@ -55,12 +57,15 @@ enum class Kind : uint8_t {
     MDegrade,   // x?    optional arg: probability
     MEuclid,    // x(k,n[,r]) args are MSeq
     MRange,     // lo .. hi   children: lo atom, hi atom
+    MVoiced,    // root'name'mod...  a chord with modifiers, or with a patterned part.
+                //   children: root, name, modifiers (words, or groups of words)
+                //   flags kNoRoot -> written without the root, which is a 0
     // mini-notation atoms
     MRest,      // ~
     MWord,      // a = string id; b = sample index + 1 (0 = none)
     MNum,       // like Num
     MNote,      // a = semitone from c5 (int32); flags = original spelling id
-    MChord,     // a = string id of the full "root'name'mods" text
+    MChord,     // a = string id of the full "root'name" text (more than that: MVoiced)
     MBool,      // a = 0/1; flags kDigitStyle -> rendered as 1/0
     Count
 };
@@ -72,6 +77,7 @@ constexpr uint16_t kBare = 1 << 2;        // MReplicate: "x ! !"
 constexpr uint16_t kUnderscore = 1 << 3;  // MWeight: "x _ _"
 constexpr uint16_t kHasSteps = 1 << 4;    // MPoly: last child is %steps
 constexpr uint16_t kDigitStyle = 1 << 5;  // MBool: 1/0 instead of t/f
+constexpr uint16_t kNoRoot = 1 << 0;      // MVoiced: "'maj"
 constexpr uint16_t kNegParen = 1 << 6;    // Num: written as (-x)
 constexpr uint16_t kDecimalsMask = 0x0F00; // Num/MNum: fractional digits
 constexpr uint16_t kLaunchMask = 0x3000;   // Block: when an evaluation takes effect

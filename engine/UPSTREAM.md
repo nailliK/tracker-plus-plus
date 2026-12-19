@@ -80,5 +80,18 @@ Every change to a vendored file is listed here.
     of control pass in d9 and that `midichan` is refused everywhere. `FakeHost` has synths.
   - `tests/test_scheduler.cpp`: the test mapper makes `s "synth"` a synth note. `testPlayback`, `testIdleUpdates`,
     `testNoteStartCap`, `testMono` and `testHushAndErrors` use it in d9 to d12, where those slots were MIDI.
+- Chord modifiers (`c'maj'4`, `'i`, `'o`, `'d1`), chords with a patterned part or root (`c'<maj min>'<4 5>`), with a
+  number as the root (`0'maj`) and without one (`'maj`). Upstream refused them when the pattern was queried. Written
+  from Tidal's documentation and observed behaviour.
+  - `core/tree.h`, `core/tree.cpp`: node kind `MVoiced` with the parts as children, flag `kNoRoot`, limits
+    `kMaxChordNotes` and `kMaxChordMods`. `MChord` stays for plain `root'name`. `core/scheduler.h`: a `static_assert`
+    on the first limit.
+  - `core/parse.cpp`: `chord`, called at a quote after a step or at the start of one. `word` ends at the first quote
+    of a chord that has more to it than `root'name`, and a number before a quote is a chord's root. `modifiers`
+    takes a flag for the parts of a chord. A word in a sound pattern can no longer have two quotes.
+  - `core/render.cpp`: writes them.
+  - `core/check.h`, `core/check.cpp`: `ChordMod`, `parseChordMod`; modifiers are checked when evaluating. A chord in a
+    range (`c'maj .. e`) is refused; it was read as 0.
+  - `core/engine.cpp`: `qChordPart`, `revoice`, `findChord`. `atomOrder` counts such a chord as one step.
 - `tests/test_core.cpp`: calls `testLive`, `testVoices`, `testRuntime` and `testServer`.
 - Added, not upstream: `tests/test_live.cpp`, `tests/test_voices.cpp`, `tests/test_runtime.cpp`, `tests/blocks_main.cpp` (the `blocks` tool), `Makefile` at the repo root.

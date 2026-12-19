@@ -129,9 +129,15 @@ struct MiniParser {
         return n;
     }
 
+    static bool opensGroup(char c) { return c == '[' || c == '<' || c == '{'; }
+
+    // Ends at the first quote if it is the root of a chord with more to it than root'name.
     uint16_t word() {
         int st = i;
-        while (wordChar(i)) i++;
+        int quote = 0, quotes = 0;
+        for (; wordChar(i); i++)
+            if (s[i] == '\'' && quotes++ == 0) quote = i;
+        if (quotes > 1 || (quotes && quote == i - 1 && opensGroup(peek()))) i = quote;
         int id = prog.intern(s + st, i - st);
         if (id < 0) {
             i = st;
@@ -220,6 +226,10 @@ struct MiniParser {
             // as in Tidal's s patterns: "808bd", "808:3"
             int j = i;
             while (j < len && isdigit((unsigned char)s[j])) j++;
+            int e = j;  // of a number that is the root of a chord: "7'maj", "1.5'min"
+            if (e + 1 < len && s[e] == '.' && isdigit((unsigned char)s[e + 1]))
+                for (e++; e < len && isdigit((unsigned char)s[e]);) e++;
+            if (e < len && s[e] == '\'') return number();
             if (j < len && isalpha((unsigned char)s[j])) return word();
             // digits, then - _ ' and alphanumerics with a letter among them:
             // a sample name ("606-kick", "808_-_kick_5", from "808 - kick 5.wav";
@@ -240,6 +250,7 @@ struct MiniParser {
         }
         if (c == '-' && isdigit((unsigned char)peek(1))) return number();
         if (wordStart(c)) return word();
+        if (c == '\'') return chord(0, i);
         fail(c ? "unexpected character" : "unexpected end");
         return 0;
     }
@@ -264,13 +275,83 @@ struct MiniParser {
         return m;
     }
 
-    // `start`: where the step `t` begins
-    uint16_t modifiers(uint16_t t, int start) {
+    // The chord that begins at `start` with the node `root` (0: none), from its first quote on. Every part can be a
+    // group. What follows a group, or comes before another part, belongs to that part ("c'<maj min>*2'4"), and
+    // what follows a chord of plain parts to the whole chord ("c'maj'4*2").
+    uint16_t chord(uint16_t root, int start) {
+        const uint16_t m = node(Kind::MVoiced);
+        if (!m) return 0;
+        if (!root) {
+            if (!(root = node(Kind::MNum))) return 0;
+            setNodeRational(prog.at(root), Rational{0, 1}, 0);
+            prog.at(m).flags |= kNoRoot;
+        }
+        const Kind rk = prog.at(root).kind;
+        if (rk == Kind::MWeight || rk == Kind::MReplicate) {
+            fail("a chord's root can't have ! or @");
+            return 0;
+        }
+        bool plain = isMiniAtom(rk);  // the parts before this one
+        prog.appendChild(m, root);
+        for (int parts = 0; peek() == '\''; parts++) {
+            const int quote = i++;
+            const int st = i;
+            if (parts > kMaxChordMods) {
+                fail("a chord has at most 8 modifiers");
+                return 0;
+            }
+            uint16_t t;
+            if (opensGroup(peek())) {
+                t = term();
+                if (!ok()) return 0;
+            } else {
+                while (peek() != '\'' && wordChar(i)) i++;
+                if (i == st) {
+                    if (parts == 0) i = quote;
+                    fail(parts ? "a chord modifier belongs after '" : "a chord name belongs after '");
+                    return 0;
+                }
+                const int id = prog.intern(s + st, i - st);
+                if (id < 0) {
+                    i = st;
+                    fail("word too long (max 15 chars) or too many words");
+                    return 0;
+                }
+                if (!(t = node(Kind::MWord))) return 0;
+                prog.at(t).a = (uint32_t)id;
+            }
+            const int end = i;
+            const uint16_t part = modifiers(t, st, true);
+            if (!ok()) return 0;
+            if (part != t && plain && peek() != '\'') {  // around the chord instead
+                uint16_t inner = part;
+                while (prog.at(inner).first != t) inner = prog.at(inner).first;
+                prog.at(inner).first = m;
+                prog.at(m).next = prog.at(t).next;
+                prog.at(t).next = 0;
+                prog.appendChild(m, t);
+                for (uint16_t w = part; w != m; w = prog.at(w).first)
+                    prog.setRange(w, base + start, prog.range(w).end);
+                mark(m, start, end);
+                return part;
+            }
+            prog.appendChild(m, part);
+            plain = plain && isMiniAtom(prog.at(part).kind);
+        }
+        mark(m, start, i);
+        return m;
+    }
+
+    // `start`: where the step `t` begins. `part`: it is a part of a chord, and ! and @ count for the whole chord.
+    uint16_t modifiers(uint16_t t, int start, bool part = false) {
         for (;;) {
             if (!ok()) return 0;
             mark(t, start, i);  // with the modifiers so far
             char c = peek();
-            if (c == '*' || c == '/') {
+            if (part && (c == '\'' || c == '!' || c == '@')) return t;
+            if (c == '\'') {
+                t = chord(t, start);
+            } else if (c == '*' || c == '/') {
                 i++;
                 uint16_t m = wrap(c == '*' ? Kind::MFast : Kind::MSlow, t);
                 uint16_t a = argSeq();
@@ -355,11 +436,16 @@ struct MiniParser {
                 i += 2;
                 ws();
                 if (!last || !isMiniAtom(prog.at(last).kind)) {
-                    fail("'..' needs a value on each side");
+                    const bool chord = last && prog.at(last).kind == Kind::MVoiced;
+                    fail(chord ? "a chord can't be in a range" : "'..' needs a value on each side");
                     return 0;
                 }
                 uint16_t hi = term();
                 if (!ok()) return 0;
+                if (peek() == '\'') {
+                    fail("a chord can't be in a range");
+                    return 0;
+                }
                 uint16_t r = node(Kind::MRange);
                 if (!r) return 0;
                 prog.replace(last, r);

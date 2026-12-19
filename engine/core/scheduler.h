@@ -23,6 +23,7 @@ constexpr int kBlockSamples = 128;
 constexpr int kRingSize = 128;           // entries per slot (power of two)
 constexpr int kMaxMods = 10;
 constexpr int kMaxPendingOffs = 16;      // synth notes per slot (chords)
+static_assert(kMaxChordNotes <= kMaxPendingOffs, "the largest chord has room");
 constexpr int kMaxSampleOffs = 4;        // samples per slot, apart from those: at least its players
 
 // Note: a sample; Synth: a synth note. Any slot can hold both. Control is

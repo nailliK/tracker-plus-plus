@@ -309,6 +309,15 @@ void Renderer::mini(const Program& p, uint16_t idx) {
             mini(p, p.at(n.first).next);
             break;
         }
+        case Kind::MVoiced: {
+            uint16_t c = n.first;
+            if (!(n.flags & kNoRoot)) mini(p, c);
+            while ((c = p.at(c).next)) {
+                put('\'');
+                mini(p, c);
+            }
+            break;
+        }
         case Kind::MRest: put('~'); break;
         case Kind::MWord: {
             puts(p.str((int)n.a));

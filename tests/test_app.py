@@ -212,6 +212,24 @@ async def test_an_error_while_playing_is_marked_and_the_cursor_stays(desk):
         await until(lambda: d.errors(2) == "")
 
 
+async def test_a_mistake_in_a_chord_is_marked_at_its_modifier(desk):
+    async with desk(text="""d1 $ n "0 c'maj'4'x e" # s "syn1\"""", cursor=(0, 0)) as d:
+        await d.press("ctrl+e")
+        await until(lambda: "'x' is not a chord modifier" in d.app.status_text)
+        assert d.area.cursor_location == (0, 18)
+        d.write("""d1 $ n "0 c'mni7'4 e" # s "syn1\"""", (0, 0))
+        await d.press("ctrl+e")
+        await until(lambda: "chord name" in d.app.status_text)
+        assert d.area.cursor_location == (0, 12)
+
+
+async def test_a_chord_is_lit_with_its_modifiers(desk):
+    chord = "c'<maj min>'4"
+    async with desk(text=f'setcps 2\n\nd1 $ n "{chord} ~" # s "syn1"', cursor=(0, 0)) as d:
+        await d.press("ctrl+a")
+        await until(lambda: d.lit(2) == chord + "syn1")
+
+
 async def test_a_warning_shows_until_the_next_outcome(desk):
     async with desk(text='d1 $ s "nosuch"') as d:
         await d.press("ctrl+e")

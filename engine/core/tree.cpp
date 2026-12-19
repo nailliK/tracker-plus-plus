@@ -379,7 +379,7 @@ const char* kindName(Kind k) {
         "None",     "Block",   "Num",        "Mini",    "Fn",       "App",
         "Op",       "SectionL", "SectionR",  "Compose", "List",     "Tuple",    "Hole",
         "MSeq",     "MSub",    "MAlt",       "MPoly",   "MChoice",  "MFast",
-        "MSlow",    "MReplicate", "MWeight", "MDegrade", "MEuclid", "MRange",
+        "MSlow",    "MReplicate", "MWeight", "MDegrade", "MEuclid", "MRange",  "MVoiced",
         "MRest",    "MWord",   "MNum",       "MNote",   "MChord",   "MBool",
     };
     static_assert(sizeof(names) / sizeof(names[0]) == (size_t)Kind::Count, "names");
@@ -388,6 +388,6 @@ const char* kindName(Kind k) {
 
 bool isMiniKind(Kind k) { return k >= Kind::MSeq && k <= Kind::MBool; }
 bool isMiniAtom(Kind k) { return k >= Kind::MRest && k <= Kind::MBool; }
-bool isMiniModifier(Kind k) { return k >= Kind::MFast && k <= Kind::MRange; }
+bool isMiniModifier(Kind k) { return k >= Kind::MFast && k <= Kind::MVoiced; }
 
 }  // namespace tc

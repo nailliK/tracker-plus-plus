@@ -25,6 +25,45 @@ const char* tyName(uint8_t c) {
     }
 }
 
+bool parseChordMod(const char* s, ChordMod& out, char* why, int cap) {
+    constexpr int kMaxTimes = 99;
+    auto no = [&](const char* text) {
+        snprintf(why, (size_t)cap, "%s", text);
+        return false;
+    };
+    const char first = s[0];
+    const bool letter = first == 'i' || first == 'o' || first == 'd';
+    const char* num = letter ? s + 1 : s;
+    const char* end = num;
+    int n = 0;
+    for (; *end >= '0' && *end <= '9'; end++)
+        if (n <= kMaxTimes) n = n * 10 + (*end - '0');
+    const bool number = end != num && !*end;
+    if (first == 'i' || first == 'o') {
+        int times = 0;
+        while (s[times] == first) times++;
+        if (!s[times]) return out = ChordMod{first == 'i' ? ChordMod::Invert : ChordMod::Open, times}, true;
+    }
+    if (number && !letter) {
+        if (n > kMaxChordNotes) {
+            snprintf(why, (size_t)cap, "a chord has at most %d notes", kMaxChordNotes);
+            return false;
+        }
+        return out = ChordMod{ChordMod::Notes, n}, true;
+    }
+    if (number && first == 'i') {
+        if (n > kMaxTimes) return no("a chord can be inverted at most 99 times");
+        return out = ChordMod{ChordMod::Invert, n}, true;
+    }
+    if (number && first == 'd') {
+        if (n == 0) return no("drop counts from 1: d1 is the highest note");
+        return out = ChordMod{ChordMod::Drop, n}, true;
+    }
+    if (first == 'd' && !s[1]) return no("drop needs a number, as in d1");
+    snprintf(why, (size_t)cap, "'%s' is not a chord modifier (a number, i, o or d1)", s);
+    return false;
+}
+
 bool parseNoteName(const char* s, int len, int& v) {
     static const int pcs[7] = {9, 11, 0, 2, 4, 5, 7};  // a b c d e f g
     if (len < 1 || s[0] < 'a' || s[0] > 'g') return false;
@@ -321,6 +360,24 @@ struct Checker {
         }
     }
 
+    // The words of a checked chord name or modifier, in whatever groups.
+    bool chordPart(uint16_t idx, bool modifier) {
+        const Node& n = p.at(idx);
+        if (n.kind == Kind::MWord) {
+            ChordMod mod;
+            char why[96];
+            if (n.b) return fail(idx, "':' has no meaning in a chord"), false;
+            if (modifier && !parseChordMod(p.str((int)n.a), mod, why, sizeof why)) return fail(idx, why), false;
+            return true;
+        }
+        if (isMiniModifier(n.kind)) return chordPart(n.first, modifier);  // the others are its arguments
+        for (uint16_t c = n.first; c; c = p.at(c).next) {
+            if (n.kind == Kind::MPoly && (n.flags & kHasSteps) && !p.at(c).next) break;
+            if (!chordPart(c, modifier)) return false;
+        }
+        return true;
+    }
+
     bool mini(uint16_t idx, Base b, int depth = 0) {
         if (err.failed) return false;
         if (depth > kMaxDepth) return fail(idx, "nesting too deep"), false;
@@ -356,7 +413,24 @@ struct Checker {
                 return true;
             }
             case Kind::MReplicate: return mini(first, b, depth + 1);
+            case Kind::MVoiced: {
+                if (b != Base::Note) {
+                    char m[96];
+                    snprintf(m, sizeof m, "a chord is not allowed in a %s pattern", baseName(b));
+                    return fail(idx, m), false;
+                }
+                if (!mini(first, b, depth + 1)) return false;
+                const uint16_t name = p.at(first).next;
+                for (uint16_t c = name; c; c = p.at(c).next)
+                    if (!mini(c, Base::String, depth + 1) || !chordPart(c, c != name)) return false;
+                return true;
+            }
             case Kind::MRange: {
+                for (uint16_t c = first; c; c = p.at(c).next) {
+                    const Kind k = p.at(c).kind;
+                    const bool chord = k == Kind::MChord || (k == Kind::MWord && strchr(p.str((int)p.at(c).a), '\''));
+                    if (chord && b == Base::Note) return fail(c, "a chord can't be in a range"), false;
+                }
                 if (b == Base::String || b == Base::Bool) {
                     fail(idx, "'..' needs numbers or notes");
                     return false;

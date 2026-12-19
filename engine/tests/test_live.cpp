@@ -959,6 +959,219 @@ void testLongSession() {
     LEXPECT(abs(gLive.liveNodes() - nodes) <= 600, "%d nodes after 2000 evaluations, %d after ten", gLive.liveNodes(), nodes);
 }
 
+// Two hours of evaluating chords: 4000 texts, no two alike, with every kind of modifier. The live program
+// has room for 256 names.
+void testLongSessionOfChords() {
+    static const char* const kNames[] = {"major", "maj", "aug", "plus", "six", "minor", "min", "major7", "maj7", "dom7"};
+    static const char* const kMods[] = {"", "'i", "'ii", "'o", "'d1", "'d2", "'i'o", "'<i o>"};
+    reset(false);
+    gS.setCps(Q{4, 1});
+    runTo(Q{2, 1});
+    int evaluated = 0, silent = 0, nodes = 0;
+    std::map<std::string, int> seen;
+    for (int i = 0; i < 4000; i++) {
+        const std::string chord = std::string(1, (char)('a' + i % 7)) + std::to_string(i / 7 % 9) + "'" + kNames[i % 10] + "'" +
+                                  std::to_string(1 + i % 16) + kMods[i / 63 % 8] + "'" + std::to_string(1 + i / 504);
+        seen[chord]++;
+        if (evaluate(("d1 $ s \"a\" # n \"" + chord + "\"").c_str(), 0, i % 7)) evaluated++;
+        const size_t from = gVoice.notes.size();
+        const uint32_t end = gS.block() + 90;  // a cycle is 86 blocks
+        while (gS.block() < end) {
+            gS.update();
+            gS.tick(gVoice);
+        }
+        int fresh = 0;
+        for (size_t k = from; k < gVoice.notes.size(); k++) fresh += gVoice.notes[k].version == i % 7;
+        silent += fresh < 1;
+        if (i == 10) nodes = gLive.liveNodes();
+    }
+    LEXPECT(evaluated == 4000 && seen.size() > 3000, "%d of 4000 evaluations, %zu different chords", evaluated, seen.size());
+    LEXPECT(silent == 0 && !gS.error(0), "%d new patterns didn't play within a cycle", silent);
+    LEXPECT(abs(gLive.liveNodes() - nodes) <= 100, "%d nodes at the end, %d after ten", gLive.liveNodes(), nodes);
+}
+
+// ---- chords with modifiers ------------------------------------------------------------
+
+// The notes of `code` in cycles [0, cycles), in the order the engine gives them: "0 4 7|12", with a
+// '|' where a new step begins. An error: "! message @ the text it points at".
+std::string notesOf(const std::string& code, int cycles = 1) {
+    static Event out[1024];
+    const std::string text = "d1 $ " + code;
+    gEdit.setRanges(gRanges);
+    Error e;
+    auto failed = [&] {
+        const int at = e.pos;
+        return std::string("! ") + e.msg + " @ " +
+               (e.node ? textOf(gEdit, e.node, text) : at >= 0 && at <= (int)text.size() ? text.substr((size_t)at) : "?");
+    };
+    if (!parseFile(gEdit, text.c_str(), (int)text.size(), e) || !checkProgram(gEdit, e)) return failed();
+    const int n = queryPattern(gEdit, gEdit.at(gEdit.block[0]).first, Arc{Q{0, 1}, Q{cycles, 1}}, out, 1024, e);
+    if (n < 0) return failed();
+    std::vector<int> order;
+    for (int i = 0; i < n; i++)
+        if (out[i].whole.s == out[i].part.s) order.push_back(i);
+    std::stable_sort(order.begin(), order.end(), [](int a, int b) { return out[a].whole.s < out[b].whole.s; });
+    std::string got;
+    for (size_t k = 0; k < order.size(); k++) {
+        const Event& ev = out[order[k]];
+        if (k) got += out[order[k - 1]].whole.s == ev.whole.s ? " " : "|";
+        for (int c = 0; c < ev.nctl; c++)
+            if (ev.ctl[c].key == controlKey("n") || ev.ctl[c].key == controlKey("note") || ev.ctl[c].key == controlKey("up")) {
+                char buf[24];
+                snprintf(buf, sizeof buf, "%g", ev.ctl[c].f);
+                got += buf;
+            }
+    }
+    return got;
+}
+
+struct NotesCase {
+    const char *code, *want;
+    int cycles = 1;
+};
+template <size_t N>
+void expectNotesOf(const NotesCase (&cases)[N]) {
+    for (const NotesCase& c : cases) {
+        const std::string got = notesOf(c.code, c.cycles);
+        LEXPECT(got == c.want, "%s: [%s], want [%s]", c.code, got.c_str(), c.want);
+    }
+}
+
+void testChordModifiers() {
+    static const NotesCase cases[] = {
+        // a number of notes
+        {"n \"c'maj'4 e'min\"", "0 4 7 12|4 7 11"},
+        {"n \"c'maj'1\"", "0"},
+        {"n \"c'maj'2\"", "0 4"},
+        {"n \"c'maj'3\"", "0 4 7"},
+        {"n \"c'maj'7\"", "0 4 7 12 16 19 24"},
+        {"n \"c'min7'6\"", "0 3 7 10 12 15"},
+        {"n \"c'one'3\"", "0 12 24"},
+        {"n \"c'maj'16\"", "0 4 7 12 16 19 24 28 31 36 40 43 48 52 55 60"},
+        {"n \"c'maj'0 e\"", "4"},
+        // inversions
+        {"n \"c'maj'i\"", "4 7 12"},
+        {"n \"c'maj'ii\"", "7 12 16"},
+        {"n \"c'maj'iii\"", "12 16 19"},
+        {"n \"c'maj'iiii\"", "16 19 24"},
+        {"n \"c'maj'i2\"", "7 12 16"},
+        {"n \"c'maj'i0\"", "0 4 7"},
+        {"n \"c'min7'i\"", "3 7 10 12"},
+        // open
+        {"n \"c'maj'o\"", "-12 -5 4"},
+        {"n \"c'min7'o\"", "-12 -5 3 10"},
+        {"n \"c'five'o\"", "0 7"},
+        // drop
+        {"n \"c'maj'd1\"", "-5 0 4"},
+        {"n \"c'maj'd2\"", "-8 0 7"},
+        {"n \"c'maj'd3\"", "-12 4 7"},
+        {"n \"c'maj'd4\"", "0 4 7"},
+        {"n \"c'min7'd2\"", "-5 0 3 10"},
+        // several, in the order written
+        {"n \"c'maj'4'i\"", "4 7 12 12"},
+        {"n \"c'maj'i'4\"", "4 7 12 16"},
+        {"n \"c'maj'5'o\"", "-12 -5 4 12 16"},
+        {"n \"c'maj'o'i\"", "-5 4 0"},
+        {"n \"c'maj'i'o\"", "-8 0 7"},
+        {"n \"c'min7'5'd1'i\"", "0 3 7 10 12"},
+        {"n \"cs5'minor7'6'ii'o\"", "-4 1 11 16 13 16"},  // longer than any name
+        // the root: octaves, accidentals, numbers, none, a group
+        {"n \"ef4'min'i\"", "-6 -2 3"},
+        {"n \"0'maj 7'maj'i -5'min'4\"", "0 4 7|11 14 19|-5 -2 2 7"},
+        {"n \"1.5'maj\"", "1.5 5.5 8.5"},
+        {"n \"'maj 'min'i\"", "0 4 7|3 7 12"},
+        {"n (\"c e\" + \"<'maj 'min'i>\")", "0 4 7|4 8 11|3 7 12|7 11 16", 2},
+        {"n \"<c e>'maj'i\"", "4 7 12|8 11 16", 2},
+        // patterned parts
+        {"n \"c'<maj min>\"", "0 4 7|0 3 7", 2},
+        {"n \"c'<maj min>'<4 5>\"", "0 4 7 12|0 3 7 12 15", 2},
+        {"n \"c'maj'<i o d1>\"", "4 7 12|-12 -5 4|-5 0 4", 3},
+        {"n \"c'<maj 7'x>\"", "! a chord is not allowed in a String pattern @ 7'x"},
+        {"n \"c'maj'[4 2]\"", "0 4 7 12|0 4"},
+        {"n \"c'[maj min]'[4 3 2]\"", "0 4 7 12|0 4 7|0 3 7|0 3"},
+        {"n \"c'maj'[4,i]\"", "0 4 7 12 4 7 12"},
+        {"n \"c'<maj ~>'4 e\"", "0 4 7 12|4|4", 2},
+        // what follows a chord counts for all of it, or for the last part when others are patterned
+        {"n \"c'maj'4*2\"", "0 4 7 12|0 4 7 12"},
+        {"n \"c'maj'2(3,8)\"", "0 4|0 4|0 4"},
+        {"n \"c'maj'2!2 e@2\"", "0 4|0 4|4"},
+        {"n \"<c e>'maj*2\"", "0 4 7|0 4 7|4 8 11|4 8 11", 2},
+        {"n \"c'<maj min>*2\"", "0 4 7|0 3 7"},
+        // in functions
+        {"arp \"up\" $ n \"c'maj'4 e'min\"", "0|4|7|12|4|7|11"},
+        {"arp \"down\" $ n \"c'maj'i\"", "12|7|4"},
+        {"rolled $ n \"c'maj'4\"", "0|4|7|12"},
+        {"off 0.25 (|+ n 12) $ n \"c'maj'2\"", "0 4|12 16"},
+        {"superimpose (|+ n 12) $ n \"c'maj'2\"", "0 4 12 16"},
+        {"note \"c'maj'i\"", "4 7 12"},
+        {"up \"c'maj'i\"", "4 7 12"},
+        {"n (\"c'maj'i\" + \"12\")", "16 19 24"},
+        {"n \"c'maj'4\" + n \"12\"", "12 16 19 24"},
+        // errors point at the modifier
+        {"n \"c'maj'17\"", "! a chord has at most 16 notes @ 17"},
+        {"n \"c'maj'99999999999\"", "! a chord has at most 16 notes @ 99999999999"},
+        {"n \"c'maj'<4 17>\"", "! a chord has at most 16 notes @ 17"},
+        {"n \"c'maj'i100\"", "! a chord can be inverted at most 99 times @ i100"},
+        {"n \"c'maj'd0\"", "! drop counts from 1: d1 is the highest note @ d0"},
+        {"n \"c'maj'd\"", "! drop needs a number, as in d1 @ d"},
+        {"n \"c'maj'4'x2\"", "! 'x2' is not a chord modifier (a number, i, o or d1) @ x2"},
+        {"n \"c'maj'iio\"", "! 'iio' is not a chord modifier (a number, i, o or d1) @ iio"},
+        {"n \"c'maj'4.5\"", "! '4.5' is not a chord modifier (a number, i, o or d1) @ 4.5"},
+        {"n \"c'mni7'4\"", "! chord name not supported yet @ mni7"},
+        {"n \"c'<maj mni7>'4\"", "! chord name not supported yet @ mni7", 2},
+        {"n \"h'maj'4\"", "! 'h' is not a note name @ h"},
+        {"n \"c'maj' e\"", "! mini-notation: a chord modifier belongs after ' @  e\""},
+        {"n \"c''4\"", "! mini-notation: a chord name belongs after ' @ ''4\""},
+        {"n \"c'maj'1'1'1'1'1'1'1'1'1\"", "! mini-notation: a chord has at most 8 modifiers @ 1\""},
+        {"n \"c!2'maj\"", "! mini-notation: a chord's root can't have ! or @ @ 'maj\""},
+        {"n \"c .. e'maj'2\"", "! mini-notation: a chord can't be in a range @ 'maj'2\""},
+        {"n \"c'maj'2 .. e\"", "! mini-notation: a chord can't be in a range @ e\""},
+        {"n \"c'maj .. e\"", "! a chord can't be in a range @ c'maj"},
+        {"s \"c'maj'2\"", "! a chord is not allowed in a String pattern @ c'maj'2"},
+    };
+    expectNotesOf(cases);
+}
+
+// What the parser makes of them, with its text, and that a sounding note names the whole chord.
+void testChordNodes() {
+    auto tree = [](const std::string& t) {
+        if (!parse(t)) return std::string();
+        std::string out;
+        bool in = true;
+        dump(gEdit, findNode(gEdit, gEdit.block[0], Kind::Fn, "n") ? gEdit.at(gEdit.at(gEdit.at(gEdit.block[0]).first).first).next : 0,
+             t, SrcRange{0, (int)t.size()}, out, in);
+        LEXPECT(in, "%s: a range is out of bounds: %s", t.c_str(), out.c_str());
+        return out;
+    };
+    std::string got = tree("d1 $ n \"c'maj'4*2\"");
+    LEXPECT(got == "Mini[\"c'maj'4*2\"] MSeq[c'maj'4*2] MFast[c'maj'4*2] MVoiced[c'maj'4] MWord[c] MWord[maj] MWord[4] MSeq[2] MNum[2]",
+            "%s", got.c_str());
+    got = tree("d1 $ n \"<c e>'maj*2 e\"");
+    LEXPECT(got == "Mini[\"<c e>'maj*2 e\"] MSeq[<c e>'maj*2 e] MVoiced[<c e>'maj*2] MAlt[<c e>] MSeq[c e] MWord[c] MWord[e] "
+                   "MFast[maj*2] MWord[maj] MSeq[2] MNum[2] MWord[e]",
+            "%s", got.c_str());
+
+    static Event ev[64];
+    Error e;
+    const std::string t = "d1 $ n \"c'<maj min>'<4 5>\"";
+    if (!parse(t)) return;
+    const int n = checkProgram(gEdit, e) ? queryPattern(gEdit, gEdit.at(gEdit.block[0]).first, Arc{Q{0, 1}, Q{2, 1}}, ev, 64, e) : -1;
+    bool whole = n == 9;
+    for (int i = 0; i < n; i++) whole = whole && ev[i].nsrc == 1 && textOf(gEdit, ev[i].src[0], t) == "c'<maj min>'<4 5>";
+    LEXPECT(whole, "%d notes, or their step isn't the whole chord: %s", n, e.msg);
+    uint16_t steps[8];
+    LEXPECT(atomOrder(gEdit, gEdit.block[0], steps, 8) == 1, "a chord is one step");
+
+    char buf[64];
+    for (const char* chord : {"c'maj'4", "'min'i", "0'maj'i2'o", "<c e>'<maj min>'<4 5>*2", "-5'maj", "c'min7'd2(3,8)"}) {
+        const std::string code = std::string("n \"") + chord + "\"";
+        if (!parse("d1 $ " + code)) continue;
+        Renderer r(buf, sizeof buf);
+        r.expr(gEdit, gEdit.at(gEdit.block[0]).first);
+        LEXPECT(code == buf, "%s is written as %s", code.c_str(), buf);
+    }
+}
+
 // Nodes past the old limit of 4096 work like the others, in the checker too (it keeps a table by node).
 void testLargePool() {
     gEdit.setRanges(gRanges);
@@ -1559,6 +1772,9 @@ void testLive(int& pass, int& fail) {
     testReclaimKeepsWaiting();
     testReusedIdSound();
     testLongSession();
+    testLongSessionOfChords();
+    testChordModifiers();
+    testChordNodes();
     testLargePool();
     LEXPECT(gVoice.wrongBegin == 0, "%d notes mapped with another version's begin()", gVoice.wrongBegin);
     testSynthNames();

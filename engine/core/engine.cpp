@@ -360,6 +360,10 @@ static const NamedSet* findSet(const NamedSet* t, int n, const char* name) {
     return nullptr;
 }
 
+static const NamedSet* findChord(const char* name) {
+    return findSet(kChords, (int)(sizeof kChords / sizeof kChords[0]), name);
+}
+
 // Euclidean rhythm: k onsets spread over n steps (Bjorklund's algorithm).
 static void bjorklund(int k, int n, bool* out) {
     for (int i = 0; i < n; i++) out[i] = false;
@@ -530,7 +534,7 @@ uintptr_t engineMinStack() { return gMinSp; }
 
 bool isStepAtom(Kind k) {
     return k == Kind::MWord || k == Kind::MNum || k == Kind::MNote || k == Kind::MChord || k == Kind::MBool ||
-           k == Kind::MRange;
+           k == Kind::MRange || k == Kind::MVoiced;
 }
 
 static void atomWalk(const Program& p, uint16_t n, uint16_t* out, int cap, int& cnt) {
@@ -539,7 +543,7 @@ static void atomWalk(const Program& p, uint16_t n, uint16_t* out, int cap, int& 
             if (cnt < cap) out[cnt] = n;
             cnt++;
         }
-        atomWalk(p, p.at(n).first, out, cap, cnt);
+        if (p.at(n).kind != Kind::MVoiced) atomWalk(p, p.at(n).first, out, cap, cnt);  // a chord is one step
     }
 }
 
@@ -550,7 +554,7 @@ int atomOrder(const Program& p, uint16_t root, uint16_t* out, int cap) {
         if (cnt < cap) out[cnt] = root;
         cnt++;
     }
-    atomWalk(p, p.at(root).first, out, cap, cnt);
+    if (p.at(root).kind != Kind::MVoiced) atomWalk(p, p.at(root).first, out, cap, cnt);
     return cnt < cap ? cnt : cap;
 }
 int engineHighWater() { return gHighWater; }
@@ -756,6 +760,12 @@ private:
     void stepInfo(uint16_t c, uint16_t& target, Q& w, int& count);
     void qAtom(uint16_t n, Arc a);
     void qAtomValues(uint16_t n, Arc a);
+    struct ChordNotes {  // in the order they are played in by arp
+        int n;
+        Q v[kMaxChordNotes];
+    };
+    void revoice(ChordNotes& c, const ChordMod& mod);
+    __attribute__((noinline)) void qChordPart(uint16_t part, int index, const ChordNotes& notes, Arc whole, Arc a);
     void qEuclid(const Pat& x, int64_t k, int64_t n, int64_t r, bool inv, Arc a);
 
     // functions
@@ -1156,14 +1166,94 @@ void Eval::qAtomValues(uint16_t n, Arc a) {
             int len = 0;
             for (const char* s = q + 1; *s && *s != '\'' && len < 15; s++) name[len++] = *s;
             name[len] = 0;
-            const NamedSet* ch = findSet(kChords, (int)(sizeof kChords / sizeof kChords[0]), name);
+            const NamedSet* ch = findChord(name);
             if (!ch) return fail("chord name not supported yet", n);
-            if (strchr(q + 1, '\'')) return fail("chord modifiers not supported yet", n);
             for (int i = 0; i < ch->n; i++) qPure(numQ(qint(root + ch->v[i])), a);
             return;
         }
         default: return;
     }
+}
+
+// One chord modifier. Octaves are added and taken away by place in the list, as Tidal does: the first note is
+// the lowest one until a modifier has moved notes. The list stays in that order, which is arp's.
+void Eval::revoice(ChordNotes& c, const ChordMod& mod) {
+    const Q octave = qint(12);
+    auto move = [&](int from, int to) {  // the note at `from` goes to `to`
+        const Q q = c.v[from];
+        for (int i = from; i < to; i++) c.v[i] = c.v[i + 1];
+        for (int i = from; i > to; i--) c.v[i] = c.v[i - 1];
+        c.v[to] = q;
+    };
+    switch (mod.kind) {
+        case ChordMod::Notes:  // fewer, or the same ones again an octave higher
+            for (int i = c.n; i < mod.n && c.n; i++) c.v[i] = c.v[i - c.n] + octave;
+            if (c.n) c.n = mod.n;
+            return;
+        case ChordMod::Invert:  // the lowest note goes up
+            for (int k = 0; k < mod.n && c.n; k++) {
+                c.v[0] = c.v[0] + octave;
+                move(0, c.n - 1);
+            }
+            return;
+        case ChordMod::Open:  // the first and the third go down, if there is a third
+            for (int k = 0; k < mod.n && c.n > 2; k++) {
+                c.v[0] = c.v[0] - octave;
+                c.v[2] = c.v[2] - octave;
+                move(2, 1);
+            }
+            return;
+        case ChordMod::Drop:  // the n-th from the top goes down, if there is one
+            if (mod.n > c.n) return;
+            c.v[c.n - mod.n] = c.v[c.n - mod.n] - octave;
+            move(c.n - mod.n, 0);
+            return;
+    }
+}
+
+// A chord's parts from `part` on (index 0 = root, 1 = name, then the modifiers), each a pattern; `notes` is
+// what those before made of it in `whole`. A note lasts as long as all the parts it comes from.
+void Eval::qChordPart(uint16_t part, int index, const ChordNotes& notes, Arc whole, Arc a) {
+    TC_NOTE_SP();
+    if (!part) {
+        for (int i = 0; i < notes.n; i++) {
+            Ev* e = push();
+            if (!e) return;
+            e->whole = whole;
+            e->part = a;
+            e->v = numQ(notes.v[i]);
+        }
+        return;
+    }
+    const int m = top;
+    query(pNode(part), a);
+    const int end = top;
+    for (int i = m; i < end && !bad(); i++) {
+        Arc w = gArena[i].whole, sub;
+        if (!gArena[i].hasWhole || (index && !subArc(whole, gArena[i].whole, w)) || !subArc(a, gArena[i].part, sub)) continue;
+        const Val v = gArena[i].v;
+        ChordNotes c = notes;
+        uint16_t at = part;
+#if TC_EVENT_SRC
+        if (gArena[i].nsrc) at = gArena[i].src[0];
+#endif
+        if (index == 0) {
+            c.n = 1;
+            c.v[0] = timeOf(v);
+        } else if (index == 1) {
+            const NamedSet* ch = v.t == VT::Str ? findChord(valStr(P, v.str)) : nullptr;
+            if (!ch) return fail("chord name not supported yet", at);
+            const Q root = c.v[0];
+            for (c.n = 0; c.n < ch->n; c.n++) c.v[c.n] = root + qint(ch->v[c.n]);
+        } else {
+            ChordMod mod;
+            char why[96];
+            if (v.t != VT::Str || !parseChordMod(valStr(P, v.str), mod, why, sizeof why)) return fail("bad chord modifier", at);
+            revoice(c, mod);
+        }
+        qChordPart(P.at(part).next, index + 1, c, w, sub);
+    }
+    drop(m, end);
 }
 
 void Eval::qEuclid(const Pat& x, int64_t k, int64_t n, int64_t r, bool inv, Arc a) {
@@ -1281,6 +1371,14 @@ void Eval::qNode(uint16_t n, Arc a) {
                 v.v = numQ(qint(h >= l ? l + i : l - i));
                 qCompress(v, qlazy(i, cnt), qlazy(i + 1, cnt), a);
             }
+            TC_TAG_SRC(m0, n);
+            return;
+        }
+        case Kind::MVoiced: {
+            const int m0 = top;
+            ChordNotes none;
+            none.n = 0;
+            qChordPart(nd.first, 0, none, a, a);
             TC_TAG_SRC(m0, n);
             return;
         }

@@ -303,6 +303,32 @@ def test_synth_notes_in_the_log(sim):
     assert slot == "d3" and re.fullmatch(r"synth 1 glass_pad note=\d+ vel=\d+ dur=8[67]\d macro1=65535", rest), rest
 
 
+def synth_notes(sim, pattern, cycles=2):
+    """The notes of the first cycles of a pattern on synth 4, which has a patch: [(ms, note)]."""
+    s = sim()
+    c = s.connect()
+    c.ask("synth", 4, 8, body=b"fat/glass_pad")
+    c.wait_event("synth", slot="4", ok="1")
+    c.eval("setcps 1")
+    c.eval(pattern)
+    start = wait_for(s.notes)[0][0]
+    wait_for(lambda: s.notes()[-1][0] >= start + cycles * 1000)
+    return [(ms - start, int(re.search(r"note=(\d+)", rest)[1])) for ms, _, rest in s.notes() if ms < start + cycles * 1000 - 20]
+
+
+def test_chord_modifiers_as_in_the_how_to(sim):
+    notes = synth_notes(sim, 'd1 $ arp "up" $ n "c\'maj\'4 e\'min"\n  # sound "syn4"\n  # sustain 0.5')
+    assert [n for _, n in notes] == [60, 64, 67, 72, 64, 67, 71] * 2
+    want = [0, 125, 250, 375, 500, 667, 833]
+    assert all(abs(ms - at) < 20 for (ms, _), at in zip(notes, want)), notes[:7]
+
+
+def test_a_chord_at_once_with_modifiers(sim):
+    notes = synth_notes(sim, 'd1 $ n "c\'<maj min>\'<5 i>" # s "syn4"')
+    cycles = [sorted(n for ms, n in notes if round(ms / 1000) == c) for c in (0, 1)]
+    assert sorted(cycles) == [[60, 64, 67, 72, 76], [63, 67, 72]]  # it can begin in an odd cycle
+
+
 # ---- loading ---------------------------------------------------------------------------------------
 
 
