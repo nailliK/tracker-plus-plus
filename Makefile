@@ -1,8 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # tracker-live: engine tests and tools. Output goes to build/.
 #   make test-engine   build and run the engine tests (from inside engine/)
 #   make blocks        build build/blocks FILE (prints "start end" bytes per block)
 #
-# To add a tool: list its main file under TOOLS below and give it a rule like blocks.
+# To add a tool: copy the `blocks` phony target and the $(BUILD)/blocks link rule for its main
+# file, add the target to .PHONY and the main file's .d to the -include line at the end.
 
 CXX      ?= c++
 BUILD    := build
@@ -11,7 +13,9 @@ WARN     := -Wall -Wextra -Wno-missing-field-initializers
 ifeq ($(shell $(CXX) -Werror -Wno-format-truncation -x c++ -fsyntax-only /dev/null 2>/dev/null && echo yes),yes)
 WARN     += -Wno-format-truncation
 endif
-CXXFLAGS ?= -std=c++17 -O2 -g $(WARN)
+# Always applied; CXXFLAGS is for the caller (optimisation, debug info, sanitizers).
+BASEFLAGS := -std=c++17 $(WARN)
+CXXFLAGS ?= -O2 -g
 CPPFLAGS += -Iengine/core -MMD -MP
 
 CORE_SRC := $(wildcard engine/core/*.cpp)
@@ -29,14 +33,14 @@ test-engine: $(BUILD)/engine_tests
 blocks: $(BUILD)/blocks
 
 $(BUILD)/engine_tests: $(CORE_OBJ) $(TEST_OBJ)
-	$(CXX) $(CXXFLAGS) -o $@ $^
+	$(CXX) $(BASEFLAGS) $(CXXFLAGS) -o $@ $^
 
 $(BUILD)/blocks: $(CORE_OBJ) $(BUILD)/engine/tests/blocks_main.o
-	$(CXX) $(CXXFLAGS) -o $@ $^
+	$(CXX) $(BASEFLAGS) $(CXXFLAGS) -o $@ $^
 
 $(BUILD)/%.o: %.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -c -o $@ $<
+	$(CXX) $(BASEFLAGS) $(CXXFLAGS) $(CPPFLAGS) -c -o $@ $<
 
 clean:
 	rm -rf $(BUILD)

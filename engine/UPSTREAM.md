@@ -12,8 +12,8 @@ The files under `engine/` come from Tracker Cycles (`tidal/`).
 - `golden/`: the `.txt` test data of `tidal/golden` (not the capture and compare scripts)
 - `tests/`: `golden.h`, `test_core.cpp`, `test_scheduler.cpp`, `test_mapping.cpp`
 
-`make test-engine` ends with `11419 passed, 0 failed` at the vendoring commit (11430 after the block-splitting change below, which adds three checks in
-`test_core.cpp`).
+`make test-engine` ends with `11419 passed, 0 failed` at the vendoring commit (11430 after the
+block-splitting change below, which adds eleven checks in `test_core.cpp`).
 
 ## Changes
 

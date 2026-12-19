@@ -22,7 +22,7 @@ int main(int argc, char** argv) {
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) text.append(buf, n);
     fclose(f);
 
-    // The cap is far above what a test file needs; this is a host tool, so the heap is fine.
+    // The cap is far above what a test file needs (4 KB of stack, fine in a host tool).
     tc::BlockSpan spans[256];
     int count = tc::splitBlocks(text.data(), (int)text.size(), spans, 256);
     if (count < 0) {
