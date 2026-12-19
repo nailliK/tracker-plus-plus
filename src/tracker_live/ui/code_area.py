@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from itertools import accumulate
+from weakref import WeakSet
 
 from rich.cells import cell_len
 from rich.segment import Segment
@@ -25,6 +26,7 @@ from textual.message import Message
 from textual.strip import Strip
 from textual.timer import Timer
 from textual.widgets import TextArea
+from textual.widgets.text_area import Selection
 
 from tracker_live.faults import guarded
 
@@ -46,11 +48,38 @@ _SIGNS = {c: 0x2400 + c for c in range(0x20) if c != ord("\t")}
 _SIGNS |= {c: "·" for c in (*range(0x80, 0xA0), 0x2028, 0x2029)} | {0x7F: 0x2421}
 
 
+@dataclass(eq=False)
+class Place:
+    """What was selected at some moment, wherever later edits have moved it."""
+
+    start: Location
+    end: Location
+    selection: Selection
+    untouched: bool = True  # nothing was edited since
+
+    def follow(self, start: Location, end: Location, new_end: Location) -> None:
+        """The text from `start` to `end` was replaced by one that ends at `new_end`."""
+        self.untouched = False
+        if start >= self.end:
+            return  # behind it. What is typed at the end of it too.
+        if end <= self.start:
+            self.start, self.end = (_moved(place, end, new_end) for place in (self.start, self.end))
+        else:  # in it or over it: nothing of what is there now was selected
+            self.start = self.end = min(start, self.start)
+
+
+def _moved(place: Location, old: Location, new: Location) -> Location:
+    """Where a place is after the text that ended at `old`, at or before it, ends at `new`."""
+    (row, column), (old_row, old_column), (new_row, new_column) = place, old, new
+    return row + new_row - old_row, column + new_column - old_column if row == old_row else column
+
+
 class LineDocument(Document):
     """Only \\n ends a line, as for the engine. Textual's own turns form feeds, U+2028 and others into line ends."""
 
     def __init__(self, text: str) -> None:
         super().__init__("")
+        self.places: WeakSet[Place] = WeakSet()  # they follow the edits
         self._lines = text.split("\n")
 
     def get_size(self, tab_width: int) -> Size:
@@ -72,7 +101,10 @@ class LineDocument(Document):
         end_column = len(new[-1])
         new[-1] += after
         lines[top_row : bottom_row + 1] = new
-        return EditResult((top_row + len(new) - 1, end_column), replaced)
+        new_end = top_row + len(new) - 1, end_column
+        for place in self.places:
+            place.follow((top_row, top_column), (bottom_row, bottom_column), new_end)
+        return EditResult(new_end, replaced)
 
 
 @dataclass(eq=False)
@@ -220,27 +252,22 @@ class CodeArea(TextArea):
             self.history.checkpoint()
             self.move_cursor(result.end_location)
 
-    def paste_at(self, text: str, before: str, selection: tuple[int, int]) -> None:
-        """`paste` as it would have been when the document was `before` and this was selected."""
-        now, here = self.text, tuple(map(self.location_to_offset, self.selection))
-        start, end = sorted(selection)
-        if now != before:
-            if now.startswith(before[:end]):
-                pass
-            elif now.startswith(before[:start]):
-                end = start  # something was typed there since, in place of the selection: it belongs behind
-            elif now.endswith(before[start:]):  # something above has changed
-                start, end = start + len(now) - len(before), end + len(now) - len(before)
-            else:
-                self.paste(text)
-                return
-        elif here == selection:
+    def selected_place(self) -> Place:
+        """For `paste_at`, until another document is loaded."""
+        place = Place(*sorted(self.selection), self.selection)
+        self.document.places.add(place)
+        return place
+
+    def paste_at(self, text: str, place: Place) -> None:
+        """`paste` as it would have been at the moment of `place`. What was typed since is never replaced."""
+        if place.untouched and self.selection == place.selection:
             self.paste(text)
             return
-        self._paste_over(text, self.offset_to_location(start), self.offset_to_location(end))
-        cursor = here[1]
+        cursor = self.location_to_offset(self.cursor_location)
+        end, length = self.location_to_offset(place.end), len(self.text)
+        self._paste_over(text, place.start, place.end)
         if cursor >= end:
-            cursor += len(self.text) - len(now)
+            cursor += len(self.text) - length
         self.move_cursor(self.offset_to_location(min(cursor, len(self.text))))
 
     # -- offsets ----------------------------------------------------------

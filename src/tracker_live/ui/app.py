@@ -123,12 +123,11 @@ class _Editor(CodeArea):
 
     def action_paste(self) -> None:
         with guarded(asked=True):
-            moment, before = self.app.filing.moment, self.text
-            selection = tuple(map(self.location_to_offset, self.selection))
+            moment, place = self.app.filing.moment, self.selected_place()
 
             def put(text: str) -> None:
                 if self.app.filing.moment == moment:
-                    self.paste_at(text, before, selection)
+                    self.paste_at(text, place)
                 else:
                     self.app.show("Not pasted: the clipboard came too late", error=True)
 

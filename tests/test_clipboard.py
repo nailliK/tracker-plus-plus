@@ -128,6 +128,8 @@ async def test_a_slow_paste_after_a_question(tmp_path, slow, key, is_open):
         (["home"], "one PASTEDtwo\nthree", "xone PASTEDtwo\nthree"),
         (["down"], "one PASTEDtwo\nthree", "one PASTEDtwo\nthreex"),
         (["down", "y"], "one PASTEDtwo\nthreye", "one PASTEDtwo\nthreyex"),
+        (["home", "enter"], "\none PASTEDtwo\nthree", "\nxone PASTEDtwo\nthree"),
+        (["backspace"], "onePASTEDtwo\nthree", "onePASTEDxtwo\nthree"),
         (["home", "y"], "yone PASTEDtwo\nthree", "yxone PASTEDtwo\nthree"),
     ],
 )
@@ -149,6 +151,29 @@ async def test_a_slow_paste_replaces_what_was_selected(tmp_path, slow):
         slow()
         await shows(d, "one PASTED")
         assert d.area.cursor_location == (0, 0)
+
+
+@pytest.mark.parametrize(
+    "keys, text",
+    [
+        (["enter"], "abPASTED\ncd"),  # the same as what was selected, and yet not that
+        (["x"], "abPASTEDxcd"),
+        (["backspace"], "abPASTEDcd"),
+        (["backspace", "backspace"], "aPASTEDcd"),
+        (["enter", "enter"], "abPASTED\n\ncd"),
+        (["end", "x"], "abPASTEDcdx"),  # it is still selected, as far as the paste goes
+        (["up", "home", "x"], "xabPASTEDcd"),
+        (["x", "ctrl+z"], "abPASTED\ncd"),
+    ],
+)
+async def test_a_slow_paste_never_replaces_what_was_typed_since(tmp_path, slow, keys, text):
+    async with alone(tmp_path, text="ab\ncd") as d:
+        d.area.move_cursor((0, 2))
+        await d.press("shift+right")
+        assert d.area.selected_text == "\n"
+        await d.press("ctrl+v", *keys)
+        slow()
+        await shows(d, text)
 
 
 @pytest.mark.parametrize("how", ["missing", "failing"])

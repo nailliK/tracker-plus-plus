@@ -14,10 +14,12 @@ import re
 import secrets
 import stat
 import threading
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
+
+from tracker_live.background import at_most
 
 BOM = "\ufeff"
 
@@ -95,15 +97,29 @@ def save(path: Path, text: str, style: Style, known: bytes | None, secure: Calla
 
 _ended = False
 _unfinished: set[Path] = set()  # temporary files that are there now
-_in_place = 0  # writes in place that go on now
+_jobs = 0  # saves that go on now
 _state = threading.Condition()
+
+
+@contextmanager
+def job() -> Iterator[None]:
+    """A save, with all that belongs to it: `finish` waits for its end."""
+    global _jobs
+    with _state:
+        _jobs += 1
+    try:
+        yield
+    finally:
+        with _state:
+            _jobs -= 1
+            _state.notify_all()
 
 
 def finish(patience: float) -> None:
     """The program ends: wait a moment for what is being written, then leave no temporary file behind."""
     global _ended
     with _state:
-        _state.wait_for(lambda: not _unfinished and not _in_place, patience)
+        _state.wait_for(lambda: not _unfinished and not _jobs, patience)
         _ended = True
 
     def clear() -> None:
@@ -111,9 +127,7 @@ def finish(patience: float) -> None:
             with suppress(OSError):
                 file.unlink()
 
-    clearing = threading.Thread(target=clear, daemon=True)  # the disk may hang
-    clearing.start()
-    clearing.join(patience)
+    at_most(patience, clear)
 
 
 def same(a: Path | None, b: Path | None) -> bool:
@@ -274,10 +288,7 @@ def _remove_if_unlocked(file: Path) -> None:
 
 
 def _write_in_place(target: Path, data: bytes, old: bytes) -> None:
-    global _in_place
     fd = os.open(target, os.O_WRONLY)
-    with _state:
-        _in_place += 1
     try:
         try:
             _fill(fd, data)
@@ -290,9 +301,6 @@ def _write_in_place(target: Path, data: bytes, old: bytes) -> None:
                 raise NotSaved(_reason(e), torn=True) from e
             raise
     finally:
-        with _state:
-            _in_place -= 1
-            _state.notify_all()
         os.close(fd)
 
 

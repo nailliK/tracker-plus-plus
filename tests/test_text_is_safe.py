@@ -31,6 +31,7 @@ class Disk:
         self.mode = "ok"  # slow: waits, with a part written; full: fails with a part written
         self.go = threading.Event()
         self.waits = 0
+        self.waiting = 0  # now
         self._write = os.write
         monkeypatch.setattr(files.os, "write", self.write)
 
@@ -42,7 +43,9 @@ class Disk:
         os.ftruncate(fd, os.lseek(fd, 0, os.SEEK_CUR))  # so that a file that is cut off can be told from the old one
         if self.mode == "slow":
             self.waits += 1
+            self.waiting += 1
             self.go.wait(60)
+            self.waiting -= 1
         if self.mode == "full":
             raise OSError(errno.ENOSPC, "No space left on device")
         return count
@@ -335,6 +338,67 @@ async def test_no_while_it_is_written_in_place(tmp_path, disk, linked, ends):
             assert Recovery(tmp_path / FOLDER).find(linked).text == "Nold a\n"  # nobody has it any more
 
 
+STILL_WRITING = "Save changes? (Still writing; No keeps a copy if it fails) Yes / No / Cancel"
+
+
+@pytest.mark.parametrize("links", [1, 2])
+@pytest.mark.parametrize("ends", ["never", "well", "badly", "badly before the No", "well before the No"])
+async def test_no_while_the_disk_hangs(tmp_path, disk, monkeypatch, links, ends):
+    """The newest text stays, unless the save ends well after all."""
+    monkeypatch.setattr("tracker_live.ui.filing.PATIENCE", 0.1)
+    a = tmp_path / "a.tidal"
+    a.write_text("old a\n")
+    if links == 2:
+        os.link(a, tmp_path / "other")
+    lose(tmp_path, a, "lost")
+    async with alone(tmp_path, a) as d:
+        await answer(d, "Recover", "y")
+        disk.slow()
+        await d.press("N", "ctrl+o")
+        await until(lambda: disk.waits)
+        await d.press("M", "ctrl+x")
+        await d.asked(STILL_WRITING)
+        if "before" in ends:
+            disk.free("full" if "badly" in ends else "ok")
+            await until(lambda: not d.app.filing._writing)
+        await d.press("n")
+        await ended(d)
+        if ends == "well before the No":
+            assert texts(tmp_path) == [] and a.read_text() == "Nlost\n"
+            return
+        assert "NMlost" in texts(tmp_path)
+        if ends == "never":
+            return
+        disk.free("ok" if ends == "well" else "full")
+        await until(lambda: not [t for t in threading.enumerate() if t.name == "save"])
+        if ends == "well":
+            assert texts(tmp_path) == [] and a.read_text() == "Nlost\n"
+            return
+    disk.free()
+    async with alone(tmp_path, a) as d:
+        await answer(d, "Recover", "y")
+        await until(lambda: d.area.text == "NMlost")
+        await d.press("ctrl+o")
+        await d.says("Saved a.tidal")
+        assert texts(tmp_path) == []
+
+
+async def test_leaving_when_the_recovery_files_disk_hangs_too(tmp_path, disk, two, monkeypatch):
+    a, _ = two
+    monkeypatch.setattr("tracker_live.ui.filing.PATIENCE", 0.1)
+    async with alone(tmp_path, a) as d:
+        disk.slow()
+        await d.press("N", "ctrl+o")
+        await until(lambda: disk.waits)
+        await until(lambda: texts(tmp_path) == ["Nold a\n"])
+        right, go = files.flush, threading.Event()
+        monkeypatch.setattr(files, "flush", lambda fd: (go.wait(60), right(fd)))
+        await d.press("M", "ctrl+x")
+        await answer(d, STILL_WRITING, "n")
+        await ended(d)
+        go.set()
+
+
 async def test_a_file_that_stays_cut_off_keeps_its_recovery_file(tmp_path, disk, linked):
     async with alone(tmp_path, linked) as d:
         disk.mode = "full"
@@ -489,8 +553,19 @@ class Walk:
                     break
             else:
                 await self.signal(d)
-            self.disk.free()
+            text, name = d.area.text, self.name(d)
+            hangs = self.disk.waiting > 0
+            if hangs:
+                assert self.is_kept(text), (text, self.steps)  # also if it was refused
+            fails = hangs and self.random.random() < 0.5
+            self.disk.free("full" if fails else "ok")
         await until(lambda: not [t for t in threading.enumerate() if t.name in ("save", "background")])
+        if fails:
+            assert text in texts(self.folder), (text, self.steps)
+            self.lost.setdefault(text, set())
+            self.may_go.discard(text)
+            self.start = name
+        self.disk.free()
 
     async def type(self, d):
         await d.press(*self.letter[self.name(d)] * self.random.randint(1, 3))

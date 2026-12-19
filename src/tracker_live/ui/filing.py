@@ -7,24 +7,28 @@ Whose text is where, and when a recovery file may go, is written down in recover
   an answer) is applied to the document it was started for, or not at all.
 - A write goes on if whoever waits for it is cancelled. Until it has really ended, no other save and no
   opening begins, and the document counts as unsaved. Typing and ^K don't wait for it, and ^X only a moment.
+- While a write runs, No (and "Don't save") doesn't delete the unsaved text: it stays in the recovery file
+  unless the write ends well before the editor has gone. The question says so.
 - Recovered text that stands is decided on together with the document's. If it was undone, it is kept.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from collections.abc import Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from rich.cells import cell_len, set_cell_size
 
 from tracker_live import files
-from tracker_live.background import in_thread
+from tracker_live.background import at_most, in_thread
 from tracker_live.faults import guarded
 from tracker_live.files import Conflict, NotOpened, NotSaved, Opened, Style
 from tracker_live.recovery import Claim, Keeper, Recovery
@@ -33,6 +37,8 @@ from tracker_live.ui.screens import ChoiceScreen, Over, PromptScreen
 
 if TYPE_CHECKING:
     from tracker_live.ui.app import TrackerLiveApp
+
+_log = logging.getLogger(__name__)
 
 UNTITLED = "untitled.tidal"
 YES_NO = [("y", "Yes"), ("n", "No")]
@@ -56,7 +62,9 @@ class _Document:
         self.saved = opened.text if opened and opened.data is not None else None  # its text; None: there is no file
         self.offered_name: str | None = None  # saving failed: the next ^O asks for a name, beginning with this
         self.writing = False
+        self.closed = False
         self.torn = False  # writing in place failed in the middle
+        self.promised = False  # the user was told that No keeps a copy if the write fails
         self.recovered: list[_Recovered] = []
         self.recovery = recovery
         self.keeper: Keeper
@@ -68,14 +76,25 @@ class _Document:
     def replaces(self) -> tuple[str, ...]:
         return tuple(claim.file.name for claim in self.standing())
 
-    def close(self, refused: bool) -> None:
+    def close(self, refused: str | None) -> None:
         """Its text is saved, or `refused` with No. `keeper.stop` comes before. Can be called in a thread."""
-        if refused:
-            for claim in self.standing():
+        self.closed = True
+        last = None if refused is None else (self.path, refused)
+        promised = self.promised and refused is not None
+        gone = False
+        try:
+            gone = self.recovery.close(last, keep=False, replaces=self.replaces(), promised=promised)
+        except OSError as e:
+            _log.info("the last change is lost: %s", e)
+        standing = self.standing()
+        if refused is not None and gone:
+            for claim in standing:
                 with suppress(OSError):
                     claim.delete()
-        self.release()
-        self.recovery.close(keep=False)
+        for recovered in self.recovered:
+            # A write that runs does that when it ends, or deletes what it has saved.
+            if not (self.recovery.runs and recovered.claim in standing):
+                recovered.claim.release()
 
     def release(self) -> None:
         for recovered in self.recovered:
@@ -267,18 +286,22 @@ class Filing:
         standing, replaces = doc.standing(), doc.replaces()
 
         def write() -> bytes:
-            try:
-                data = files.save(
-                    path, text, style, known, lambda: doc.recovery.hold(path, text, order, replaces)
-                )
-            except BaseException as e:
-                doc.recovery.failed(getattr(e, "torn", False))
-                raise
-            for decided in (lambda: doc.recovery.saved(order), *(claim.delete for claim in standing)):
-                with suppress(OSError):
-                    decided()
-            return data
+            with files.job():
+                try:
+                    data = files.save(
+                        path, text, style, known, lambda: doc.recovery.hold(path, text, order, replaces)
+                    )
+                except BaseException as e:
+                    doc.recovery.failed(getattr(e, "torn", False))
+                    if doc.closed:
+                        doc.release()
+                    raise
+                for decided in (lambda: doc.recovery.saved(order), *(claim.delete for claim in standing)):
+                    with suppress(OSError):
+                        decided()
+                return data
 
+        doc.recovery.begin()
         doc.writing = True
         try:
             data = await in_thread(write, name="save")
@@ -343,7 +366,7 @@ class Filing:
         if self.moment != moment or self._writing:
             self._app.show(f"{path.name} was not opened: something else was asked meanwhile", error=True)
             return
-        refused = self.unsaved
+        refused = text if self.unsaved else None
         doc.keeper.stop()
         self.doc = new = self._document(path, opened)
         self._app.load_document(opened.text)
@@ -445,10 +468,10 @@ class Filing:
         self._leaving_waits = self._leave_begins = False
         try:
             if await self._may_leave():
-                refused = self.unsaved
-                self.doc.keeper.stop()
+                doc, refused = self.doc, self._app.document_text if self.unsaved else None
+                doc.keeper.stop()
                 with guarded():
-                    self.doc.close(refused)
+                    at_most(PATIENCE, guarded()(partial(doc.close, refused)))
                 self._app.exit()
         finally:
             if has_turn:
@@ -459,7 +482,11 @@ class Filing:
         while True:
             now = self.doc, self._app.document_text
             if self.unsaved and now != given_up:
-                answer = await self.ask(ChoiceScreen("Save changes?", YES_NO_CANCEL))
+                self.doc.promised = self.doc.writing
+                question = "Save changes?"
+                if self.doc.promised:
+                    question += " (Still writing; No keeps a copy if it fails)"
+                answer = await self.ask(ChoiceScreen(question, YES_NO_CANCEL))
                 if answer == "y":
                     self._leaving_waits = True
                     if not await self._save():
@@ -484,8 +511,9 @@ class Filing:
 
     def keep_text(self) -> None:
         """The editor ends without having asked: write the last change to the recovery file."""
-        self.doc.keeper.close()
-        self.doc.release()
+        if not self.doc.closed:
+            self.doc.keeper.close()
+            self.doc.release()
 
 
 def _short(name: str, width: int = 30) -> str:

@@ -9,8 +9,11 @@ The rules, for every way through the editor:
 1. An own file belongs to one open document (`Recovery`). It is there as long as the document's text differs
    from what its file is known to have. While the file is being written that isn't known.
 2. It is deleted when the document was saved with this text or a newer one, when the text is the file's again,
-   or when the user gives it up with No. Never while the document's file is written in place, nor when that
-   ended badly (`held`): then the file may be cut off, and this is the only whole text.
+   or when the user gives it up with No. But No keeps it, with the newest text, if a save still runs, or ran
+   when the question was asked and failed since: the user may have said No only because the disk hangs. Then it
+   goes if that save ends well before the editor has gone; if not, it stays and is offered again.
+   Whatever the user says, it stays while the document's file is written in place, and when that ended badly
+   (`held`): the file may be cut off, and this is the only whole text.
 3. A lost text of another editor (`Claim`) is deleted only by No, by a save after it was recovered, or if the
    document's file has the same text. Recovered and then undone, or passed over with Escape, it stays. An own
    file that has grown out of a recovered text names that text's file, and takes it along when it is decided on.
@@ -127,10 +130,12 @@ class Recovery:
         self._count = itertools.count(1)
         self._order = 0  # of the newest text that was written or saved
         self._turn = threading.Lock()
-        self._saving = False  # between `hold` and `saved` or `failed`
+        self._runs = False  # a save, from `begin` to `saved` or `failed`
+        self._has_failed = False  # the last save
+        self._holds = False  # the save that runs is in place
         self._held_before: Path | None = None
         self._closed = False
-        self._refused = False  # with No, while it was held
+        self._refused = False  # with No, while a save ran
 
     def next_order(self) -> int:
         return next(self._count)
@@ -148,18 +153,22 @@ class Recovery:
             if not self._closed and not self.held:
                 self._remove()
 
+    def begin(self) -> None:
+        """A save of the document begins. `saved` or `failed` must follow. Doesn't wait for other threads."""
+        self._runs, self._has_failed = True, False
+
     def hold(self, path: Path, text: str, order: int, replaces: tuple[str, ...] = ()) -> None:
         """The file `path` is about to be written in place with this text. Raises if it can't be kept first."""
         with self._turn:
             if self.written and self._order > order:
                 text, order, replaces = self.written[1], self._order, self._replaces
             self._write(path, text, max(order, self._order), replaces)
-            self._held_before, self.held, self._saving = self.held, path, True
+            self._held_before, self.held, self._holds = self.held, path, True
 
     def saved(self, order: int) -> None:
         """The text of this number is in the document's file. Also after `close`."""
         with self._turn:
-            self.held, self._saving = None, False
+            self.held, self._holds, self._runs = None, False, False
             if self._order <= order or self._refused:
                 self._order = max(order, self._order)
                 self._remove()
@@ -169,36 +178,48 @@ class Recovery:
     def failed(self, torn: bool) -> None:
         """Saving has ended, and the document's file is as it was, unless `torn`. Also after `close`."""
         with self._turn:
-            if self._saving and not torn:
+            if self._holds and not torn:
                 self.held = self._held_before
-            self._saving = False
-            if self._refused and not self.held:
-                self._remove()
-            elif self._closed:
+            self._holds, self._runs, self._has_failed = False, False, True
+            if self._closed:
                 self._give_up_lock()
 
-    def close(self, last: Wanted | None = None, keep: bool = True, replaces: tuple[str, ...] = ()) -> None:
-        """The document is closed: write `last`, if given, and give up the lock. Without `keep`, delete the file,
-        or as soon as it isn't `held` any more.
+    def close(
+        self,
+        last: Wanted | None = None,
+        keep: bool = True,
+        replaces: tuple[str, ...] = (),
+        promised: bool = False,
+    ) -> bool:
+        """The document is closed, with `last` as its unsaved text. Whether no recovery file is left.
+
+        Without `keep` the text is given up, as rule 2 says. `promised`: a save ran when the user was asked.
         """
         free = self._turn.acquire(timeout=PATIENCE)
         try:
             if self._closed:
-                return
+                return False
             try:
-                if free and last and last != self.written:
-                    self._write(self.held or last[0], last[1], self.next_order(), replaces)
-                elif free and not keep and self.held:
-                    self._refused = True
-                elif free and not keep:
+                if not free:
+                    return False
+                if keep or self.held or self._runs or (promised and self._has_failed):
+                    self._refused = not keep and self._runs
+                    if last and last != self.written:
+                        self._write(self.held or last[0], last[1], self.next_order(), replaces)
+                else:
                     self._remove()
+                return self._file is None
             finally:
                 self._closed = True
-                if not self._saving:  # else whoever saves goes on until the process ends
+                if not self._runs:  # else the save gives it up when it ends
                     self._give_up_lock()
         finally:
             if free:
                 self._turn.release()
+
+    @property
+    def runs(self) -> bool:
+        return self._runs
 
     def find(self, path: Path | None) -> Claim | None:
         """The newest text of this document that an editor has left behind."""

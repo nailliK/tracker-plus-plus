@@ -9,6 +9,13 @@ from collections.abc import Callable
 from contextlib import suppress
 
 
+def at_most(seconds: float, function: Callable[[], object]) -> None:
+    """Run this and wait, but not for ever: a disk may hang. Then it goes on in the background."""
+    thread = threading.Thread(target=function, name="background", daemon=True)
+    thread.start()
+    thread.join(seconds)
+
+
 async def in_thread[T](function: Callable[..., T], *args: object, name: str = "background") -> T:
     """Like `asyncio.to_thread`, but a disk that hangs doesn't keep the program from ending."""
     loop = asyncio.get_running_loop()

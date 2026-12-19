@@ -419,3 +419,26 @@ def test_a_signal_during_a_save_leaves_no_temporary_file(terminal, tmp_path, sig
     assert t.ended() == 128 + sig and t.is_clean()
     assert list(folder.iterdir()) == [path] and path.read_text() == "old"
     assert texts_kept(tmp_path) == ["xold"]
+
+
+HANGS = """
+import threading, time
+from tracker_live import files
+right = files.flush
+files.flush = lambda fd: time.sleep(600) if threading.current_thread().name == "save" else right(fd)
+"""
+
+
+def test_leaving_with_no_while_the_disk_hangs_keeps_the_newest_text(terminal, tmp_path):
+    path = tmp_path / "set1.tidal"
+    path.write_text("old")
+    t = terminal("--port", "/dev/ptmx", str(path), code=HANGS + MAIN)
+    t.wait_for("set1.tidal")
+    t.type(b"a\x0fbc\x18")
+    t.wait_for("Save changes? (Still writing; No keeps a copy if it fails)")
+    t.type(b"n")
+    assert t.ended() == 0 and t.is_clean()
+    assert path.read_text() == "old" and texts_kept(tmp_path) == ["abcold"]
+    assert not list(tmp_path.glob(".tracker-live-*"))
+    t = terminal("--port", "/dev/ptmx", str(path))
+    t.wait_for(RECOVER)
