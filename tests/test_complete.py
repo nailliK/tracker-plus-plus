@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from tracker_live.complete import Candidate, Context, candidates, context_at
+from tracker_live.complete import Candidate, Context, candidates, context_at, name_end, on_synth_line
 from tracker_live.session import Library
 
 
@@ -71,6 +71,40 @@ def test_context(text, kind, prefix):
 def test_no_completion_here(text):
     text, offset = at_cursor(text)
     assert context_at(text, offset) is None
+
+
+@pytest.mark.parametrize(
+    "text,rest",
+    [
+        ('d1 $ s "bd|"', '"'),
+        ('d1 $ s "b|d_01*4"', "*4\""),
+        ('d1 $ s "b|d-0.1 sn"', ' sn"'),
+        ('d1 $ s "b|d', ""),
+        ("d1 $ fa|stGap' 2 $ x", " 2 $ x"),
+        ("d1 $ fa|\nst", "\nst"),
+        ('synth 4 "fa|t/glass pad" 3', '" 3'),
+        ('synth 4 "fa|t/glass 3', " 3"),
+    ],
+)
+def test_the_name_goes_on_behind_the_cursor(text, rest):
+    text, offset = at_cursor(text)
+    assert text[name_end(text, offset, context_at(text, offset).kind) :] == rest
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("synth 4 |", True),
+        ("|synth 4", True),
+        ('synth 4\n  "|"', True),
+        ("synth 4\n|", False),  # whatever comes there
+        ("synth 4\n\n|x", False),
+        ("synth 4\nd1 $ s |", False),
+        ("-- synth|", False),
+    ],
+)
+def test_on_a_synth_line(text, expected):
+    assert on_synth_line(*at_cursor(text)) is expected
 
 
 def test_only_the_cursors_line_counts():

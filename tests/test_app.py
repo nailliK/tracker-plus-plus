@@ -570,13 +570,6 @@ async def test_a_file_that_cannot_be_read_is_not_opened(tmp_path):
     assert (tmp_path / "latin.tidal").read_bytes() == b'd1 $ s "\xe9"'
 
 
-async def test_keys_that_come_later_say_so(tmp_path):
-    async with alone(tmp_path, text="abc") as d:
-        await d.press("ctrl+p")
-        assert "^P" in d.app.status_text and "yet" in d.app.status_text
-        assert d.area.text == "abc"
-
-
 @pytest.mark.parametrize("key", ["ctrl+x", "ctrl+q"])
 async def test_exit_at_once_with_nothing_unsaved(tmp_path, key):
     async with alone(tmp_path) as d:

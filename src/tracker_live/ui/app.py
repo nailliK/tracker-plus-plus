@@ -33,6 +33,7 @@ from tracker_live.session import NOT_CONNECTED, NOT_SENT, Outcome, Session
 from tracker_live.ui.code_area import CodeArea, CodeAreaApp, Replacement
 from tracker_live.ui.filing import Filing
 from tracker_live.ui.finding import Finding
+from tracker_live.ui.popup import Browsing, CompletingArea
 from tracker_live.ui.screens import HelpScreen, Over
 
 KEYS = " ^E Eval  ^A All  ^T Mute  ^K Hush  ^O Save  ^X Exit  ^G Help"
@@ -50,11 +51,6 @@ MARKERS = {
     "edited": ("● edited", "#d78700"),
     "muted": ("muted", "#8a8a8a"),
     "error": ("error", "#ff5f5f"),
-}
-
-# Commands that have no `command_` method yet.
-NOT_YET = {
-    "browse": "^P (browse)",
 }
 
 
@@ -104,7 +100,7 @@ class _Header(Widget):
         return Text(start + name + end + " " * (room - cell_len(name)) + state, no_wrap=True)
 
 
-class _Editor(CodeArea):
+class _Editor(CompletingArea):
     """Tells the app about commands, edits and keys at once, before the next key changes the text."""
 
     app: TrackerLiveApp
@@ -145,6 +141,7 @@ class TrackerLiveApp(CodeAreaApp):
         Binding("ctrl+x", "code_area_command('exit')", show=False, priority=True),
     ]
     CSS = """
+    Screen { layers: default popup; }
     _Header { height: 1; }
     _Editor, _Editor:focus {
         border: none;
@@ -166,8 +163,9 @@ class TrackerLiveApp(CodeAreaApp):
         self._clipboard_of_system = Clipboard()
 
         self._header = _Header()
-        self._area = _Editor(self.filing.text)
+        self._area = _Editor(self.filing.text, lambda: self.session.library)
         self._finding = Finding(self, self._area)
+        self._browsing = Browsing(self, self._area)
         self._message = Static("", id="message", markup=False)
 
         self.link = Link(find_port, self._on_event, self._on_link_state)
@@ -209,6 +207,7 @@ class TrackerLiveApp(CodeAreaApp):
     def compose(self) -> ComposeResult:
         yield self._header
         yield self._area
+        yield self._area.popup
         yield self._message
         yield Static(KEYS, id="keys", markup=False)
 
@@ -382,6 +381,9 @@ class TrackerLiveApp(CodeAreaApp):
     @guarded()
     def _session_changed(self) -> None:
         self._refresh_due = False
+        for names in (self._area, self._browsing):
+            with guarded():
+                names.library_changed()
         with guarded():  # if this fails, the markers must not claim that music plays
             self.text_changed()
         self._refresh_header()
@@ -406,11 +408,7 @@ class TrackerLiveApp(CodeAreaApp):
             self.text_changed()
         if name == "hush":
             return
-        command = getattr(self, f"command_{name}", None)
-        if command:
-            command()
-        else:
-            self._show(f"{NOT_YET[name]} isn't there yet", answer=True)
+        getattr(self, f"command_{name}")()
 
     def _text_is_known(self) -> bool:
         """False after a fault in `text_changed`, which is shown: an older text must not be evaluated."""
@@ -559,6 +557,9 @@ class TrackerLiveApp(CodeAreaApp):
 
     def command_find(self) -> None:
         self.filing.in_turn(self._finding.ask)
+
+    def command_browse(self) -> None:
+        self.filing.in_turn(self._browsing.ask)
 
     def command_help(self) -> None:
         self.filing.in_turn(lambda: self.filing.ask(HelpScreen()))

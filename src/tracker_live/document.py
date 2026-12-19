@@ -7,6 +7,7 @@ Offsets are character offsets; the wire format uses UTF-8 bytes.
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Literal
 
 # C isspace() in the "C" locale.
@@ -55,6 +56,7 @@ def _number(digits: str) -> int | None:
     return int(digits) if len(digits) <= 9 else None
 
 
+@lru_cache(maxsize=4096)  # after a key press all blocks but one are the same
 def _classify(body: str) -> tuple[str, int | None]:
     m = _WORD.match(body.lstrip(_SPACE))
     word = m.group() if m else ""

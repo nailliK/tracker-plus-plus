@@ -17,6 +17,7 @@ _SEPARATORS = set(" \t[]<>(){}*!~,|@?%/:")
 _NUMBER_AFTER = set("*!@?%/:")
 _NUMBER = re.compile(r"(?:[0-9]+(?:\.[0-9]+)?)?")  # also empty
 _NAME = re.compile(r"[A-Za-z0-9_']*\Z")
+_NAME_REST = re.compile(r"[A-Za-z0-9_']*")
 
 
 @dataclass(frozen=True)
@@ -110,6 +111,25 @@ def context_at(text: str, offset: int) -> Context | None:
     return Context("function", prefix, offset - len(prefix))
 
 
+def name_end(text: str, offset: int, kind: str) -> int:
+    """Where the name at the cursor ends: behind the cursor if that is in the middle of it."""
+    line_end = text.find("\n", offset)
+    rest = text[offset:] if line_end < 0 else text[offset:line_end]
+    if kind == "function":
+        return offset + _NAME_REST.match(rest).end()  # type: ignore[union-attr]
+    if kind == "patch" and '"' in rest:
+        return offset + rest.index('"')
+    ends = set(' \t"') if kind == "patch" else _SEPARATORS | {'"'}
+    return offset + next((i for i, c in enumerate(rest) if c in ends), len(rest))
+
+
+def on_synth_line(text: str, offset: int) -> bool:
+    """Whether the cursor is on a line, not a blank one, of a `synth` statement."""
+    begin = text.rfind("\n", 0, offset) + 1
+    line = text[begin:].partition("\n")[0]
+    return line.strip() != "" and text.startswith("synth", _block_start(text, begin))
+
+
 def _sound(inside: str, offset: int) -> Context | None:
     if inside.count("(") > inside.count(")"):
         return None  # a Euclidean rhythm: numbers
@@ -159,18 +179,18 @@ def candidates(ctx: Context, lib: Library, limit: int = 50) -> list[Candidate]:
         found = [(f["name"], f.get("sig", "")) for f in lib.functions if f.get("kind") != "op" and "name" in f]
     needle = ctx.prefix.lower()
     seen: set[str] = set()
-    front: list[Candidate] = []
-    back: list[Candidate] = []
+    front: list[tuple[str, str]] = []
+    back: list[tuple[str, str]] = []
     for text, detail in found:
         if text in seen:
             continue
         seen.add(text)
         at = text.lower().find(needle)
         if at == 0:
-            front.append(Candidate(text, detail))
+            front.append((text, detail))
         elif at > 0:
-            back.append(Candidate(text, detail))
-    return (front + back)[:limit]
+            back.append((text, detail))
+    return [Candidate(*names) for names in (front + back)[:limit]]
 
 
 def _synth_detail(s: dict) -> str:

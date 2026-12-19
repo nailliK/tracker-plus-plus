@@ -84,7 +84,7 @@ class Bottom(Over):
     """
 
 
-class _Line(Input):
+class PromptLine(Input):
     """Pastes the first line of the system's clipboard. Every key has its effect before the next one."""
 
     async def _on_key(self, event: events.Key) -> None:
@@ -122,7 +122,7 @@ class PromptScreen(Bottom):
     def compose(self) -> ComposeResult:
         with Horizontal(classes="line"):
             yield Static(f"{self._label} ", markup=False)
-            yield _Line(self._initial, select_on_focus=False, compact=True)
+            yield PromptLine(self._initial, select_on_focus=False, compact=True)
 
     @guarded()
     def on_input_submitted(self, event: Input.Submitted) -> None:
@@ -143,7 +143,7 @@ class FindScreen(PromptScreen):
         super().__init__("Find:", last)
         self._search = search
         self._searched = last
-        self._line = _Line(last, select_on_focus=True, compact=True)
+        self._line = PromptLine(last, select_on_focus=True, compact=True)
         self._note = Static("", markup=False)
 
     def compose(self) -> ComposeResult:
