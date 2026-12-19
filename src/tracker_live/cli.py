@@ -8,10 +8,10 @@ import asyncio
 import os
 import signal
 import sys
-from asyncio.subprocess import DEVNULL
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
+from subprocess import DEVNULL, Popen
 
 from tracker_live import simproc
 from tracker_live.link import find_tracker
@@ -50,26 +50,40 @@ async def build_simulator() -> None:
         return
     print("Building the simulator, once…", file=sys.stderr)
     try:
-        make = await asyncio.create_subprocess_exec(
-            "make", "sim", cwd=simproc.ROOT, stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL, start_new_session=True
+        # Not asyncio's: that collects a process by itself, and then its number can be used again.
+        make = Popen(
+            ["make", "sim"], cwd=simproc.ROOT, stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL, start_new_session=True
         )
-        try:
-            built = await make.wait() == 0
-        finally:
-            await _end(make)
     except OSError:
-        built = False
-    if not built:
+        make = None
+    if make:
+        try:
+            await _ended(make)
+            make.wait()
+        finally:
+            if make.returncode is None:
+                await _end(make)
+    if not make or make.returncode:
         raise _Problem(f"can't build the simulator. To see why, run `make sim` in {simproc.ROOT}")
 
 
-async def _end(leader: asyncio.subprocess.Process) -> None:
-    """End a process and its children, all in a session of their own, if they still run."""
-    with suppress(ProcessLookupError, PermissionError):  # none left, or only ones that have ended
+async def _ended(process: Popen) -> None:
+    """Returns when the process has ended, but leaves it to be collected."""
+    await asyncio.to_thread(os.waitid, os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+
+
+async def _end(leader: Popen) -> None:
+    """End a process and its children, all in a session of their own.
+
+    The process is collected last: until then its number, and so the group's, can't be anybody else's.
+    """
+    with suppress(ProcessLookupError, PermissionError):  # all have ended
         os.killpg(leader.pid, signal.SIGTERM)  # make then removes what is half built
-        with suppress(TimeoutError):
-            await asyncio.wait_for(leader.wait(), STOP_TIMEOUT)
+    with suppress(TimeoutError):
+        await asyncio.wait_for(_ended(leader), STOP_TIMEOUT)
+    with suppress(ProcessLookupError, PermissionError):
         os.killpg(leader.pid, signal.SIGKILL)
+    leader.wait()
 
 
 async def _run(args: argparse.Namespace) -> int:

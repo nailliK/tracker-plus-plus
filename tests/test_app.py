@@ -11,6 +11,7 @@ import pytest
 from textual import events
 
 from tracker_live.document import fnv1a, split_blocks
+from tracker_live.link import RequestTimeout
 from tracker_live.protocol import Message
 from tracker_live.session import Slot
 from tracker_live.simproc import SimProcess
@@ -229,10 +230,12 @@ async def test_the_cursor_stays_when_writing_goes_on_below_the_block(desk):
         await until(lambda: d.errors(0) == "fats")
 
 
-async def test_the_cursor_stays_in_a_new_block_where_the_blank_line_was(desk):
+@pytest.mark.parametrize("typed", ["d2 $ y", "-- note", "  "])
+async def test_the_cursor_stays_where_something_was_written_on_the_blank_line(desk, typed):
     async with desk(text=BAD + "\n\n", cursor=(2, 0)) as d:
         gate = d.hold_replies()
-        await d.press("ctrl+e", *"d2 $ y", "home")
+        await d.press("ctrl+e", *typed)
+        d.area.move_cursor((2, 0))
         gate.set()
         await until(lambda: "fats" in d.app.status_text)
         assert d.marker(0) == "error" and d.area.cursor_location == (2, 0)
@@ -467,6 +470,32 @@ async def test_the_work_per_key_grows_no_faster_than_the_text(tmp_path):
 
         few, many = fastest(250), fastest(2000)
         assert many < 24 * few  # 8 times the text; it was 64 times the work
+
+
+async def test_undoing_past_the_height_of_the_window(tmp_path):
+    async with alone(tmp_path) as d:
+        await d.press(*"d1 $ x", *["enter"] * 24, *["ctrl+z"] * 30)
+        assert d.area.text == "" and d.app.is_running
+
+
+async def test_a_frozen_device_is_reported_although_newer_text_waits(desk):
+    async with desk(text=GOOD) as d:
+        request = d.app.session._request
+        newest = asyncio.Event()
+
+        async def frozen(command, *args, body=None, **kw):
+            if command == "eval" and body == GOOD.encode():
+                raise RequestTimeout("no reply")
+            if command == "eval":
+                await newest.wait()
+            return await request(command, *args, body=body, **kw)
+
+        d.app.session._request = frozen
+        gate = d.hold_replies()
+        await d.press("ctrl+e", "space", "x", "ctrl+e")
+        gate.set()
+        await until(lambda: "did not answer" in d.app.status_text)
+        assert d.marker(0) == ""
 
 
 # ---- mute and hush -----------------------------------------------------------------------------

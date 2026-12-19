@@ -24,7 +24,7 @@ type _Key = tuple[str, int | None]
 class Evaluation:
     block: Block  # as it was when evaluated
     index: int | None  # where it is in `Evaluations.blocks` now; None once it was edited or removed
-    cursor: int  # where the cursor was then, counted from the start of the block
+    cursor: object  # where the cursor was then, in the caller's terms
 
 
 def _key(block: Block) -> _Key:
@@ -72,7 +72,7 @@ class Evaluations:
     """One evaluation at a time per slot. While one is on its way only the newest text waits.
 
     `evaluate` does one. `finished` is told its outcome, unless a newer one of the same slot waits: then
-    nothing is said of it. `spawn` runs a coroutine as a task.
+    only a missing answer is reported. `spawn` runs a coroutine as a task.
     """
 
     def __init__(
@@ -107,7 +107,7 @@ class Evaluations:
                 body = evaluation.block.body
                 evaluation.index = next((i for i in sorted(new) if self.blocks[i].body == body), None)
 
-    def submit(self, index: int, cursor: int = 0) -> None:
+    def submit(self, index: int, cursor: object = None) -> None:
         """Evaluate a block now, or as soon as the one before it in the same slot is answered."""
         evaluation = Evaluation(self.blocks[index], index, cursor)
         self._followed.add(evaluation)
@@ -125,7 +125,7 @@ class Evaluations:
         try:
             while evaluation := self._waiting.pop(key, None):
                 outcome = await self._evaluate(evaluation.block)
-                if key in self._waiting:
+                if key in self._waiting and not outcome.unanswered:
                     continue
                 if evaluation.index is not None:
                     if outcome.ok:

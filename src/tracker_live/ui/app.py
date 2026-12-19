@@ -305,7 +305,7 @@ class TrackerLiveApp(CodeAreaApp):
             return
         if block.kind == "hush":
             self._evaluations.drop_waiting_patterns()
-        self._evaluations.submit(self._evaluations.blocks.index(block), self._cursor() - block.start)
+        self._evaluations.submit(self._evaluations.blocks.index(block), self._place_after(block))
 
     def _evaluated(self, evaluation: Evaluation, outcome: Outcome) -> None:
         self._show(
@@ -326,8 +326,13 @@ class TrackerLiveApp(CodeAreaApp):
         """In the block, or where it was at the evaluation: that can be a blank line below the block."""
         if self._block_under_cursor() != block:
             return False
-        cursor = self._cursor()
-        return cursor <= block.end or cursor - block.start == evaluation.cursor
+        return self._cursor() <= block.end or self._place_after(block) == evaluation.cursor
+
+    def _place_after(self, block: Block) -> tuple[int, str]:
+        """How far behind the block the cursor is, and the text from there to the end of the cursor's line."""
+        row, _ = self._area.cursor_location
+        line_end = self._area.location_to_offset((row, len(self._area.document.get_line(row))))
+        return self._cursor() - block.end, self._area.text[block.end : line_end]
 
     def command_mute(self) -> None:
         block = self._block_under_cursor()

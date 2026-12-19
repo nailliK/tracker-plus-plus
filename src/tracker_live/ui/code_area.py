@@ -23,6 +23,9 @@ FLASH_OK_STYLE = Style.parse("white on #008700")
 FLASH_ERROR_STYLE = Style.parse("white on #d70000")
 FLASH_SECONDS = 0.2
 
+# TextArea's own limit, 50, is used up by 50 new lines.
+UNDO_STEPS = 10_000
+
 # Gap kept between the code and a row marker.
 MARKER_GAP = 2
 
@@ -58,6 +61,7 @@ class CodeArea(TextArea):
             text,
             soft_wrap=False,
             show_line_numbers=False,
+            max_checkpoints=UNDO_STEPS,
             **kwargs,
         )
         # The cursor-line style covers the whole row and is applied after
@@ -73,6 +77,33 @@ class CodeArea(TextArea):
 
     def action_command(self, name: str) -> None:
         self.post_message(self.Command(name))
+
+    # -- undo -------------------------------------------------------------
+    # Textual (8.2.8) has two faults here, and either one ends the app:
+    # - It looks up the cursor before moving it to where it was. The row may be gone by then, and if a
+    #   scrollbar also disappears, the lookup raises.
+    # - If one step undoes several edits, its list of screen rows can end up with more or fewer rows than
+    #   the text, and drawing raises.
+
+    @TextArea.cursor_location.getter
+    def cursor_location(self) -> tuple[int, int]:
+        """The cursor, which is always a place in the text and on a screen row."""
+        row, column = self.selection.end
+        # without soft wrap, every line is one row
+        return self.clamp_visitable((min(row, self.wrapped_document.height - 1), column))
+
+    def undo(self) -> None:
+        super().undo()
+        self._rebuild_rows()
+
+    def redo(self) -> None:
+        super().redo()
+        self._rebuild_rows()
+
+    def _rebuild_rows(self) -> None:
+        self.wrapped_document.wrap(self.wrap_width, self.indent_width)
+        self.scroll_cursor_visible()
+        self.refresh()
 
     # -- offsets ----------------------------------------------------------
 

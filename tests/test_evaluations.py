@@ -159,6 +159,17 @@ async def test_an_equal_block_does_not_stand_in_for_an_edited_one():
     assert b.finished == [(A, None, BAD)] and b.e.rejected == {}
 
 
+async def test_no_answer_is_reported_even_if_a_newer_text_waits():
+    b = Bench(A)
+    await b.submit(0)
+    b.write("d1 $ new")
+    await b.submit(0)
+    gone = Outcome(False, "gone", unanswered=True)
+    await b.answer(A, gone)
+    assert b.finished == [(A, None, gone)] and b.e.rejected == {}
+    assert b.sent == [A, "d1 $ new"]
+
+
 async def test_no_answer_says_nothing_about_the_block():
     b = Bench(A)
     await b.submit(0)

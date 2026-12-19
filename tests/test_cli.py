@@ -141,6 +141,30 @@ def test_a_missing_simulator_is_built(capfd, monkeypatch, tmp_path):
     assert "noise" not in "".join(capfd.readouterr())
 
 
+def test_make_is_not_signalled_once_it_has_ended(monkeypatch, tmp_path):
+    (tmp_path / "Makefile").write_text("sim:\n\ttrue\n")
+    monkeypatch.setattr(simproc, "ROOT", tmp_path)
+    monkeypatch.setattr(simproc, "PROGRAM", tmp_path / "tracker-sim")
+    signalled = []
+    monkeypatch.setattr(os, "killpg", lambda *args: signalled.append(args))
+    asyncio.run(cli.build_simulator())
+    (tmp_path / "Makefile").write_text("sim:\n\tfalse\n")
+    assert cli.main(["--sim"]) == 1
+    assert signalled == []
+
+
+def test_a_child_of_make_that_ignores_the_signal_is_killed(terminal, tmp_path):
+    pid = tmp_path / "pid"
+    (tmp_path / "Makefile").write_text(
+        f"sim:\n\ttrap '' TERM; echo $$$$ > {pid}.new; mv {pid}.new {pid}; while true; do sleep 1; done\n"
+    )
+    t = terminal("--sim", code=REPLACED + MAIN)
+    wait_until(pid.exists)
+    t.process.send_signal(signal.SIGTERM)
+    assert t.ended() == 128 + signal.SIGTERM
+    wait_until(lambda: gone(int(pid.read_text())))
+
+
 def test_a_simulator_that_does_not_start(capsys, monkeypatch, tmp_path):
     program = tmp_path / "tracker-sim"
     program.write_text("#!/bin/sh\necho 'it is broken' >&2\nexit 1\n")

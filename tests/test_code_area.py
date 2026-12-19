@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import time
+from random import Random
 
 import pytest
+from textual import events
 from textual.app import ComposeResult
+from textual.widgets.text_area import Selection
 
 from tracker_live.ui.code_area import CodeArea, CodeAreaApp
 
@@ -199,3 +202,142 @@ async def test_marker_keeps_the_row_background_and_uses_its_colour():
         marker_segment = list(area.render_line(1))[-1]
         assert marker_segment.text == "▶ playing"
         assert marker_segment.style.color.name == "green"
+
+
+# ---- undo, and the view in small windows (Textual looks up a cursor that is past the end) ------
+
+
+async def settled(pilot):
+    await pilot.pause()
+    await pilot.pause()
+
+
+async def test_undoing_many_lines_does_not_crash():
+    app = Host("")
+    async with app.run_test(size=(80, 22)) as pilot:
+        area = app.query_one(CodeArea)
+        area.focus()
+        await pilot.press(*"d1 $ x", *["enter"] * 24)
+        for _ in range(30):
+            await pilot.press("ctrl+z")
+        assert area.text == ""
+        for _ in range(30):
+            await pilot.press("ctrl+y")
+        assert area.text == "d1 $ x" + "\n" * 24
+        assert area.cursor_location == (24, 0)
+
+
+async def test_undoing_a_paste_does_not_crash():
+    text = "\n".join(f"l{i}" for i in range(12))
+    app = Host(text)
+    async with app.run_test(size=(80, 22)) as pilot:
+        area = app.query_one(CodeArea)
+        area.focus()
+        area.move_cursor(area.document.end)
+        app.post_message(events.Paste("\n".join(["d1 $ x"] * 12)))
+        await settled(pilot)
+        assert area.document.line_count == 23
+        await pilot.press("ctrl+z")
+        assert area.text == text and area.cursor_location == (11, 3)
+
+
+async def test_undoing_a_new_line_and_a_letter_in_one_step():
+    app = Host("one\ntwo\nthree")
+    async with app.run_test(size=(40, 6)) as pilot:
+        area = app.query_one(CodeArea)
+        area.focus()
+        # After an undo, Textual adds the next letter to the step before it: the new line.
+        await pilot.press("enter", "x", "ctrl+z", "y")
+        assert area.text == "\nyone\ntwo\nthree"
+        await pilot.press("ctrl+z")
+        assert area.text == "one\ntwo\nthree"
+        assert [text_of(area, y).strip() for y in range(4)] == ["one", "two", "three", ""]
+        await pilot.press("ctrl+y")
+        assert [text_of(area, y).strip() for y in range(5)] == ["", "yone", "two", "three", ""]
+
+
+@pytest.mark.parametrize("cursor_first", [False, True])
+@pytest.mark.parametrize("how", ["cut", "delete", "replace", "type", "api", "load", "redo"])
+async def test_a_large_selection_goes_and_the_scrollbar_with_it(how, cursor_first):
+    app = Host("\n".join(f"line {i}" for i in range(40)))
+    async with app.run_test(size=(80, 10)) as pilot:
+        area = app.query_one(CodeArea)
+        area.focus()
+        ends = ((2, 1), (39, 4))
+        area.selection = Selection(*(reversed(ends) if cursor_first else ends))
+        await settled(pilot)
+        if how in ("cut", "redo"):
+            await pilot.press("ctrl+u")
+        elif how == "delete":
+            await pilot.press("delete")
+        elif how == "type":
+            await pilot.press("x")
+        elif how == "replace":
+            app.post_message(events.Paste("a\nb"))
+        elif how == "api":
+            area.delete((0, 0), (39, 7))
+        else:
+            area.load_text("one")
+        await settled(pilot)
+        if how == "redo":
+            await pilot.press("ctrl+z", "ctrl+y")
+            await settled(pilot)
+        assert area.document.line_count <= 4
+        for row, column in area.selection:
+            assert row < area.document.line_count and column <= len(area.document.get_line(row))
+        assert area.scroll_offset.y == 0
+
+
+@pytest.mark.parametrize("seed", range(20))
+async def test_a_random_mix_of_edits_never_raises_and_can_be_undone(seed):
+    random = Random(seed)
+    first = "\n".join(f"d{i % 16 + 1} $ s \"x{i}\"" for i in range(random.choice([0, 3, 12])))
+    app = Host(first)
+    async with app.run_test(size=(40, random.randint(3, 8))) as pilot:
+        area = app.query_one(CodeArea)
+        area.focus()
+
+        def place():
+            row = random.randrange(area.document.line_count)
+            return row, random.randint(0, len(area.document.get_line(row)))
+
+        async def press(*keys):
+            # Without Pilot's wait after each key: several come before the screen is drawn again.
+            for key in keys:
+                app.post_message(events.Key(key, key if len(key) == 1 else None))
+            await pilot.pause(0.002)
+
+        for _ in range(120):
+            what = random.choice(
+                "type enter enter paste cut delete undo undo redo select move page scroll resize api".split()
+            )
+            if what == "type":
+                await press(*random.choices("abc$é", k=random.randint(1, 3)))
+            elif what == "enter":
+                await press(*["enter"] * random.randint(1, 8))
+            elif what == "paste":
+                app.post_message(events.Paste("\n".join(["pasted 😀"] * random.randint(1, 15))))
+            elif what in ("cut", "delete", "undo", "redo"):
+                key = {"cut": "ctrl+u", "delete": "backspace", "undo": "ctrl+z", "redo": "ctrl+y"}[what]
+                await press(*[key] * random.randint(1, 6))
+            elif what == "select":
+                area.selection = Selection(place(), place())
+            elif what == "move":
+                area.move_cursor(place())
+            elif what == "page":
+                await press(random.choice(["pageup", "pagedown", "shift+pagedown", "shift+up", "ctrl+home"]))
+            elif what == "scroll":
+                area.scroll_to(y=random.randint(0, 40), animate=False)
+            elif what == "resize":
+                await pilot.resize_terminal(random.randint(10, 60), random.randint(2, 12))
+            else:  # as a program may, with the selection left to follow
+                area.replace("z\n" * random.randint(0, 3), *sorted((place(), place())))
+            await pilot.pause(0.002)
+            for row, column in area.selection:
+                assert row < area.document.line_count and column <= len(area.document.get_line(row))
+        for _ in range(2000):
+            if not area.history.undo_stack:
+                break
+            area.undo()
+            await pilot.pause(0.002)
+        assert area.text == first
