@@ -37,7 +37,7 @@ from tracker_live.ui.filing import Filing
 from tracker_live.ui.finding import Finding
 from tracker_live.ui.keys import KeyOrder
 from tracker_live.ui.popup import CompletingArea
-from tracker_live.ui.screens import HelpScreen, Over
+from tracker_live.ui.screens import PASTE_TOO_LATE, HelpScreen, Over
 
 KEYS = " ^E Eval  ^A All  ^T Mute  ^K Hush  ^O Save  ^X Exit  ^G Help"
 SEARCHING = "○ Looking for a Tracker…"
@@ -128,7 +128,7 @@ class _Editor(CompletingArea):
                 if self.app.filing.moment == moment:
                     self.paste_at(text, place)
                 else:
-                    self.app.show("Not pasted: the clipboard came too late", error=True)
+                    self.app.show(PASTE_TOO_LATE, error=True)
 
             self.app.paste_from_clipboard(put)
 

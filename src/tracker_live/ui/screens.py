@@ -6,8 +6,10 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from contextlib import suppress
+from functools import partial
 from itertools import takewhile
 from typing import TYPE_CHECKING, ClassVar
+from weakref import WeakSet
 
 from rich.cells import cell_len, set_cell_size
 from rich.style import Style
@@ -23,6 +25,7 @@ from textual.widgets.input import Selection
 
 from tracker_live.faults import guarded
 from tracker_live.ui.bindings import run_bindings
+from tracker_live.ui.code_area import Place
 
 if TYPE_CHECKING:
     from tracker_live.ui.app import TrackerLiveApp
@@ -30,6 +33,8 @@ if TYPE_CHECKING:
 PATIENCE = 0.5  # seconds that closing waits for the keys before it
 
 CANCELS = ("escape", "ctrl+c", "ctrl+x", "ctrl+q")  # close whatever is over the editor
+
+PASTE_TOO_LATE = "Not pasted: the clipboard came too late"
 
 KEY_STYLE = Style(bold=True, underline=True)
 
@@ -112,6 +117,11 @@ class PromptLine(Input):
     PromptLine > .input--selection { background: ansi_default; color: ansi_default; text-style: reverse; }
     """
 
+    def __init__(self, value: str = "", **kwargs) -> None:
+        self._places: WeakSet[Place] = WeakSet()  # they follow the edits
+        self._value_followed = value  # after the last edit that they know of
+        super().__init__(value, **kwargs)
+
     @guarded()
     def watch_selection(self, selection: Selection) -> None:
         self.set_class(not selection.is_empty, "-selecting")
@@ -136,13 +146,61 @@ class PromptLine(Input):
 
     def action_paste(self) -> None:
         with guarded(asked=True):
-            self.app.paste_from_clipboard(self.paste)
+            start, end = sorted(self.selection)
+            place = Place((0, start), (0, end), self.selection)
+            self._forget_places_if_lost()
+            self._places.add(place)
+            self.app.paste_from_clipboard(partial(self._paste_at, place))
 
     def paste(self, text: str) -> None:
-        line = text.lstrip("\r\n").splitlines()
-        if line and self.is_attached:
-            self.replace(line[0], *sorted(self.selection))
+        """Put the first line in place of the selection."""
+        if line := _first_line(text):
+            self.replace(line, *sorted(self.selection))
             self._show_cursor()
+
+    # As `CodeArea.paste_at`, but what can't be followed is refused.
+
+    def _forget_places_if_lost(self) -> None:
+        """Every edit of Input's goes through `replace`. If one didn't, nobody knows where the places are."""
+        if self.value != self._value_followed:
+            self._places = WeakSet()
+            self._value_followed = self.value
+
+    def replace(self, text: str, start: int, end: int) -> None:
+        self._forget_places_if_lost()
+        start, end = sorted((max(0, start), min(len(self.value), end)))
+        super().replace(text, start, end)
+        self._value_followed = self.value
+        for place in self._places:
+            place.follow((0, start), (0, end), (0, start + len(text)))
+
+    def _paste_at(self, place: Place, text: str) -> None:
+        """`paste` as it would have been at the moment of `place`. Nothing typed or selected since is replaced."""
+        self._forget_places_if_lost()
+        (_, start), (_, end) = place.start, place.end
+        first, last = sorted(self.selection)
+        same = place.untouched and self.selection == place.selection
+        selected_since = not same and max(first, start) < min(last, end)
+        if not self.is_attached or place not in self._places or selected_since:
+            self.app.show(PASTE_TOO_LATE, error=True)
+        elif same:
+            self.paste(text)
+        elif line := _first_line(text):
+            by = len(line) - (end - start)
+            empty = self.selection.is_empty
+
+            def moved(at: int) -> int:
+                """Behind the text if it was right at the place, unless it is the end of a selection."""
+                return at + by if at >= end and (empty or at > start or at == first) else min(at, start)
+
+            selection = Selection(*map(moved, self.selection))
+            self.replace(line, start, end)
+            self.selection = selection
+            self._show_cursor()
+
+
+def _first_line(text: str) -> str:
+    return next(iter(text.lstrip("\r\n").splitlines()), "")
 
 
 class PromptScreen(Bottom):

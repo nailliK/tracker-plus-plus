@@ -209,3 +209,79 @@ async def test_in_a_prompt(tmp_path, clipboard):
         d.app.post_message(events.Paste("x\ny"))
         await until(lambda: d.bottom == "Save as: aname.tidalx")
         assert d.area.text == "abc"
+
+
+PROMPTS = {"ctrl+f": "Find:", "ctrl+r": "Open:", "ctrl+o": "Save as:", "ctrl+p": "Insert:"}
+
+
+async def prompt(d, key):
+    """Opens it, and returns its input."""
+    d.app.session.library.instruments = [{"name": "bd", "slot": "1"}]
+    await d.press(key)
+    await until(lambda: len(d.app.screen_stack) > 1 and any(PROMPTS[key] in line for line in d.screen()))
+    await d.pilot.pause()
+    return d.app.focused
+
+
+@pytest.mark.parametrize("key", PROMPTS)
+@pytest.mark.parametrize(
+    "before, behind, text, selected",
+    [
+        ("", "t y p e d", "PASTEDtyped", ""),
+        ("", "t y p e d shift+home", "PASTEDtyped", "typed"),
+        ("a b left", "x home", "aPASTEDxb", ""),
+        ("a b left", "home x", "xaPASTEDb", ""),
+        ("a b left", "backspace y", "PASTEDyb", ""),
+        ("a b c", "home shift+end", "abcPASTED", "abc"),
+        ("a b c shift+left", "end", "abPASTED", ""),
+        ("a b c shift+left", "x", "abPASTEDx", ""),
+        ("a b c shift+left", "home", "abPASTED", ""),
+        ("a b c", "ctrl+u", "PASTED", ""),
+    ],
+)
+async def test_a_slow_paste_in_a_prompt(tmp_path, slow, key, before, behind, text, selected):
+    """Where the cursor or the selection was at ^V, and never over anything that came since."""
+    async with alone(tmp_path) as d:
+        line = await prompt(d, key)
+        await d.press(*before.split())
+        await press_behind(d, *behind.split())
+        slow()
+        await until(lambda: "PASTED" in line.value)
+        assert (line.value, line.selected_text) == (text, selected)
+        if selected == "typed" or "end" in behind:
+            return
+        await d.press("z")  # the cursor is still behind the same letter
+        at = {"x home": 0, "home x": 1, "home": 0}.get(behind)
+        if at is not None:
+            assert line.value == text[:at] + "z" + text[at:]
+
+
+@pytest.mark.parametrize("behind", ["left shift+right", "home shift+end", "end shift+left"])
+async def test_a_slow_paste_in_a_prompt_spares_what_was_selected_since(tmp_path, slow, behind):
+    async with alone(tmp_path) as d:
+        line = await prompt(d, "ctrl+f")
+        await d.press("a", "b", "c", "shift+home")
+        await press_behind(d, *behind.split())
+        slow()
+        await d.says("Not pasted: the clipboard came too late")
+        assert line.value == "abc" and line.selected_text
+
+
+async def test_a_slow_paste_whose_place_in_a_prompt_is_unknown(tmp_path, slow):
+    async with alone(tmp_path) as d:
+        line = await prompt(d, "ctrl+f")
+        await press_behind(d, "a", "b")
+        line.value = "other"  # not an edit that could be followed
+        slow()
+        await d.says("Not pasted: the clipboard came too late")
+        assert line.value == "other"
+
+
+async def test_a_slow_paste_for_a_prompt_that_is_closed(tmp_path, slow):
+    async with alone(tmp_path) as d:
+        await prompt(d, "ctrl+f")
+        await press_behind(d, "escape")
+        await until(lambda: len(d.app.screen_stack) == 1)
+        slow()
+        await d.says("Not pasted: the clipboard came too late")
+        assert d.area.text == ""
