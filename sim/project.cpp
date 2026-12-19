@@ -40,8 +40,24 @@ bool readKind(std::istream& in, tc::InstrKind& out) {
     return true;
 }
 
+// A `load` line, looked at once the whole file is read: synthslots and the patch may come after it.
+struct LoadLine {
+    int number, slot, voices;
+    std::string patch;
+};
+
+std::string addLoad(const LoadLine& l, Project& p) {
+    if (l.slot < 1 || l.slot > p.synthSlots) return "expected a synth, 1 to " + std::to_string(p.synthSlots);
+    const std::vector<int> found = findPatches(p, l.patch);
+    if (found.size() != 1) return (found.empty() ? "no patch '" : "more than one patch '") + l.patch + "'";
+    const int most = p.patches[(size_t)found[0]].maxVoices;
+    if (l.voices < 1 || l.voices > most) return "expected voices, 1 to " + std::to_string(most);
+    p.loads.push_back({l.slot - 1, found[0], l.voices});
+    return "";
+}
+
 // One line without its LF. Returns what is wrong with it, "" = nothing.
-std::string parseItem(std::istream& in, Project& p) {
+std::string parseItem(std::istream& in, int number, Project& p, std::vector<LoadLine>& loads) {
     std::string item;
     in >> item;
     if (item == "tracks") {
@@ -68,15 +84,12 @@ std::string parseItem(std::istream& in, Project& p) {
         if (!readName(in, patch.name)) return "expected the patch's name in quotes";
         p.patches.push_back(patch);
     } else if (item == "load") {
-        int slot, voices;
-        std::string name;
-        if (!readNumber(in, 1, p.synthSlots, slot)) return "expected a synth, 1 to " + std::to_string(p.synthSlots);
-        if (!readName(in, name)) return "expected the patch's name in quotes";
-        const std::vector<int> found = findPatches(p, name);
-        if (found.size() != 1) return found.empty() ? "no patch '" + name + "' above" : "more than one patch '" + name + "'";
-        if (!readNumber(in, 1, p.patches[(size_t)found[0]].maxVoices, voices))
-            return "expected voices, 1 to " + std::to_string(p.patches[(size_t)found[0]].maxVoices);
-        p.loads.push_back({slot - 1, found[0], voices});
+        LoadLine l{};
+        l.number = number;
+        if (!(in >> l.slot)) return "expected the number of a synth";
+        if (!readName(in, l.patch)) return "expected the patch's name in quotes";
+        if (!(in >> l.voices)) return "expected a number of voices";
+        loads.push_back(l);
     } else {
         return "unknown item '" + item + "'";
     }
@@ -99,16 +112,19 @@ const char* defaultProject() {
 
 bool parseProject(const std::string& text, const std::string& name, Project& out, std::string& error) {
     out = Project();
+    std::vector<LoadLine> loads;
+    const auto check = [&](int number, const std::string& wrong) {
+        if (!wrong.empty()) error = name + ":" + std::to_string(number) + ": " + wrong;
+        return wrong.empty();
+    };
     std::istringstream lines(text);
     std::string line;
     for (int number = 1; std::getline(lines, line); number++) {
         std::istringstream in(line);
-        if (atEnd(in)) continue;
-        const std::string wrong = parseItem(in, out);
-        if (wrong.empty()) continue;
-        error = name + ":" + std::to_string(number) + ": " + wrong;
-        return false;
+        if (!atEnd(in) && !check(number, parseItem(in, number, out, loads))) return false;
     }
+    for (const LoadLine& l : loads)
+        if (!check(l.number, addLoad(l, out))) return false;
     return true;
 }
 

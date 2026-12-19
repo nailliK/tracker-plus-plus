@@ -371,11 +371,37 @@ void expectSilentUntilQuiet(const char* what) {
     // noise goes on for a while: nothing is answered
     for (int i = 0; i < 10; i++) {
         feed("8 unmute\n");
-        run(200);
+        run(150);
     }
     SEXPECT(drain() == "", "%s: input is discarded", what);
-    run(60);  // 260 ms after the last byte
+    run(60);  // 210 ms after the last byte
     expectReply("9 unmute\n", "@9 ok\n");
+}
+
+// Where the quiet ends, with the last look at the time just before the bytes come.
+void testQuiet() {
+    const struct {
+        uint32_t lastPoll, bytes;
+        bool taken;
+    } cases[] = {
+        {249, 250, true},  {199, 200, true},   {199, 205, true},  // as soon as it is quiet for long enough
+        {150, 150, false}, {198, 199, false},
+        {100, 250, false}, {0, 5000, false},  // held up: the bytes may have waited since the last look
+    };
+    for (auto& c : cases) {
+        start();
+        expectError("1 eval x\n", "1", "range");  // at 0 ms
+        for (uint32_t t = 0; t < c.lastPoll; t += 3) gS.poll(t);
+        gS.poll(c.lastPoll);
+        gNow = c.bytes;
+        expectReply("2 unmute\n", c.taken ? "@2 ok\n" : "");
+        if (c.taken) continue;
+        gS.poll(gNow + 199);  // discarded bytes start the time again
+        gNow += 199;
+        expectReply("3 unmute\n", "");
+        gS.poll(gNow + 200);
+        expectReply("4 unmute\n", "@4 ok\n");
+    }
 }
 
 void testRecovery() {
@@ -516,6 +542,31 @@ void testLit() {
     ask("3 lit off\n");
     gS.lit(0, 1, SrcRange{1, 2}, gR.nowMs(), 10);
     SEXPECT(drain() == "", "off again");
+}
+
+// The limit holds whatever the host asks for, and asking again loses no steps.
+void testLitAgain() {
+    start();
+    ask("1 lit on\n");
+    int lines = 0;
+    for (const uint32_t from = gNow; gNow - from < 3000;) {
+        pass();
+        gS.lit(0, 1, SrcRange{1, 2}, gR.nowMs(), 10);
+        lines += count(ask("2 lit on\n"), "@! lit ");
+    }
+    SEXPECT(lines >= 30 && lines <= 60, "%d lit lines in 3 s of lit on", lines);
+    lines = 0;
+    for (const uint32_t from = gNow; gNow - from < 3000;) {
+        pass();
+        ask("3 lit off\n4 lit on\n");
+        gS.lit(0, 1, SrcRange{1, 2}, gR.nowMs(), 10);
+        lines += count(drain(), "@! lit ");
+    }
+    SEXPECT(lines >= 30 && lines <= 60, "%d lit lines in 3 s of lit off and on", lines);
+    drain();
+    run(100);
+    gS.lit(0, 1, SrcRange{1, 2}, gR.nowMs(), 10);
+    SEXPECT(count(ask("5 lit on\n"), "@! lit ") == 1, "a step that waits is kept");
 }
 
 // Nobody reads for a while.
@@ -707,10 +758,12 @@ void testServer(int& pass, int& fail) {
     testSynth();
     testBadRequests();
     testPieces();
+    testQuiet();
     testRecovery();
     testText();
     testEvents();
     testLit();
+    testLitAgain();
     testBlocked();
     testMissedEvents();
     testNewHost();

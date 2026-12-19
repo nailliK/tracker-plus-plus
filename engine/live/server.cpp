@@ -12,7 +12,8 @@ namespace tl {
 namespace {
 
 constexpr uint32_t kBodyMs = 1000;   // a body may stop for this long
-constexpr uint32_t kQuietMs = 250;   // silence that ends SkipAll
+constexpr uint32_t kQuietMs = 200;   // silence that ends SkipAll; a host waits for 250
+constexpr uint32_t kHeldUpMs = 10;   // since the last poll(): longer, and input may have waited meanwhile
 constexpr uint32_t kLitEveryMs = 52; // 18 blocks of audio: just under 20 lines a second
 constexpr uint32_t kLitLateMs = 1000;  // a step that is over, and older than this, isn't sent any more
 constexpr int64_t kMaxId = 2147483647;
@@ -115,6 +116,10 @@ void Server::init(Runtime* runtime, LiveHost* host, const DeviceInfo& info) {
     host_ = host;
     info_ = info;
     load_ = 0;
+    lastPollMs_ = 0;
+    lit_ = false;
+    nsteps_ = firstStep_ = 0;
+    lastLitMs_ = runtime_->nowMs() - kLitEveryMs;
     connected();
 }
 
@@ -138,9 +143,8 @@ void Server::startSession() {
 }
 
 void Server::setLit(bool on) {
+    if (on != lit_) nsteps_ = firstStep_ = 0;
     lit_ = on;
-    nsteps_ = firstStep_ = 0;
-    lastLitMs_ = runtime_->nowMs() - kLitEveryMs;
     runtime_->setLit(on);
 }
 
@@ -153,6 +157,7 @@ int Server::synths() const {
 
 int Server::receive(const uint8_t* data, int len, uint32_t nowMs) {
     int i = 0;
+    if (nowMs - lastPollMs_ <= kHeldUpMs) endQuiet(nowMs);
     while (i < len) {
         if (input_ == Input::SkipAll) i = len;
         // Every reply has room before its request is read. Nothing fills the queue while a body comes
@@ -179,11 +184,16 @@ int Server::receive(const uint8_t* data, int len, uint32_t nowMs) {
     return i;
 }
 
-// Time limits are only looked at here: after a pass that took long, what came in meanwhile counts first.
+void Server::endQuiet(uint32_t nowMs) {
+    if (input_ == Input::SkipAll && nowMs - lastInputMs_ >= kQuietMs) input_ = Input::Request;
+}
+
+// After a pass that took long, what came in meanwhile counts first: receive() comes before this, and
+// doesn't take the time until now for quiet or for a body that stopped.
 void Server::poll(uint32_t nowMs) {
-    const uint32_t quiet = nowMs - lastInputMs_;
-    if (input_ == Input::SkipAll && quiet >= kQuietMs) input_ = Input::Request;
-    if (input_ == Input::Body && quiet >= kBodyMs) {
+    lastPollMs_ = nowMs;
+    endQuiet(nowMs);
+    if (input_ == Input::Body && nowMs - lastInputMs_ >= kBodyMs) {
         error("timeout", "the rest of the text didn't arrive");
         discardInput();
         lastInputMs_ = nowMs;

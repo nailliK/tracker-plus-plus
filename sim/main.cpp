@@ -38,7 +38,8 @@ constexpr char kUsage[] =
     "  --notes FILE|-       write every note as it would play:\n"
     "                       <ms> d<N> sample|synth <track or synth> <name> note=<n> vel=<v> dur=<ms> [mod=value ...]\n"
     "                       ms: the device clock. dur 0: plays out. vel 255: the instrument's own volume\n"
-    "  --reply-delay MS     take every request but `hello` MS later\n"
+    "  --reply-delay MS     take every request MS later, except `hello`: at once, or right after the\n"
+    "                       requests that still wait (a `hello` line that arrives in pieces is delayed)\n"
     "  --drop-after SECONDS once, pull the cable; plug it in again a second later\n"
     "  --load-time MS       how long a patch takes to load (default 300)\n"
     "  --fail-load NAME     loading this patch (or engine/patch) fails\n"
@@ -210,9 +211,10 @@ private:
         return n > 0 || (n < 0 && errno == EINTR);
     }
 
+    // Does it start with a whole `hello` line?
     static bool isHello(const std::string& bytes) {
         const size_t digits = bytes.find_first_not_of("0123456789");
-        return digits != std::string::npos && bytes.compare(digits, 7, " hello ") == 0;
+        return digits != std::string::npos && bytes.compare(digits, 7, " hello ") == 0 && bytes.find('\n') != std::string::npos;
     }
 
     void takeInput(uint32_t ms) {
@@ -229,9 +231,14 @@ private:
         // also with nobody there: the last one may have written something before it left
         const int n = inputSize_ < kMostInput ? port_.read(buf, sizeof buf) : 0;
         if (n > 0) {
-            const std::string bytes(buf, (size_t)n);
-            input_.push_back({ms + (isHello(bytes) ? 0 : (uint32_t)options_.replyDelayMs), bytes});
+            std::string bytes(buf, (size_t)n);
             inputSize_ += bytes.size();
+            while (isHello(bytes)) {
+                const size_t size = bytes.find('\n') + 1;
+                input_.push_back({ms, bytes.substr(0, size)});
+                bytes.erase(0, size);
+            }
+            if (!bytes.empty()) input_.push_back({ms + (uint32_t)options_.replyDelayMs, bytes});
         }
         while (!input_.empty() && (int32_t)(ms - input_.front().dueMs) >= 0) {
             std::string& bytes = input_.front().bytes;

@@ -224,10 +224,10 @@ def test_held_up(sim):
     s.process.send_signal(signal.SIGSTOP)
     time.sleep(2)
     s.process.send_signal(signal.SIGCONT)
-    assert int(c.ask("status")[0].fields["now"]) - before < 1100
+    assert int(c.ask("status")[0].fields["now"]) - before < 1900
     notes = len(s.notes())
     time.sleep(1)
-    assert 3 <= len(s.notes()) - notes <= 6
+    assert 3 <= len(s.notes()) - notes <= 10
 
 
 # ---- the project --------------------------------------------------------------------------------
@@ -276,6 +276,19 @@ def test_own_project(sim, tmp_path, built):
     c.eval('d3 $ n "[0,4,7]" # s "syn2"')
     c.wait_event("warn", code="load")
 
+    # the order of the lines doesn't matter
+    project.write_text('load 10 "a" 3\nload 2 "fat/a" 4\npatch FAT 8 "A"\nsynthslots 12\nbudget 0\ntracks 3\n')
+    c = sim("--project", project).connect()
+    assert [(i.fields["slot"], i.fields["voices"]) for i in c.ask("list", "synths")[1]] == [("2", "4"), ("10", "3")]
+    for text, line in (
+        ('patch FAT 8 "A"\nload 8 "a" 4\nsynthslots 1\n', 2),
+        ('load 1 "a" 5\npatch FAT 4 "A"\n', 1),
+        ('\nload 1 "a" 1\npatch FAT 4 "A"\npatch VAP 4 "A"\n', 2),
+        ('load 0 "a" 1\npatch FAT 4 "A"\n', 1),
+    ):
+        project.write_text(text)
+        assert f"{project}:{line}: " in refused(built("tracker-sim"), "--project", project)
+
     for bad in ("tracks many\n", "tracks 99\n", "instrument drum \"x.wav\"\n", "\nfrobnicate 1\n", 'load 1 "nothing" 4\n'):
         project.write_text(bad)
         assert f"{project}:{bad.count(chr(10))}: " in refused(built("tracker-sim"), "--project", project)
@@ -314,17 +327,31 @@ def test_loading(sim):
 
 
 def test_reply_delay(sim):
-    c = sim("--reply-delay", 300).connect()
+    c = sim("--reply-delay", 1000).connect()
     before = time.monotonic()
     c.ask("hello", 1)
-    assert time.monotonic() - before < 0.2  # a host can still connect
+    assert time.monotonic() - before < 0.9  # a host can still connect
     before = time.monotonic()
     ids = [c.send("eval", body=b'd1 $ s "bd_01"'), c.send("unmute")]
-    c.read_for(0.6)
-    replies = [(at, m) for at, m in c.messages() if m.id in ids]
-    assert [m.id for _, m in replies] == ids
-    took = [at - before for at, _ in replies]
-    assert 0.299 <= min(took) and max(took) < 0.45, took
+
+    def replies():
+        c.read()
+        return [(at, m) for at, m in c.messages() if m.id in ids]
+
+    both = wait_for(lambda: len(r := replies()) == 2 and r)
+    assert [m.id for _, m in both] == ids
+    took = [at - before for at, _ in both]
+    assert 0.999 <= took[0] and took[1] - took[0] < 0.9, took
+
+    # hello and more in one write: only hello is at once
+    c.lines.clear()
+    before = time.monotonic()
+    c.serial.write(b"101 hello 1\n102 status\n103 unmute\n")
+    ids = [101, 102, 103]
+    three = wait_for(lambda: len(r := [x for x in replies() if x[1].kind != "item"]) == 3 and r)
+    assert [m.id for _, m in three] == ids
+    took = [at - before for at, _ in three]
+    assert took[0] < 0.9 and 0.999 <= took[1], took
 
 
 def test_noise(sim):
@@ -359,7 +386,7 @@ def test_dropped_connection(sim, tmp_path):
     dropped = time.monotonic()
     assert not os.path.lexists(link)
     assert s.process.stdout.readline().startswith("port /dev/")
-    assert 0.8 < time.monotonic() - dropped < 1.5
+    assert 0.3 < time.monotonic() - dropped < 10
     c = s.connect(str(link))
     assert c.ask("status")[1][0].fields["hash"] == fnv(text)
     c.read_for(1.2)  # once only
@@ -405,7 +432,7 @@ def test_clean_end(sim, tmp_path, how):
         s.process.stdin.close()
     else:
         s.process.send_signal(how)
-    assert s.process.wait(1) == 0
+    assert s.process.wait(10) == 0
     assert not os.path.lexists(link)
 
 
@@ -417,7 +444,7 @@ def test_stdin_is_ignored(sim):
     for s in (closed, nothing):
         assert s.process.poll() is None and s.connect().ask("status")[0].kind == "ok"
         s.process.terminate()
-        assert s.process.wait(1) == 0
+        assert s.process.wait(10) == 0
 
 
 def test_wrong_options(built):

@@ -505,9 +505,11 @@ How the device plays what `eval` accepts.
 - Input is read in order. A body or line over its limit gets `err code=toolong`;
   a bad length argument gets `err code=range`; a body that stops for 1 s before
   all its bytes arrive gets `err code=timeout`. After any of these the device
-  **discards all input until the line has been quiet for 250 ms**, then reads
-  requests again. The host MUST wait for 250 ms of silence after such a reply
-  before it sends the next request.
+  **discards all input until the line has been quiet for 200 ms**, then reads
+  requests again. The host MUST wait for at least 250 ms of silence after such a
+  reply before it sends the next request. The 50 ms between the two are a margin:
+  neither side's clock or main loop is exact, and a request that came a moment
+  too early would be discarded.
 - A line whose id is missing or invalid cannot be answered: the device ignores
   it (discarding to the next LF) and the host will time out. This also goes for a
   line over the limit: without a valid id it is skipped to its LF, and there is

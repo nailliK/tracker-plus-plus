@@ -116,6 +116,7 @@ private:
     void takeBody();
     void hello(const Word& version);
     bool patternSlot(const Word& w, int& slot);  // false = not one, and the reply says so
+    void endQuiet(uint32_t nowMs);  // of SkipAll, if it has been long enough
     void discardInput() { input_ = Input::SkipAll; }
 
     // output
@@ -144,7 +145,7 @@ private:
     int load_ = 0;
 
     Input input_ = Input::Request;
-    uint32_t lastInputMs_ = 0;
+    uint32_t lastInputMs_ = 0, lastPollMs_ = 0;
     char request_[kMaxLine];
     int requestLen_ = 0;
     char body_[Runtime::kMaxBody];

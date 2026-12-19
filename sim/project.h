@@ -30,7 +30,7 @@ struct Project {
     std::vector<Load> loads;
 };
 
-// Reads a project (format: sim/default.project). `name` is for messages. False, and `error`, if it is wrong.
+// Reads a project (format: sim/default.project); the order of its lines doesn't matter. `name` is for messages. False, and `error`, if it is wrong.
 bool parseProject(const std::string& text, const std::string& name, Project& out, std::string& error);
 // The one built in, sim/default.project.
 const char* defaultProject();
