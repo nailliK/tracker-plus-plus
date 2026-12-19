@@ -23,7 +23,7 @@ constexpr int kBlockSamples = 128;
 constexpr int kRingSize = 128;           // entries per slot (power of two)
 constexpr int kMaxMods = 10;
 constexpr int kMaxPendingOffs = 16;      // synth notes per slot (chords)
-constexpr int kMaxSampleOffs = 4;        // samples per slot, apart from those: more than it has players
+constexpr int kMaxSampleOffs = 4;        // samples per slot, apart from those: at least its players
 
 // Note: a sample; Synth: a synth note. Any slot can hold both. Control is
 // never made here (upstream: MIDI messages without a note).
@@ -351,9 +351,8 @@ private:
     volatile uint32_t hushReq_;   // incremented by hush()
     uint32_t hushSeen_;
     uint8_t rr_;                  // round-robin start among the slots
-    Off off_[kSlots][kMaxPendingOffs + kMaxSampleOffs];  // synth notes, then samples
+    Off off_[kSlots][kMaxPendingOffs + kMaxSampleOffs];  // synth notes, then samples (oldest first)
     uint8_t nOff_[kSlots];        // active entries per off_ row
-    uint8_t nextSampleOff_[kSlots];  // the samples' places are used in turn
     uint32_t capTail_[kSlots];    // ring tail when the cap last held the slot back: what is before
                                   // it was queued in time (truncate() lowers it with the tail)
 

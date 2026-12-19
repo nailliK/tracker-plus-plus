@@ -63,8 +63,9 @@ Every change to a vendored file is listed here.
     among 8 places; it used to stop taking names when full. `trackerLibIssue` lost its `slot` argument, and the
     texts about MIDI slots went. `sampleToken` shares its rule with `patchToken`.
   - `core/scheduler.h`, `core/scheduler.cpp`: `EntryKind::Synth`; `Mapper::begin` gets the version;
-    `kMaxPendingOffs` is 16 (was 8) and for synth notes; samples have `kMaxSampleOffs` places of their own, used in
-    turn. Synth notes held back by the start cap are played late instead of dropped (`capTail_`). `tick` goes by the entry's kind where it went by the slot: the start cap,
+    `kMaxPendingOffs` is 16 (was 8) and for synth notes; samples have `kMaxSampleOffs` places of their own, and when
+    those are full the one started first is released. Synth notes held back by the start cap are played late instead
+    of dropped (`capTail_`). `tick` goes by the entry's kind where it went by the slot: the start cap,
     `setSlotPlayers` and the cut of pending noteOffs are about samples only. The round robin covers all slots.
   - `tests/test_mapping.cpp`: `testMidi` replaced by `testSynth`; the MIDI half of `testThroughScheduler` uses two
     synths instead of two channels; `testTrackerCheck` has no slot kinds, and its MIDI cases check that both kinds

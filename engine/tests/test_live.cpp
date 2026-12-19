@@ -1343,10 +1343,10 @@ void testPendingOffs() {
 
 int endOf(const Entry& e) { return (int)(((int64_t)e.block * kBlockSamples + e.offset + e.dur) / kBlockSamples); }
 
-// The synth notes of `code` in d1 up to cycle 6 at 3 players: "start-length " in blocks, length -1 if still held.
-std::string synthLengths(const std::string& code, TagVoice& v) {
+// The synth notes of `code` in d1 up to cycle 6: "start-length " in blocks, length -1 if still held.
+std::string synthLengths(const std::string& code, int players, TagVoice& v) {
     startMapped();
-    gS.setSlotPlayers(3);
+    gS.setSlotPlayers(players);
     if (!evaluate(("d1 $ " + code).c_str(), 0)) return "";
     playTo(Q{6, 1}, v);
     std::string out;
@@ -1354,6 +1354,49 @@ std::string synthLengths(const std::string& code, TagVoice& v) {
         if (o.e.kind == EntryKind::Synth)
             out += std::to_string(o.at) + "-" + std::to_string(o.offs ? o.offAt - (int)o.at : -1) + " ";
     return out;
+}
+
+// How many samples of `v` (one slot) have a wrong noteOff. A start leaves the newest `voices` - 1 of those still
+// ringing and cuts the rest (`cut` counts them). One that isn't cut ends when planned, a cut one at any time after.
+int wrongSampleOffs(const TagVoice& v, int players, int& cut) {
+    std::vector<const TagVoice::On*> s;
+    for (const TagVoice::On& o : v.on)
+        if (o.e.kind == EntryKind::Note) s.push_back(&o);
+    std::vector<int> cutAt(s.size(), -1);
+    cut = 0;
+    for (size_t i = 0; i < s.size(); i++) {
+        int others = std::min((int)s[i]->e.voices, players) - 1;
+        for (size_t j = i; j-- > 0;)  // the newest first
+            if (cutAt[j] < 0 && endOf(s[j]->e) > (int)s[i]->at && others-- <= 0) cutAt[j] = (int)s[i]->at, cut++;
+    }
+    int bad = 0;
+    for (size_t i = 0; i < s.size(); i++) {
+        const int end = endOf(s[i]->e);
+        if (end >= (int)gS.block()) bad += cutAt[i] < 0 && s[i]->offs != 0;
+        else bad += s[i]->offs != 1 || !s[i]->offOk || (cutAt[i] < 0 ? s[i]->offAt != end : s[i]->offAt < cutAt[i]);
+    }
+    return bad;
+}
+
+// A long sample isn't released because short ones came and went.
+void testSampleOffs() {
+    const struct {
+        const char* code;
+        bool cuts;  // some samples are cut by later ones
+    } cases[] = {{"stack [s \"bass\" # sustain 1.5 # voices 3, s \"kick*16\" # sustain 0.03 # voices 3]", false},
+                 {"stack [s \"bass\" # sustain 1.5 # voices 3, s \"kick*8\" # sustain 0.05 # voices 3, s \"syn1\"]", false},
+                 {"stack [s \"bass\" # sustain 1 # voices 2, s \"kick*8\" # sustain 0.05 # voices 2]", false},
+                 {"s \"kick*32\" # sustain \"0.03 1.5 0.05 3 0.2 1 0.01\" # voices \"3 2 3 1 3\"", true},
+                 {"s \"kick*32\" # sustain \"2 0.01 0.1 0.15 0.12\" # voices 3", true}};
+    for (const auto& c : cases)
+        for (int players : {3, 4}) {
+            TagVoice v;
+            synthLengths(c.code, players, v);
+            int cut = 0;
+            const int bad = wrongSampleOffs(v, players, cut);
+            LEXPECT(v.count(EntryKind::Note) > 40 && bad == 0 && (cut > 0) == c.cuts, "%d players, %s: %d of %d noteOffs wrong, %d cut",
+                    players, c.code, bad, v.count(EntryKind::Note), cut);
+        }
 }
 
 // Held samples never end a synth note of the same pattern early, nor the other way round.
@@ -1366,24 +1409,18 @@ void testOffsOfMixedPattern() {
                  {"s \"syn1\"", "s \"kick*8\" # legato 20"},
                  {chord16, "s \"kick*8\" # legato 0.5"},
                  {chord16, "s \"kick*8\" # sustain \"3 3 3 3 3 3 3 0.05\""}};
-    for (const auto& c : cases) {
-        TagVoice alone, both;
-        const std::string want = synthLengths(c.synths, alone);
-        const std::string got = synthLengths("stack [" + std::string(c.synths) + ", " + c.samples + "]", both);
-        LEXPECT(!want.empty() && got == want, "synth notes with %s: %s\n  without: %s", c.samples, got.c_str(), want.c_str());
-        // a sample whose player isn't taken by three later ones ends on time; no other rings on either
-        std::vector<const TagVoice::On*> s;
-        for (const TagVoice::On& o : both.on)
-            if (o.e.kind == EntryKind::Note) s.push_back(&o);
-        int bad = 0;
-        for (size_t i = 0; i < s.size(); i++) {
-            const int end = endOf(s[i]->e);
-            if (end >= (int)gS.block()) continue;
-            const bool taken = i + 3 < s.size() && (int)s[i + 3]->at <= end;
-            bad += s[i]->offs != 1 || !s[i]->offOk || (!taken && s[i]->offAt != end);
+    for (const auto& c : cases)
+        for (int players : {3, 4}) {
+            TagVoice alone, both;
+            const std::string want = synthLengths(c.synths, players, alone);
+            const std::string got = synthLengths("stack [" + std::string(c.synths) + ", " + c.samples + "]", players, both);
+            LEXPECT(!want.empty() && got == want, "%d players, synth notes with %s: %s\n  without: %s", players, c.samples, got.c_str(),
+                    want.c_str());
+            int cut;
+            const int bad = wrongSampleOffs(both, players, cut);
+            LEXPECT(both.count(EntryKind::Note) >= 40 && bad == 0, "%d players, %s: %d of %d noteOffs wrong", players, c.samples, bad,
+                    both.count(EntryKind::Note));
         }
-        LEXPECT(s.size() >= 40 && bad == 0, "%s: %d of %zu samples without their noteOff", c.samples, bad, s.size());
-    }
 }
 
 // Synth notes behind samples that wait for the cap start late, but they start.
@@ -1514,6 +1551,7 @@ void testLive(int& pass, int& fail) {
     testNameCache();
     testSynthChords();
     testPendingOffs();
+    testSampleOffs();
     testOffsOfMixedPattern();
     testStartCap();
     testCapKeepsSynths();

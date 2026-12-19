@@ -88,7 +88,6 @@ void Scheduler::init(Program* live, Event* buf, int cap, Mapper* mapper, Entry* 
     }
     memset(off_, 0, sizeof off_);
     memset(nOff_, 0, sizeof nOff_);
-    memset(nextSampleOff_, 0, sizeof nextSampleOff_);
     memset(capTail_, 0, sizeof capTail_);
     litSrc_ = nullptr;
     litRing_ = nullptr;
@@ -663,10 +662,24 @@ void Scheduler::tick(Voice& v) {
                 uint64_t at = (uint64_t)e.block * kBlockSamples + e.offset + e.dur;
                 Off* slotFor = nullptr;
                 if (sample) {
-                    // in turn: one still pending there has had kMaxSampleOffs
-                    // samples start after it, so its player is taken
-                    slotFor = &offs[kMaxPendingOffs + nextSampleOff_[i]];
-                    nextSampleOff_[i] = (uint8_t)((nextSampleOff_[i] + 1) % kMaxSampleOffs);
+                    // kept in the order they started: close the gaps, go last.
+                    // All places taken = kMaxSampleOffs others not ended yet,
+                    // and this start keeps at most players_ - 1, the newest:
+                    // the first one's player is taken, so its place can go
+                    Off* s = &offs[kMaxPendingOffs];
+                    int n = 0;
+                    for (int j = 0; j < kMaxSampleOffs; j++)
+                        if (s[j].active) {
+                            if (n != j) s[n] = s[j], s[j].active = false;
+                            n++;
+                        }
+                    if (n == kMaxSampleOffs) {
+                        v.noteOff(i, s[0].chan, s[0].note, 0, s[0].tag);
+                        nOff_[i]--;
+                        for (n = 0; n < kMaxSampleOffs - 1; n++) s[n] = s[n + 1];
+                        s[n].active = false;
+                    }
+                    slotFor = &s[n];
                 } else {
                     slotFor = &offs[0];  // a free place, or the one due first
                     for (int j = 1; j < kMaxPendingOffs && slotFor->active; j++)
