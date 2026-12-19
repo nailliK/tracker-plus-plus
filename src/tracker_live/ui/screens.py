@@ -26,6 +26,7 @@ from textual.widgets.input import Selection
 from tracker_live.faults import guarded
 from tracker_live.ui.bindings import run_bindings
 from tracker_live.ui.code_area import Place
+from tracker_live.ui.slot_line import SIGNS_EXPLAINED
 
 if TYPE_CHECKING:
     from tracker_live.ui.app import TrackerLiveApp
@@ -51,6 +52,7 @@ HELP = [
     ("^O ^R", "Save / open"),
     ("^G", "Help"),
     ("^X", "Exit (^Q does the same)"),
+    ("Slots", SIGNS_EXPLAINED),
 ]
 
 
@@ -269,7 +271,7 @@ class FindScreen(PromptScreen):
 
 
 class HelpScreen(Over):
-    """Every key."""
+    """Every key, and the signs of the line of slots."""
 
     DEFAULT_CSS = """
     HelpScreen { background: $background; }

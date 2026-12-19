@@ -519,7 +519,7 @@ async def test_layout(tmp_path, size):
         assert len(lines) == size[1]
         assert lines[0].startswith(" tracker-live  a-rather" if size[0] == 120 else " a-r") and " * " in lines[0]
         assert lines[0].rstrip().endswith("○ Looking for a Tracker…")
-        assert set(lines[1]) == set(lines[-3]) == {"─"}
+        assert set(lines[1]) == set(lines[-4]) == {"─"}
         assert lines[-1].rstrip() == KEYS[: size[0]].rstrip()
 
 

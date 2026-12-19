@@ -30,7 +30,7 @@ from tracker_live.link import Link, LinkDown, LinkState, RequestTimeout
 from tracker_live.message_line import Line, MessageLine
 from tracker_live.notices import SEPARATOR, Notices
 from tracker_live.protocol import PROTOCOL_VERSION, Message
-from tracker_live.session import NOT_CONNECTED, NOT_SENT, Outcome, Session
+from tracker_live.session import NOT_CONNECTED, NOT_SENT, Marker, Outcome, Session
 from tracker_live.ui.browser import Browsing
 from tracker_live.ui.code_area import CodeArea, CodeAreaApp, Replacement
 from tracker_live.ui.filing import Filing
@@ -38,6 +38,7 @@ from tracker_live.ui.finding import Finding
 from tracker_live.ui.keys import KeyOrder
 from tracker_live.ui.popup import CompletingArea
 from tracker_live.ui.screens import PASTE_TOO_LATE, HelpScreen, Over
+from tracker_live.ui.slot_line import LEAST_HEIGHT, STATES, SlotLine
 
 KEYS = " ^E Eval  ^A All  ^T Mute  ^K Hush  ^O Save  ^X Exit  ^G Help"
 SEARCHING = "○ Looking for a Tracker…"
@@ -47,14 +48,6 @@ EVALUATING_ALL = "Evaluating all…"
 LIT_INTERVAL = 1 / 30  # seconds between two pictures while something is lit
 
 _log = logging.getLogger(__name__)
-
-MARKERS = {
-    "playing": ("▶ playing", "green"),
-    "queued": ("… queued", "cyan"),
-    "edited": ("● edited", "yellow"),
-    "muted": ("muted", "default"),
-    "error": ("error", "red"),
-}
 
 
 def _no() -> bool:
@@ -171,6 +164,7 @@ class TrackerLiveApp(CodeAreaApp):
         self._area = _Editor(self.filing.text, lambda: self.session.library)
         self._finding = Finding(self, self._area)
         self._browsing = Browsing(self, self._area)
+        self._slot_line = SlotLine()
         self._message = Static("", id="message", markup=False)
 
         self.link = Link(find_port, self._on_event, self._on_link_state)
@@ -213,6 +207,7 @@ class TrackerLiveApp(CodeAreaApp):
         yield self._header
         yield self._area
         yield self._area.popup
+        yield self._slot_line
         yield self._message
         yield Static(KEYS, id="keys", markup=False)
 
@@ -221,6 +216,10 @@ class TrackerLiveApp(CodeAreaApp):
             await self.keys.take(event)
         else:
             await super().on_event(event)
+
+    @guarded()
+    def on_resize(self, event: events.Resize) -> None:
+        self._slot_line.display = event.size.height >= LEAST_HEIGHT
 
     async def on_mount(self) -> None:
         logging.getLogger(LOGGER).addHandler(self._faults)
@@ -280,18 +279,20 @@ class TrackerLiveApp(CodeAreaApp):
         self._header.refresh()
 
     def _refresh_marks(self) -> None:
-        """Markers, errors, flashes and lit words, at the places where their blocks are now."""
-        blocks = self._evaluations.blocks
-        playing = self.session.markers(blocks)
+        """Markers, errors, flashes and lit words, at the places where their blocks are now, and the line of slots."""
+        blocks, rejected = self._evaluations.blocks, self._evaluations.rejected
+        shown = self.session.markers(blocks) | dict.fromkeys(rejected, "error")
+        self._refresh_slot_line(blocks, shown)
         markers, errors = {}, []
         for i, b in enumerate(blocks):
-            if i in self._evaluations.rejected:
-                marker, span = "error", self._evaluations.rejected[i]
+            marker = shown.get(i)
+            if i in rejected:
+                span = rejected[i]
             else:
-                marker = playing.get(i)
                 span = self.session.error_span(b) if marker == "error" else None
             if marker:
-                markers[self._area.offset_to_location(b.start)[0]] = MARKERS[marker]
+                look = STATES[marker]
+                markers[self._area.offset_to_location(b.start)[0]] = look.marker, look.colour
             if span:
                 errors.append(_visible(b, span))
         self._area.set_markers(markers)
@@ -300,6 +301,14 @@ class TrackerLiveApp(CodeAreaApp):
         self._lighting.keep(lambda i: self.session.sounds(blocks[i].slot))
         self._draw_lit()
         self._notices.check()
+
+    def _refresh_slot_line(self, blocks: list[Block], shown: dict[int, Marker]) -> None:
+        """`shown`: the markers beside the code, by the index of their block."""
+        states: dict[int, Marker | None] = {}  # after a fault: it must not claim that something plays
+        with guarded():
+            states = self.session.slot_states(blocks, shown)
+        with guarded():
+            self._slot_line.show(states)
 
     def _place_of(self, evaluation: Evaluation) -> tuple[int, int]:
         if evaluation.index is None:

@@ -18,6 +18,7 @@ from tracker_live.faults import guarded
 from tracker_live.session import Library
 from tracker_live.ui.popup import CompletingArea, Lists, Names, lists_of, same_lists
 from tracker_live.ui.screens import Over, PromptLine
+from tracker_live.ui.slot_line import LEAST_HEIGHT
 
 if TYPE_CHECKING:
     from tracker_live.ui.app import TrackerLiveApp
@@ -49,15 +50,16 @@ class _Filter(PromptLine):
 class BrowserScreen(Over):
     """Every instrument and patch, or only the patches. Closes with the chosen name.
 
-    It lies over the text only: the Tracker's state and the messages stay in sight.
+    It lies over the text only: the Tracker's state, the slots and the messages stay in sight.
     """
 
     DEFAULT_CSS = """
     BrowserScreen { background: transparent; }
     BrowserScreen Vertical {
-        margin: 1 0 2 0; background: $background;
+        margin: 1 0 3 0; background: $background;
         border-top: solid $foreground; border-bottom: solid $foreground;
     }
+    BrowserScreen.-low Vertical { margin: 1 0 2 0; }
     BrowserScreen Horizontal { height: 1; padding: 0 1; }
     BrowserScreen Static { width: auto; height: 1; }
     BrowserScreen Input, BrowserScreen Input:focus {
@@ -66,6 +68,7 @@ class BrowserScreen(Over):
     BrowserScreen Names { height: 1fr; }
     """
     BINDINGS = [Binding("ctrl+p", "cancel", show=False, priority=True)]
+    VERTICAL_BREAKPOINTS = [(0, "-low"), (LEAST_HEIGHT, "-high")]  # where the line of slots is
     CLOSES_ON = ("enter", "ctrl+p", "ctrl+f", "ctrl+o", "ctrl+r", "ctrl+g")
 
     def __init__(self, library: Library, only_patches: bool = False) -> None:

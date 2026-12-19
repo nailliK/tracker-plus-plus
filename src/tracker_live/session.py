@@ -21,6 +21,7 @@ from tracker_live.link import LinkDown, Reply, RequestTimeout
 from tracker_live.protocol import Message
 
 Marker = Literal["playing", "queued", "edited", "muted", "error"]
+_MOST_URGENT: list[Marker] = ["error", "muted", "queued", "playing", "edited"]  # if a slot has several
 
 NOT_CONNECTED = "Not connected to a Tracker"
 NOT_SENT = "Not sent: the Tracker did not answer"
@@ -196,6 +197,7 @@ class Session:
         self._on_change = on_change
         self.synth_timeout = synth_timeout
         self.slots: dict[int, Slot] = {}
+        self._status_known = False  # whether a slot that isn't in `slots` is known to be empty
         self.library = Library()
         self.limits: dict[str, int] = {}
         self.cps: float | None = None
@@ -237,6 +239,7 @@ class Session:
     def disconnected(self) -> None:
         self._epoch += 1
         self.slots = {}
+        self._status_known = False
         self.cps = None
         self._synths_known = False  # the Tracker may have restarted: what it holds is unknown
         self._synths_heard = {}
@@ -411,6 +414,7 @@ class Session:
             if number in self.slots:
                 slots[number] = self.slots[number]
         self.slots = slots
+        self._status_known = True
         try:
             self.cps = float(reply.fields["cps"])
         except (KeyError, ValueError):
@@ -723,6 +727,38 @@ class Session:
         for number, mine in by_slot.items():
             shown |= {index[key]: marker for key, marker in self._shown(self.slots[number], mine).items()}
         return shown
+
+    def slot_states(self, blocks: list[Block], shown: dict[int, Marker]) -> dict[int, Marker | None]:
+        """The state of every pattern slot that is known, in order. None: there is nothing in it.
+
+        `shown`: the markers of `blocks`, by index, also those of rejected blocks. A slot has the most urgent one
+        of its blocks. Without any, it has the one that its own block would have if it were in the text.
+        """
+        if not (self._status_known or self.slots):
+            return {}
+        of_blocks: dict[int, Marker] = {}
+        for i, marker in shown.items():
+            if (number := blocks[i].slot) is not None:  # only patterns have one
+                of_blocks[number] = min(of_blocks.get(number, marker), marker, key=_MOST_URGENT.index)
+        states: dict[int, Marker | None] = {}
+        for number in range(1, self.limits.get("patterns", 0) + 1):
+            if number in of_blocks:
+                states[number] = of_blocks[number]
+            elif slot := self.slots.get(number):
+                states[number] = self._without_marker(number, slot, blocks)
+            elif self._status_known:
+                states[number] = None
+        return states
+
+    def _without_marker(self, number: int, slot: Slot, blocks: list[Block]) -> Marker | None:
+        if slot.muted:
+            return "muted"
+        if slot.state != "stopped":
+            return "queued" if slot.next or slot.state == "queued" else "playing"
+        # It failed and there was no version to go back to. With a block, its text is another one by now.
+        if slot.error and not any(b.slot == number for b in blocks):
+            return "error"
+        return None
 
     def _shown(self, slot: Slot, mine: list[Block]) -> dict[int, Marker]:
         """The marker of each block of one slot, by id. Of identical blocks, the last one has it."""

@@ -146,6 +146,7 @@ In a file, Cycles' own firmware wouldn't understand this line **[call]**.
  d1 $ s "kick*4"                                       ▶ playing
  d4 $ n "<0 3 7 10>" # s "glasspad"                    ● edited
 ──────────────────────────────────────────────────────────────────
+ 1▶ 2· 3· 4● 5· 6· 7· 8· 9· 10· 11· 12· 13· 14· 15· 16·
  d4 ok
  ^E Eval  ^A All  ^T Mute  ^K Hush  ^O Save  ^X Exit  ^G Help
 ```
@@ -185,6 +186,14 @@ The main keys were shown to Killian in mockups; the rest are **[call]**. `^A`,
 - **Slot markers** at the right edge of a block's first line:
   `▶ playing`, `… queued` (accepted, starts at the next cycle), `● edited`
   (playing an older version of this text), `muted`, `error`. They are hidden before they would cover code.
+- **The line of slots**, between the text and the message line, shows every slot
+  that `hello` reports, also if its block is out of sight or was deleted
+  **[decided]**: `▶` playing, `…` queued, `●` edited, `■` muted, `!` error,
+  `·` nothing. It takes its states from the markers; a slot with several shows
+  the first of error, muted, queued, playing, edited. In a narrow window the
+  slots with nothing in them go first; if that isn't enough, it ends with `…`
+  and keeps errors and what plays the longest. Without a Tracker it says that
+  the slots are unknown. A window of less than 8 lines has no room for it.
 - **New versions start at the next cycle**, as in Tidal, or when `jumpMod` /
   `jumpIn` says. The old version plays, and stays lit, until then **[call]**.
 - **Lit steps:** the parts of a pattern that are sounding are highlighted, up to

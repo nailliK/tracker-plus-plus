@@ -176,7 +176,7 @@ async def test_the_popup_stands_out_and_its_chosen_row_too(tmp_path, size, typed
         await d.press(*f'd1 $ s "{typed}', *["down"] * (count - 1))
         await d.pilot.pause()
         r = region(d)
-        assert r.height >= min(count, 4) and r.right <= size[0]
+        assert r.height >= min(count, 3) and r.right <= size[0]
         texts = [d.screen()[y][r.x : r.right] for y in range(r.y, r.bottom)]
         rows = [{cell(d, x, y) for x in range(r.x, r.right)} for y in range(r.y, r.bottom)]
         default = "default", "default"

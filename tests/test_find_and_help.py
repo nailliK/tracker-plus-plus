@@ -138,7 +138,7 @@ async def test_a_match_out_of_sight_is_scrolled_to(tmp_path):
         await d.press("ctrl+f")
         await d.asked("Find:")
         await d.press(*"needle")
-        await until(lambda: any("needle" in line for line in d.screen()[2:-3]))
+        await until(lambda: any("needle" in line for line in d.screen()[2:-4]))
 
 
 def keys_in_the_spec():
