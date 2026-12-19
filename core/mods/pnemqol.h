@@ -7,7 +7,7 @@
 //
 // One switch for the unit, as Project Templates: Config > Mods > PNEM QoL. Under it one On/Off per
 // item, also for the unit, kept in mods.cfg (this mod's record there):
-//   - Synth Mute (Global Mixer: the buttons under Synth 1-3 mute them, Shift solos);
+//   - Synth Mute (Global Mixer: the buttons under the synths mute them, Shift solos);
 //   - Align mute keys (Shift + a button under the screen mutes the tracks on screen);
 //   - Track wrap (Left on the first track goes to the last, and back);
 //   - Navigate within track (the arrows go through a track's columns first);
@@ -140,7 +140,7 @@ void itemsChanged();
 #ifndef MT_HOST_TEST
 // ---- hooks in CE's code (pnemqolCe.cpp), main loop ----------------------------------------------
 
-// Global Mixer, a Synth 1-3 button released: true if Synth Mute took it (mute, solo).
+// Global Mixer, a synth's button released: true if Synth Mute took it (mute, solo).
 bool synthButtonReleased(int part);
 // The part's gain changed while its button was held: the release changes no mute.
 void synthGainEdited(int part);

@@ -109,7 +109,7 @@ bool synthHeaderText(int part, char* out, size_t outSize)
     {
         return false;
     }
-    if (part == 0)
+    if (part == 0 || part == masterParams.firstSynthShown()) // the first that a page draws
     {
         // CE's own name, "Synth 2 (ACD)", as its title bar and instrument list take it: a short
         // string, built and freed here in the main loop.

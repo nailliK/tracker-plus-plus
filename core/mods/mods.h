@@ -42,6 +42,7 @@ enum class Mod : uint8_t
     templates = 16, // device-wide: only its Config -> Mods switch counts
     pnemqol = 17,   // device-wide, as templates: PNEM QoL
     arpfill = 18,
+    wr2 = 19, // Slice Weighted Random
     kCount
 };
 
@@ -95,6 +96,9 @@ constexpr size_t kBuiltModCount = 0
                                   + 1
 #endif
 #if MT_HAS_ARPFILL
+                                  + 1
+#endif
+#if MT_HAS_WR2
                                   + 1
 #endif
   ;
@@ -209,6 +213,14 @@ void resampleRecorderStopped();
 // the project's record and marks the project changed. False if the visit is Off or the slot has
 // no button, so CE's own handling goes on.
 bool resampleSlotPressed(uint8_t slot, resample::Buttons buttons);
+#endif
+
+#if MT_HAS_WR2
+// Slice Weighted Random's groups changed (the Sample Playback screen, an instrument deleted): into
+// the project's record, and the project marked changed. Main loop.
+void wr2Changed();
+// Instruments from..to deleted (InstrumentDelete, main loop): their groups go too.
+void wr2InstrumentsDeleted(uint8_t from, uint8_t to);
 #endif
 
 #if MT_HAS_SLICETHRU

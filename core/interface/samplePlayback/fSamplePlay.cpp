@@ -9,6 +9,10 @@
 #include "mods.h"
 #include "slicethru.h"
 #endif
+#if MT_HAS_WR2 // MT:
+#include "mods.h"
+#include "wr2.h"
+#endif
 
 #include "Platform.h"
 #include "core/graphicProcessing.h"
@@ -202,6 +206,9 @@ void cSamplePlayback::start(uint32_t options)
               mtProject.instrument[mtProject.values.lastUsedInstrument].playMode)
         {
             sliceScreenMode2 = false;
+#if MT_HAS_WR2 // MT:
+            modsWr2Leave();
+#endif
             SP->cancelMultiFrame();
             SP->clearAllNodes();
             SP->selectedPlace = 6;
@@ -681,6 +688,14 @@ void cSamplePlayback::lightUpPadBoard()
 {
     padsBacklight.clearGlobalPads(0, 1, 1);
 
+#if MT_HAS_WR2 // MT: Weighted Random's page shows the groups on the pads
+    if (modsWr2PageActive())
+    {
+        modsWr2LightPads();
+        return;
+    }
+#endif
+
     if (mtProject.values.lastUsedInstrument >= kSampleInstrumentsCount)
     {
         return;
@@ -770,6 +785,14 @@ static void functPads(uint8_t pad, uint8_t state, int16_t velo)
 
 static void functButton0(uint8_t state)
 {
+#if MT_HAS_WR2 // MT: Weighted Random's page
+    if (SP->modsWr2PageActive())
+    {
+        if (state == buttonPress)
+            SP->modsWr2Button(0);
+        return;
+    }
+#endif
     if ((SP->editorInstrument->playMode == playModeBeatSlice) ||
         (SP->editorInstrument->playMode == playModeSlice))
     {
@@ -800,6 +823,14 @@ static void functButton0(uint8_t state)
 
 static void functButton1(uint8_t state)
 {
+#if MT_HAS_WR2 // MT: Weighted Random's page
+    if (SP->modsWr2PageActive())
+    {
+        if (state == buttonPress)
+            SP->modsWr2Button(1);
+        return;
+    }
+#endif
     if ((state > buttonPress) && (state != UINT8_MAX))
     {
         return;
@@ -888,6 +919,14 @@ static void functButton1(uint8_t state)
 
 static void functButton2(uint8_t state)
 {
+#if MT_HAS_WR2 // MT: Weighted Random's page
+    if (SP->modsWr2PageActive())
+    {
+        if (state == buttonPress)
+            SP->modsWr2Button(2);
+        return;
+    }
+#endif
     if ((state > buttonPress) && (state != UINT8_MAX))
     {
         return;
@@ -983,6 +1022,14 @@ static void functButton2(uint8_t state)
 
 static void functButton3(uint8_t state)
 {
+#if MT_HAS_WR2 // MT: Weighted Random's page
+    if (SP->modsWr2PageActive())
+    {
+        if (state == buttonPress)
+            SP->modsWr2Button(3);
+        return;
+    }
+#endif
     if ((state > buttonPress) && (state != UINT8_MAX))
     {
         return;
@@ -1083,6 +1130,14 @@ static void functButton3(uint8_t state)
 
 static void functButton4(uint8_t state)
 {
+#if MT_HAS_WR2 // MT: Weighted Random's page
+    if (SP->modsWr2PageActive())
+    {
+        if (state == buttonPress)
+            SP->modsWr2Button(4);
+        return;
+    }
+#endif
     if ((state > buttonPress) && (state != UINT8_MAX))
     {
         return;
@@ -1200,6 +1255,24 @@ static void functButton5()
     else if (SP->editorInstrument->playMode == playModeBeatSlice ||
              SP->editorInstrument->playMode == playModeSlice)
     {
+#if MT_HAS_WR2 // MT: page 2 -> Weighted Random's page 3 -> page 1
+        if (SP->modsWr2PageActive())
+        {
+            SP->modsWr2Leave();
+            SP->sliceScreenMode2 = false;
+            SP->selectedPlace = 0;
+            SP->showDefaultScreen();
+            return;
+        }
+        if (SP->sliceScreenMode2 && SP->modsWr2Available())
+        {
+            SP->modsWr2Page = true;
+            SP->selectedPlace = 0;
+            SP->showDefaultScreen();
+            return;
+        }
+        SP->modsWr2Leave();
+#endif
         SP->sliceScreenMode2 = !SP->sliceScreenMode2;
 
         if (!SP->sliceScreenMode2)
@@ -1250,6 +1323,13 @@ static void functPlayMode(uint8_t button)
 
 static void functEncoder(int16_t value)
 {
+#if MT_HAS_WR2 // MT: Weighted Random's page
+    if (SP->modsWr2PageActive())
+    {
+        SP->modsWr2Step(value);
+        return;
+    }
+#endif
     if (SP->frameData.multiSelActiveNum != 0)
     {
         SP->stepThroughNodes(value);
@@ -1365,6 +1445,13 @@ static void functEncoder(int16_t value)
 
 static void functLeft()
 {
+#if MT_HAS_WR2 // MT: Weighted Random's page
+    if (SP->modsWr2PageActive())
+    {
+        SP->modsWr2Button(0);
+        return;
+    }
+#endif
     if (SP->frameData.multiSelActiveNum != 0)
     {
         return;
@@ -1505,6 +1592,13 @@ static void functLeft()
 
 static void functRight()
 {
+#if MT_HAS_WR2 // MT: Weighted Random's page
+    if (SP->modsWr2PageActive())
+    {
+        SP->modsWr2Button(4);
+        return;
+    }
+#endif
     if (SP->frameData.multiSelActiveNum != 0)
     {
         return;
@@ -1624,6 +1718,13 @@ static void functRight()
 
 static void functUp()
 {
+#if MT_HAS_WR2 // MT: Weighted Random's page
+    if (SP->modsWr2PageActive())
+    {
+        SP->modsWr2Step(1);
+        return;
+    }
+#endif
     if (SP->frameData.multiSelActiveNum != 0)
     {
         SP->stepThroughNodes(1);
@@ -1732,6 +1833,13 @@ static void functUp()
 
 static void functDown()
 {
+#if MT_HAS_WR2 // MT: Weighted Random's page
+    if (SP->modsWr2PageActive())
+    {
+        SP->modsWr2Step(-1);
+        return;
+    }
+#endif
     if (SP->frameData.multiSelActiveNum != 0)
     {
         SP->stepThroughNodes(-1);
@@ -2035,6 +2143,9 @@ static void changePlayModeSelection(int16_t value)
     }
 
     SP->sliceScreenMode2 = false;
+#if MT_HAS_WR2 // MT:
+    SP->modsWr2Leave();
+#endif
 
     newFileManager.setInstrumentStructChanged(mtProject.values.lastUsedInstrument);
 
@@ -2406,6 +2517,12 @@ static void modSliceSelect(int16_t value, bool set)
         SP->showSlicesSelectValue();
         SP->showSlicesAdjustValue();
     }
+#if MT_HAS_WR2 // MT: Weighted Random's page follows the slice
+    else if (SP->modsWr2PageActive())
+    {
+        SP->modsWr2Refresh();
+    }
+#endif
     SP->refreshSlicePoints = 1;
 }
 
@@ -3218,6 +3335,13 @@ static void functInstrument(uint8_t state)
 
 static void functInsert()
 {
+#if MT_HAS_WR2 // MT: Weighted Random's page
+    if (SP->modsWr2PageActive())
+    {
+        (void)0; // nothing to insert here
+        return;
+    }
+#endif
     if (SP->editorInstrument->playMode == playModeSlice ||
         SP->editorInstrument->playMode == playModeBeatSlice)
 
@@ -3250,6 +3374,13 @@ static void functShift(uint8_t state)
 
 static void functDelete()
 {
+#if MT_HAS_WR2 // MT: Weighted Random's page
+    if (SP->modsWr2PageActive())
+    {
+        SP->modsWr2Button(3); // as Remove
+        return;
+    }
+#endif
     if (SP->editorInstrument->playMode == playModeSlice ||
         SP->editorInstrument->playMode == playModeBeatSlice)
 
@@ -3577,3 +3708,190 @@ static void functMenu(uint8_t state)
         mtMenuPopup.hideModulePopup(SP);
     }
 }
+
+#if MT_HAS_WR2 // MT: Slice Weighted Random's page (core/mods/wr2.h)
+// The third slice page, Beat Slice only: Slice | Group | Add | Remove | Weight | More.
+// Group starts a group on the selected slice (or enters the group it's in) and ends editing;
+// Add puts the selected slice in the group being edited; Remove takes a member out, or a master's
+// whole group; Weight sets the selected slice's share. Pads light by group.
+namespace
+{
+constexpr uint8_t kWr2LightMaster = 31;  // the edited group's master
+constexpr uint8_t kWr2LightMember = 20;  // the edited group's members
+constexpr uint8_t kWr2LightGrouped = 9;  // other groups' slices (masters a little brighter)
+constexpr uint8_t kWr2LightFree = 3;     // slices in no group
+} // namespace
+
+bool cSamplePlayback::modsWr2Available()
+{
+    return mods::on(mods::Mod::wr2) && loadedInstrumentType == mtSampleTypeWaveFile &&
+           editorInstrument != nullptr && editorInstrument->playMode == playModeBeatSlice &&
+           mtProject.values.lastUsedInstrument < kSampleInstrumentsCount;
+}
+
+bool cSamplePlayback::modsWr2PageActive()
+{
+    return modsWr2Page && sliceScreenMode2 && modsWr2Available();
+}
+
+void cSamplePlayback::modsWr2Leave()
+{
+    modsWr2Page = false;
+    modsWr2Editing = -1;
+    modsWr2Instr = -1;
+}
+
+void cSamplePlayback::modsWr2Show()
+{
+    labelDataMore.dotIndicator.current = 2;
+
+    display.setControlText(label[0], "Slice");
+    display.setControlText(label[1], "Group");
+    display.setControlText(label[2], "Add");
+    display.setControlText(label[3], "Remove");
+    display.setControlText(label[4], "Weight");
+    display.setControlText(label[5], "More");
+
+    if (selectedPlace != 0 && selectedPlace != 4)
+    {
+        selectedPlace = 0;
+    }
+    modsWr2Refresh();
+}
+
+void cSamplePlayback::modsWr2Refresh()
+{
+    const uint8_t instr = mtProject.values.lastUsedInstrument;
+    if (modsWr2Instr != instr || (modsWr2Editing >= 0 && !mods::wr2::isMaster(instr, modsWr2Editing)))
+    {
+        modsWr2Editing = -1; // another instrument, or the group went
+        modsWr2Instr = instr;
+    }
+    const uint8_t slice = editorInstrument->selectedSlice;
+    const uint8_t master = mods::wr2::masterOf(instr, slice);
+
+    showSlicesSelectValue(); // label 0, and the pads
+
+    if (modsWr2Editing >= 0)
+        snprintf(modsWr2Text[0], sizeof(modsWr2Text[0]), "Edit %d", modsWr2Editing + 1);
+    else if (master == slice)
+        snprintf(modsWr2Text[0], sizeof(modsWr2Text[0]), "Master");
+    else if (master != mods::wr2::kNone)
+        snprintf(modsWr2Text[0], sizeof(modsWr2Text[0]), "In %d", master + 1);
+    else
+        snprintf(modsWr2Text[0], sizeof(modsWr2Text[0]), "-");
+
+    if (modsWr2Editing >= 0 && master == mods::wr2::kNone)
+        snprintf(modsWr2Text[1], sizeof(modsWr2Text[1]), "to %d", modsWr2Editing + 1);
+    else
+        snprintf(modsWr2Text[1], sizeof(modsWr2Text[1]), "-");
+
+    if (master == slice)
+        snprintf(modsWr2Text[2], sizeof(modsWr2Text[2]), "Group");
+    else if (master != mods::wr2::kNone)
+        snprintf(modsWr2Text[2], sizeof(modsWr2Text[2]), "Slice");
+    else
+        snprintf(modsWr2Text[2], sizeof(modsWr2Text[2]), "-");
+
+    if (master != mods::wr2::kNone)
+        snprintf(modsWr2Text[3], sizeof(modsWr2Text[3]), "%d%%", mods::wr2::weightOf(instr, slice));
+    else
+        snprintf(modsWr2Text[3], sizeof(modsWr2Text[3]), "-");
+
+    for (uint8_t i = 0; i < 4; i++)
+    {
+        display.setControlText2(label[i + 1], modsWr2Text[i]);
+        display.setControlShow(label[i + 1]);
+        display.refreshControl(label[i + 1]);
+    }
+    activateLabelsBorder();
+}
+
+void cSamplePlayback::modsWr2LightPads()
+{
+    const uint8_t instr = mtProject.values.lastUsedInstrument;
+    const uint8_t count = editorInstrument->sliceNumber;
+    for (uint8_t pad = 0; pad < count && pad < mods::wr2::kSlices; pad++)
+    {
+        const uint8_t master = mods::wr2::masterOf(instr, pad);
+        uint8_t level = kWr2LightFree;
+        if (master != mods::wr2::kNone)
+        {
+            if (modsWr2Editing >= 0 && master == static_cast<uint8_t>(modsWr2Editing))
+                level = master == pad ? kWr2LightMaster : kWr2LightMember;
+            else
+                level = master == pad ? kWr2LightGrouped + 6 : kWr2LightGrouped;
+        }
+        padsBacklight.setBackLayer(1, level, pad);
+    }
+}
+
+void cSamplePlayback::modsWr2Button(uint8_t button)
+{
+    const uint8_t instr = mtProject.values.lastUsedInstrument;
+    const uint8_t slice = editorInstrument->selectedSlice;
+    if (editorInstrument->sliceNumber == 0)
+    {
+        return; // no slices yet
+    }
+    bool changed = false;
+    switch (button)
+    {
+        case 0:
+        case 4:
+            selectedPlace = button;
+            break;
+        case 1: // Group: start, enter, or end editing
+            if (modsWr2Editing >= 0)
+            {
+                modsWr2Editing = -1;
+            }
+            else if (mods::wr2::masterOf(instr, slice) == mods::wr2::kNone)
+            {
+                changed = mods::wr2::createGroup(instr, slice);
+                if (changed)
+                {
+                    modsWr2Editing = static_cast<int8_t>(slice);
+                }
+            }
+            else
+            {
+                modsWr2Editing = static_cast<int8_t>(mods::wr2::masterOf(instr, slice));
+            }
+            break;
+        case 2: // Add
+            if (modsWr2Editing >= 0)
+            {
+                changed = mods::wr2::addMember(instr, modsWr2Editing, slice);
+            }
+            break;
+        case 3: // Remove
+            changed = mods::wr2::remove(instr, slice);
+            break;
+        default:
+            break;
+    }
+    if (changed)
+    {
+        mods::wr2Changed();
+    }
+    modsWr2Instr = instr;
+    modsWr2Refresh();
+}
+
+void cSamplePlayback::modsWr2Step(int16_t value)
+{
+    if (selectedPlace == 4)
+    {
+        const uint8_t instr = mtProject.values.lastUsedInstrument;
+        const uint8_t slice = editorInstrument->selectedSlice;
+        if (mods::wr2::setWeight(instr, slice, mods::wr2::weightOf(instr, slice) + value))
+        {
+            mods::wr2Changed();
+        }
+        modsWr2Refresh();
+        return;
+    }
+    modSliceSelect(value); // place 0: the slice, as page 1 (refreshes this page)
+}
+#endif // MT_HAS_WR2

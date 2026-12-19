@@ -76,7 +76,12 @@ endif
 MT_LDFLAGS :=
 ifeq ($(PRODUCT), PLUS)
 ifeq ($(findstring MT_NO_MODS,$(CUSTOM_DEFINES)),)
+ifeq ($(findstring MT_HAS_MORESYNTHS=0,$(CUSTOM_DEFINES)),)
+# Twelve synth parts: 8 KB more, for 32 more audio blocks (their descriptions are off the heap: coldHeap.h)
+MT_LDFLAGS := -Xlinker --defsym=_MtHeapTrim=0x2480
+else
 MT_LDFLAGS := -Xlinker --defsym=_MtHeapTrim=0x400
+endif
 endif
 endif
 

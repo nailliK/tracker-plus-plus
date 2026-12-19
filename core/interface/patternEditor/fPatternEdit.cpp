@@ -30,7 +30,7 @@
 #include "tracklen.h"           // MT:
 #include "visualizer.h"         // MT:
 
-strTrackerPattern cPatternEditor::trackerPattern;
+OCRAM_BSS_SECTION strTrackerPattern cPatternEditor::trackerPattern; // MT: out of DTCM, for the synth parts
 cPatternEditor::strFill cPatternEditor::fillData[6];
 
 cPatternEditor patternEditor;
@@ -817,8 +817,14 @@ void cPatternEditor::refreshPattern()
                 if (seqStep.instrument >= SYNTH_INSTRUMENTS_START_IDX)
                 {
                     row.instr[0] = 'S';
+#if MT_HAS_MORESYNTHS // MT: S1 to S12
+                    const int mtSynth = seqStep.instrument - SYNTH_INSTRUMENTS_START_IDX + 1;
+                    row.instr[1] = mtSynth < 10 ? '0' + mtSynth : '0' + mtSynth / 10;
+                    row.instr[2] = mtSynth < 10 ? 0 : '0' + mtSynth % 10;
+#else
                     row.instr[1] = 49 + (seqStep.instrument - SYNTH_INSTRUMENTS_START_IDX);
                     row.instr[2] = 0;
+#endif
                     row.instr[3] = 0;
                 }
                 else if (seqStep.instrument >= MIDI_INSTRUMENTS_START_IDX)

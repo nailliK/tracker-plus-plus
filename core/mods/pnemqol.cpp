@@ -278,7 +278,8 @@ void synthHeader(const char* const* names, int part, char* out, size_t outSize)
     }
     if (shared)
     {
-        snprintf(out, outSize, "%.*s %d", static_cast<int>(outSize > 3 ? outSize - 3 : 0), own, part + 1);
+        const size_t tail = part + 1 < 10 ? 3 : 4; // a space, the number and the 0
+        snprintf(out, outSize, "%.*s %d", static_cast<int>(outSize > tail ? outSize - tail : 0), own, part + 1);
     }
     else
     {

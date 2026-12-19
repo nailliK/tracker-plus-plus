@@ -1,4 +1,7 @@
 #include "PatchImpl.h"
+#if __has_include("../../../core/mods/coldHeap.h") && !defined(UNIT_TESTS) && !defined(REGRESSION_TESTS) // MT:
+#include "../../../core/mods/coldHeap.h"
+#endif
 #include "../sample/SamplePool.h"
 #include "../sample/SampleStoreImpl.h"
 #include "Patch.pb.h"
@@ -341,6 +344,9 @@ static void ensureEditorLayouts(Patch::Metadata& metadata)
 
 void PatchImpl::updateMetadata()
 {
+#if MT_COLD_HEAP // MT: the description goes in SDRAM: the heap hasn't room for twelve parts'
+    const mods::coldheap::Scope inSdram;
+#endif
     auto macros = std::move(metadata.macros);
 
     instrumentType->createMetadata(*this, metadata);

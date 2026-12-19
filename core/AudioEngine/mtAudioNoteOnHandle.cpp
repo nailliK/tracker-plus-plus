@@ -2,6 +2,7 @@
 #include "mtAudioEngine.h"
 #include "mtSequencer.h"
 #include "polyassert.h"
+#include "wr2.h" // MT:
 
 using namespace mtAudioEngineConstans;
 
@@ -45,6 +46,17 @@ uint8_t playerEngine ::noteOn(uint8_t instr_idx, int8_t note, int8_t _velocity)
     status = 1; // playMemPtr->play(instr_idx,note);
     if (isTrackDisplayed)
         onEndDisplay = true;
+
+#if MT_HAS_WR2 // MT: Slice Weighted Random: a group master's note becomes its drawn slice's, once for
+                // both channels and any retrigger of this note (core/mods/wr2.h)
+    if (mods::on(mods::Mod::wr2) && mtProject.instrument[instr_idx].playMode == playModeBeatSlice &&
+        !playMemPtr[0]->modsSliceForced())
+    {
+        note = mods::wr2::pick(instr_idx, note, mtProject.instrument[instr_idx].sliceNumber,
+                               FIRST_BEAT_SLICE_NOTE);
+        currentNote = note;
+    }
+#endif
 
     bool isAmpRandom = (mtProject.instrument[instr_idx].envelope[envAmp].loop == 1) &&
                        (mtProject.instrument[instr_idx].lfo[envAmp].shape == lfoShapeRandom);
@@ -175,6 +187,17 @@ AUDIO_CORE_RAM uint8_t playerEngine ::noteOn(uint8_t instr_idx,
             }
         }
     }
+
+#if MT_HAS_WR2 // MT: Slice Weighted Random: a group master's note becomes its drawn slice's, once for
+                // both channels and any retrigger of this note (core/mods/wr2.h)
+    if (mods::on(mods::Mod::wr2) && mtProject.instrument[instr_idx].playMode == playModeBeatSlice &&
+        !playMemPtr[0]->modsSliceForced())
+    {
+        note = mods::wr2::pick(instr_idx, note, mtProject.instrument[instr_idx].sliceNumber,
+                               FIRST_BEAT_SLICE_NOTE);
+        currentNote = note;
+    }
+#endif
 
     bool isAmpRandom = (mtProject.instrument[instr_idx].envelope[envAmp].loop == 1) &&
                        (mtProject.instrument[instr_idx].lfo[envAmp].shape == lfoShapeRandom);

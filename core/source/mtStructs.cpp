@@ -1,4 +1,8 @@
 #include "mtStructs.h"
+#if MT_HAS_MORESYNTHS // MT: main loop only; Synth::init fills it
+#include "modsSdram.h"
+MT_SDRAM(SynthPartSettings) SynthPartsSettings::extra[kSynthInstrumentsCount - kSynthPartsInFile];
+#endif
 
 void strMtValues::setDefaultTrackName(int trackIdx)
 {

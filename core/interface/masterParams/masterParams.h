@@ -123,12 +123,30 @@ class cMasterParams : public ModuleBase
         lineInVolumeScreenPosition,
 #ifdef FEATURE_SYNTH
         synthVolumeScreenPositionStart,
-        synthVolumeScreenPositionEnd = synthVolumeScreenPositionStart + kSynthParts - 1,
+        synthVolumeScreenPositionEnd =
+          synthVolumeScreenPositionStart + (kSynthParts < 4 ? kSynthParts : 4) - 1, // MT: the others on page 4
 #endif
         screenPositionCount
     };
 
     static_assert(screenPositionCount <= 8);
+
+#ifdef FEATURE_SYNTH
+    // MT: the Global Mixer's pages. Page 3 has Delay to Line In and Synths 1 to 4, page 4 Synths 5 to 12
+    static constexpr int kSynthColumns = 8; // meters for a page's synths: barControl's 8 and on
+    static constexpr int kSynthsOnFirstPage = kSynthParts < 4 ? kSynthParts : 4;
+    static_assert(kSynthParts - kSynthsOnFirstPage <= kSynthColumns);
+    uint8_t synthPage = 0; // 1: page 4
+    uint8_t synthPageBeforeMasterPress = 0;
+    int firstSynthShown() const { return synthPage != 0 ? kSynthsOnFirstPage : 0; }
+    int synthsShown() const { return synthPage != 0 ? kSynthParts - kSynthsOnFirstPage : kSynthsOnFirstPage; }
+    int synthColumn(int synthIdx) const // -1: on the other page
+    {
+        const int at = synthIdx - firstSynthShown();
+        return at < 0 || at >= synthsShown() ? -1 : at + (synthPage != 0 ? 0 : 4);
+    }
+    void showMoreSynthsScreen();
+#endif
 
     enum
     {
@@ -337,12 +355,12 @@ class cMasterParams : public ModuleBase
     strList limiterSidechainData;
 
 #ifdef FEATURE_SYNTH
-    strBarData barData[8 + kSynthParts];
-    uint32_t levelBarColors[8 + kSynthParts][5] = {
+    strBarData barData[8 + kSynthColumns];
+    uint32_t levelBarColors[8 + kSynthColumns][5] = {
         { 0, 0, 0, 0, 0 }, { 0, 0, 0, 0, 0 }, { 0, 0, 0, 0, 0 }, { 0, 0, 0, 0, 0 },
         { 0, 0, 0, 0, 0 }, { 0, 0, 0, 0, 0 }, { 0, 0, 0, 0, 0 }, { 0, 0, 0, 0, 0 },
         { 0, 0, 0, 0, 0 }, { 0, 0, 0, 0, 0 }, { 0, 0, 0, 0, 0 }
-    };
+    }; // MT: the other rows start as 0s too
 #else
     strBarData barData[8];
     uint32_t levelBarColors[8][5] = {
@@ -377,7 +395,18 @@ class cMasterParams : public ModuleBase
         (char*)"Line in R",
         (char*)"Synth 1",
         (char*)"Synth 2",
-        (char*)"Synth 3"
+        (char*)"Synth 3",
+#if MT_HAS_MORESYNTHS // MT:
+        (char*)"Synth 4",
+        (char*)"Synth 5",
+        (char*)"Synth 6",
+        (char*)"Synth 7",
+        (char*)"Synth 8",
+        (char*)"Synth 9",
+        (char*)"Synth 10",
+        (char*)"Synth 11",
+        (char*)"Synth 12",
+#endif
     };
 #else
     const char* const limiterSidechainListTxt[11] = { (char*)"Disable",
@@ -401,7 +430,7 @@ class cMasterParams : public ModuleBase
 
     hControl label[8];
 #ifdef FEATURE_SYNTH
-    hControl barControl[8 + kSynthParts];
+    hControl barControl[8 + kSynthColumns];
 #else
     hControl barControl[8];
 #endif

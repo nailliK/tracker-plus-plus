@@ -53,7 +53,8 @@ namespace synthfx
 constexpr uint8_t kRecord = static_cast<uint8_t>(Mod::synthfx) + 1;
 constexpr uint8_t kRecordVersion = 3;
 
-constexpr int kParts = 3;             // CE's kSynthParts
+constexpr int kFileParts = 3;         // the parts a version 3 record holds
+constexpr int kParts = MT_SYNTH_PARTS;             // CE's kSynthParts
 constexpr int kSlots = 2;             // FX1, FX2
 constexpr size_t kKnobs = 12;         // PTSFX_MAX_PARAMS
 constexpr size_t kFileSize = 48;      // plugins::kFileNameSize: a file name in /SynthFX/ with its 0
@@ -73,8 +74,13 @@ extern Slot slots[kParts][kSlots];
 // one byte in the same order (1 Pre, 0 Post). Placement Pre is gone: a 1 reads as Post, and every
 // slot is written 0, so a record stays the size and version earlier builds read.
 constexpr size_t kSlotBytes = kFileSize + 4 * kKnobs;
-constexpr uint16_t kRecordSizeV2 = static_cast<uint16_t>(kParts * kSlots * kSlotBytes);
-constexpr uint16_t kRecordSize = static_cast<uint16_t>(kRecordSizeV2 + kParts * kSlots);
+constexpr uint16_t kRecordSizeV2 = static_cast<uint16_t>(kFileParts * kSlots * kSlotBytes);
+constexpr uint16_t kRecordSize = static_cast<uint16_t>(kRecordSizeV2 + kFileParts * kSlots);
+// Version 4: version 3, then FX1 and FX2 of the fourth part, the fifth, and so on up to the last
+// with a plugin. With none past the third it stays version 3, which three-synth builds read.
+constexpr uint8_t kRecordVersionV4 = 4;
+constexpr size_t kMorePartBytes = kSlots * kSlotBytes;
+constexpr uint16_t kRecordSizeV4 = static_cast<uint16_t>(kRecordSize + (kParts - kFileParts) * kMorePartBytes); // the most
 // Version 2: version 3 without the placements (every slot Post).
 constexpr uint8_t kRecordVersionV2 = 2;
 // Version 1 (the built-in effects): for each part the ten settings' steps, in synthFx.h's order.

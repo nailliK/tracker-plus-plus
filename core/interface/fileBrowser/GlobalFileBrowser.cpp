@@ -28,7 +28,7 @@
 
 extern uint8_t externalRamScratchBuff[];
 
-cGlobalFileBrowser globalFileBrowser;
+OCRAM_BSS_SECTION cGlobalFileBrowser globalFileBrowser; // MT: out of DTCM, for the synth parts
 
 __NOINIT(EXTERNAL_RAM) static char s_displayLabelsBuffer[kMaxFilesListLength][32];
 __NOINIT(EXTERNAL_RAM) static char* s_displayListPtrs[kMaxFilesListLength];

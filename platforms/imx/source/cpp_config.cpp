@@ -9,24 +9,50 @@
 #include <cstddef>
 #include <cstdlib>
 
+
+// MT: core/mods/coldHeap.h, in a build that has it. Weak, not a switch: this folder is compiled with
+// none of the defines that modsBuild.h goes by.
+namespace mods
+{
+namespace coldheap
+{
+extern __attribute__((weak)) volatile int depth;
+__attribute__((weak)) void* alloc(std::size_t size);
+__attribute__((weak)) bool release(void* ptr);
+} // namespace coldheap
+} // namespace mods
+
 void* operator new(std::size_t size)
 {
+// MT: a synth patch's description, in SDRAM (core/mods/coldHeap.h)
+    if (mods::coldheap::alloc != nullptr && mods::coldheap::depth != 0)
+    {
+        if (void* ptr = mods::coldheap::alloc(size))
+        {
+            return ptr;
+        }
+    }
     return std::malloc(size);
 }
 
 void* operator new[](std::size_t size)
 {
-    return std::malloc(size);
+    return operator new(size); // MT: was malloc
 }
 
 void operator delete(void* ptr) noexcept
 {
+    // MT:
+    if (mods::coldheap::release != nullptr && mods::coldheap::release(ptr))
+    {
+        return;
+    }
     std::free(ptr);
 }
 
 void operator delete[](void* ptr) noexcept
 {
-    std::free(ptr);
+    operator delete(ptr); // MT: was free
 }
 
 extern "C" int __aeabi_atexit(void* /*object*/, void (*/*destructor*/)(void*), void* /*dso_handle*/)

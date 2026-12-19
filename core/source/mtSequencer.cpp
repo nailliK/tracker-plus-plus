@@ -1066,8 +1066,22 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
                     {
                         static constexpr int kSynthInstrumentStartIdx =
                           kSampleInstrumentsCount + kMidiInstrumentsCount;
+#if MT_HAS_MORESYNTHS // MT: up to the last synth that's on, and at least CE's three
+                        int kSynthInstrumentEndIdx = std::max<int>(
+                          kSynthInstrumentStartIdx + kSynthPartsInFile - 1, stepToSend.instrument);
+                        for (int p = kSynthInstrumentsCount - 1; p >= kSynthPartsInFile; p--)
+                        {
+                            if (mtProject.values.synthPart[p].voiceCount > 0)
+                            {
+                                kSynthInstrumentEndIdx =
+                                  std::max<int>(kSynthInstrumentEndIdx, kSynthInstrumentStartIdx + p);
+                                break;
+                            }
+                        }
+#else
                         static constexpr int kSynthInstrumentEndIdx =
                           kSynthInstrumentStartIdx + kSynthInstrumentsCount - 1;
+#endif
 
                         stepToSend.instrument =
                           clamp<int>(utilMathRandom::random(stepToSend.instrument - _fx.value,

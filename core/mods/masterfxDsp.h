@@ -67,8 +67,8 @@ extern AudioEffectLimiter* limiters[2];
 // passes through. A track that runs after the key's source this cycle gets this block's gain,
 // one before it the last block's (one block, 2.9 ms, late).
 // Destinations: 0 to 7 the sample tracks, 8 to 10 the synth parts.
-constexpr uint8_t kDuckDestinations = 11;
-extern uint16_t duckMask;   // main loop: bit d ducks destination d; 0 is the master
+constexpr uint8_t kDuckDestinations = 8 + MT_SYNTH_PARTS;
+extern uint32_t duckMask;   // main loop: bit d ducks destination d; 0 is the master
 extern uint8_t duckLive;    // the interrupt's: the limiter found a key this block, so tracks duck
 extern AudioMux* keyMuxes[2]; // CE's key muxes, left and right (set at the plugins' start)
 
@@ -91,7 +91,7 @@ void duckBlock(int16_t* data);
 // The bus is summed straight into the plugins' float scratch (no memory of its own), the mix on
 // the mixer's stack, a side at a time, as CE's mixer sums.
 constexpr uint8_t kBusInputs = kDuckDestinations; // CE's tracks mixer: 8 tracks, 3 synth parts
-extern uint16_t busMask;    // main loop: bit d is destination d in the bus; 0: the plugin on the master
+extern uint32_t busMask;    // main loop: bit d is destination d in the bus; 0: the plugin on the master
 extern uint8_t busLive;     // the interrupt's: the limiter saw the bus last pass, so the mixer runs it
 extern void* busMixers[2];  // CE's tracks mixer objects, left and right (set at the plugins' start)
 // The bus, left then right, 128 floats each at 1.0 for full scale: the plugins' float scratch

@@ -13,6 +13,7 @@
 #include "mods.h"     // MT:
 #include "pnemqol.h"  // MT:
 #include "arpfill.h"  // MT:
+#include "wr2.h"      // MT:
 #include "swing.h"    // MT:
 
 #include <array>
@@ -161,6 +162,15 @@ const char projectSlicethruDesc[] = { "Slice Loop for this project: Loop on the 
 const strItemTypeListTextWithAction projectSlicethruSetup{
     &mods::switches[static_cast<size_t>(mods::Mod::slicethru)], 2, onOffStateTexts, mods::projectSwitchChanged };
 cMenuItem melProjectSlicethru(menuProjectMods, "Slice Loop", projectSlicethruDesc, menuTypeItemListTextWithAction, &projectSlicethruSetup);
+#endif
+
+#if MT_HAS_WR2
+const char projectWr2Desc[] = { "Weighted Random for this project: a third Sample Playback page for Beat "
+                                "Slice groups. A note on a group's master plays one of its slices, "
+                                "chosen by weight. Off keeps the groups. " };
+const strItemTypeListTextWithAction projectWr2Setup{
+    &mods::switches[static_cast<size_t>(mods::Mod::wr2)], 2, onOffStateTexts, mods::projectSwitchChanged };
+cMenuItem melProjectWr2(menuProjectMods, "Weighted Random", projectWr2Desc, menuTypeItemListTextWithAction, &projectWr2Setup);
 #endif
 
 #if MT_HAS_SONGLOOP
@@ -604,7 +614,7 @@ const char modsPnemqolDesc[] = { "PNEM QoL for every project, by P-N-E-M: small 
 const strItemTypeListTextWithAction modsPnemqolSetup{
     &mods::defaults[static_cast<size_t>(mods::Mod::pnemqol)], 2, onOffStateTexts, mods::pnemqol::itemsChanged };
 cMenuItem melModsPnemqol(menuModsPnemqol, "PNEM QoL", modsPnemqolDesc, menuTypeItemListTextWithAction, &modsPnemqolSetup);
-const char pnemqolSynthMuteDesc[] = { "Global Mixer: the button under Synth 1-3 mutes or unmutes it, Shift + "
+const char pnemqolSynthMuteDesc[] = { "Global Mixer: the button under a synth mutes or unmutes it, Shift + "
                                       "the button solos it. The synth runs on silently. Mutes aren't saved. " };
 const strItemTypeListTextWithAction pnemqolSynthMuteSetup{
     &mods::pnemqol::items[mods::pnemqol::kSynthMute], 2, onOffStateTexts, mods::pnemqol::itemsChanged };
@@ -652,6 +662,15 @@ const char modsSlicethruDesc[] = { "Whether new projects start with Slice Loop o
 const strItemTypeListTextWithAction modsSlicethruSetup{
     &mods::defaults[static_cast<size_t>(mods::Mod::slicethru)], 2, onOffStateTexts, mods::defaultsChanged };
 cMenuItem melModsSlicethru(menuMods, "Slice Loop", modsSlicethruDesc, menuTypeItemListTextWithAction, &modsSlicethruSetup);
+#endif
+
+#if MT_HAS_WR2
+const char modsWr2Desc[] = { "Whether new projects start with Weighted Random on. Each project has its "
+                             "own switch in Project Settings > Mods. Weighted Random: Beat Slice groups "
+                             "that play one slice at random by weight. " };
+const strItemTypeListTextWithAction modsWr2Setup{
+    &mods::defaults[static_cast<size_t>(mods::Mod::wr2)], 2, onOffStateTexts, mods::defaultsChanged };
+cMenuItem melModsWr2(menuMods, "Weighted Random", modsWr2Desc, menuTypeItemListTextWithAction, &modsWr2Setup);
 #endif
 
 #if MT_HAS_SONGLOOP

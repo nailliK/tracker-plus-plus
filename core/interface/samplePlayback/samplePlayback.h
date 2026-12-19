@@ -129,6 +129,20 @@ class cSamplePlayback : public ModuleBase
     void modsShowSliceLoop();
     void modsModSliceLoop(int16_t val);
 #endif
+#if MT_HAS_WR2 // MT: Slice Weighted Random: a third page for Beat Slice groups (core/mods/wr2.h)
+    bool modsWr2Page = false;   // the third page is chosen (with sliceScreenMode2)
+    int8_t modsWr2Editing = -1; // the master of the group being edited, or -1
+    int16_t modsWr2Instr = -1;  // the instrument modsWr2Editing belongs to
+    char modsWr2Text[4][12];
+    bool modsWr2Available();  // the mod On, a Beat Slice wave instrument
+    bool modsWr2PageActive(); // the third page is showing
+    void modsWr2Leave();
+    void modsWr2Show();    // the page's labels (showDefaultScreen)
+    void modsWr2Refresh(); // its values and pads
+    void modsWr2LightPads();
+    void modsWr2Button(uint8_t button);
+    void modsWr2Step(int16_t value); // encoder, Up and Down on the selected place
+#endif
 
     void setDefault(uint8_t pos);
     void setDefaultStartPoint();

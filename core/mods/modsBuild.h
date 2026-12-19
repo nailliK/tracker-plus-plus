@@ -129,4 +129,24 @@
 #define MT_HAS_ARPFILL 0
 #endif
 
+#ifndef MT_HAS_WR2
+#define MT_HAS_WR2 MT_MODS
+#elif !MT_MODS
+#undef MT_HAS_WR2
+#define MT_HAS_WR2 0
+#endif
+
+// Twelve synth parts in place of CE's three (moresynths.h). Not a switch: the count is fixed in the build.
+#ifndef MT_HAS_MORESYNTHS
+#define MT_HAS_MORESYNTHS MT_MODS
+#elif !MT_MODS
+#undef MT_HAS_MORESYNTHS
+#define MT_HAS_MORESYNTHS 0
+#endif
+#if MT_HAS_MORESYNTHS
+#define MT_SYNTH_PARTS 12
+#else
+#define MT_SYNTH_PARTS 3
+#endif
+
 #endif /* MODS_MODSBUILD_H_ */

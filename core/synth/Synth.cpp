@@ -1,5 +1,6 @@
 #ifdef FEATURE_SYNTH
 
+#include "moresynths.h" // MT:
 #include "Synth.h"
 #include "FileSystemAdapter.h"
 #include "MidiAdapter.h"
@@ -101,15 +102,27 @@ static const std::array kDefaultSettings = {
                        .reverbSend = Synth::kSendDefaultValue,
                        .delaySend = Synth::kSendDefaultValue,
                        .macroValue = { 0 } },
+#if MT_HAS_MORESYNTHS // MT: every part past the third, Off until moresynths::load turns it on
+    SynthPartSettings{ .gainDb = Synth::kGainDefault,
+                       .voiceCount = 0,
+                       .synthType = 1,
+#else
     SynthPartSettings{ .gainDb = -95,
                        .voiceCount = 0,
                        .synthType = 0,
+#endif
                        .panning = 0,
                        .patchName = {},
                        .reverbSend = 0.0f,
                        .delaySend = 0.0f,
                        .macroValue = { 0 } },
 };
+
+#if MT_HAS_MORESYNTHS // MT: the engines a new project starts with, by name: .synthType above is a place in
+                  // the alphabetical list of what's on the card, so it moves as synths are added. A
+                  // synth that isn't on the card leaves .synthType's.
+using mods::moresynths::kStart; // my-settings.h
+#endif
 
 static constexpr int kFirstSendCC = MidiAdapter::kTrackCCRange.first;
 static constexpr std::array<uint8_t, kSynthCCs> defaultCCs = {
@@ -200,14 +213,18 @@ void Synth::init(Platform* platform, std::function<tiny_optional<float>()> getTe
         int partIdx = std::distance(parts.begin(), &part);
         auto& instrument = part.instrument;
 
+#if MT_HAS_MORESYNTHS // MT: not a different engine for each of twelve: the arena would fill at boot
+        part.instrumentTypeId = synthTypes[partIdx < kSynthPartsInFile ? partIdx % synthTypes.size() : 0];
+#else
         part.instrumentTypeId = synthTypes[partIdx % synthTypes.size()];
+#endif
         part.patchName = kInitPatchName;
         setPatch(partIdx, patchStore->createPatch(*part.instrumentTypeId), part.patchName);
 
         instrument = synth->createInstrument(partIdx);
         instrument->assignPatch(part.patch);
         instrument->connect(*midiAdapter);
-        instrument->setVoiceCount(1);
+        instrument->setVoiceCount(partIdx < kSynthPartsInFile ? 1 : 0); // MT: the parts past CE's Off
         instrument->setMidiChannel(partIdx);
 
         instruments[partIdx] = instrument;
@@ -808,8 +825,10 @@ int Synth::getMaxVoiceCount(int part)
                                                { return acc + part.instrument->getVoiceCount(); });
 
     assert(parts[part].patch);
-    return std::min(kSynthMaxVoices - otherPartsVoiceCount,
-                    parts[part].patch->getMetadata().maxVoices);
+    return std::clamp(std::min<int>(kSynthMaxVoices - otherPartsVoiceCount, // MT: at most the library's 8
+                                    parts[part].patch->getMetadata().maxVoices),
+                      0,
+                      kSynthMaxPartVoices);
 }
 
 void Synth::setInstrumentType(int partIdx, polysynth::InstrumentTypeId typeId)
@@ -1866,7 +1885,18 @@ void Synth::updateToSettings(const strMtValues& settings, bool resetAllVoices)
 
 void Synth::initSynthPartSettings(int part, SynthPartSettings& settings)
 {
-    settings = kDefaultSettings.at(part);
+    settings = kDefaultSettings.at(std::min<int>(part, std::size(kDefaultSettings) - 1)); // MT: 4 entries
+#if MT_HAS_MORESYNTHS // MT:
+    settings.voiceCount = part < kSynthPartsInFile ? kStart[part].voices : 0; // the others: moresynths::load
+    for (size_t i = 0; i < synthTypes.size(); i++)
+    {
+        if (getInstrumentTypeName(static_cast<int>(i)) == kStart[part].engine)
+        {
+            settings.synthType = static_cast<int>(i);
+            break;
+        }
+    }
+#endif
     if (!synthTypes.empty() && settings.synthType >= static_cast<int>(synthTypes.size()))
     {
         settings.synthType = 0;
@@ -1906,7 +1936,7 @@ void Synth::validateSynthPartSettings(int part, SynthPartSettings& settings)
 
     int maxSynthType = std::max<int>(0, static_cast<int>(synthTypes.size()) - 1);
     if (isOutOfRange<int>(settings.synthType, 0, maxSynthType) ||
-        isOutOfRange<int>(settings.voiceCount, 0, kSynthMaxVoices) ||
+        isOutOfRange<int>(settings.voiceCount, 0, kSynthMaxPartVoices) ||
         isOutOfRange<float>(settings.gainDb, kGainSilence, kGainMax) ||
         isOutOfRange<float>(settings.panning, -kPanningMax, kPanningMax) ||
         isOutOfRange<float>(settings.reverbSend, 0, kSendMaxValue) ||

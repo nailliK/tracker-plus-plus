@@ -138,7 +138,7 @@ constexpr uint8_t kV1Init[V1_COUNT] = { 0, 50, 50, 50, 145, 0, 50, 50, 1, 60 };
 // percent knob is its step, Feedback its step - 95, Level its step - 60 in 0.5 dB.
 void fromV1(const uint8_t* data, Slot (&out)[kParts][kSlots])
 {
-    for (int part = 0; part < kParts; part++)
+    for (int part = 0; part < kFileParts; part++)
     {
         uint8_t v[V1_COUNT];
         for (int k = 0; k < V1_COUNT; k++)
@@ -176,14 +176,21 @@ void fromV1(const uint8_t* data, Slot (&out)[kParts][kSlots])
     }
 }
 
-// Version 2 is version 3 without the placements: every slot Post
-void fromV2(const uint8_t* data, Slot (&out)[kParts][kSlots])
+// Where a slot is in the record: the first three parts' first, the others past the placements
+size_t slotAt(int part, int slot)
 {
-    for (int part = 0; part < kParts; part++)
+    return part < kFileParts ? (part * kSlots + slot) * kSlotBytes
+                             : kRecordSize + ((part - kFileParts) * kSlots + slot) * kSlotBytes;
+}
+
+// Version 2 is version 3 without the placements: every slot Post. parts: how many the record has
+void fromV2(const uint8_t* data, Slot (&out)[kParts][kSlots], int parts)
+{
+    for (int part = 0; part < parts; part++)
     {
         for (int slot = 0; slot < kSlots; slot++)
         {
-            const uint8_t* p = data + (part * kSlots + slot) * kSlotBytes;
+            const uint8_t* p = data + slotAt(part, slot);
             Slot& s = out[part][slot];
             empty(s);
             const char* file = reinterpret_cast<const char*>(p);
@@ -223,7 +230,12 @@ void stored(const Store& store, Slot (&out)[kParts][kSlots])
     if ((version == kRecordVersion && length == kRecordSize) ||
         (version == kRecordVersionV2 && length == kRecordSizeV2))
     {
-        fromV2(data, out);
+        fromV2(data, out, kFileParts);
+    }
+    else if (kParts > kFileParts && version == kRecordVersionV4 && length > kRecordSize &&
+             length <= kRecordSizeV4 && (length - kRecordSize) % kMorePartBytes == 0)
+    {
+        fromV2(data, out, kFileParts + static_cast<int>((length - kRecordSize) / kMorePartBytes));
     }
     else if (version == kRecordVersionV1 && length == kRecordSizeV1)
     {
@@ -237,7 +249,7 @@ void toBytes(const Slot (&in)[kParts][kSlots], uint8_t* bytes)
     {
         for (int slot = 0; slot < kSlots; slot++)
         {
-            uint8_t* p = bytes + (part * kSlots + slot) * kSlotBytes;
+            uint8_t* p = bytes + slotAt(part, slot);
             const Slot& s = in[part][slot];
             memset(p, 0, kFileSize);
             memcpy(p, s.file, strnlen(s.file, kFileSize - 1));
@@ -246,15 +258,18 @@ void toBytes(const Slot (&in)[kParts][kSlots], uint8_t* bytes)
                 const float f = finite(s.knobs[k]) ? s.knobs[k] : noKnob();
                 memcpy(p + kFileSize + 4 * k, &f, sizeof f);
             }
-            bytes[kRecordSizeV2 + part * kSlots + slot] = 0; // Post
+            if (part < kFileParts)
+            {
+                bytes[kRecordSizeV2 + part * kSlots + slot] = 0; // Post
+            }
         }
     }
 }
 
 // Working space (main loop): two sets of slots and two records' bytes, not on the stack
 MT_SDRAM(Slot) scratch[kParts][kSlots];
-MT_SDRAM(uint8_t) nowBytes[kRecordSize];
-MT_SDRAM(uint8_t) beforeBytes[kRecordSize];
+MT_SDRAM(uint8_t) nowBytes[kRecordSizeV4];
+MT_SDRAM(uint8_t) beforeBytes[kRecordSizeV4];
 
 } // namespace
 
@@ -281,11 +296,23 @@ bool storeIfEdited(Store& store)
     toBytes(slots, nowBytes);
     stored(store, scratch);
     toBytes(scratch, beforeBytes);
-    if (memcmp(nowBytes, beforeBytes, kRecordSize) == 0)
+    if (memcmp(nowBytes, beforeBytes, kRecordSizeV4) == 0)
     {
         return false;
     }
-    return store.put(kRecord, kRecordVersion, nowBytes, kRecordSize);
+    int last = kFileParts - 1; // the last part with a plugin, or the third
+    for (int part = kFileParts; part < kParts; part++)
+    {
+        for (const Slot& s : slots[part])
+        {
+            last = s.file[0] != 0 ? part : last;
+        }
+    }
+    const size_t more = static_cast<size_t>(last + 1 - kFileParts) * kMorePartBytes;
+    return store.put(kRecord,
+                     more != 0 ? kRecordVersionV4 : kRecordVersion,
+                     nowBytes,
+                     static_cast<uint16_t>(kRecordSize + more));
 }
 
 bool takeLoaded()

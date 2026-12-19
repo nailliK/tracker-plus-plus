@@ -178,7 +178,11 @@ void audioEngine::init(Platform* platform, [[maybe_unused]] Synth* synth)
     usbAudio = platform->getUsbAudio();
 
 #ifdef PLATFORM_IMX
+#if MT_HAS_MORESYNTHS // MT: a busy song and twelve synths took 79 of CE's 80
+    AudioMemory(112);
+#else
     AudioMemory(80);
+#endif
 #else
     AudioMemory(70);
 #endif
@@ -640,6 +644,20 @@ void audioEngine::connectSynthToOutput(SynthVoice* synth, AudioOutput* output)
                               output->getLimiterSidechainMux(AudioOutput::OutputChannels::kRight),
                               kLimiterSidechainMuxInputIdx));
 
+#if MT_HAS_MORESYNTHS // MT: the parts past the third share the three's USB channels (UsbOutput.h)
+        if (synthPartIdx >= 3)
+        {
+            for (int side = 0; side < 2; side++)
+            {
+                connections.push_back(new AudioConnection(
+                  synth->getPanningAmplifier(synthPartIdx, static_cast<SynthVoice::Channels>(side)),
+                  0,
+                  output->getUsbStream(),
+                  UsbOutputStream::sharedSynthInput(synthPartIdx, side)));
+            }
+            continue;
+        }
+#endif
         static constexpr int kSynthUsbOffset = 20;
         int leftSynthUsbIdx =
           kSynthUsbOffset + AudioOutput::OutputChannels::kChannelsCount * synthPartIdx;

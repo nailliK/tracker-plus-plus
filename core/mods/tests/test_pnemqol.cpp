@@ -243,7 +243,7 @@ void testScaleStep()
 
 void testSynthButtons()
 {
-    uint8_t muted[3] = { 0, 0, 0 };
+    uint8_t muted[mute::kParts] = {};
     int8_t solo = -1;
 
     synthMutePressed(1, false, muted, &solo);
@@ -252,25 +252,25 @@ void testSynthButtons()
     check(muted[1] == 0, "Unmute: synth 2");
 
     synthMutePressed(0, true, muted, &solo);
-    check(muted[0] == 0 && muted[1] == 1 && muted[2] == 1 && solo == 0, "Solo: synth 1, the others muted");
+    check(muted[0] == 0 && muted[1] == 1 && muted[2] == 1 && muted[3] == 1 && solo == 0, "Solo: synth 1, the others muted");
     synthMutePressed(2, true, muted, &solo);
     check(muted[0] == 1 && muted[1] == 1 && muted[2] == 0 && solo == 2, "Solo moves to synth 3");
     synthMutePressed(2, true, muted, &solo);
-    check(muted[0] == 0 && muted[1] == 0 && muted[2] == 0 && solo == -1, "Unsolo: all three play");
+    check(muted[0] == 0 && muted[1] == 0 && muted[2] == 0 && muted[3] == 0 && solo == -1, "Unsolo: all play");
 
     synthMutePressed(0, true, muted, &solo);
     synthMutePressed(1, false, muted, &solo);
     check(muted[1] == 0 && muted[2] == 1 && solo == -1, "Mute after a solo: that synth, and no solo");
 
-    synthMutePressed(3, false, muted, &solo);
+    synthMutePressed(mute::kParts, false, muted, &solo);
     synthMutePressed(-1, true, muted, &solo);
-    check(muted[0] == 0 && muted[1] == 0 && muted[2] == 1 && solo == -1, "no fourth synth");
+    check(muted[0] == 0 && muted[1] == 0 && muted[2] == 1 && solo == -1, "no synth past the last");
 }
 
 void testSynthHeader()
 {
     char out[10];
-    const char* shared[3] = { "Synth 1 (ACD)", "Synth 2 (ACD)", "Synth 3 (Off)" };
+    const char* shared[mute::kParts] = { "Synth 1 (ACD)", "Synth 2 (ACD)", "Synth 3 (Off)", "Synth 4 (Off)" };
     synthHeader(shared, 0, out, sizeof(out));
     check(strcmp(out, "ACD 1") == 0, "shared model: ACD 1");
     synthHeader(shared, 1, out, sizeof(out));
@@ -278,19 +278,19 @@ void testSynthHeader()
     synthHeader(shared, 2, out, sizeof(out));
     check(strcmp(out, "Off") == 0, "no engine: Off");
 
-    const char* mixed[3] = { "Synth 1 (OXIDE)", "Synth 2 (Off)", "Synth 3 (Off)" };
+    const char* mixed[mute::kParts] = { "Synth 1 (OXIDE)", "Synth 2 (Off)", "Synth 3 (Off)", "Synth 4 (Off)" };
     synthHeader(mixed, 0, out, sizeof(out));
     check(strcmp(out, "OXIDE") == 0, "own model: no number");
     synthHeader(mixed, 1, out, sizeof(out));
     check(strcmp(out, "Off") == 0, "two Off: no number");
 
-    const char* longName[3] = { "Synth 1 (WAVETABLE)", "Synth 2 (WAVETABLE)", "Synth 3 (Off)" };
+    const char* longName[mute::kParts] = { "Synth 1 (WAVETABLE)", "Synth 2 (WAVETABLE)", "Synth 3 (Off)", "Synth 4 (Off)" };
     synthHeader(longName, 1, out, sizeof(out));
     check(strcmp(out, "WAVETAB 2") == 0, "a long shared name keeps its number");
     synthHeader(longName, 0, out, 6);
     check(strlen(out) == 5 && out[4] == '1', "a small buffer still ends with the number");
 
-    const char* plain[3] = { "Odd", nullptr, "Odd" };
+    const char* plain[mute::kParts] = { "Odd", nullptr, "Odd", nullptr };
     synthHeader(plain, 0, out, sizeof(out));
     check(strcmp(out, "Odd 1") == 0, "no brackets: the name as it is");
     synthHeader(plain, 1, out, sizeof(out));

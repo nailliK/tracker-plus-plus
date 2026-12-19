@@ -568,7 +568,7 @@ void cFileManager::getDefaultValues(struct strMtValues* source)
     source->saturationType = SaturationType::kSoftClip;
     source->isSnapToZeroEnabled = 1;
 
-    memset(source->synthPart, 0, sizeof(source->synthPart));
+    memset(&source->synthPart, 0, sizeof(source->synthPart)); // MT: & for SynthPartsSettings
     source->recorderGainUsb = 0;
     source->maxTracksMode = kMaxTracksModeDefault;
 }

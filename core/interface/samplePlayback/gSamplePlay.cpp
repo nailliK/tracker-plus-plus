@@ -6,6 +6,9 @@
 #include "mods.h"
 #include "slicethru.h"
 #endif
+#if MT_HAS_WR2 // MT:
+#include "wr2.h"
+#endif
 
 static const uint16_t framesPlaces[7][4] = {
     { 0 + 1, 424, 800 / 8 - 2, 55 },
@@ -193,6 +196,10 @@ void cSamplePlayback::showDefaultScreen()
             // processWavetableCursor(editorInstrument->wavetableCurrentWindow);
             hideWavetablePositionCursor();
 
+#if MT_HAS_WR2 // MT: Weighted Random's page makes three
+            labelDataMore.dotIndicator.count = modsWr2Available() ? 3 : 2;
+#endif
+
             if (!sliceScreenMode2)
             {
                 labelDataMore.dotIndicator.current = 0;
@@ -211,6 +218,12 @@ void cSamplePlayback::showDefaultScreen()
                 showSlicesAdjustValue();
                 showSlicesSelectValue();
             }
+#if MT_HAS_WR2 // MT: Weighted Random's page, the third
+            else if (modsWr2PageActive())
+            {
+                modsWr2Show();
+            }
+#endif
             else
             {
                 labelDataMore.dotIndicator.current = 1;

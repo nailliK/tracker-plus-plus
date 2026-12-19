@@ -36,7 +36,7 @@ AUDIO_CORE_RAM void AudioMixerBase::mix(int size,
                                         int32_t* previousMultiplier,
                                         SaturationType saturationType)
 {
-    constexpr int kMaxMixerInputs = 21;
+    constexpr int kMaxMixerInputs = 18 + MT_SYNTH_PARTS; // MT: CE's 21 with three synths
     audio_block_t* in[kMaxMixerInputs];
     int first = -1;
     int contributors = 0;
@@ -132,7 +132,7 @@ AUDIO_CORE_RAM void AudioMixer<mixerSize>::update(void)
         }
     }
 #endif
-    static_assert(mixerSize <= 21, "AudioMixerBase::mix has room for 21 inputs");
+    static_assert(mixerSize <= 18 + MT_SYNTH_PARTS, "more inputs than AudioMixerBase::mix has room for");
     this->mix(mixerSize, multiplier, previousMultiplier, saturationType);
 }
 #else
@@ -291,6 +291,6 @@ template class AudioMixer<8>;
 template class AudioMixer<10>;
 template class AudioMixer<18>;
 #ifdef PLATFORM_IMX
-template class AudioMixer<11>;
-template class AudioMixer<21>;
+template class AudioMixer<8 + MT_SYNTH_PARTS>; // MT: 11 and 21 with three synths
+template class AudioMixer<18 + MT_SYNTH_PARTS>;
 #endif

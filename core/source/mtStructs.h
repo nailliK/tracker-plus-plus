@@ -111,7 +111,8 @@ static constexpr int kPerformanceTracks = kAllTracks;
 
 static constexpr uint8_t kSampleInstrumentsCount = 48;
 static constexpr uint8_t kMidiInstrumentsCount = 16;
-static constexpr uint8_t kSynthInstrumentsCount = 3;
+static constexpr int kSynthPartsInFile = 3; // MT: what the project file has room for
+static constexpr uint8_t kSynthInstrumentsCount = MT_SYNTH_PARTS; // MT: CE has 3
 static constexpr uint8_t kTotalInstrumentsCount =
 #ifdef FEATURE_SYNTH
   kSynthInstrumentsCount +
@@ -846,6 +847,24 @@ typedef struct
 
 } SynthPartSettings;
 
+#if MT_HAS_MORESYNTHS // MT: the parts' settings as CE indexes them: three in the project file's own
+                  // bytes, unchanged, and the others outside it (core/mods/moresynths.h)
+struct SynthPartsSettings
+{
+    SynthPartSettings inFile[kSynthPartsInFile];
+    static SynthPartSettings extra[kSynthInstrumentsCount - kSynthPartsInFile];
+
+    SynthPartSettings& operator[](int part)
+    {
+        return part < kSynthPartsInFile ? inFile[part] : extra[part - kSynthPartsInFile];
+    }
+    const SynthPartSettings& operator[](int part) const
+    {
+        return part < kSynthPartsInFile ? inFile[part] : extra[part - kSynthPartsInFile];
+    }
+};
+#endif
+
 //----------------------------------------------------------------------------------
 enum MaxTracksMode : uint8_t
 {
@@ -981,7 +1000,11 @@ struct strMtValues
     uint8_t allPatternsBitmaskMidi[PATTERN_INDEX_MAX];
     uint8_t midiTrackMute[kMaxMidiTracksInTrackers] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 
+#if MT_HAS_MORESYNTHS // MT:
+    SynthPartsSettings synthPart;
+#else
     SynthPartSettings synthPart[kSynthInstrumentsCount];
+#endif
 
     uint8_t recorderGainUsb;
     uint8_t maxTracksMode = kMaxTracksModeDefault;

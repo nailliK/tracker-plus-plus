@@ -88,8 +88,6 @@ Settings allStock()
         stock(slot);
     }
     s.ducks = 0;
-    s.reserved[0] = 0;
-    s.reserved[1] = 0;
     return s;
 }
 
@@ -113,7 +111,9 @@ Settings fromV2(const uint8_t* data, size_t length)
     }
     if (length == kV2Size)
     {
-        memcpy(&s.ducks, data + kSlots * kV2Slot, sizeof(s.ducks));
+        uint16_t ducks = 0; // the two bytes after it were reserved
+        memcpy(&ducks, data + kSlots * kV2Slot, sizeof(ducks));
+        s.ducks = ducks;
     }
     return s;
 }
@@ -146,8 +146,6 @@ Settings fromRecord(const Store& store)
         return s;
     }
     s.ducks &= kDuckAll;
-    s.reserved[0] = 0;
-    s.reserved[1] = 0;
     for (SlotSetting& slot : s.slot)
     {
         if (!pluginkit::endedText(slot.file))
@@ -505,6 +503,9 @@ namespace
 const char* const kDuckNames[kDuckItems] = {
     "Master", "Track 1", "Track 2", "Track 3", "Track 4", "Track 5", "Track 6",
     "Track 7", "Track 8", "Synth 1", "Synth 2", "Synth 3",
+#if MT_HAS_MORESYNTHS
+    "Synth 4", "Synth 5", "Synth 6", "Synth 7", "Synth 8", "Synth 9", "Synth 10", "Synth 11", "Synth 12",
+#endif
 };
 
 MT_SDRAM(char) ducksLine[16]; // main loop; written before use
@@ -551,7 +552,7 @@ void toggleDuck(uint8_t item)
     }
     else if (item < kDuckItems)
     {
-        settings.ducks = static_cast<uint16_t>(settings.ducks ^ (1u << (item - 1)));
+        settings.ducks = settings.ducks ^ (1u << (item - 1));
     }
     applyDucks();
 }

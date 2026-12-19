@@ -4,6 +4,7 @@
 #include "TrackerImpl.h"
 #include "mtAudioEngine.h"
 #include "mtStructs.h"
+#include "modsSdram.h" // MT:
 
 #include <cmath>
 #include <cstring>
@@ -13,7 +14,7 @@ extern uint8_t externalRamScratchBuff[];
 
 static uint32_t s_secondarySampleFrames = 0;
 static uint8_t s_secondarySampleChannels = 0;
-static char s_selectedFilePaths[12][kMaxFilePathLen + 1]{};
+MT_SDRAM(char) s_selectedFilePaths[12][kMaxFilePathLen + 1]; // MT: out of DTCM; mods::init clears it
 
 static FileSystem* getFileSystem()
 {

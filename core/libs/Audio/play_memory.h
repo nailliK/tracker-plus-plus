@@ -165,6 +165,9 @@ class AudioPlayMemory : public AudioStream
     void setForcedSlice(uint8_t value);
     void setSliceForcedFlag();
     void clearSliceForcedFlag();
+#if MT_HAS_WR2 // MT: Slice Weighted Random: a Slice FX plays its slice, never a drawn one
+    bool modsSliceForced() const { return sliceForcedFlag != 0; }
+#endif
     //************************************************
 
     void setCurrentInstrIdx(uint8_t n);

@@ -3,6 +3,7 @@
 #include "fileManager.h"
 #include "fileManagerDefs.h"
 #include "fileTransfer.h"
+#include "mods.h" // MT:
 
 #include <cstring>
 
@@ -94,6 +95,10 @@ void InstrumentDelete::deleteInstrumentFinish()
             newFileManager.completeLoadedInstrumentStruct(instr, false);
         }
     }
+
+#if MT_HAS_WR2 // MT: Slice Weighted Random: a deleted instrument's groups go with it
+    mods::wr2InstrumentsDeleted(deleteStartIdx, deleteEndIdx);
+#endif
 
     newFileManager.setStatus(fmDeleteInstrumentsEnd);
     newFileManager.setCurrentOperation(fmNoOperation);

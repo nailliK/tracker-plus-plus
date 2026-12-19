@@ -31,7 +31,7 @@ static_assert(kParts * kSlots <= static_cast<int>(plugins::kInstanceCount), "eve
 constexpr uint32_t kRetireMs = 50; // a part not rendered (no voices) never fades its slot out
 
 bool changedSince = false;
-bool soon[kParts] = { false, false, false };
+bool soon[kParts] = {};
 
 struct Live
 {

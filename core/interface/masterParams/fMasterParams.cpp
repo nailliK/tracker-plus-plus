@@ -92,6 +92,11 @@ static void functSoloMuteDelayReverb(uint8_t state);
 static void functSelectSynth1(uint8_t state);
 static void functSelectSynth2(uint8_t state);
 static void functSelectSynth3(uint8_t state);
+#if MT_HAS_MORESYNTHS // MT:
+static void functSelectSynth4(uint8_t state);
+template<int column>
+static void functSelectMoreSynth(uint8_t state);
+#endif
 #endif
 
 #if MT_HAS_PNEMQOL // MT: PNEM QoL's Synth Mute
@@ -234,7 +239,8 @@ void cMasterParams::update()
     else if (displayType == displayMode::mixerDelayReverb && !keyboardManager.getState() &&
              !mtMenuPopup.isPopupVisible())
     {
-        for (uint8_t i = 0; i < 2; i++)
+        const uint8_t mtSides = synthPage != 0 ? 0 : 2; // MT: page 4 has only synths
+        for (uint8_t i = 0; i < mtSides; i++)
         {
             if (delayLevel[i].value != delayLevel[i].lastValue)
             {
@@ -243,7 +249,7 @@ void cMasterParams::update()
             delayLevel[i].lastValue = delayLevel[i].value;
         }
 
-        for (uint8_t i = 0; i < 2; i++)
+        for (uint8_t i = 0; i < mtSides; i++)
         {
             if (reverbLevel[i].value != reverbLevel[i].lastValue)
             {
@@ -252,7 +258,7 @@ void cMasterParams::update()
             reverbLevel[i].lastValue = reverbLevel[i].value;
         }
 
-        for (uint8_t i = 0; i < 2; i++)
+        for (uint8_t i = 0; i < mtSides; i++)
         {
             if (lineInLevel[i].value != lineInLevel[i].lastValue)
             {
@@ -261,7 +267,7 @@ void cMasterParams::update()
             lineInLevel[i].lastValue = lineInLevel[i].value;
         }
 
-        for (uint8_t i = 0; i < 2; i++)
+        for (uint8_t i = 0; i < mtSides; i++)
         {
             if (dryMixLevel[i].value != dryMixLevel[i].lastValue)
             {
@@ -271,13 +277,12 @@ void cMasterParams::update()
         }
 
 #ifdef FEATURE_SYNTH
-        static constexpr int kSynthOffset = 8;
-        for (int synthIdx = 0; synthIdx < kSynthParts; synthIdx++)
+        for (int column = 0; column < synthsShown(); column++) // MT: the page's synths
         {
-
+            const int synthIdx = firstSynthShown() + column;
             if (synthLevel[synthIdx].value != synthLevel[synthIdx].lastValue)
             {
-                showLevelBar(kSynthOffset + synthIdx, &synthLevel[synthIdx]);
+                showLevelBar(8 + column, &synthLevel[synthIdx]);
                 synthLevel[synthIdx].lastValue = synthLevel[synthIdx].value;
             }
         }
@@ -317,7 +322,10 @@ void cMasterParams::start(uint32_t options)
     else if (moduleMode == 2)
         displayType = displayMode::mixer;
     else if (moduleMode == 3)
+    {
         displayType = displayMode::mixerDelayReverb;
+        synthPage = 0; // MT:
+    }
 
     //--------------------------------------------------------------------
     // ustawienie funkcji
@@ -1355,8 +1363,16 @@ void cMasterParams::switchScreen()
     {
         switchToMixer();
     }
+#if MT_HAS_MORESYNTHS // MT: page 4
+    else if (displayType == displayMode::mixerDelayReverb && synthPage == 0)
+    {
+        synthPage = 1;
+        switchToMixerDelayReverb();
+    }
+#endif
     else if (displayType == displayMode::mixerDelayReverb)
     {
+        synthPage = 0; // MT:
         if (isDelayScreen)
             switchToDelayScreen();
         else if (isReverbScreen)
@@ -1370,6 +1386,7 @@ void cMasterParams::switchScreen()
     }
     else if (displayType == cMasterParams::displayMode::mixer)
     {
+        synthPage = 0; // MT:
         switchToMixerDelayReverb();
     }
 }
@@ -1397,6 +1414,7 @@ void cMasterParams::returnToScreen()
     }
     else if (displayTypeBeforeMasterPress == cMasterParams::displayMode::mixerDelayReverb)
     {
+        synthPage = synthPageBeforeMasterPress; // MT:
         switchToMixerDelayReverb();
     }
 }
@@ -1467,6 +1485,27 @@ void cMasterParams::switchToMixerDelayReverb()
     ip->setButtonObj(interfaceButton4, functSelectSynth1);
     ip->setButtonObj(interfaceButton5, functSelectSynth2);
     ip->setButtonObj(interfaceButton6, functSelectSynth3);
+#if MT_HAS_MORESYNTHS // MT:
+    ip->setButtonObj(interfaceButton7, functSelectSynth4);
+#endif
+#endif
+#if MT_HAS_MORESYNTHS // MT: page 4's buttons; a button held on the page before is let go
+    for (bool& edited : synthGainIsEdited)
+    {
+        edited = false;
+    }
+    if (synthPage != 0)
+    {
+        ip->clearButtonsRange(interfaceButton0, interfaceButton7);
+        ip->setButtonObj(interfaceButton0, functSelectMoreSynth<0>);
+        ip->setButtonObj(interfaceButton1, functSelectMoreSynth<1>);
+        ip->setButtonObj(interfaceButton2, functSelectMoreSynth<2>);
+        ip->setButtonObj(interfaceButton3, functSelectMoreSynth<3>);
+        ip->setButtonObj(interfaceButton4, functSelectMoreSynth<4>);
+        ip->setButtonObj(interfaceButton5, functSelectMoreSynth<5>);
+        ip->setButtonObj(interfaceButton6, functSelectMoreSynth<6>);
+        ip->setButtonObj(interfaceButton7, functSelectMoreSynth<7>);
+    }
 #endif
     ip->setButtonObj(interfaceButtonShift, functSoloMuteDelayReverb);
 
@@ -2359,6 +2398,52 @@ static void functSelectSynth3(uint8_t state)
 #endif
     }
 }
+
+#if MT_HAS_MORESYNTHS // MT: as functSelectSynth3
+static void functSelectSynth4(uint8_t state)
+{
+    if (MP->displayType == cMasterParams::displayMode::masterValues)
+    {
+        return;
+    }
+
+    if (state == buttonPress)
+    {
+        MP->synthGainIsEdited[3] = true;
+    }
+    else if (state == buttonRelease)
+    {
+        MP->synthGainIsEdited[3] = false;
+#if MT_HAS_PNEMQOL // MT: Synth Mute: the release mutes or solos, unless the gain was turned
+        mods::pnemqol::synthButtonReleased(3);
+#endif
+    }
+}
+
+// Page 4's columns, Synths 5 to 12
+template<int column>
+static void functSelectMoreSynth(uint8_t state)
+{
+    constexpr int kSynth = cMasterParams::kSynthsOnFirstPage + column;
+    static_assert(kSynth < kSynthParts);
+    if (MP->displayType == cMasterParams::displayMode::masterValues)
+    {
+        return;
+    }
+
+    if (state == buttonPress)
+    {
+        MP->synthGainIsEdited[kSynth] = true;
+    }
+    else if (state == buttonRelease)
+    {
+        MP->synthGainIsEdited[kSynth] = false;
+#if MT_HAS_PNEMQOL // Synth Mute: the release mutes or solos, unless the gain was turned
+        mods::pnemqol::synthButtonReleased(kSynth);
+#endif
+    }
+}
+#endif
 #endif
 
 static void functSoloMuteLineIn(uint8_t state)
@@ -2440,6 +2525,7 @@ static void functSwitchModeMaster(uint8_t state)
     if (state == buttonPress)
     {
         MP->displayTypeBeforeMasterPress = MP->displayType;
+        MP->synthPageBeforeMasterPress = MP->synthPage; // MT:
         MP->isDelayScreenBeforeMasterPress = MP->isDelayScreen;
         MP->isReverbScreenBeforeMasterPress = MP->isReverbScreen;
         MP->isLimiterScreenBeforeMasterPress = MP->isLimiterScreen;
@@ -2478,6 +2564,7 @@ static void functSwitchModeMaster(uint8_t state)
             if (!MP->showMasterVolumeOnHold)
             {
                 MP->displayType = MP->displayTypeBeforeMasterPress;
+                MP->synthPage = MP->synthPageBeforeMasterPress; // MT:
                 MP->isDelayScreen = MP->isDelayScreenBeforeMasterPress;
                 MP->isReverbScreen = MP->isReverbScreenBeforeMasterPress;
                 MP->isLimiterScreen = MP->isLimiterScreenBeforeMasterPress;

@@ -23,6 +23,7 @@
 
 #if MT_HAS_PNEMQOL
 
+#include "modsBuild.h"
 #include <cstdint>
 
 namespace mods
@@ -32,7 +33,7 @@ namespace pnemqol
 namespace mute
 {
 
-constexpr int kParts = 3;
+constexpr int kParts = MT_SYNTH_PARTS; // CE's kSynthParts
 
 struct State
 {

@@ -61,15 +61,14 @@ struct SlotSetting
 // What the dynamics slot ducks, or for a bus plugin the tracks it works on: bit d is destination
 // d (0 to 7 the sample tracks, 8 to 10 the synth parts); 0 is the master, as CE.
 constexpr uint8_t kDuckTracks = 8;
-constexpr uint8_t kDuckSynths = 3;
-constexpr uint16_t kDuckAll = (1u << (kDuckTracks + kDuckSynths)) - 1u;
+constexpr uint8_t kDuckSynths = MT_SYNTH_PARTS;
+constexpr uint32_t kDuckAll = (1u << (kDuckTracks + kDuckSynths)) - 1u;
 
 // The record holds this.
 struct Settings
 {
     SlotSetting slot[kSlots];
-    uint16_t ducks;      // kDuckAll's bits
-    uint8_t reserved[2]; // 0
+    uint32_t ducks;      // kDuckAll's bits; the upper two bytes were reserved, 0, with three synths
 };
 
 extern Settings settings; // the open project's

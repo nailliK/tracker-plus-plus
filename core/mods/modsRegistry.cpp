@@ -18,6 +18,7 @@
 #include "modsProject.h"
 #include "resample.h"
 #include "slicethru.h"
+#include "wr2.h"
 #include "songloop.h"
 #include "swing.h"
 #include "synthfx/synthfxMod.h"
@@ -254,6 +255,20 @@ constexpr std::array<ModDescriptor, kBuiltModCount> kMods{ {
     .apply = nullptr,
     .reset = nullptr,
     .storeIfEdited = arpfill::storeIfEdited,
+    .stored = nullptr,
+  },
+#endif
+#if MT_HAS_WR2
+  {
+    .id = Mod::wr2,
+    .name = "Weighted Random",
+    .record = wr2::kRecord,
+    .recordVersion = wr2::kRecordVersion,
+    .init = wr2::init,   // SDRAM isn't zeroed at boot
+    .load = wr2::load,   // the screen stores the record itself
+    .apply = wr2::apply, // the random seed; groups of empty slots dropped
+    .reset = nullptr,
+    .storeIfEdited = nullptr,
     .stored = nullptr,
   },
 #endif

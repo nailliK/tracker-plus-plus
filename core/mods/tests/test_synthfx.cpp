@@ -6,6 +6,7 @@
 // the audio path and the page are tested in tools/emu/test_synthfx.py and test_synthfx_page.py.
 // Build and run with `make -C core/mods/tests`.
 
+#include "moresynths.h"
 #include "synthfx/synthfxMod.h"
 
 #include <cmath>
@@ -288,6 +289,42 @@ void testRecord()
     kept = empty.find(kRecord, &version, &length);
     check(kept != nullptr && kept[kRecordSizeV2] == 0 && kept[kRecordSizeV2 + 1] == 0 && kept[kRecordSizeV2 + 3] == 0,
           "and every Placement byte written 0");
+
+    // Synth 4: version 4 only while it has an effect, so other projects still read on three-synth builds
+    clearAll();
+    setSlotFile(0, 0, "Chorus.ptsfx");
+    setSlotFile(3, 1, "Phaser.ptsfx");
+    slots[3][1].knobs[0] = 12.0f;
+    check(storeIfEdited(empty), "an effect on Synth 4: stored");
+    kept = empty.find(kRecord, &version, &length);
+    check(kept != nullptr && version == 4 && length == 774 && strcmp(reinterpret_cast<const char*>(kept), "Chorus.ptsfx") == 0 &&
+            strcmp(reinterpret_cast<const char*>(kept + 582 + 96), "Phaser.ptsfx") == 0,
+          "version 4: version 3's bytes, then Synth 4's slots");
+    check(!storeIfEdited(empty), "nothing new: no write");
+    clearAll();
+    load(empty);
+    check(strcmp(slots[0][0].file, "Chorus.ptsfx") == 0 && strcmp(slots[3][1].file, "Phaser.ptsfx") == 0 &&
+            slots[3][1].knobs[0] == 12.0f && slotEmpty(3, 0) && slotEmpty(2, 1),
+          "and it loads as it was saved");
+    clearSlot(3, 1);
+    check(storeIfEdited(empty), "Synth 4's effect taken off: stored");
+    empty.find(kRecord, &version, &length);
+    check(version == 3 && length == 582, "as version 3 again");
+    load(empty);
+    check(strcmp(slots[0][0].file, "Chorus.ptsfx") == 0 && slotEmpty(3, 1), "Synth 4 empty, the others kept");
+
+    setSlotFile(11, 1, "Delay.ptsfx");
+    check(storeIfEdited(empty), "an effect on Synth 12: stored");
+    empty.find(kRecord, &version, &length);
+    check(version == 4 && length == 582 + 9 * 192, "version 4, up to Synth 12's slots");
+    clearAll();
+    load(empty);
+    check(strcmp(slots[11][1].file, "Delay.ptsfx") == 0 && slotEmpty(11, 0) && slotEmpty(3, 1), "and it loads");
+
+    using mods::moresynths::voicesLeft;
+    check(voicesLeft(1, 3, 12, 8) == 1 && voicesLeft(4, 10, 12, 8) == 2 && voicesLeft(1, 12, 12, 8) == 0 &&
+            voicesLeft(1, 15, 12, 8) == 0 && voicesLeft(-3, 2, 12, 8) == 0 && voicesLeft(12, 0, 12, 8) == 8,
+          "a part's voices: never more than the others leave of the 12, nor than 8");
 }
 
 void testDamaged()

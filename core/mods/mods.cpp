@@ -23,6 +23,9 @@
 #include "pnemqol.h"
 #include "resample.h"
 #include "slicethru.h"
+#include "moresynths.h"
+#include "ptfx_loader.h"
+#include "wr2.h"
 #include "songloop.h"
 #include "swing.h"
 #include "synthfx/synthfxMod.h"
@@ -169,7 +172,7 @@ MT_SDRAM(char*) CeFileIo::listEntries[CeFileIo::kListMax];
 
 constexpr size_t kConfigBufferSize = 512;
 // Color Song's record is the largest, up to 5,124, then Variable Track Length's, up to 4,335.
-constexpr size_t kProjectBufferSize = 10496;
+constexpr size_t kProjectBufferSize = 12800; // MT_SYNTH_PARTS: Synth FX's 2,310 and moresynths' 576 too
 
 MT_SDRAM(uint8_t) configBuffer[kConfigBufferSize];
 MT_SDRAM(uint8_t) projectBuffer[kProjectBufferSize];
@@ -210,6 +213,7 @@ const char* currentProjectFolder(char* path)
 void init(FileSystem* fileSystem)
 {
     fileIo.fileSystem = fileSystem;
+    PtfxLoader::clearSelectedFiles(); // its paths are in SDRAM, which isn't zeroed
     configStore.clear();
     projectStore.clear();
     registry::init();
@@ -425,6 +429,29 @@ bool resampleSlotPressed(uint8_t slot, resample::Buttons buttons)
 }
 #endif
 
+#if MT_HAS_WR2
+void wr2Changed()
+{
+    if (wr2::store(projectStore))
+    {
+        project::markChanged();
+    }
+}
+
+void wr2InstrumentsDeleted(uint8_t from, uint8_t to)
+{
+    bool changed = false;
+    for (unsigned i = from; i <= to && i < wr2::kInstruments; i++)
+    {
+        changed |= wr2::clearInstrument(i);
+    }
+    if (changed)
+    {
+        wr2Changed();
+    }
+}
+#endif
+
 #if MT_HAS_SLICETHRU
 void slicethruChanged()
 {
@@ -466,11 +493,25 @@ void onWorkspaceLoaded()
     arpfill::setProjectKey(mtProject.values.padBoardRootNote, mtProject.values.padBoardScale);
     arpfill::cardChanged();
 #endif
+#if MT_HAS_MORESYNTHS
+    for (int part = moresynths::load(projectStore, currentProjectFolder(path) == nullptr); part < kSynthParts; part++)
+    {
+        char patch[24]; // another project's: this one gets an Init patch
+        snprintf(patch, sizeof(patch), "Workspace/%d.patch", part);
+        fileIo.remove(patch);
+    }
+#endif
     registry::workspaceLoaded(projectStore);
 }
 
 void onWorkspaceSaved()
 {
+#if MT_HAS_MORESYNTHS
+    if (moresynths::storeIfEdited(projectStore))
+    {
+        project::markForWorkspaceSave(); // CE marked the project when the setting was edited
+    }
+#endif
     project::saveToWorkspace(fileIo, projectStore);
 }
 

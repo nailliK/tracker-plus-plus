@@ -36,6 +36,16 @@ __attribute__((always_inline)) inline void saturateSoftClipAmp(std::span<polysyn
         element = std::clamp(sample, -1.0f, 1.0f);
     }
 }
+// MT: no part's gain worked out yet, as CE's initializer for three parts
+constexpr part_clip::GainCache<kSynthParts> kNoGains = []
+{
+    part_clip::GainCache<kSynthParts> cache{};
+    for (float& db : cache.db)
+    {
+        db = __builtin_nanf("");
+    }
+    return cache;
+}();
 } // namespace
 
 AUDIO_CORE_RAM void PolySynth::update(void)
@@ -233,11 +243,7 @@ AUDIO_CORE_RAM void PolySynth::update(void)
 #endif
 
         // dbToAmplitude(gainDB) per part, recomputed only when the gain changes. Both paths below use it.
-        static_assert(kSynthParts == 3);
-        static part_clip::GainCache<kSynthParts> gainCache = {
-            { __builtin_nanf(""), __builtin_nanf(""), __builtin_nanf("") },
-            { 0.0f, 0.0f, 0.0f }
-        };
+        static part_clip::GainCache<kSynthParts> gainCache = kNoGains; // MT: any number of parts
         if (!hasSends && !isStereo)
         {
             const float postGainAmp =
