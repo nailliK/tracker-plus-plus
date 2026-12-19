@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 
 class _Filter(PromptLine):
-    """Hands on the keys for the list, and those of the editor's commands."""
+    """Hands on the keys for the list, and those of the editor's commands. Tells every change at once."""
 
     BINDINGS = [
         Binding("up", "screen.move(-1)"),
@@ -40,14 +40,17 @@ class _Filter(PromptLine):
         Binding("ctrl+g", "screen.leave_for('help')"),
     ]
 
+    @guarded()
+    def watch_value(self, value: str) -> None:
+        if self.is_attached:
+            self.screen.look(value)
+
 
 class BrowserScreen(Over):
     """Every instrument and patch, or only the patches. Closes with the chosen name.
 
     It lies over the text only: the Tracker's state and the messages stay in sight.
     """
-
-    app: TrackerLiveApp
 
     DEFAULT_CSS = """
     BrowserScreen { background: transparent; }
@@ -64,6 +67,7 @@ class BrowserScreen(Over):
     BrowserScreen Names { height: 1fr; }
     """
     BINDINGS = [Binding("ctrl+p", "cancel", show=False, priority=True)]
+    CLOSES_ON = ("enter", "ctrl+p", "ctrl+f", "ctrl+o", "ctrl+r", "ctrl+g")
 
     def __init__(self, library: Library, only_patches: bool = False) -> None:
         super().__init__()
@@ -116,12 +120,8 @@ class BrowserScreen(Over):
         if not same_lists(self._known, lists_of(self._library)):
             self._show(self._names.update_rows)
 
-    @guarded()
-    def on_input_changed(self, event: Input.Changed) -> None:
-        event.stop()
-        self._look(self._line.value)
-
-    def _look(self, typed: str) -> None:
+    def look(self, typed: str) -> None:
+        """Show what goes with this."""
         if typed != self._typed:
             self._typed = typed
             self._fill()
@@ -129,17 +129,15 @@ class BrowserScreen(Over):
     @guarded()
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
-        self._look(event.value)
+        self.look(event.value)
         self.library_changed()
         if name := self._names.take():
             self.close(name.text)
 
     def action_move(self, by: int) -> None:
-        self._look(self._line.value)  # the last key may not have been seen yet
         self._names.move(by)
 
     def action_page(self, by: int) -> None:
-        self._look(self._line.value)
         self._names.move(by * max(1, self._names.size.height - 1), around=False)
 
     def action_command(self, name: str) -> None:

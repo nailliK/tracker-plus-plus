@@ -13,6 +13,7 @@ from pathlib import Path
 
 from rich.cells import cell_len, set_cell_size
 from rich.text import Text
+from textual import events
 from textual.app import ComposeResult, RenderResult
 from textual.binding import Binding
 from textual.timer import Timer
@@ -34,6 +35,7 @@ from tracker_live.ui.browser import Browsing
 from tracker_live.ui.code_area import CodeArea, CodeAreaApp, Replacement
 from tracker_live.ui.filing import Filing
 from tracker_live.ui.finding import Finding
+from tracker_live.ui.keys import KeyOrder
 from tracker_live.ui.popup import CompletingArea
 from tracker_live.ui.screens import HelpScreen, Over
 
@@ -160,6 +162,8 @@ class TrackerLiveApp(CodeAreaApp):
         super().__init__()
         self.state_dir = state_dir
         self.status_text = ""  # the message line
+        self.keys = KeyOrder(self, super().on_event)
+        self.evaluated = 0  # how often ^E or ^A was carried out
         self.filing = Filing(self, path, state_dir)
         self._clipboard_of_system = Clipboard()
 
@@ -211,6 +215,12 @@ class TrackerLiveApp(CodeAreaApp):
         yield self._area.popup
         yield self._message
         yield Static(KEYS, id="keys", markup=False)
+
+    async def on_event(self, event: events.Event) -> None:
+        if isinstance(event, events.Key | events.Paste) and not event.is_forwarded:
+            await self.keys.take(event)
+        else:
+            await super().on_event(event)
 
     async def on_mount(self) -> None:
         logging.getLogger(LOGGER).addHandler(self._faults)
@@ -403,6 +413,7 @@ class TrackerLiveApp(CodeAreaApp):
 
         Hush and exit must work whatever else fails: they depend on nothing but the link and the exit itself.
         """
+        self.keys.command = name
         if name == "hush":
             self.command_hush()
         with guarded(asked=True):
@@ -422,6 +433,7 @@ class TrackerLiveApp(CodeAreaApp):
         return block_at(self._evaluations.blocks, self._cursor())
 
     def command_eval(self) -> None:
+        self.evaluated += 1
         if not self._text_is_known():
             return
         block = self._block_under_cursor()
@@ -464,6 +476,7 @@ class TrackerLiveApp(CodeAreaApp):
         self._on_session_change()  # one refresh of the marks for all that come together
 
     def command_eval_all(self) -> None:
+        self.evaluated += 1
         if not self._text_is_known():
             return
         self._progress_text = ""
@@ -541,6 +554,13 @@ class TrackerLiveApp(CodeAreaApp):
         with guarded(asked=True):  # before the request goes out, as that is a task of its own
             self._evaluations.drop_for_hush()
 
+    @guarded(asked=True)
+    def hush_in_turn(self, evaluated: int) -> None:
+        """When the keys before a ^K have had their effect. `evaluated`: what it was at the ^K."""
+        self._area.close_popup()
+        if self.evaluated != evaluated:
+            self.command_hush()
+
     def _do(self, action: Coroutine[None, None, Outcome]) -> None:
         """Run something that doesn't wait behind evaluations, and show its outcome."""
 
@@ -575,12 +595,12 @@ class TrackerLiveApp(CodeAreaApp):
         self.exit(return_code=return_code)
 
     async def action_code_area_command(self, name: str) -> None:
-        """^K and ^X, whatever is on the screen. ^X waits for the keys before it, and in the editor ^K too."""
+        """^K and ^X, whatever is on the screen. ^K waits for nothing, and ^X for the keys before it."""
         with guarded(asked=True):
-            if not isinstance(self.screen, Over):
+            if name == "hush":
+                self.run_command(name)
+            elif not isinstance(self.screen, Over):
                 self._area.action_command(name)
-            elif name == "hush":
-                self.command_hush()
             else:
                 await self.screen.action_cancel()
 

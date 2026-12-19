@@ -272,13 +272,14 @@ def test_a_signal_while_the_simulator_starts_leaves_nothing(terminal, tmp_path, 
 
 
 BUG = "def bug(*a): raise RuntimeError('a bug')\n"
+F5 = b"\x1b[15~"  # bound to nothing, so that Textual hands it on up to the app
 
 
 def test_an_exception_in_textual_leaves_the_terminal_clean(built, terminal):
     built("tracker-sim")
-    t = terminal("--sim", code=BUG + "from textual.widgets import TextArea\nTextArea.action_cursor_left = bug\n" + MAIN)
+    t = terminal("--sim", code=BUG + "from textual.app import App\nApp._on_key = bug\n" + MAIN)
     t.wait_for("tracker-sim")
-    t.type(b"\x1b[D")
+    t.type(F5)
     assert t.ended() == 1 and t.is_clean()
     assert b"a bug" in t.output
 
@@ -359,9 +360,9 @@ def test_a_signal_keeps_the_last_change(terminal, tmp_path, sig):
 
 
 def test_a_crash_of_textual_keeps_the_last_change(terminal, tmp_path):
-    t = terminal("--port", "/dev/ptmx", code=BUG + "from textual.widgets import TextArea\nTextArea.action_cursor_left = bug\n" + MAIN)
+    t = terminal("--port", "/dev/ptmx", code=BUG + "from textual.app import App\nApp._on_key = bug\n" + MAIN)
     t.wait_for("untitled.tidal")
-    t.type(b"abc\x1b[D")
+    t.type(b"abc" + F5)
     assert t.ended() == 1 and t.is_clean()
     assert texts_kept(tmp_path) == ["abc"]
 

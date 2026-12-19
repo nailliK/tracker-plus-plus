@@ -125,8 +125,9 @@ async def test_an_old_save_does_not_take_over_the_next_document(tmp_path, disk, 
         await given_up(d, disk)
         await d.press("ctrl+r")
         await until(lambda: "Still writing a.tidal" in d.app.status_text)
-        await d.press("M")  # typing goes on
-        assert d.area.text == "NMold a\n" and len(d.app.screen_stack) == 1
+        await d.press("M")  # typing goes on, after a moment in which the prompt could have come
+        await until(lambda: d.area.text == "NMold a\n")
+        assert len(d.app.screen_stack) == 1
         disk.free()
         await answer(d, "Save changes first?", "d")
         await answer(d, "Open:", *"b.tidal", "enter")

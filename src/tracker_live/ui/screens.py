@@ -7,6 +7,7 @@ import asyncio
 from collections.abc import Callable
 from contextlib import suppress
 from itertools import takewhile
+from typing import TYPE_CHECKING, ClassVar
 
 from rich.cells import cell_len, set_cell_size
 from rich.style import Style
@@ -19,8 +20,14 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 
 from tracker_live.faults import guarded
+from tracker_live.ui.bindings import run_bindings
+
+if TYPE_CHECKING:
+    from tracker_live.ui.app import TrackerLiveApp
 
 PATIENCE = 0.5  # seconds that closing waits for the keys before it
+
+CANCELS = ("escape", "ctrl+c", "ctrl+x", "ctrl+q")  # close whatever is over the editor
 
 KEY_STYLE = Style(bold=True, underline=True)
 
@@ -41,17 +48,27 @@ HELP = [
 
 
 class Over(ModalScreen[str | None]):
-    """Over the editor. Closes on Escape and ^C, and on ^X, which the app hands on."""
+    """Over the editor. Closes on Escape and ^C, and on ^X and ^Q, which the app hands on."""
+
+    CLOSES_ON: ClassVar[tuple[str, ...]] = ("enter",)  # besides `CANCELS`
+    app: TrackerLiveApp
 
     BINDINGS = [Binding("escape,ctrl+c", "cancel", show=False, priority=True)]
 
+    def can_close_on(self, key: str) -> bool:
+        """Whether the keys behind this one may be for something else."""
+        return key in CANCELS or key in self.CLOSES_ON
+
+    def on_screen_resume(self) -> None:
+        self.call_later(guarded()(self.app.keys.ready), self)  # when it has the focus
+
     async def action_cancel(self) -> None:
         with guarded():
-            await self._keys_done()
+            await self.keys_done()
         with guarded():
             self.cancel()
 
-    async def _keys_done(self) -> None:
+    async def keys_done(self) -> None:
         """Returns when the keys before this one have had their effect."""
         line = self.focused
         # What a key causes goes from the widget up to the screen, as messages.
@@ -88,12 +105,8 @@ class PromptLine(Input):
     """Pastes the first line of the system's clipboard. Every key has its effect before the next one."""
 
     async def _on_key(self, event: events.Key) -> None:
-        # Textual sends keys with a binding to the app first, behind those that have come meanwhile.
-        for binding in self._bindings.key_to_bindings.get(event.key, []):
-            event.stop()
+        if await run_bindings(self, event):
             event.prevent_default()
-            with guarded(asked=True):
-                await self.run_action(binding.action)
 
     def _on_paste(self, event: events.Paste) -> None:
         event.stop()
@@ -155,11 +168,11 @@ class FindScreen(PromptScreen):
     @guarded()
     def on_input_changed(self, event: Input.Changed) -> None:
         event.stop()
-        self._look()
+        self._look(event.value)  # each in turn: more may have been typed since
 
-    def _look(self) -> None:
-        if self._line.value != self._searched:
-            self._searched = self._line.value
+    def _look(self, text: str) -> None:
+        if text != self._searched:
+            self._searched = text
             self._find(False)
 
     def entered(self, text: str) -> None:
@@ -172,7 +185,7 @@ class FindScreen(PromptScreen):
 
     def cancel(self) -> None:
         with guarded():
-            self._look()  # the last key may not have been searched for yet
+            self._look(self._line.value)  # the last key may not have been searched for yet
         self.close(self._line.value)
 
 
@@ -187,6 +200,7 @@ class HelpScreen(Over):
     }
     """
     BINDINGS = [Binding("ctrl+g", "cancel", show=False, priority=True)]
+    CLOSES_ON = ("ctrl+g",)
 
     def compose(self) -> ComposeResult:
         yield Static("Keys (^E is Ctrl and E)", markup=False)
@@ -207,6 +221,9 @@ class ChoiceScreen(Bottom):
     def compose(self) -> ComposeResult:
         with Horizontal(classes="line"):
             yield Static(self._text(self.app.size.width - 2))
+
+    def can_close_on(self, key: str) -> bool:
+        return True
 
     def on_mount(self) -> None:
         self.call_after_refresh(self._is_seen)

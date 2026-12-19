@@ -320,6 +320,7 @@ async def test_text_typed_while_a_file_is_read_is_not_lost(tmp_path, monkeypatch
         await d.press("ctrl+r")
         await d.asked("Open:")
         await d.press(*"b.tidal", "enter", "x")
+        await until(lambda: d.area.text == "xa")  # it waits only a moment for the file
         gate.set()
         await until(lambda: "b.tidal was not opened" in d.app.status_text)
         assert d.area.text == "xa"

@@ -29,6 +29,7 @@ from textual.widgets import TextArea
 from textual.widgets.text_area import Selection
 
 from tracker_live.faults import guarded
+from tracker_live.ui.bindings import run_bindings
 
 LIT_STYLE = Style.parse("black on #ff8700")
 ERROR_STYLE = Style.parse("white on #d70000")
@@ -145,7 +146,7 @@ class CodeArea(TextArea):
         Binding("ctrl+x", "command('exit')", "Exit", priority=True),
         Binding("ctrl+q", "command('exit')", "Exit", priority=True),
         # Cut is TextArea's own: the selection, or the whole line.
-        Binding("ctrl+u", "cut", "Cut", priority=True),
+        Binding("ctrl+u", "cut", "Cut"),
     ]
 
     class Command(Message):
@@ -172,7 +173,10 @@ class CodeArea(TextArea):
         self._flash_timer: Timer | None = None  # the newest one's
         self._markers: dict[int, tuple[str, str]] = {}
 
-    # -- commands ---------------------------------------------------------
+    # -- keys -------------------------------------------------------------
+
+    async def _on_key(self, event: events.Key) -> None:
+        await run_bindings(self, event)  # then Textual calls TextArea's, which types characters
 
     @guarded(asked=True)
     def action_command(self, name: str) -> None:

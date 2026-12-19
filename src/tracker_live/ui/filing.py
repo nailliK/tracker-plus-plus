@@ -130,6 +130,7 @@ class Filing:
         self._leaving_waits = False  # for a save or a hush, and not for an answer
         self._leave_begins = False  # it waits for what was asked for before
         self._cannot_ask = False
+        self._work: object = None  # what has the turn
         self._no_recovery_told = False
         opened = None
         if path is not None:
@@ -169,6 +170,11 @@ class Filing:
     def unsaved(self) -> bool:
         """Whether text would be lost. An empty new document has none."""
         return self._app.document_text != (self.saved or "") or self.doc.writing or self.doc.torn
+
+    @property
+    def asks_name(self) -> bool:
+        """Whether saving does."""
+        return self.path is None or self.doc.offered_name is not None
 
     @property
     def moment(self) -> tuple[_Document, int]:
@@ -220,10 +226,16 @@ class Filing:
     def in_turn(self, work: Callable[[], Coroutine[None, None, object]]) -> None:
         """Run this when nothing else asks or works on a file."""
         self._tell_of_writing()
+        this = object()
+        self._app.keys.belongs_to(this)
 
         async def run() -> None:
-            async with self._turn:
-                await work()
+            try:
+                async with self._turn:
+                    self._work = this
+                    await work()
+            finally:
+                self._app.keys.done(this)
 
         self._app.spawn(run())
 
@@ -309,6 +321,7 @@ class Filing:
         doc.recovery.begin()
         doc.broke_promise = False
         doc.writing = True
+        self._app.keys.done(self._work)  # it can take long, and what is typed now is not in the file
         try:
             data = await in_thread(write, name="save")
         except (Conflict, NotSaved) as e:
@@ -456,6 +469,7 @@ class Filing:
             self._cannot_ask = True  # the next ^X just leaves, and the recovery file stays
             raise
         finally:
+            self._app.keys.done(None)
             if self._leave_number == number:
                 self._leaving = None
                 self._leave_begins = False
