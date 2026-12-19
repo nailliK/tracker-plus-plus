@@ -202,7 +202,7 @@ async def test_an_error_while_playing_is_marked_and_the_cursor_stays(desk):
         d.area.move_cursor((0, 0))
         await d.press("ctrl+e")
         d.area.move_cursor((2, 3))
-        await until(lambda: d.app.status_text.startswith("d1: chord name"))
+        await until(lambda: d.app.status_text.startswith("d1: no chord is named"))
         await until(lambda: d.marker(0) == "error")
         await until(lambda: d.errors(0) == "c'mni7")
         assert d.area.cursor_location == (2, 3)
@@ -219,7 +219,7 @@ async def test_a_mistake_in_a_chord_is_marked_at_its_modifier(desk):
         assert d.area.cursor_location == (0, 18)
         d.write("""d1 $ n "0 c'mni7'4 e" # s "syn1\"""", (0, 0))
         await d.press("ctrl+e")
-        await until(lambda: "chord name" in d.app.status_text)
+        await until(lambda: "no chord is named" in d.app.status_text)
         assert d.area.cursor_location == (0, 12)
 
 
@@ -337,7 +337,7 @@ async def test_an_error_while_playing_holds_warnings_back_too(desk):
         warn = Message("event", None, "warn", {"code": "load", "msg": "too much at once"})
         d.app._on_event(warn)
         await d.pilot.pause()
-        assert d.app.status_text.startswith("d1: chord name")
+        assert d.app.status_text.startswith("d1: no chord is named")
         await d.press("ctrl+k")  # clears the error
         await d.says("hush ok")
         await until(lambda: d.marker(2) == "")
