@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import time
+
+import pytest
+
+from tracker_live.complete import Candidate, Context, candidates, context_at
+from tracker_live.session import Library
+
+
+def at_cursor(marked: str):
+    offset = marked.index("|")
+    return marked.replace("|", ""), offset
+
+
+@pytest.mark.parametrize(
+    "text,kind,prefix",
+    [
+        ('d1 $ s "ki|"', "sound", "ki"),
+        ('d1 $ sound "<kick gl|', "sound", "gl"),
+        ('d1 $ s "kick*4 [~ sn|]"', "sound", "sn"),
+        ('synth 4 "gla|"', "patch", "gla"),
+        ('synth 4 "fat/gl|"', "patch", "fat/gl"),
+        ("d1 $ fa|", "function", "fa"),
+        ('d1 $ s "a" # ga|', "function", "ga"),
+        ('d1 $ s "é kick|"', "sound", "kick"),
+        ('d1 $ s "a . ki|"', "sound", "ki"),
+        ("  # ga|", "function", "ga"),
+    ],
+)
+def test_context(text, kind, prefix):
+    text, offset = at_cursor(text)
+    ctx = context_at(text, offset)
+    assert ctx == Context(kind, prefix, offset - len(prefix))
+    assert text[ctx.start : offset] == prefix
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'd1 $ n "0 c|"',
+        "-- fa|",
+        'd1 $ s "kick*|"',
+        'd1 $ s "kick*4|"',
+        'd1 $ s "kick(3,8|"',
+        "d|",
+        "d1 $ fast 2|",
+        "d1 $ fast 0.5|",
+        'd1 $ s "a" -- fa|',
+        "d1 $ |",
+    ],
+)
+def test_no_completion_here(text):
+    text, offset = at_cursor(text)
+    assert context_at(text, offset) is None
+
+
+def test_only_the_cursors_line_counts():
+    text = 'd1 $ s "kick\nd2 $ fa'
+    assert context_at(text, len(text)) == Context("function", "fa", len(text) - 2)
+
+
+def test_fast_in_a_long_file():
+    text = "\n\n".join(f'd{i % 16 + 1} $ s "bd*{i}"' for i in range(1000)) + '\n\nd1 $ s "ki'
+    begin = time.perf_counter()
+    for _ in range(200):
+        assert context_at(text, len(text)).prefix == "ki"
+    assert (time.perf_counter() - begin) / 200 < 0.001
+
+
+LIB = Library(
+    instruments=[{"name": "bd_01"}, {"name": "kick"}, {"name": "snare"}],
+    synths=[
+        {"slot": "4", "engine": "FAT", "patch": "Glass Pad", "name": "glass_pad", "voices": "4"},
+        {"slot": "2", "engine": "VAP", "patch": "Kicker", "name": "kicker", "voices": "2"},
+    ],
+    patches=[],
+    functions=[
+        {"name": "fast", "kind": "fn", "sig": "Pat Time -> Pat a -> Pat a"},
+        {"name": "fastGap", "kind": "fn", "sig": "..."},
+        {"name": "gain", "kind": "ctl", "sig": "Pat Double -> ControlPattern"},
+        {"name": "#", "kind": "op", "sig": "..."},
+        {"name": "infast", "kind": "fn", "sig": "..."},
+    ],
+)
+
+
+def test_sound_candidates():
+    # prefix matches first (instruments, synths by name, syn slots), then matches elsewhere in the word
+    got = candidates(Context("sound", "k", 0), LIB)
+    assert got == [Candidate("kick", "instrument"), Candidate("kicker", "synth 2 · VAP")]
+    everything = [c.text for c in candidates(Context("sound", "", 0), LIB)]
+    assert everything == ["bd_01", "kick", "snare", "glass_pad", "kicker", "syn4", "syn2"]
+    assert candidates(Context("sound", "glass", 0), LIB) == [Candidate("glass_pad", "synth 4 · FAT")]
+    assert [c.text for c in candidates(Context("sound", "syn", 0), LIB)] == ["syn4", "syn2"]
+    assert [c.text for c in candidates(Context("sound", "pad", 0), LIB)] == ["glass_pad"]
+
+
+def test_matches_in_the_word_follow_prefix_matches():
+    lib = Library(instruments=[{"name": "hat"}, {"name": "chat"}, {"name": "hammer"}])
+    assert [c.text for c in candidates(Context("sound", "ha", 0), lib)] == ["hat", "hammer", "chat"]
+
+
+def test_function_candidates():
+    got = candidates(Context("function", "fast", 0), LIB)
+    assert got == [
+        Candidate("fast", "Pat Time -> Pat a -> Pat a"),
+        Candidate("fastGap", "..."),
+        Candidate("infast", "..."),
+    ]
+    assert candidates(Context("function", "#", 0), LIB) == []  # operators are not offered
+    assert [c.text for c in candidates(Context("function", "g", 0), LIB)] == ["gain", "fastGap"]
+
+
+def test_ambiguous_patch_is_offered_with_its_engine():
+    lib = Library(
+        patches=[
+            {"engine": "FAT", "patch": "Glass Pad", "name": "glass_pad", "voices": "8"},
+            {"engine": "VAP", "patch": "Glass Pad", "name": "glass_pad", "voices": "8"},
+            {"engine": "FAT", "patch": "Bass", "name": "bass", "voices": "8"},
+        ]
+    )
+    got = candidates(Context("patch", "", 0), lib)
+    assert [c.text for c in got] == ["fat/glass_pad", "vap/glass_pad", "bass"]
+    assert got[2].detail == "FAT · Bass"
+    assert [c.text for c in candidates(Context("patch", "glass", 0), lib)] == ["fat/glass_pad", "vap/glass_pad"]
+
+
+def test_limit():
+    lib = Library(instruments=[{"name": f"s{i}"} for i in range(100)])
+    assert len(candidates(Context("sound", "s", 0), lib)) == 50
+    assert len(candidates(Context("sound", "s", 0), lib, limit=3)) == 3

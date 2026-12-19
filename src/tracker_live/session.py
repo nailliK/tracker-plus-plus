@@ -1,0 +1,448 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""What the Tracker is doing, as far as the editor knows, and the commands that change it.
+
+No I/O of its own: requests go through `request` (the link's), events come in through `on_event`.
+All of it runs on the event loop. Positions on the wire are UTF-8 bytes; the ones here are characters.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from functools import lru_cache
+from typing import Literal
+
+from tracker_live.document import Block, byte_to_char, fnv1a, last_patterns, parse_synth
+from tracker_live.link import LinkDown, Reply, RequestTimeout
+from tracker_live.protocol import Message
+
+Marker = Literal["playing", "queued", "edited", "muted", "error"]
+
+NOT_CONNECTED = "Not connected to a Tracker"
+SYNTH_TIMEOUT = 10.0  # seconds to wait for a patch to load
+
+_log = logging.getLogger(__name__)
+_POS = re.compile(r"([0-9]+):([0-9]+)\Z")
+_NOT_SHORT = re.compile(r"[^a-z0-9_.-]")
+
+
+@dataclass
+class Slot:
+    state: str  # stopped, queued or playing
+    hash: int
+    next: int
+    muted: bool
+    error: str
+    error_hash: int = 0  # the version that failed; not always the one playing
+    error_pos: tuple[int, int] | None = None  # bytes in the body of `error_hash`
+
+
+@dataclass(frozen=True)
+class Outcome:
+    ok: bool
+    message: str
+    span: tuple[int, int] | None = None  # chars within block.body
+
+
+@dataclass
+class Library:
+    instruments: list[dict] = field(default_factory=list)
+    synths: list[dict] = field(default_factory=list)
+    patches: list[dict] = field(default_factory=list)
+    functions: list[dict] = field(default_factory=list)
+
+
+def short_name(name: str) -> str:
+    """The device's shortening of a sound name (protocol section 8)."""
+    return _NOT_SHORT.sub("_", name.lower())[:15]
+
+
+@lru_cache(maxsize=4096)
+def _hash(body: str) -> int:
+    return fnv1a(body)
+
+
+def _hex(fields: dict[str, str], key: str) -> int:
+    try:
+        return int(fields.get(key, "0"), 16)
+    except ValueError:
+        return 0
+
+
+def _slot(fields: dict[str, str]) -> tuple[int, Slot] | None:
+    try:
+        number = int(fields["slot"])
+    except (KeyError, ValueError):
+        return None
+    pos = _POS.match(fields.get("pos", ""))
+    return number, Slot(
+        fields.get("state", "stopped"),
+        _hex(fields, "hash"),
+        _hex(fields, "next"),
+        fields.get("muted") == "1",
+        fields.get("err", ""),
+        _hex(fields, "errhash"),
+        (int(pos[1]), int(pos[2])) if pos else None,
+    )
+
+
+def _span(body: str, pos: tuple[int, int] | None) -> tuple[int, int] | None:
+    if pos is None:
+        return None
+    a, b = byte_to_char(body, pos[0]), byte_to_char(body, pos[1])
+    return (a, max(a, b))
+
+
+def _failure(reply: Reply, body: str | None = None) -> Outcome:
+    f = reply.fields
+    pos = _POS.match(f.get("pos", ""))
+    span = _span(body, (int(pos[1]), int(pos[2]))) if pos and body is not None else None
+    return Outcome(False, f.get("msg") or f.get("code") or "The Tracker refused it", span)
+
+
+class Session:
+    def __init__(
+        self,
+        request: Callable[..., Awaitable[Reply]],
+        on_change: Callable[[], None],
+        synth_timeout: float = SYNTH_TIMEOUT,
+    ) -> None:
+        self._request = request
+        self._on_change = on_change
+        self.synth_timeout = synth_timeout
+        self.slots: dict[int, Slot] = {}
+        self.library = Library()
+        self.limits: dict[str, int] = {}
+        self.cps: float | None = None
+        self.notice = ""
+        self._loads: dict[int, list[asyncio.Future[Message]]] = {}  # waiting for a `synth` event
+        self._status_watchers: list[set[int]] = []  # slots whose event came while `status` was asked
+        self._fetching: asyncio.Task[None] | None = None
+        self._fetch_again = False
+        self._epoch = 0  # counts disconnections
+
+    # ---- what the device says ------------------------------------------------------------------
+
+    async def sync(self, hello: dict[str, str] | None = None) -> None:
+        """Learn everything, after connecting. Events that come meanwhile are not overwritten."""
+        if hello is not None:
+            self.limits = {k: int(v) for k, v in hello.items() if v.isdigit()}
+        epoch = self._epoch
+        try:
+            await asyncio.gather(self._load_lists(), self._load_status(replace=True))
+        except (LinkDown, RequestTimeout) as e:
+            _log.info("sync stopped: %s", e)
+        except Exception:
+            _log.exception("sync failed")
+        if epoch == self._epoch:
+            self._on_change()
+
+    def disconnected(self) -> None:
+        self._epoch += 1
+        self.slots = {}
+        self.cps = None
+        for waiting in self._loads.values():
+            for future in waiting:
+                if not future.done():
+                    future.set_exception(LinkDown(NOT_CONNECTED))
+        self._loads = {}
+        if self._fetching:
+            self._fetching.cancel()
+        self._fetch_again = False
+        self._on_change()
+
+    def on_event(self, m: Message) -> None:
+        if m.kind != "event":
+            return
+        try:
+            self._event(m)
+        except Exception:
+            _log.exception("an event of the Tracker could not be used")
+
+    def _event(self, m: Message) -> None:
+        f = m.fields
+        if m.name == "slot":
+            if (parsed := _slot(f)) is None:
+                return
+            number, slot = parsed
+            self.slots[number] = slot
+            for watcher in self._status_watchers:
+                watcher.add(number)
+            self._on_change()
+        elif m.name == "synth":
+            self._synth_event(m)
+        elif m.name == "library":
+            self._fetch_again = True
+            if self._fetching is None or self._fetching.done():
+                self._fetching = asyncio.get_running_loop().create_task(self._fetch_lists())
+        elif m.name == "warn":
+            self.notice = f.get("msg", "")
+            self._on_change()
+
+    def _synth_event(self, m: Message) -> None:
+        try:
+            number = int(m.fields["slot"])
+        except (KeyError, ValueError):
+            return
+        if m.fields.get("ok") == "1":
+            entry = {k: v for k, v in m.fields.items() if k != "ok"}
+            others = [s for s in self.library.synths if s.get("slot") != str(number)]
+            self.library.synths = sorted([*others, entry], key=lambda s: int(s.get("slot", "0")))
+            self._on_change()
+        for future in self._loads.pop(number, []):
+            if not future.done():
+                future.set_result(m)
+
+    async def _fetch_lists(self) -> None:
+        # One fetch for a burst of `library` events; one more if one comes while fetching.
+        try:
+            while self._fetch_again:
+                self._fetch_again = False
+                await self._load_lists()
+                self._on_change()
+        except (LinkDown, RequestTimeout) as e:
+            _log.info("the lists were not fetched: %s", e)
+        except Exception:
+            _log.exception("the lists were not fetched")
+
+    async def _load_lists(self) -> None:
+        names = ("instruments", "synths", "patches", "functions")
+        replies = await asyncio.gather(*(self._request("list", n) for n in names))
+        if all(r.ok for r in replies):
+            self.library = Library(*(r.items for r in replies))
+
+    async def _load_status(self, replace: bool = False) -> None:
+        """Ask for `status`. A slot whose event came meanwhile is newer than the reply: it stays."""
+        newer: set[int] = set()
+        self._status_watchers.append(newer)
+        epoch = self._epoch
+        try:
+            reply = await self._request("status")
+        finally:
+            self._status_watchers.remove(newer)
+        if not reply.ok or epoch != self._epoch:
+            return
+        slots = {}
+        for item in reply.items:
+            if (parsed := _slot(item)) is not None:
+                slots[parsed[0]] = parsed[1]
+        for number in newer:
+            if number in self.slots:
+                slots[number] = self.slots[number]
+        self.slots = slots
+        try:
+            self.cps = float(reply.fields["cps"])
+        except (KeyError, ValueError):
+            pass
+        self._on_change()
+
+    # ---- what the editor asks for --------------------------------------------------------------
+
+    async def _guarded(self, action: Callable[[], Awaitable[Outcome]]) -> Outcome:
+        """The outcome of `action`, or why it failed. Never raises (but for being cancelled)."""
+        try:
+            return await action()
+        except LinkDown:
+            return Outcome(False, NOT_CONNECTED)
+        except RequestTimeout:
+            # It may have gone through. Look, and don't repeat it.
+            try:
+                await self._load_status()
+            except Exception:
+                pass
+            return Outcome(False, "The Tracker did not answer. Not repeated; check the markers")
+        except ValueError as e:  # the request breaks a limit
+            return Outcome(False, str(e))
+        except Exception as e:
+            _log.exception("a command failed")
+            return Outcome(False, f"Unexpected error: {e}")
+
+    async def eval_block(self, b: Block) -> Outcome:
+        if b.kind == "hush":
+            return await self.hush()
+        if b.kind == "synth":
+            return await self._guarded(lambda: self._eval_synth(b))
+        return await self._guarded(lambda: self._eval(b))
+
+    async def _eval(self, b: Block) -> Outcome:
+        # Also "other" blocks: the device says what is wrong with them.
+        reply = await self._request("eval", body=b.body.encode())
+        if not reply.ok:
+            return _failure(reply, b.body)
+        f = reply.fields
+        if "cps" in f:
+            try:
+                self.cps = float(f["cps"])
+            except ValueError:
+                return Outcome(True, "setcps ok")
+            self._on_change()
+            return Outcome(True, f"{self.cps:g} cps")
+        if "slot" in f:
+            return Outcome(True, f"d{f['slot']} ok")
+        return Outcome(True, "ok")
+
+    async def _eval_synth(self, b: Block) -> Outcome:
+        try:
+            line = parse_synth(b.body)
+        except ValueError as e:
+            return Outcome(False, str(e))
+        return await self._load_synth(line.slot, line.name, line.voices)
+
+    async def _load_synth(self, slot: int, name: str, voices: int | None) -> Outcome:
+        # Wait before asking: the event may come at once.
+        future: asyncio.Future[Message] = asyncio.get_running_loop().create_future()
+        waiting = self._loads.setdefault(slot, [])
+        waiting.append(future)
+
+        def forget() -> None:
+            if future in waiting:
+                waiting.remove(future)
+
+        try:
+            reply = await self._request("synth", slot, voices or 0, body=name.encode())
+            if not reply.ok:
+                forget()
+                return _failure(reply)
+            try:
+                event = await asyncio.wait_for(future, self.synth_timeout)
+            except TimeoutError:
+                return Outcome(False, f"synth {slot}: no answer from the Tracker after {self.synth_timeout:g} s")
+        finally:
+            forget()
+            if future.done() and not future.cancelled():
+                future.exception()  # seen, even if nobody waited for it
+        if event.fields.get("ok") == "1":
+            return Outcome(True, f"synth {slot} ok")
+        return Outcome(False, f"synth {slot}: {event.fields.get('err') or 'the load failed'}")
+
+    async def eval_all(self, blocks: list[Block]) -> list[tuple[Block, Outcome]]:
+        results: dict[int, Outcome] = {}
+        index = {id(b): i for i, b in enumerate(blocks)}
+
+        async def run(b: Block, action: Callable[[], Awaitable[Outcome]]) -> None:
+            results[index[id(b)]] = await self._guarded(action)
+
+        for b in blocks:
+            if b.kind == "other":
+                results[index[id(b)]] = Outcome(False, "Not a statement the Tracker understands")
+
+        setcps = [b for b in blocks if b.kind == "setcps"]
+        if setcps:
+            await run(setcps[-1], lambda: self._eval(setcps[-1]))
+
+        loads: dict[int, tuple[Block, str, int | None]] = {}
+        for b in blocks:
+            if b.kind != "synth":
+                continue
+            try:
+                line = parse_synth(b.body)
+            except ValueError as e:
+                results[index[id(b)]] = Outcome(False, str(e))
+                continue
+            loads[line.slot] = (b, line.name, line.voices)
+        pending = [
+            run(b, lambda s=slot, n=name, v=voices: self._load_synth(s, n, v))
+            for slot, (b, name, voices) in loads.items()
+            if not self._has_synth(slot, name, voices)
+        ]
+        await asyncio.gather(*pending)
+
+        for b in last_patterns(blocks):
+            await run(b, lambda b=b: self._eval(b))
+        return [(blocks[i], results[i]) for i in sorted(results)]
+
+    def _has_synth(self, slot: int, name: str, voices: int | None) -> bool:
+        engine, _, patch = name.rpartition("/")
+        for s in self.library.synths:
+            if s.get("slot") != str(slot) or s.get("name") != short_name(patch):
+                continue
+            if engine and short_name(s.get("engine", "")) != short_name(engine):
+                continue
+            if voices is None or s.get("voices") == str(voices):
+                return True
+        return False
+
+    async def hush(self) -> Outcome:
+        async def action() -> Outcome:
+            reply = await self._request("hush")
+            return Outcome(True, "hush ok") if reply.ok else _failure(reply)
+
+        return await self._guarded(action)
+
+    async def toggle_mute(self, slot: int) -> Outcome:
+        async def action() -> Outcome:
+            muted = slot in self.slots and self.slots[slot].muted
+            reply = await self._request("mute", slot, "off" if muted else "on")
+            if not reply.ok:
+                return _failure(reply)
+            return Outcome(True, f"d{slot} {'unmuted' if muted else 'muted'}")
+
+        return await self._guarded(action)
+
+    # ---- what the screen shows -----------------------------------------------------------------
+
+    def marker(self, b: Block, blocks: list[Block]) -> Marker | None:
+        slot = self.slots.get(b.slot) if b.kind == "pattern" and b.slot is not None else None
+        if slot is None:
+            return None
+        mine = [x for x in blocks if x.kind == "pattern" and x.slot == b.slot]
+        shown = self._shown(slot, mine)
+        return shown.get(id(b))
+
+    def _shown(self, slot: Slot, mine: list[Block]) -> dict[int, Marker]:
+        """The marker of each block of one slot, by id. Of identical blocks, the last one has it."""
+        last: dict[int, Block] = {}
+        for x in mine:
+            last[_hash(x.body)] = x
+        shown: dict[int, Marker] = {}
+        if slot.state != "stopped":
+            current = "muted" if slot.muted else None
+            for h, kind in ((slot.hash, "playing"), (slot.next, "queued")):
+                if h and h in last and id(last[h]) not in shown:
+                    shown[id(last[h])] = current or kind  # type: ignore[assignment]
+            if not shown and mine:
+                shown[id(mine[-1])] = current or "edited"  # type: ignore[assignment]
+        if slot.error and slot.error_hash in last:
+            shown[id(last[slot.error_hash])] = "error"
+        return shown
+
+    def error_span(self, b: Block) -> tuple[int, int] | None:
+        """Chars within b.body of the slot's error, if it is this block's version that failed."""
+        slot = self.slots.get(b.slot) if b.slot is not None else None
+        if slot is None or not slot.error or slot.error_hash != _hash(b.body):
+            return None
+        return _span(b.body, slot.error_pos)
+
+    def lit_spans(self, m: Message, blocks: list[Block]) -> list[tuple[int, int, int]]:
+        """(start, end, ms to stay lit) in the document, for the steps that are not over."""
+        try:
+            now = int(m.fields["now"])
+        except (KeyError, ValueError):
+            return []
+        spans = []
+        for step in m.lit:
+            left = ((step.at + step.dur - now + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+            if left <= 0:
+                continue
+            b = self._block_of(step.slot, step.hash, blocks)
+            if b is None:
+                continue
+            a, z = byte_to_char(b.body, step.start), byte_to_char(b.body, step.end)
+            if z > a:
+                spans.append((b.start + a, b.start + z, left))
+        return spans
+
+    def _block_of(self, slot: int, h: int, blocks: list[Block]) -> Block | None:
+        mine = [x for x in blocks if x.kind == "pattern" and x.slot == slot and _hash(x.body) == h]
+        if not mine:
+            return None
+        known = self.slots.get(slot)
+        if known:
+            shown = self._shown(known, [x for x in blocks if x.kind == "pattern" and x.slot == slot])
+            for x in reversed(mine):
+                if id(x) in shown:
+                    return x
+        return mine[-1]
