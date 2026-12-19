@@ -47,7 +47,7 @@ All three only add to `displayList::overflows`, which nothing shows; `lastMemory
 Map and figures: `docs/mt/CE_FIRMWARE_MAP.md`. Run `python3 tools/mem_budget.py <axf>`: it gives the real free space per region and fails under a floor. Give each mod's cost in its plan section.
 
 - State the audio interrupt touches per sample or per step: DTCM, and keep it small.
-- Hot audio code: ITCM (`AUDIO_CORE_RAM`). About 40 KB is free since CE's cc53303 (the map's section 15), and CE keeps moving its own audio code there, so pick the inner loops.
+- Hot audio code: ITCM (`AUDIO_CORE_RAM`). About 31 KB is free in mod builds as of Arp Fill 1.2 (the map's section 15), and CE keeps moving its own audio code there, so pick the inner loops.
 - Tables for the main loop: SDRAM, declared with `MT_SDRAM(Type) name;` (`core/mods/modsSdram.h`). Startup doesn't zero it, so the owner must. Mod builds have 1 MiB for this, taken from `SAMPLE_MEMORY_SIZE`; don't lower that further without asking.
 - Nothing may touch SDRAM before `main`: it works only after `main`'s `SEMC_Init`, as the boot header has no DCD. A global there whose type has a constructor or default member values gets a static constructor, and that hangs the unit at boot on a white screen (Arp Fill 1.0's first image). `MT_SDRAM` refuses such a type at compile time; keep raw bytes and set them in the owner's init. `tools/emu/test_static_init.py` checks the image.
 - Constants: flash.

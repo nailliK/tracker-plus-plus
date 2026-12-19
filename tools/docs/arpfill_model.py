@@ -1,5 +1,5 @@
 # Modular-Trackular mods. SPDX-License-Identifier: MIT
-"""Arp Fill's rules (docs/mt/ARPFILL_PLAN.md, section 5) on plain numbers.
+"""Arp Fill's rules (docs/mt/ARPFILL_PLAN.md, section 5; 1.2's: ARPFILL_1_2_PLAN.md) on plain numbers.
 
 The mockups (mockups_arpfill.py) draw what this model writes, so the pictures follow the plan. It is
 also the reference the firmware's host tests will be checked against when the mod is built.
@@ -53,6 +53,15 @@ def half_up(x: F) -> int:
     return int((x + F(1, 2)) // 1)
 
 
+def seed_start(seed: int) -> int:
+    """Seed 1 is 1.1's run; the others are mixed, as raw small seeds start with long runs of one pick"""
+    if seed <= 1:
+        return 1
+    x = (seed * 0x9E3779B1) & 0xFFFFFFFF
+    x ^= x >> 16
+    return x or 1
+
+
 class XorShift:
     """xorshift32, as the firmware's"""
 
@@ -88,13 +97,27 @@ SHAPE_NAMES = ["Sus2", "Sus2#5", "Dim", "Min", "Maj", "Aug", "Sus4", "Stack 4", 
                "Aug add6", "Aug7", "AugMaj7", "7sus4", "Sus4maj7"]
 TYPE_NAMES = ["Custom"] + list(TYPES) + SHAPE_NAMES     # the Type list
 INVERSIONS = ["Root", "1st", "2nd", "3rd"]
+# 1.2's voicings, stored in the chord's inversion after 1.1's values (1.1 reads them as Root). Edit Chord's column
+# for all of them is Voicing.
+NEAR_ROOT, SMOOTH = 6, 7
+VOICINGS = ["Near root", "Smooth"]
+
+
+def inversion_name(inv: int) -> str:
+    return {NEAR_ROOT: "Near root", SMOOTH: "Smooth"}.get(inv, INVERSIONS[min(inv, 3)])
+
+
+def voicing_rows(c: "Chord", notes: int) -> list[str]:
+    """Edit Chord's Voicing list: Root to 3rd as the chord has notes for, then the voicings, unless it's Custom"""
+    rows = INVERSIONS[:min(notes, 4)]
+    return rows if c.type == "Custom" else rows + VOICINGS
 
 
 @dataclass
 class Chord:
     degree: int                 # 1-based scale degree
     type: str = "Triad"
-    inversion: int = 0
+    inversion: int = 0          # 0-3, NEAR_ROOT, SMOOTH
     steps: int = 16             # how long the chord lasts, 1-128 steps (default: a bar)
     order: str | None = None    # None = "Same": Note Order's All
     start: int = 1              # which note of the order's cycle the chord starts on, 1-based
@@ -121,7 +144,7 @@ def chord_tones(root: int, scale: int, chord: Chord) -> list[int]:
         else:
             shape = CHORD_DEF[SHAPE_NAMES.index(chord.type)]
             tones = [base + i for i in range(16) if shape >> i & 1]
-    inv = min(chord.inversion, len(tones) - 1)
+    inv = min(0 if chord.inversion >= NEAR_ROOT else chord.inversion, len(tones) - 1)   # voiced() moves those
     for _ in range(inv):                    # the lowest note goes up an octave
         tones = tones[1:] + [tones[0] + 12]
     if inv:                                 # as CE's MIDI Chord inversions: it ends on the chord's root
@@ -144,12 +167,65 @@ def roman(root: int, scale: int, chord: Chord) -> str:
     return name + {"7th": "7", "9th": "9", "6th": "6", "Power": "5"}.get(chord.type, "")
 
 
+def near_root(tones: list[int], root: int) -> list[int]:
+    """Whole octaves so the lowest note is nearest Root; exactly 6 semitones either way goes down"""
+    k = -((tones[0] - root + 6) // 12)
+    return [t + 12 * k for t in tones]
+
+
+def smooth(tones: list[int], before: list[int], root: int) -> list[int]:
+    """The inversion and octave that moves least from the chord before, its lowest note within an octave of
+    Root. Ties: the lowest note nearest Root, then the lower one."""
+    best = None
+    cur = list(tones)
+    for r in range(len(tones)):
+        if r:
+            cur = cur[1:] + [cur[0] + 12]          # the lowest note goes up an octave
+        for k in range(-5, 6):
+            cand = sorted({t + 12 * k for t in cur})
+            low = cand[0]
+            if not root - 12 <= low <= root + 12:
+                continue
+            cost = sum(min(abs(t - p) for p in before) for t in cand)
+            key = (cost, abs(low - root), low)
+            if best is None or key < best[0]:
+                best = (key, cand)
+    return best[1] if best else near_root(tones, root)
+
+
+def voiced(root: int, scale: int, chords: list["Chord"]) -> list[list[int]]:
+    """Each chord's notes as it plays them, in the progression's order. Custom chords aren't moved."""
+    out: list[list[int]] = []
+    for c in chords:
+        t = chord_tones(root, scale, c)
+        if c.type != "Custom" and c.inversion >= NEAR_ROOT:
+            t = near_root(t, root) if c.inversion == NEAR_ROOT or not out else smooth(t, out[-1], root)
+        out.append(t)
+    return out
+
+
 # ---- the arp's note order --------------------------------------------------------------------------------
-ORDERS = ["Up", "Down", "Up-Down", "Down-Up", "Converge", "Diverge", "Random"]
+# As stored: 1.1's, then 1.2's. The Order list shows them in ORDER_ROWS's order.
+ORDERS = ["Up", "Down", "Up-Down", "Down-Up", "Converge", "Diverge", "Random",
+          "Up-Dn-Up", "Dn-Up-Dn", "Skip", "Lo pedal", "Hi pedal"]
+ORDERS_11 = ORDERS[:7]
+ORDER_ROWS = ["Up", "Down", "Up-Down", "Down-Up", "Up-Dn-Up", "Dn-Up-Dn", "Converge", "Diverge", "Skip",
+              "Lo pedal", "Hi pedal", "Random"]
 
 
 def sequence(tones: list[int], octaves: int, order: str) -> list[int]:
     notes = sorted({t + 12 * o for o in range(octaves) for t in tones})
+    n = len(notes)
+    if order in ("Up-Dn-Up", "Dn-Up-Dn"):   # Up-Down or Down-Up from its middle note
+        whole = sequence(tones, octaves, "Up-Down" if order == "Up-Dn-Up" else "Down-Up")
+        first = n // 2 if order == "Up-Dn-Up" else n - 1 - n // 2
+        return whole[first:] + whole[:first]
+    if order == "Skip":
+        return notes[0::2] + notes[1::2]
+    if order == "Lo pedal":
+        return notes if n == 1 else [x for i in range(1, n) for x in (notes[0], notes[i])]
+    if order == "Hi pedal":
+        return notes if n == 1 else [x for i in range(n - 1) for x in (notes[i], notes[-1])]
     if order == "Down":
         return notes[::-1]
     if order == "Up-Down":
@@ -231,6 +307,8 @@ class Settings:
     seed: int = 1
     rests: str = "Mute note"              # Project Settings: a rest or tie uses up its note; "Move note": it doesn't
     fx: list[tuple[int, int] | None] = field(default_factory=list)  # per rhythm step: CE's FX number and value
+    inversion_all: int = 0                # Edit Chord's All: what new progressions take
+    repeat: int = 1                       # each note of the order 1-8 times
 
 
 @dataclass
@@ -262,35 +340,42 @@ def fill(s: Settings, length: int, bar_steps: int = 16) -> dict[int, Written]:
             break
         used.append(c)
     spans, t = [], F(0)
-    for c in used:
-        spans.append((t, t + c.steps, c))
+    for i, c in enumerate(used):
+        spans.append((t, t + c.steps, i))
         t += c.steps
     cycle = t
-    rnd = XorShift(s.seed)
+    rnd = XorShift(seed_start(s.seed))
+    tones_of = voiced(s.root, s.scale, used)
+    repeat = max(1, min(8, s.repeat))
 
     def chord_at(time: F):
         tt = time % cycle
-        for start, end, c in spans:
+        for start, end, i in spans:
             if start <= tt < end:
-                return start + (time - tt), c
+                return start + (time - tt), i
         raise AssertionError
 
     # slots: start time, rhythm value, the note it plays
     slots = []
-    k, last_chord_start, idx, last = 0, None, 0, None
+    k, last_chord_start, idx, last, held, held_group = 0, None, 0, None, None, -1
     while k * step_i < length:
         t = k * step_i
-        start, c = chord_at(t)
+        start, ci = chord_at(t)
+        c = used[ci]
         if start != last_chord_start:
-            last_chord_start, idx = start, 0
+            last_chord_start, idx, held_group = start, 0, -1
         order = c.order or s.order
-        seq = [in_range(n) for n in sequence(chord_tones(s.root, s.scale, c), s.octaves, order)]
+        seq = [in_range(n) for n in sequence(tones_of[ci], s.octaves, order)]
         first = (c.start - 1) % len(seq)
-        if order == "Random" and idx > 0:
+        group = idx // repeat               # the order's note number
+        if order == "Random" and repeat > 1 and group > 0 and group == held_group:
+            note = held                     # the same pick, repeated
+        elif order == "Random" and group > 0:   # with Repeat 1, every slot picks, as 1.1
             choices = [n for n in seq if n != last] or seq
-            note = choices[rnd.next() % len(choices)]
+            note = held = choices[rnd.next() % len(choices)]
+            held_group = group
         else:                               # Random's first note is the Start note too
-            note = seq[(first + idx) % len(seq)]
+            note = seq[(first + group) % len(seq)]
         ri = k % len(s.rhythm)
         r = s.rhythm[ri]
         inst = s.instruments[ri] if ri < len(s.instruments) else None

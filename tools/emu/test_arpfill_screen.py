@@ -21,6 +21,8 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs"))
+import arpfill_model as model  # noqa: E402
 import make_arpfill_test_projects as projects  # noqa: E402
 from screen_rig import ScreenRig  # noqa: E402
 
@@ -48,6 +50,9 @@ TIE_GRAY = 0x575757                               # a tie's bar (kGrey57); rests
 TIE_BOX = (57, 66, 100, 190)                      # step 2's box (cellX(1), cellY(1), kCellW - 6, kCellH)
 TIE_GAP = (51, 66, 57, 190)                       # the gap between steps 1 and 2
 TIE_PIXELS = 35 * 10                              # kCellW - 14 by 10
+SETTINGS = "_ZN4mods7arpfill13settingsStoreE"
+CHORDS_AT, ORDER_AT, CHORD_AT, CHORD_SIZE = 2, 4, 16, 12   # offsetof(Settings, ...), sizeof(Chord)
+VOICINGS = ["Root", "1st", "2nd", "3rd", "Near root", "Smooth"]   # Edit Chord's Voicing on All
 
 failures = 0
 
@@ -238,11 +243,15 @@ def run(axf: Path, source: Path, out: Path) -> None:
     check("1-5-6-4" in labels(f) and "2/4" in labels(f), "a Progression of four chords, the second picked", str(labels(f)))
 
     u.press(BUTTON[5])
-    f = page(EDIT, "3_edit_chord", (("Chord", "2/4"), ("Degree",), ("Type", "Triad"), ("Inversion", "Root"), ("Notes",)))
+    f = page(EDIT, "3_edit_chord", (("Chord", "2/4"), ("Degree",), ("Type", "Triad"), ("Voicing", "Root"), ("Notes",)))
     covered(f, "Edit Chord", (5, 6, 7), 210)
     check(not any("Pads:" in t for t in f.strings()), "no hint while another column is picked")
     u.press(BUTTON[0])
-    u.jog(-5)                                # chord 1: C4 E4 G4 in the C scale
+    u.jog(-5)                                # All
+    edit_all(u, shot, covered)
+    u.press(BUTTON[0])
+    u.jog(-5)
+    u.jog(1)                                 # chord 1: C4 E4 G4 in the C scale
     u.to_page(KEY)
     u.press(BUTTON[1])
     u.jog(2)                                 # Major
@@ -286,10 +295,11 @@ def run(axf: Path, source: Path, out: Path) -> None:
 
     u.press(BUTTON[5])
     u.press(BUTTON[0])
-    f = page(ORDER, "4_note_order", (("Chord", "All"), ("Order", "Up"), ("Octaves", "1")))
-    check("Start" not in labels(f) and f.count_color(0xFFFFFF, (4, 60, 98, 62)) == 0,
-          "All: no Start, and no chord has the white outline", str(labels(f)))
-    covered(f, "Note Order on All", (2, 4, 5, 6, 7), 210)
+    f = page(ORDER, "4_note_order", (("Chord", "All"), ("Order", "Up"), ("Octaves", "1"), ("Repeat", "1")))
+    check("Start" not in labels(f) and "Seed" not in labels(f) and f.count_color(0xFFFFFF, (4, 60, 98, 62)) == 0,
+          "All: no Start, no Seed, and no chord has the white outline", str(labels(f)))
+    covered(f, "Note Order on All", (2, 5, 6, 7), 210)
+    order_lists(u, shot, covered)            # it leaves the frame on Chord, on All
     u.jog(1)
     f = shot("4b_note_order_chord")
     check("1/4" in labels(f) and "Start" in labels(f) and "Octaves" not in labels(f) and "Same" in labels(f)
@@ -471,7 +481,7 @@ def fullest(u: Ui, shot) -> None:
     u.to_page(EDIT)
     for c in range(8):
         u.select(0)
-        u.pad(c)
+        u.pad(c + 1)                         # the first row is All
         u.select(2)
         u.pad(1)                             # Triad
         u.select(4)
@@ -537,7 +547,118 @@ def fullest(u: Ui, shot) -> None:
                       f"{full} bytes, {u.overflows() - before} controls left out")
                 print(f"    Rhythm, list held: {full} bytes")
                 u.let_go(button)
+
+    def measure(title: str, name: str) -> object:
+        before = u.overflows()
+        f = shot(name)
+        full = 4 * len(u.r.frames[-1])
+        check(u.overflows() == before and full < FRAME_BYTES, f"{title} at its fullest fits a frame",
+              f"{full} bytes of {FRAME_BYTES}, {u.overflows() - before} controls left out")
+        print(f"    {title}: {full} bytes")
+        return f
+
+    u.to_page(EDIT)
+    u.select(0)
+    u.pad(0)                                 # All
+    u.select(3)
+    u.pad(5)                                 # Smooth
+    f = measure("Edit Chord on All", "20_full_edit_all")
+    check("Smooth" in labels(f) and len(chord_box_notes(f)) == 48, "  on All, Smooth, the boxes still 8 chords of 6",
+          f"{labels(f)}, {len(chord_box_notes(f))}")
+    u.to_page(ORDER)
+    u.select(0)
+    u.pad(0)                                 # All
+    u.select(1)
+    u.pad(11)                                # Random, the last row
+    u.select(4)
+    u.pad(7)                                 # Repeat 8
+    u.select(2)
+    u.jog(1000)                              # Seed 999
+    f = measure("Note Order on All with Seed", "20_full_order_seed")
+    check({"Random", "999", "8"} <= set(labels(f)), "  Random, Seed 999 and Repeat 8 shown", str(labels(f)))
     u.press(BUTTON[6])
+
+
+def edit_all(u: Ui, shot, covered) -> None:
+    """Edit Chord's Chord on All (1.2): only Chord and Voicing, and Voicing sets every chord's"""
+    m = u.m
+    settings = m.addr(SETTINGS)
+    f = shot("3h_edit_all")
+    check({"All", "Voicing", "Root"} <= set(labels(f)) and not {"Degree", "Type", "Notes"} & set(labels(f)),
+          "Edit Chord on All: Chord and Voicing only", str(labels(f)))
+    check(f.count_color(0xFFFFFF, (4, 60, 98, 62)) == 0, "  and no chord has the white outline")
+    covered(f, "Edit Chord on All", (1, 2, 4, 5, 6, 7), 210)
+    progression = m.r8(settings + CHORDS_AT)
+    u.press(BUTTON[3])
+    u.jog(-10)
+    rows = [labels(u.r.shoot())]
+    wide = []
+    for _ in range(8):
+        u.jog(1)
+        f = u.r.shoot()
+        wide += too_wide(u, f)
+        rows.append(labels(f))
+    seen = [next((v for v in VOICINGS if v in r), None) for r in rows]
+    check(seen == VOICINGS + [VOICINGS[-1]] * 3 and not wide, "  its Voicing list: Root, 1st, 2nd, 3rd, Near root, "
+          "Smooth, each fitting its column", f"{seen}, too wide {wide}")
+    f = shot("3i_edit_all_smooth")
+    tones = model.voiced(48, 0, [model.Chord(d, inversion=model.SMOOTH) for d in (1, 5, 6, 4)])
+    want = sorted(model.note_name(n) for t in tones for n in t)
+    inv = [m.r8(settings + CHORD_AT + CHORD_SIZE * i + 2) for i in range(4)]
+    check(sorted(chord_box_notes(f)) == want and inv == [model.SMOOTH] * 4,
+          "  Smooth: every chord is Smooth, and the boxes show the model's notes",
+          f"{sorted(chord_box_notes(f))} want {want}, inversions {inv}")
+    check(m.r8(settings + CHORDS_AT) == progression, "  and the progression keeps its name (not Custom)",
+          f"{m.r8(settings + CHORDS_AT)}, was {progression}")
+    u.jog(-10)                               # Root again
+    inv = [m.r8(settings + CHORD_AT + CHORD_SIZE * i + 2) for i in range(4)]
+    check(inv == [0] * 4, "  back to Root", str(inv))
+
+
+def order_lists(u: Ui, shot, covered) -> None:
+    """Note Order's Order list (1.2's twelve), the stored value under each name, and Seed with Random"""
+    m = u.m
+    settings = m.addr(SETTINGS)
+    u.press(BUTTON[1])
+    u.jog(-20)
+    got, wide = [], []
+    for row in range(len(model.ORDER_ROWS)):
+        f = u.r.shoot()
+        name = next((t for t in labels(f) if t in model.ORDERS), None)
+        got.append((name, m.r8(settings + ORDER_AT)))
+        wide += too_wide(u, f)
+        if row < len(model.ORDER_ROWS) - 1:
+            u.jog(1)
+    want = [(n, model.ORDERS.index(n)) for n in model.ORDER_ROWS]
+    check(got == want and not wide, "Note Order on All: the Order list's twelve names, in order, each storing its own "
+          "value, each fitting its column", f"{got}, too wide {wide}")
+    f = shot("4c_note_order_random")
+    check({"Random", "Seed", "1"} <= set(labels(f)), "  with Random, Seed shows, on 1", str(labels(f)))
+    covered(f, "Note Order on All with Seed", (5, 6, 7), 210)
+    u.press(BUTTON[2])
+    u.jog(1000)
+    top = labels(u.r.shoot())
+    u.jog(-1000)
+    check("999" in top and "1" in labels(u.r.shoot()), "  Seed runs from 1 to 999", str(top))
+    u.press(BUTTON[1])
+    u.jog(-20)
+    check("Seed" not in labels(u.r.shoot()), "  Up again: Seed is gone", str(labels(u.r.shoot())))
+    u.press(BUTTON[0])
+    u.jog(1)                                 # chord 1
+    u.press(BUTTON[1])
+    u.jog(-20)
+    got = []
+    for row in range(1 + len(model.ORDER_ROWS)):
+        f = u.r.shoot()
+        name = next((t for t in labels(f) if t in model.ORDERS or t == "Same"), None)
+        got.append((name, m.r8(settings + CHORD_AT + 4)))
+        if row < len(model.ORDER_ROWS):
+            u.jog(1)
+    want = [("Same", 0)] + [(n, 1 + model.ORDERS.index(n)) for n in model.ORDER_ROWS]
+    check(got == want, "  a chord's Order: Same, then the twelve, each storing its own value", str(got))
+    u.jog(-20)                               # Same again
+    u.press(BUTTON[0])
+    u.jog(-1)                                # All again
 
 
 def chord_box_notes(frame) -> list[str]:

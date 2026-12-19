@@ -2,7 +2,8 @@
 //
 // Host tests for Arp Fill's rules (arpfill.h): the fill against vectors from the plan's model
 // (tools/docs/arpfill_model.py, written by tools/docs/arpfill_vectors.py), CE's Micro-move and
-// Gate Length formulas, the ready-made lists, Add and Delete, the record and the library files.
+// Gate Length formulas, the ready-made lists, Add and Delete, the record and the library files, and 1.2's
+// voicings, orders, Repeat and seeds (docs/mt/ARPFILL_1_2_PLAN.md).
 // Build and run with `make -C core/mods/tests`.
 
 #include "arpfill.h"
@@ -55,6 +56,7 @@ void testVectors()
         s.place = static_cast<uint8_t>(*p++);
         s.seed = static_cast<uint16_t>(*p++);
         s.rests = static_cast<uint8_t>(*p++);
+        s.repeat = static_cast<uint8_t>(*p++);
         uint8_t bar = static_cast<uint8_t>(*p++);
         uint8_t length = static_cast<uint8_t>(*p++);
         s.chordCount = static_cast<uint8_t>(*p++);
@@ -120,7 +122,7 @@ void testVectors()
         }
         n++;
     }
-    check(n == 600, "600 vectors read: 300 without FX, 300 with");
+    check(n == 900, "900 vectors read: 300 without FX, 300 with, 300 with 1.2's orders, voicings, Repeat and seeds");
     check(bad == 0, "every vector writes what the model writes (" + std::to_string(bad) + " differ)");
 }
 
@@ -300,15 +302,15 @@ void testRecord()
     s.fxValue[0] = 52;
     s.fx[31] = 4; // Chance
     s.fxValue[31] = 174;
-    check(encode(s, buffer) == kRecordSize, "the record's size");
-    check(decode(buffer, kRecordSize, d), "the record decodes");
+    check(encode(s, buffer) == kRecordSizeV5, "with FX and nothing newer, the record Arp Fill 1.1 reads");
+    check(decode(buffer, kRecordSizeV5, d), "the record decodes");
     uint8_t again[kRecordSize];
     encode(d, again);
-    check(memcmp(buffer, again, kRecordSize) == 0, "the record round trip");
+    check(memcmp(buffer, again, kRecordSizeV5) == 0, "the record round trip");
     check(d.rests == restsMove, "Rests and ties round trip");
-    check(kRecordSize == 305 && kRecordSizeV4 == 241 && kRecordSizeV3 == 193 && kRecordSizeV2 == 161 &&
-            kRecordSizeV1 == 160,
-          "the five records' sizes");
+    check(kRecordSize == 307 && kRecordSizeV5 == 305 && kRecordSizeV4 == 241 && kRecordSizeV3 == 193 &&
+            kRecordSizeV2 == 161 && kRecordSizeV1 == 160,
+          "the six records' sizes");
     check(d.fx[0] == kFxGate && d.fxValue[0] == 52 && d.fx[31] == 4 && d.fxValue[31] == 174, "the steps' FX round trip");
     Settings before;
     check(decode(buffer, kRecordSizeV4, before) && !hasFx(before) && before.chord[1].own[0] == -12 &&
@@ -322,7 +324,7 @@ void testRecord()
     damaged[kRecordSizeV4 + kMaxRhythm + 3] = 200;
     damaged[kRecordSizeV4 + 4] = 17;                  // Swing 0: CE has 25-75
     damaged[kRecordSizeV4 + kMaxRhythm + 5] = 9;      // a value with no FX
-    check(decode(damaged, kRecordSize, before) && before.fx[1] == kFxNone && before.fx[2] == kFxNone &&
+    check(decode(damaged, kRecordSizeV5, before) && before.fx[1] == kFxNone && before.fx[2] == kFxNone &&
             before.fx[3] == 14 && before.fxValue[3] == 67 && before.fxValue[4] == 25 && before.fxValue[5] == 0 &&
             before.fx[0] == kFxGate && before.fxValue[0] == 52,
           "a damaged record's FX: none that CE's list doesn't have, and values in CE's range");
@@ -355,11 +357,11 @@ void testRecord()
           "a record from before Rests and ties: the rest read, Mute note");
     check(!decode(old, kRecordSizeV1 - 1, d) && !decode(buffer, kRecordSize - 1, d), "a short record is refused");
     buffer[kRecordSizeV3 - 1] = 7;
-    check(decode(buffer, kRecordSize, d) && d.rests == restsMute, "Rests and ties out of range: Mute note");
+    check(decode(buffer, kRecordSizeV5, d) && d.rests == restsMute, "Rests and ties out of range: Mute note");
     buffer[kRecordSizeV3 - 1] = restsMove;
     buffer[0] = 200;   // root out of range
     buffer[5] = 99;    // time out of range
-    decode(buffer, kRecordSize, d);
+    decode(buffer, kRecordSizeV5, d);
     check(d.root == 48 && d.time == 0, "values out of range clamp");
 
     // the progression's number: saved is 255, whatever the list's length, and the first list's are put in their new places
@@ -378,8 +380,8 @@ void testRecord()
     check(same && decode(had, kRecordSizeV3, d) && d.chords == kSavedProgression,
           "a record from before keeps its progression's name");
     had[2] = kSavedProgression;
-    check(decode(had, kRecordSize, d) && d.chords == kCustom, "a ready-made number that isn't in the list reads as Custom");
-    check(decode(buffer, kRecordSize, d), "and the record reads again");
+    check(decode(had, kRecordSizeV5, d) && d.chords == kCustom, "a ready-made number that isn't in the list reads as Custom");
+    check(decode(buffer, kRecordSizeV5, d), "and the record reads again");
     // through mods.bin
     static uint8_t image[4096];
     Store store(image, sizeof(image), "MTM1");
@@ -394,7 +396,7 @@ void testRecord()
     load(store);
     encode(settings, again);
     encode(s, buffer);
-    check(memcmp(buffer, again, kRecordSize) == 0, "load gives back what was stored");
+    check(memcmp(buffer, again, kRecordSizeV5) == 0, "load gives back what was stored");
     settings.fx[0] = settings.fx[31] = kFxNone;
     settings.fxValue[0] = settings.fxValue[31] = 0;
     uint16_t length = 0;
@@ -492,6 +494,301 @@ void testFiles()
     check(!validName("") && !validName("  ") && !validName("a/b") && !validName("a:b") && !validName("a*") &&
             !validName("123456789012345678901234567890123"),
           "names that don't: empty, only spaces, characters a file name can't have, 33 characters");
+}
+
+// ---- 1.2: voicing, orders, Repeat, seeds -------------------------------------------------------
+
+bool tonesAre(const Settings& s, uint8_t i, std::initializer_list<int16_t> want)
+{
+    int16_t got[kMaxNotes];
+    const uint8_t n = voicedTones(s, i, got);
+    if (n != want.size())
+    {
+        return false;
+    }
+    uint8_t k = 0;
+    for (int16_t w : want)
+    {
+        if (got[k++] != w)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The plan's section 1 table: 1-5-6-7 in A minor, Root A3
+void testVoicing()
+{
+    Settings s;
+    s.root = 45;
+    s.scale = 1;
+    check(strcmp(progressionName(15), "1-5-6-7") == 0, "ready-made 15 is 1-5-6-7");
+    loadProgression(s, 15, 16);
+    check(tonesAre(s, 0, { 45, 48, 52 }) && tonesAre(s, 1, { 52, 55, 59 }) && tonesAre(s, 2, { 53, 57, 60 }) &&
+            tonesAre(s, 3, { 55, 59, 62 }),
+          "every chord on Root: A3 C4 E4, E4 G4 B4, F4 A4 C5, G4 B4 D5, as 1.1");
+    setInversionAll(s, kNearRoot);
+    check(s.inversionAll == kNearRoot && s.chord[0].inversion == kNearRoot && s.chord[3].inversion == kNearRoot,
+          "All on Near root sets every chord");
+    check(tonesAre(s, 0, { 45, 48, 52 }) && tonesAre(s, 1, { 40, 43, 47 }) && tonesAre(s, 2, { 41, 45, 48 }) &&
+            tonesAre(s, 3, { 43, 47, 50 }),
+          "Near root: A3 C4 E4, E3 G3 B3, F3 A3 C4, G3 B3 D4");
+    setInversionAll(s, kSmooth);
+    check(tonesAre(s, 0, { 45, 48, 52 }) && tonesAre(s, 1, { 43, 47, 52 }) && tonesAre(s, 2, { 45, 48, 53 }) &&
+            tonesAre(s, 3, { 43, 47, 50 }),
+          "Smooth: A3 C4 E4, G3 B3 E4, A3 C4 F4, G3 B3 D4");
+    Settings near;
+    near.root = 45;
+    near.scale = 1;
+    near.chord[0].degree = 4; // iv, D4 F4 A4: D4 is 5 above Root, D3 7 below
+    near.chord[0].inversion = kNearRoot;
+    check(tonesAre(near, 0, { 50, 53, 57 }), "Near root: the nearest octave, here the one it's in");
+    near.root = 48;
+    near.scale = 4; // Lyd Maj: its iv is F#4 A4 C5, 6 above C4, and F#3 6 below
+    check(tonesAre(near, 0, { 42, 45, 48 }), "exactly 6 semitones either way goes down");
+
+    // A chord changed by itself: the next Smooth chord leads from it
+    s.chord[1].inversion = 0; // E4 G4 B4
+    check(tonesAre(s, 1, { 52, 55, 59 }) && tonesAre(s, 2, { 53, 57, 60 }),
+          "a Smooth chord after a Root one leads from it");
+    // The pads: the chord becomes Custom on the notes it plays, voiced
+    s.chord[1].inversion = kSmooth;
+    check(toggleNote(s, 1, 50) && s.chord[1].type == kOwnType && s.chord[1].inversion == 0 &&
+            tonesAre(s, 1, { 43, 47, 50, 52 }),
+          "a pad on a Smooth chord: Custom from G3 B3 E4, with D4 added, where it was heard");
+    setInversionAll(s, kNearRoot);
+    check(s.chord[1].inversion == 0 && tonesAre(s, 1, { 43, 47, 50, 52 }), "All doesn't move a chord of your own notes");
+    s.chord[1].inversion = kSmooth;
+    clamp(s);
+    check(s.chord[1].inversion == 0, "nor does a damaged record");
+    Settings t;
+    t.root = 45;
+    t.scale = 1;
+    loadProgression(t, 15, 16);
+    setInversionAll(t, kSmooth);
+    setType(t, 2, kOwnType);
+    check(t.chord[2].type == kOwnType && t.chord[2].inversion == 0 && tonesAre(t, 2, { 45, 48, 53 }),
+          "Type Custom on a Smooth chord: the notes it played, A3 C4 F4");
+
+    // All and the progressions
+    Settings u;
+    u.inversionAll = kSmooth;
+    loadProgression(u, 2, 16);
+    bool all = true;
+    for (uint8_t i = 0; i < u.chordCount; i++)
+    {
+        all = all && u.chord[i].inversion == kSmooth;
+    }
+    check(all, "a ready-made progression takes All's voicing");
+    check(addChord(u, 1) && u.chord[2].inversion == kSmooth, "Add Chord copies the voicing");
+    // A Library progression: one from before voicing puts its Root chords on All; one with a voicing is as saved
+    Settings v;
+    loadProgression(v, 2, 16);
+    v.chord[1].inversion = 1;
+    v.chord[2].type = kOwnType;
+    v.chord[2].own[0] = 0;
+    uint8_t file[kChordsFileSize];
+    encodeChords(v, file);
+    Settings w;
+    w.inversionAll = kNearRoot;
+    check(decodeChords(file, kChordsFileSize, w) && w.chord[0].inversion == kNearRoot && w.chord[1].inversion == 1 &&
+            w.chord[2].inversion == 0 && w.chord[3].inversion == kNearRoot && w.chord[5].inversion == 0,
+          "a progression saved before 1.2: its Root chords take All, 1st and Custom stay");
+    v.chord[3].inversion = kSmooth;
+    encodeChords(v, file);
+    check(decodeChords(file, kChordsFileSize, w) && w.chord[0].inversion == 0 && w.chord[3].inversion == kSmooth,
+          "a progression saved with a voicing reads as saved");
+    Settings x;
+    x.chord[0].inversion = 4;
+    x.chord[1].inversion = kNearRoot;
+    x.chord[2].inversion = kSmooth;
+    x.chord[3].inversion = kSmooth + 1;
+    x.inversionAll = 5;
+    x.repeat = kMaxRepeat + 1;
+    clamp(x);
+    check(x.chord[0].inversion == 4 && x.chord[1].inversion == kNearRoot && x.chord[2].inversion == kSmooth &&
+            x.chord[3].inversion == 0 && x.inversionAll == 0 && x.repeat == 1,
+          "clamp: the voicings kept, values past them Root, Repeat 1");
+}
+
+void testOrders()
+{
+    const char* const rows[kOrders] = { "Up",      "Down", "Up-Down",  "Down-Up",  "Up-Dn-Up", "Dn-Up-Dn",
+                                        "Converge", "Diverge", "Skip", "Lo pedal", "Hi pedal", "Random" };
+    bool named = true;
+    bool back = true;
+    for (uint8_t row = 0; row < kOrders; row++)
+    {
+        named = named && strcmp(orderName(1 + orderAt(row)), rows[row]) == 0;
+        back = back && orderRow(orderAt(row)) == row;
+    }
+    check(named, "the Order list's rows, in the plan's order, each with its stored value's name");
+    check(back, "orderRow undoes orderAt");
+    check(orderAt(0) == orderUp && orderAt(6) == orderConverge && orderAt(11) == orderRandom && orderRandom == 6,
+          "1.1's stored values are kept");
+    check(strcmp(orderName(0), "Same") == 0 && strcmp(orderName(kOrders), "Hi pedal") == 0, "a chord's order names");
+    const int16_t ceg[3] = { 48, 52, 55 };
+    auto is = [&](uint8_t order, uint8_t octaves, std::initializer_list<int8_t> want) {
+        int8_t out[kMaxCycle];
+        const uint8_t n = cycle(ceg, 3, octaves, order, out);
+        if (n != want.size())
+        {
+            return false;
+        }
+        uint8_t k = 0;
+        for (int8_t w : want)
+        {
+            if (out[k++] != w)
+            {
+                return false;
+            }
+        }
+        return true;
+    };
+    const int8_t C = 48, E = 52, G = 55, C2 = 60, E2 = 64, G2 = 67;
+    check(is(orderUpDnUp, 1, { E, G, E, C }) && is(orderUpDnUp, 2, { C2, E2, G2, E2, C2, G, E, C, E, G }),
+          "Up-Dn-Up: E G E C, and in two octaves");
+    check(is(orderDnUpDn, 1, { E, C, E, G }) && is(orderDnUpDn, 2, { C2, G, E, C, E, G, C2, E2, G2, E2 }),
+          "Dn-Up-Dn: E C E G, and in two octaves");
+    check(is(orderSkip, 1, { C, G, E }) && is(orderSkip, 2, { C, G, E2, E, C2, G2 }), "Skip: C G E, and in two octaves");
+    check(is(orderLoPedal, 1, { C, E, C, G }) && is(orderLoPedal, 2, { C, E, C, G, C, C2, C, E2, C, G2 }),
+          "Lo pedal: C E C G, and in two octaves");
+    check(is(orderHiPedal, 1, { C, G, E, G }) && is(orderHiPedal, 2, { C, G2, E, G2, G, G2, C2, G2, E2, G2 }),
+          "Hi pedal: C G E G, and in two octaves");
+    const int16_t six[6] = { 48, 49, 50, 51, 52, 53 };
+    uint8_t longest = 0;
+    for (uint8_t o = 0; o < kOrders; o++)
+    {
+        int8_t out[kMaxCycle + 8];
+        const uint8_t n = cycle(six, 6, 4, o, out);
+        longest = n > longest ? n : longest;
+    }
+    check(longest == kMaxCycle, "6 notes in 4 octaves: the longest loop is still kMaxCycle (46)");
+    const int16_t one[1] = { 48 };
+    int8_t out[4];
+    check(cycle(one, 1, 1, orderLoPedal, out) == 1 && cycle(one, 1, 1, orderHiPedal, out) == 1 &&
+            cycle(one, 1, 1, orderUpDnUp, out) == 1,
+          "one note: a loop of one");
+}
+
+void testRepeatAndSeed()
+{
+    Settings s;
+    s.root = 48;
+    s.scale = 2;
+    s.gate = kHold;
+    s.repeat = 2;
+    Written out[16];
+    fill(s, 8, 16, out);
+    const int8_t C = 48, E = 52, G = 55, x = kNoteEmpty;
+    auto are = [&](std::initializer_list<int8_t> want) {
+        uint8_t k = 0;
+        for (int8_t w : want)
+        {
+            if (out[k++].note != w)
+            {
+                return false;
+            }
+        }
+        return true;
+    };
+    check(are({ C, C, E, E, G, G, C, C }), "Repeat 2: C C E E G G C C");
+    const uint8_t levels[4] = { 100, kRest, 100, 100 };
+    s.rhythmLength = 4;
+    memcpy(s.level, levels, 4);
+    fill(s, 8, 16, out);
+    check(are({ C, x, E, E, G, x, C, C }), "Repeat 2, Mute note: a rest uses up one of the repeats");
+    s.rests = restsMove;
+    fill(s, 8, 16, out);
+    check(are({ C, x, C, E, E, x, G, G }), "Repeat 2, Move note: it doesn't");
+    s.rests = restsMute;
+    s.rhythmLength = 1;
+    s.chord[0].start = 1;
+    fill(s, 4, 16, out);
+    check(are({ E, E, G, G }), "Repeat with Start: the chord starts on its Start note and repeats it");
+    s.chord[0].start = 0;
+
+    // Random with Repeat: each pick is played Repeat times
+    s.chord[0].type = 1; // 7th: 4 notes
+    s.order = orderRandom;
+    s.repeat = 3;
+    s.seed = 7;
+    fill(s, 15, 16, out);
+    bool held = true;
+    bool moves = true;
+    for (uint8_t k = 0; k < 15; k += 3)
+    {
+        held = held && out[k].note == out[k + 1].note && out[k].note == out[k + 2].note;
+        moves = moves && (k == 0 || out[k].note != out[k - 1].note);
+    }
+    check(held && moves, "Random with Repeat 3: a new note every 3, the others repeat it");
+
+    // Seeds
+    check(seedStart(1) == 1 && seedStart(0) == 1, "seed 1 is 1.1's run");
+    s.repeat = 1;
+    int8_t runs[48][8];
+    for (uint16_t seed = 1; seed <= 48; seed++)
+    {
+        s.seed = seed;
+        fill(s, 8, 16, out);
+        for (uint8_t k = 0; k < 8; k++)
+        {
+            runs[seed - 1][k] = out[k].note;
+        }
+    }
+    bool differ = true;
+    for (uint8_t a = 1; a < 48; a++)
+    {
+        for (uint8_t b = a + 1; b < 48; b++)
+        {
+            differ = differ && memcmp(runs[a], runs[b], 8) != 0;
+        }
+    }
+    check(differ, "seeds 2 to 48 each give their own first 8 notes on a 4-note chord");
+    uint8_t firstPick[4] = {};
+    for (uint8_t a = 1; a < 48; a++)
+    {
+        const int8_t n = runs[a][1];
+        firstPick[n == 48 ? 0 : n == 52 ? 1 : n == 55 ? 2 : 3]++;
+    }
+    check(firstPick[0] == 0 && firstPick[1] >= 8 && firstPick[2] >= 8 && firstPick[3] >= 8,
+          "the first pick is spread over the three notes that aren't the one before");
+}
+
+void testRecordV12()
+{
+    Settings s;
+    loadProgression(s, 15, 16);
+    uint8_t buffer[kRecordSize];
+    s.chord[2].inversion = kSmooth;
+    check(encode(s, buffer) == kRecordSizeV4, "a chord's voicing alone: still Arp Fill 1.0's record");
+    Settings d;
+    check(decode(buffer, kRecordSizeV4, d) && d.chord[2].inversion == kSmooth, "and the voicing round trips");
+    s.repeat = 3;
+    check(encode(s, buffer) == kRecordSize, "Repeat: the 307-byte record, with no FX");
+    check(decode(buffer, kRecordSize, d) && d.repeat == 3 && d.inversionAll == 0 && !hasFx(d), "Repeat round trips");
+    s.repeat = 1;
+    s.inversionAll = kNearRoot;
+    s.fx[3] = kFxGate;
+    s.fxValue[3] = 10;
+    check(encode(s, buffer) == kRecordSize && decode(buffer, kRecordSize, d) && d.inversionAll == kNearRoot &&
+            d.repeat == 1 && d.fx[3] == kFxGate && d.fxValue[3] == 10,
+          "All's voicing and the FX round trip");
+    s.inversionAll = 0;
+    check(encode(s, buffer) == kRecordSizeV5, "back to the defaults: Arp Fill 1.1's record again");
+    static uint8_t image[4096];
+    Store store(image, sizeof(image), "MTM1");
+    settings = s;
+    settings.repeat = 4;
+    check(storeIfEdited(store), "Repeat stored");
+    settings.repeat = 1;
+    uint16_t length = 0;
+    uint8_t version = 0;
+    check(storeIfEdited(store) && store.find(kRecord, &version, &length) != nullptr && length == kRecordSizeV5,
+          "Repeat back to 1 is an edit, and leaves the shorter record");
+    // 1.1's clamp read Near root and Smooth as Root
+    check(kNearRoot > 5 && kSmooth > 5, "1.1 reads the voicings as Root (its clamp: over 5 is Root)");
 }
 
 // ---- rules worth a direct look -----------------------------------------------------------------
@@ -715,6 +1012,10 @@ int main()
     testStepFx();
     testOwnNotes();
     testNames();
+    testVoicing();
+    testOrders();
+    testRepeatAndSeed();
+    testRecordV12();
     printf("%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

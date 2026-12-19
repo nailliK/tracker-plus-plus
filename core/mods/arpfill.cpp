@@ -50,8 +50,13 @@ const char* const kTypeNames[kTypes] = {
     "Custom"
 };
 
-const char* const kOrderNames[kOrders + 1] = { "Same", "Up", "Down", "Up-Down", "Down-Up", "Converge", "Diverge",
-                                               "Random" };
+const char* const kOrderNames[kOrders + 1] = { "Same",     "Up",      "Down",     "Up-Down", "Down-Up",
+                                               "Converge", "Diverge", "Random",   "Up-Dn-Up", "Dn-Up-Dn",
+                                               "Skip",     "Lo pedal", "Hi pedal" };
+// The Order list's rows: Up-Dn-Up and Dn-Up-Dn by the two they come from, Random last
+constexpr uint8_t kOrderAtRow[kOrders] = { orderUp,       orderDown,     orderUpDown,   orderDownUp,
+                                           orderUpDnUp,   orderDnUpDn,   orderConverge, orderDiverge,
+                                           orderSkip,     orderLoPedal,  orderHiPedal,  orderRandom };
 
 // Note lengths as a fraction of a whole note (16 steps): a / b
 constexpr uint8_t kDivA[kDivisions] = { 1, 1, 3, 1, 1, 3, 1, 5, 1, 3, 1, 3, 1 };
@@ -273,7 +278,8 @@ uint8_t chordTones(uint8_t root, uint8_t scale, const Chord& chord, int16_t* out
     {
         out[count++] = degreeNote(root, scale, chord.degree);
     }
-    uint8_t inv = chord.inversion < count ? chord.inversion : static_cast<uint8_t>(count - 1);
+    const uint8_t asked = chord.inversion >= kNearRoot ? 0 : chord.inversion; // voiceAll() moves those
+    uint8_t inv = asked < count ? asked : static_cast<uint8_t>(count - 1);
     for (uint8_t k = 0; k < inv; k++) // the lowest note goes up an octave
     {
         int16_t low = out[0];
@@ -361,6 +367,42 @@ uint8_t cycle(const int16_t* tones, uint8_t count, uint8_t octaves, uint8_t orde
             }
             break;
         }
+        case orderUpDnUp: // Up-Down from its middle note
+        case orderDnUpDn: // Down-Up from its middle note
+        {
+            int8_t tmp[kMaxCycle];
+            uint8_t whole = cycle(tones, count, octaves, order == orderUpDnUp ? orderUpDown : orderDownUp, tmp);
+            const uint8_t from = order == orderUpDnUp ? n / 2 : static_cast<uint8_t>(n - 1 - n / 2);
+            for (uint8_t i = 0; i < whole; i++)
+            {
+                out[len++] = tmp[(from + i) % whole];
+            }
+            break;
+        }
+        case orderSkip: // every other note going up, then the ones skipped
+            for (uint8_t i = 0; i < n; i += 2)
+            {
+                out[len++] = inRange(notes[i]);
+            }
+            for (uint8_t i = 1; i < n; i += 2)
+            {
+                out[len++] = inRange(notes[i]);
+            }
+            break;
+        case orderLoPedal: // the lowest note between each of the others
+        case orderHiPedal: // the top note between each of the others
+            if (n == 1)
+            {
+                out[len++] = inRange(notes[0]);
+                break;
+            }
+            for (uint8_t i = 0; i + 1 < n; i++)
+            {
+                const bool lo = order == orderLoPedal;
+                out[len++] = inRange(lo ? notes[0] : notes[i]);
+                out[len++] = inRange(lo ? notes[i + 1] : notes[n - 1]);
+            }
+            break;
         default: // Up; Random picks from these
             for (uint8_t i = 0; i < n; i++)
             {
@@ -369,6 +411,131 @@ uint8_t cycle(const int16_t* tones, uint8_t count, uint8_t octaves, uint8_t orde
             break;
     }
     return len;
+}
+
+namespace
+{
+
+// Whole octaves so the lowest note is nearest Root; exactly 6 semitones either way goes down
+void nearRoot(int16_t* tones, uint8_t count, uint8_t root)
+{
+    const int16_t d = static_cast<int16_t>(tones[0] - root);
+    // floor((d + 6) / 12), for negative d too
+    const int16_t up = static_cast<int16_t>(d + 6 >= 0 ? (d + 6) / 12 : -((5 - d) / 12));
+    for (uint8_t i = 0; i < count; i++)
+    {
+        tones[i] = static_cast<int16_t>(tones[i] - 12 * up);
+    }
+}
+
+// The inversion and octave of a root position chord that move least from `before`: for each note, the distance to
+// the nearest note before, added up. Its lowest note stays within an octave of Root. Ties: the lowest note
+// nearest Root, then the lower one.
+uint8_t smooth(int16_t* tones, uint8_t count, const int16_t* before, uint8_t beforeCount, uint8_t root)
+{
+    int16_t rotated[kMaxNotes];
+    memcpy(rotated, tones, sizeof(int16_t) * count);
+    int16_t best[kMaxNotes];
+    uint8_t bestCount = 0;
+    int32_t bestCost = 0, bestFar = 0, bestLow = 0;
+    for (uint8_t r = 0; r < count; r++)
+    {
+        if (r > 0) // the lowest note goes up an octave
+        {
+            const int16_t low = rotated[0];
+            for (uint8_t i = 1; i < count; i++)
+            {
+                rotated[i - 1] = rotated[i];
+            }
+            rotated[count - 1] = static_cast<int16_t>(low + 12);
+        }
+        for (int8_t k = -5; k <= 5; k++)
+        {
+            int16_t cand[kMaxNotes];
+            for (uint8_t i = 0; i < count; i++)
+            {
+                cand[i] = static_cast<int16_t>(rotated[i] + 12 * k);
+            }
+            const uint8_t n = tidy(cand, count);
+            const int32_t low = cand[0];
+            if (low < root - 12 || low > root + 12)
+            {
+                continue;
+            }
+            int32_t cost = 0;
+            for (uint8_t i = 0; i < n; i++)
+            {
+                int32_t nearest = 1000;
+                for (uint8_t j = 0; j < beforeCount; j++)
+                {
+                    const int32_t d = cand[i] > before[j] ? cand[i] - before[j] : before[j] - cand[i];
+                    nearest = d < nearest ? d : nearest;
+                }
+                cost += nearest;
+            }
+            const int32_t far = low > root ? low - root : root - low;
+            if (bestCount == 0 || cost < bestCost || (cost == bestCost && (far < bestFar || (far == bestFar && low < bestLow))))
+            {
+                memcpy(best, cand, sizeof(int16_t) * n);
+                bestCount = n;
+                bestCost = cost;
+                bestFar = far;
+                bestLow = low;
+            }
+        }
+    }
+    if (bestCount == 0) // no octave in the window: only for a chord wider than two octaves, which none is
+    {
+        nearRoot(tones, count, root);
+        return count;
+    }
+    memcpy(tones, best, sizeof(int16_t) * bestCount);
+    return bestCount;
+}
+
+} // namespace
+
+void voiceAll(const Settings& s, int16_t (*out)[kMaxNotes], uint8_t* count)
+{
+    const uint8_t chords = s.chordCount >= 1 && s.chordCount <= kMaxChords ? s.chordCount : 1;
+    for (uint8_t i = 0; i < chords; i++)
+    {
+        const Chord& c = s.chord[i];
+        count[i] = chordTones(s.root, s.scale, c, out[i]);
+        if (c.type == kOwnType || c.inversion < kNearRoot)
+        {
+            continue;
+        }
+        if (c.inversion == kNearRoot || i == 0)
+        {
+            nearRoot(out[i], count[i], s.root);
+        }
+        else
+        {
+            count[i] = smooth(out[i], count[i], out[i - 1], count[i - 1], s.root);
+        }
+    }
+}
+
+uint8_t voicedTones(const Settings& s, uint8_t i, int16_t* out)
+{
+    int16_t all[kMaxChords][kMaxNotes];
+    uint8_t count[kMaxChords] = {};
+    voiceAll(s, all, count);
+    const uint8_t at = i < kMaxChords ? i : 0;
+    memcpy(out, all[at], sizeof(int16_t) * count[at]);
+    return count[at];
+}
+
+uint32_t seedStart(uint16_t seed)
+{
+    if (seed <= 1)
+    {
+        return 1;
+    }
+    uint32_t x = seed * 0x9E3779B1u;
+    x ^= x >> 16;
+    return x ? x : 1;
 }
 
 Interval interval(uint8_t time, uint8_t barSteps)
@@ -515,10 +682,16 @@ uint8_t fill(const Settings& s, uint8_t length, uint8_t barSteps, Written* out)
     };
     Slot slots[kMaxSteps];
     uint8_t slotCount = 0;
-    uint32_t rnd = s.seed ? s.seed : 1;
+    uint32_t rnd = seedStart(s.seed);
     int32_t lastChordStart = -1;
     uint8_t idx = 0;
     int16_t last = -1000;
+    const uint8_t repeat = s.repeat >= 1 && s.repeat <= kMaxRepeat ? s.repeat : 1;
+    int8_t held = 0;       // Random with Repeat: the note picked for this group of repeats
+    int16_t heldGroup = -1;
+    int16_t voiced[kMaxChords][kMaxNotes];
+    uint8_t voicedCount[kMaxChords] = {};
+    voiceAll(s, voiced, voicedCount);
     uint8_t rhythmLength = s.rhythmLength >= 1 && s.rhythmLength <= kMaxRhythm ? s.rhythmLength : 1;
     for (int32_t t = 0; t < end && slotCount < kMaxSteps; t += step)
     {
@@ -533,16 +706,20 @@ uint8_t fill(const Settings& s, uint8_t length, uint8_t barSteps, Written* out)
         {
             lastChordStart = chordStart;
             idx = 0;
+            heldGroup = -1;
         }
         const Chord& ch = s.chord[c];
-        int16_t tones[kMaxNotes];
-        uint8_t toneCount = chordTones(s.root, s.scale, ch, tones);
         int8_t seq[kMaxCycle];
         uint8_t order = chordOrder(s, ch);
-        uint8_t len = cycle(tones, toneCount, s.octaves >= 1 && s.octaves <= 4 ? s.octaves : 1, order, seq);
+        uint8_t len = cycle(voiced[c], voicedCount[c], s.octaves >= 1 && s.octaves <= 4 ? s.octaves : 1, order, seq);
         uint8_t first = static_cast<uint8_t>(ch.start % len);
+        const uint8_t group = static_cast<uint8_t>(idx / repeat); // the order's note number
         int8_t note;
-        if (order == orderRandom && idx > 0)
+        if (order == orderRandom && repeat > 1 && group > 0 && group == heldGroup)
+        {
+            note = held; // the same pick, repeated. With Repeat 1 every slot picks, as 1.1's did
+        }
+        else if (order == orderRandom && group > 0)
         {
             int8_t choices[kMaxCycle];
             uint8_t n = 0;
@@ -559,10 +736,12 @@ uint8_t fill(const Settings& s, uint8_t length, uint8_t barSteps, Written* out)
                 n = len;
             }
             note = choices[nextRandom(rnd) % n];
+            held = note;
+            heldGroup = group;
         }
         else
         {
-            note = seq[(first + idx) % len];
+            note = seq[(first + group) % len];
         }
         uint8_t r = static_cast<uint8_t>(slotCount % rhythmLength);
         uint8_t level = s.level[r];
@@ -710,6 +889,7 @@ void loadProgression(Settings& s, uint8_t n, uint8_t barSteps)
             c.type = p.chord[i].type;
             uint16_t steps = static_cast<uint16_t>(bar * p.chord[i].halfBars / 2);
             c.steps = static_cast<uint8_t>(steps < 1 ? 1 : steps > kMaxSteps ? kMaxSteps : steps);
+            c.inversion = s.inversionAll; // Edit Chord's All
         }
         else
         {
@@ -788,6 +968,35 @@ uint8_t typeRow(uint8_t type)
     return static_cast<uint8_t>(type < kOldSus2 ? type + 1 : type - 1);
 }
 
+uint8_t orderAt(uint8_t row)
+{
+    return row < kOrders ? kOrderAtRow[row] : static_cast<uint8_t>(orderUp);
+}
+
+uint8_t orderRow(uint8_t order)
+{
+    for (uint8_t row = 0; row < kOrders; row++)
+    {
+        if (kOrderAtRow[row] == order)
+        {
+            return row;
+        }
+    }
+    return 0;
+}
+
+void setInversionAll(Settings& s, uint8_t inversion)
+{
+    s.inversionAll = inversion;
+    for (Chord& c : s.chord)
+    {
+        if (c.type != kOwnType)
+        {
+            c.inversion = inversion;
+        }
+    }
+}
+
 // ---- edits -------------------------------------------------------------------------------------
 
 bool addChord(Settings& s, uint8_t i)
@@ -863,7 +1072,7 @@ void setType(Settings& s, uint8_t i, uint8_t type)
         return;
     }
     int16_t notes[kMaxNotes];
-    takeNotes(s, c, notes, chordTones(s.root, s.scale, c, notes));
+    takeNotes(s, c, notes, voicedTones(s, i, notes)); // where it was heard, voiced
 }
 
 bool toggleNote(Settings& s, uint8_t i, int16_t note)
@@ -874,7 +1083,7 @@ bool toggleNote(Settings& s, uint8_t i, int16_t note)
     }
     Chord& c = s.chord[i];
     int16_t notes[kMaxNotes + 1];
-    uint8_t count = chordTones(s.root, s.scale, c, notes);
+    uint8_t count = voicedTones(s, i, notes); // the notes the pads light, voiced
     uint8_t at = 0;
     while (at < count && notes[at] != note)
     {
@@ -956,6 +1165,14 @@ void clamp(Settings& s)
     {
         s.seed = 1;
     }
+    if (s.inversionAll > kSmooth || (s.inversionAll > 3 && s.inversionAll < kNearRoot))
+    {
+        s.inversionAll = 0;
+    }
+    if (s.repeat < 1 || s.repeat > kMaxRepeat)
+    {
+        s.repeat = 1;
+    }
     if (s.barLength > kMaxBarLength)
     {
         s.barLength = 0;
@@ -1002,9 +1219,9 @@ void clamp(Settings& s)
         {
             c.type = 0;
         }
-        if (c.inversion > 5)
+        if (c.inversion > kSmooth || (c.inversion > 5 && c.type == kOwnType))
         {
-            c.inversion = 0;
+            c.inversion = 0; // and a chord of the user's own notes isn't voiced
         }
         if (c.steps < 1 || c.steps > kMaxSteps)
         {
@@ -1192,17 +1409,23 @@ size_t encode(const Settings& s, uint8_t* out)
     p += kNameSize - 1;
     *p++ = s.rests;
     p = putOwn(s, p);
-    if (hasFx(s))
+    const bool newer = s.inversionAll != 0 || s.repeat != 1;
+    if (hasFx(s) || newer)
     {
         p = putFx(s, p);
+    }
+    if (newer)
+    {
+        *p++ = s.inversionAll;
+        *p++ = s.repeat;
     }
     return static_cast<size_t>(p - out);
 }
 
 bool decode(const uint8_t* data, size_t length, Settings& s)
 {
-    if (data == nullptr || (length != kRecordSize && length != kRecordSizeV4 && length != kRecordSizeV3 &&
-                            length != kRecordSizeV2 && length != kRecordSizeV1))
+    if (data == nullptr || (length != kRecordSize && length != kRecordSizeV5 && length != kRecordSizeV4 &&
+                            length != kRecordSizeV3 && length != kRecordSizeV2 && length != kRecordSizeV1))
     {
         return false;
     }
@@ -1233,9 +1456,14 @@ bool decode(const uint8_t* data, size_t length, Settings& s)
     if (length >= kRecordSizeV4)
     {
         getOwn(d, p + 1);
-        if (length == kRecordSize)
+        if (length >= kRecordSizeV5)
         {
             getFx(d, data + kRecordSizeV4);
+        }
+        if (length == kRecordSize)
+        {
+            d.inversionAll = data[kRecordSizeV5];
+            d.repeat = data[kRecordSizeV5 + 1];
         }
         if (d.chords >= kSavedProgression)
         {
@@ -1278,9 +1506,19 @@ bool decodeChords(const uint8_t* data, size_t length, Settings& s)
         getOwn(d, p);
     }
     clamp(d);
+    bool voiced = false;
+    for (const Chord& c : d.chord)
+    {
+        voiced = voiced || c.inversion >= kNearRoot;
+    }
     for (uint8_t i = 0; i < kMaxChords; i++)
     {
-        s.chord[i] = d.chord[i];
+        Chord& c = d.chord[i];
+        if (!voiced && i < d.chordCount && c.inversion == 0 && c.type != kOwnType)
+        {
+            c.inversion = s.inversionAll; // a progression from before voicing: its Root chords follow All
+        }
+        s.chord[i] = c;
     }
     s.chordCount = d.chordCount;
     return true;

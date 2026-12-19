@@ -1,7 +1,10 @@
 # Arp Fill: plan
 
-Status (2026-12-17): Arp Fill 1.0 released 2026-12-16 (`arpfill-1.0`); 1.1, an FX for each rhythm step, passed on the unit
-2026-12-17 and is released as `arpfill-1.1` ([ARPFILL_STEPFX_PLAN.md](ARPFILL_STEPFX_PLAN.md)). The user page is
+Status (2026-12-19): Arp Fill 1.0 released 2026-12-16 (`arpfill-1.0`); 1.1, an FX for each rhythm step, passed on the unit
+2026-12-17 and is released as `arpfill-1.1` ([ARPFILL_STEPFX_PLAN.md](ARPFILL_STEPFX_PLAN.md)); 1.2, Voicing, five more orders, Repeat
+and Seed, passed on the unit 2026-12-19 and is released as `arpfill-1.2`
+([ARPFILL_1_2_PLAN.md](ARPFILL_1_2_PLAN.md)). This plan describes 1.0: where 1.2's plan differs, as in Edit Chord's
+Inversion, now Voicing, that one holds. The user page is
 [docs/mods/arpfill.md](../mods/arpfill.md); its pictures come from `tools/docs/mockups_arpfill.py`, which
 draws what `tools/docs/arpfill_model.py` (the rules of section 6, in Python) writes.
 

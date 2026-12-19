@@ -133,7 +133,8 @@ starts again; if they add up to more, it stops where the fill ends. In the pictu
 *The Edit Chord page. Chord 2 is picked: degree 6 of A minor, VI, a Triad in its 1st inversion. Type
 is selected. Marked: the page.*
 
-- **Chord**: which chord to edit, the same one as on the Chords page.
+- **Chord**: which chord to edit, the same one as on the Chords page. **All**, at the top, sets the
+  voicing of every chord at once (see [Voicing](#voicing-keep-the-chords-close)).
 - **Degree**: the scale note the chord is built on, shown with its name in the scale (**vi** is minor,
   **VI** major, **iio** diminished). Most scales have 7, some 5, 6 or 8. If you change to a scale with fewer notes, a chord on a
   higher degree keeps it and counts on from the next octave: the 6th of a 5-note scale is its root, an
@@ -141,9 +142,10 @@ is selected. Marked: the page.*
 - **Type**: **Triad**, **7th**, **9th**, **6th** and **Power** are built from the scale. The names
   after them are CE's MIDI Chord shapes, which keep their shape whatever the scale (see
   [the list](#the-chord-types)). **Custom** is your own notes.
-- **Inversion**: **Root**, **1st**, **2nd** or **3rd** (a 3rd inversion needs 4 notes). An inversion
-  puts a higher chord note at the bottom, as CE's MIDI Chord FX does: A3 C4 E4 becomes C3 E3 A3 in the
-  1st and E3 A3 C4 in the 2nd.
+- **Voicing**: which way up the chord plays and how high. **Root**, **1st**, **2nd** and **3rd** are
+  inversions (a 3rd inversion needs 4 notes): an inversion puts a higher chord note at the bottom, as
+  CE's MIDI Chord FX does, so A3 C4 E4 becomes C3 E3 A3 in the 1st and E3 A3 C4 in the 2nd. **Near
+  root** and **Smooth** move the chord for you; see [Voicing](#voicing-keep-the-chords-close).
 - **Notes**: the chord's notes as it plays them, low to high.
 
 ### Choose the chord's notes yourself
@@ -166,20 +168,89 @@ To take out the note the list is on, you can also press the Tracker's **Delete**
   choose **Custom** to have them back. The first time you choose Custom for a chord, it takes the notes
   the chord has now, as a starting point.
 - To use your chord in other projects, save its progression in the Library.
+- A Custom chord plays exactly the notes you set: its Voicing list has only Root to 3rd.
+
+### Voicing: keep the chords close
+
+Built from the scale, each chord of a progression sits on its own degree, so in **1-5-6-7** each chord
+starts higher than the one before, and the arp climbs until the progression starts again. Voicing moves
+the chords so they stay close.
+
+![Arp Fill's Edit Chord page with Chord on All and Voicing Near root: the boxes of 1-5-6-7 in A minor show A3 C4 E4, E3 G3 B3, F3 A3 C4 and G3 B3 D4](img/arpfill-editall.svg)
+
+*Edit Chord with Chord on **All**, Voicing on **Near root**: 1-5-6-7 in A minor. Only Chord and Voicing
+are shown. Chords 2 to 4 have moved down an octave, so they stay around A3. Marked: the page.*
+
+- **Near root**: the chord as built, moved by whole octaves so its lowest note is as close to **Root**
+  (Key & Timing) as it can be.
+- **Smooth**: the inversion and octave of the chord whose notes are closest to the chord before. Its
+  lowest note stays within an octave of Root. The first chord plays as Near root.
+
+![Arp Fill's Edit Chord page with Chord on All and Voicing Smooth: the boxes of 1-5-6-7 in A minor show A3 C4 E4, G3 B3 E4, A3 C4 F4 and G3 B3 D4](img/arpfill-editall-smooth.svg)
+
+*The same on **Smooth**: each chord is the inversion closest to the one before. Marked: the page.*
+
+To set every chord:
+
+1. On Edit Chord, press the button under **Chord** and turn the jog wheel to **All**, at the top.
+2. Press the button under **Voicing** and choose one. Every chord takes it, and the boxes show the notes
+   each chord now plays.
+
+- All also sets the voicing of a ready-made progression you pick afterward, and of a progression from
+  the Library that has no chord on Near root or Smooth. Changing All doesn't make the progression
+  **Custom**.
+- Custom chords are never moved.
+- With one chord picked, its own Voicing changes only that chord, and the chords after it on Smooth
+  follow it.
+
+![Arp Fill's Edit Chord page on chord 4, Voicing 2nd selected, among chords on Smooth](img/arpfill-editmixed.svg)
+
+*Chord 4 set to its **2nd** inversion by hand, the others on Smooth. Marked: the page.*
+
+The same 1-5-6-7 after Fill, a chord every 4 steps, Order Up:
+
+![After Fill with every chord on Root: A3 C4 E4, then E4 G4 B4, F4 A4 C5 and G4 B4 D5, each chord higher](img/arpfill-voicing-root.svg)
+
+*Every chord on **Root**: each chord starts higher than the one before.*
+
+![After Fill with All on Near root: A3 C4 E4, then E3 G3 B3, F3 A3 C4 and G3 B3 D4](img/arpfill-voicing-near.svg)
+
+*All on **Near root**: chords 2 to 4 an octave down, close to A3.*
+
+![After Fill with All on Smooth: A3 C4 E4, then G3 B3 E4, A3 C4 F4 and G3 B3 D4](img/arpfill-voicing-smooth.svg)
+
+*All on **Smooth**: each chord moves as little as it can from the one before.*
 
 ## Note Order: the order the notes play in
 
-![Arp Fill's Note Order page on All: Order Up-Down selected, Octaves 1](img/arpfill-order.svg)
+![Arp Fill's Note Order page on All: Order Up-Down selected, Octaves 1, Repeat 1](img/arpfill-order.svg)
 
 *The Note Order page with Chord on **All**: the order every chord plays in. Order is selected.
 Marked: the page.*
 
 - **Chord**: **All** sets the order for the whole progression. A number sets an order for that chord
   only.
-- **Order**: **Up**, **Down**, **Up-Down** and **Down-Up** (the top and bottom notes play once at each
-  turn), **Converge** (lowest, highest, then inward), **Diverge** (Converge played backward: from the
-  middle outward) and **Random**.
+- **Order**: in the order of the list:
+  - **Up**, **Down**, **Up-Down** and **Down-Up**: the top and bottom notes play once at each turn.
+  - **Up-Dn-Up**: Up-Down starting on the middle note. C E G plays E G E C.
+  - **Dn-Up-Dn**: Down-Up starting on the middle note. C E G plays E C E G.
+  - **Converge**: lowest, highest, then inward. **Diverge**: Converge played backward, from the middle
+    outward.
+  - **Skip**: every other note going up, then the ones skipped. C E G C' E' G' plays C G E' E C' G'.
+  - **Lo pedal**: the lowest note between each of the others, going up. C E G plays C E C G.
+  - **Hi pedal**: the top note between each of the others, going up. C E G plays C G E G.
+  - **Random**.
+- **Seed** (with Chord on All, shown while All or any chord is on **Random**): which random run
+  Random plays, 1 to 999. The same Seed always plays the same notes; Seed 1 is what Arp Fill played
+  before it had Seed.
 - **Octaves** (with Chord on All): how many octaves the arp climbs, 1 to 4.
+- **Repeat** (with Chord on All): how many times each note plays before the next, 1 to 8. A rest or a
+  tie in the rhythm follows **Rests and ties** (see [below](#rests-and-ties-in-the-order)): with Mute
+  note it uses up one of the repeats. With Random, a new note is picked every Repeat notes.
+
+![Arp Fill's Note Order page on All with Order Random: Seed 7 selected, Octaves 1, Repeat 1](img/arpfill-seed.svg)
+
+*Order on **Random**: the Seed column shows, here on 7. Marked: the page.*
 
 ![Arp Fill's Note Order page on chord 4: Order Down, Start G4 selected](img/arpfill-orderchord.svg)
 
@@ -193,7 +264,17 @@ With one chord picked:
   plays B4, G4, D4; Start on **2 G4** plays G4, D4, B4, G4, ... With Random, the first note is the
   Start note and the rest are random. Changing Order puts Start back on the first note.
 
-Each chord starts its order again when it begins, from its Start note.
+Each chord starts its order again when it begins, from its Start note. Up-Dn-Up and Dn-Up-Dn are the
+same as Up-Down and Down-Up with Start on the middle note; on All, which has no Start, they're the way to
+have that.
+
+![After Fill with Repeat 2: A3 A3 C4 C4 E4 E4, again and again](img/arpfill-repeat.svg)
+
+*A minor, one chord, Order Up with **Repeat 2**: each note twice.*
+
+![After Fill with Order Lo pedal: A3 C4 A3 E4, again and again](img/arpfill-pedal.svg)
+
+*The same with Order **Lo pedal** and Repeat 1: A3 between each of the others.*
 
 ## Rhythm: your own rhythm
 
@@ -465,11 +546,14 @@ progression and rhythm. Time names is the unit's.
 | Key & Timing | Velocity | Inst, 1 to 100 | Inst |
 | Chords | Progression | Custom, 24 ready-made, saved ones | 1 |
 | Chords | 1 to 8 chords, each chord's Steps | 1 to 128 | one chord, one bar |
-| Edit Chord | each chord's Degree, Type, Inversion | the scale's notes, up to 8; [the types](#the-chord-types); Root to 3rd | 1, Triad, Root |
+| Edit Chord | each chord's Degree, Type, Voicing | the scale's notes, up to 8; [the types](#the-chord-types); Root to 3rd, Near root, Smooth | 1, Triad, Root |
+| Edit Chord | Voicing on All (what new progressions take) | Root to 3rd, Near root, Smooth | Root |
 | Edit Chord | each chord's Notes | 1 to 6 notes | the Type's |
-| Note Order | Order on All | Up, Down, Up-Down, Down-Up, Converge, Diverge, Random | Up |
+| Note Order | Order on All | Up, Down, Up-Down, Down-Up, Up-Dn-Up, Dn-Up-Dn, Converge, Diverge, Skip, Lo pedal, Hi pedal, Random | Up |
+| Note Order | Seed | 1 to 999 | 1 |
 | Note Order | Octaves | 1 to 4 | 1 |
-| Note Order | each chord's Order, Start | Same and the seven orders; its notes | Same, the first note |
+| Note Order | Repeat | 1 to 8 | 1 |
+| Note Order | each chord's Order, Start | Same and the twelve orders; its notes | Same, the first note |
 | Rhythm | Rhythm | Custom, 12 ready-made, saved ones | Straight |
 | Rhythm | Length, each step's Level and Instrument | 1 to 32; Rest, 10% to 100%, Tie; Default or any instrument | Straight |
 | Rhythm | each step's FX and Value | None or CE's 44 FX; CE's values for each | None |

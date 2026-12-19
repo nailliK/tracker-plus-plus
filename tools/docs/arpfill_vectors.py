@@ -3,12 +3,13 @@
 (arpfill_model.py) writes for each, for the firmware's host test (test_arpfill.cpp) to match.
 
 Each vector is a run of int16 values: root, scale, octaves, order, time, gate, velocity, place, seed,
-rests (0 Mute note, 1 Move note), bar, length, chord count, then each chord's degree, type (as stored), inversion, steps, order (0 Same, else
+rests (0 Mute note, 1 Move note), repeat, bar, length, chord count, then each chord's degree, type (as stored), inversion, steps, order (0 Same, else
 1 + order), start (0-based) and six own notes (-128 for none), the rhythm's length, its levels, its instruments (0 the fill's, else
 instrument + 1), its FX (CE's number and the value; 0, 0 for none), then the steps written: count, and each step's
 index, note, m, V, q, instrument (-1 for none), FX and its value (0, 0 for none).
 
-The first 300 have no FX: what Arp Fill 1.0 wrote. The other 300 have FX on some of their steps. The list ends with -32768.
+The first 300 have no FX: what Arp Fill 1.0 wrote. The next 300 have FX on some of their steps (1.1). The last 300 use
+1.2's orders, Near root and Smooth, Repeat and seeds. The list ends with -32768.
 
     python tools/docs/arpfill_vectors.py
 """
@@ -17,8 +18,8 @@ from __future__ import annotations
 import random
 from pathlib import Path
 
-from arpfill_model import (DIVISIONS, FX_MAX, FX_MIN, ORDERS, REST, SCALE_DEF, TIE, TYPE_NAMES, Chord, Settings, fill,
-                           scale_steps, stored_type)
+from arpfill_model import (DIVISIONS, FX_MAX, FX_MIN, NEAR_ROOT, ORDERS, ORDERS_11, REST, SCALE_DEF, SMOOTH, TIE,
+                           TYPE_NAMES, Chord, Settings, fill, scale_steps, stored_type)
 
 OUT = Path(__file__).resolve().parents[2] / "core" / "mods" / "tests" / "arpfill_vectors.inc"
 COUNT = 300
@@ -30,7 +31,9 @@ def time_index(t: str) -> int:
     return DIVISIONS.index(t)
 
 
-def random_settings(rng: random.Random) -> tuple[Settings, int, int]:
+def random_settings(rng: random.Random, v12: bool = False) -> tuple[Settings, int, int]:
+    """v12: 1.2's orders, voicings, Repeat and seeds; otherwise exactly the draws 1.0's and 1.1's vectors made"""
+    orders = ORDERS if v12 else ORDERS_11
     scale = rng.randrange(len(SCALE_DEF))
     notes = len(scale_steps(scale))
     bar = rng.choice([16, 16, 16, 12, 24, 8, 32, 5])
@@ -38,11 +41,13 @@ def random_settings(rng: random.Random) -> tuple[Settings, int, int]:
     chords = []
     for _ in range(rng.randrange(1, 9)):
         t = rng.choice(TYPE_NAMES[:6] * 3 + TYPE_NAMES[6:])
-        c = Chord(rng.randrange(1, notes + 1), t, rng.randrange(4), rng.choice([16, 8, 4, 32, rng.randrange(1, 129)]))
+        degree = rng.randrange(1, notes + 1)    # drawn in 1.1's order, so its vectors stay as they were
+        inv = rng.choice([0, 1, 2, 3, NEAR_ROOT, SMOOTH, SMOOTH]) if v12 else rng.randrange(4)
+        c = Chord(degree, t, inv, rng.choice([16, 8, 4, 32, rng.randrange(1, 129)]))
         if t == "Custom":
             c.own = tuple(sorted(rng.sample(range(-24, 37), rng.randrange(1, 7))))
         if rng.random() < 0.3:
-            c.order = rng.choice(ORDERS)
+            c.order = rng.choice(orders)
         if rng.random() < 0.3:
             c.start = rng.randrange(1, 9)
         chords.append(c)
@@ -50,18 +55,21 @@ def random_settings(rng: random.Random) -> tuple[Settings, int, int]:
     levels = [rng.choice([100, 100, REST, TIE, rng.randrange(1, 11) * 10]) for _ in range(rl)]
     instruments = [rng.choice([None, None, None, rng.randrange(0, 67)]) for _ in range(rl)]
     s = Settings(root=rng.randrange(0, 128), scale=scale, chords=chords, octaves=rng.randrange(1, 5),
-                 order=rng.choice(ORDERS), time=rng.choice(times),
+                 order=rng.choice(orders), time=rng.choice(times),
                  gate=rng.choice([101, 5, 25, 50, 75, 100, rng.randrange(1, 21) * 5]),
                  velocity=rng.choice([None, 100, rng.randrange(1, 101)]), rhythm=levels,
                  instruments=instruments, place=rng.choice(["Exact", "Exact", "Snap"]),
                  seed=rng.randrange(1, 32768), rests=rng.choice(["Mute note", "Move note"]))
+    if v12:
+        s.seed = rng.choice([1, 2, rng.randrange(1, 1000)])
+        s.repeat = rng.choice([1, 2, 3, rng.randrange(1, 9)])
     length = rng.choice([16, 64, 128, rng.randrange(1, 129)])
     return s, length, bar
 
 
 def encode(s: Settings, length: int, bar: int) -> list[int]:
     v = [s.root, s.scale, s.octaves, ORDERS.index(s.order), time_index(s.time), s.gate,
-         0 if s.velocity is None else s.velocity, 0 if s.place == "Exact" else 1, s.seed, 0 if s.rests == "Mute note" else 1, bar, length,
+         0 if s.velocity is None else s.velocity, 0 if s.place == "Exact" else 1, s.seed, 0 if s.rests == "Mute note" else 1, s.repeat, bar, length,
          len(s.chords)]
     for c in s.chords:
         v += [c.degree, stored_type(c.type), c.inversion, c.steps,
@@ -82,11 +90,12 @@ def encode(s: Settings, length: int, bar: int) -> list[int]:
 def main() -> None:
     rng = random.Random(20261210)
     fx_rng = random.Random(20261217)
+    v12_rng = random.Random(20261218)
     lines = ["// Generated by tools/docs/arpfill_vectors.py from tools/docs/arpfill_model.py. Do not edit.",
              "static const int16_t kVectors[] = {"]
-    for n in range(2 * COUNT):
-        s, length, bar = random_settings(rng)
-        if n >= COUNT:
+    for n in range(3 * COUNT):
+        s, length, bar = random_settings(v12_rng, True) if n >= 2 * COUNT else random_settings(rng)
+        if COUNT <= n < 2 * COUNT:
             for _ in s.rhythm:
                 t = fx_rng.choice([None, 2, 18, 20, *FX_MAX])
                 s.fx.append(None if t is None else (t, fx_rng.randint(FX_MIN.get(t, 0), FX_MAX[t])))
@@ -95,7 +104,7 @@ def main() -> None:
             lines.append("    " + ", ".join(str(x) for x in v[i:i + 24]) + ",")
     lines += ["    -32768,", "};", ""]
     OUT.write_text("\n".join(lines), encoding="utf-8", newline="\n")
-    print(f"wrote {OUT} ({2 * COUNT} vectors)")
+    print(f"wrote {OUT} ({3 * COUNT} vectors)")
 
 
 if __name__ == "__main__":

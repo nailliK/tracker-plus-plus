@@ -60,8 +60,21 @@ enum Order : uint8_t
     orderConverge,
     orderDiverge,
     orderRandom,
+    // 1.2's, after 1.1's so a stored order keeps its meaning. The Order list shows them in its own order: orderAt()
+    orderUpDnUp,
+    orderDnUpDn,
+    orderSkip,
+    orderLoPedal,
+    orderHiPedal,
     kOrders
 };
+
+// Chord::inversion: 0-3 the inversions (up to 5 kept, as 1.1), then the two voicings that move the chord by
+// octaves (1.2). 1.1 reads them as Root. A chord of the user's own notes is never voiced.
+constexpr uint8_t kNearRoot = 6; // root position, the lowest note as near Root (Key & Timing) as it can be
+constexpr uint8_t kSmooth = 7;   // the inversion and octave that move least from the chord before
+constexpr uint8_t kMaxRepeat = 8;
+constexpr uint16_t kMaxSeed = 999;
 
 // Chord types, as stored: 7 stacked in the scale, CE's MIDI Chord shapes 1-29 (chordDef, by value), then the
 // user's own notes. The scale's Sus2 and Sus4 (4 and 5) are gone: an old record's become CE's shapes of those
@@ -104,7 +117,7 @@ struct Chord
 {
     uint8_t degree = 1;    // 1-based scale degree, 1 .. the scale's notes
     uint8_t type = 0;      // 0 .. kTypes - 1
-    uint8_t inversion = 0; // 0 .. notes - 1
+    uint8_t inversion = 0; // 0 .. notes - 1, kNearRoot, kSmooth
     uint8_t steps = 16;    // 1 .. kMaxSteps
     uint8_t order = 0;     // 0 Same (Note Order's All), else 1 + Order
     uint8_t start = 0;     // the note of the order's cycle it starts on, 0-based
@@ -138,6 +151,8 @@ struct Settings
     uint8_t rests = restsMute;  // Project Settings' Rests and ties
     uint8_t fx[kMaxRhythm] = {};      // each rhythm step's FX, CE's number: kFxNone = none
     uint8_t fxValue[kMaxRhythm] = {}; // and its value, as CE stores it
+    uint8_t inversionAll = 0;   // Edit Chord's All: what every chord was last set to, and what new progressions take
+    uint8_t repeat = 1;         // each note of the order 1 .. kMaxRepeat times
 };
 
 // ---- the rules ---------------------------------------------------------------------------------
@@ -146,8 +161,15 @@ struct Settings
 // stacks chords as Major. Returns how many (up to 12).
 uint8_t scaleSteps(uint16_t mask, uint8_t* out);
 
-// A chord's notes, low to high, none twice. Returns how many (1 to kMaxNotes).
+// A chord's notes, low to high, none twice. Returns how many (1 to kMaxNotes). Near root and Smooth are root
+// position here: voicedTones() moves them.
 uint8_t chordTones(uint8_t root, uint8_t scale, const Chord& chord, int16_t* out);
+
+// Every chord's notes as it plays them: Near root and Smooth applied, in the progression's order (Smooth leads
+// from the chord before). out[i] has count[i] notes, low to high.
+void voiceAll(const Settings& s, int16_t (*out)[kMaxNotes], uint8_t* count);
+// Chord i's (0 .. chordCount - 1). Returns how many.
+uint8_t voicedTones(const Settings& s, uint8_t i, int16_t* out);
 
 // The order's cycle over the chord's notes in `octaves` octaves (in 0-127). Returns its length
 // (6 notes in 4 octaves, Up-Down: 46).
@@ -228,6 +250,17 @@ const char* timeName(uint8_t time, bool noteNames);
 const char* orderName(uint8_t order); // a chord's order: 0 Same, else 1 + Order
 const char* typeName(uint8_t type);
 
+// The Order list (on All; a chord's has Same before it): the order on a row (0 .. kOrders - 1), and the row of one.
+uint8_t orderAt(uint8_t row);
+uint8_t orderRow(uint8_t order);
+
+// Random's generator start for a Seed: seed 1 is 1.1's run, the others are mixed (raw small seeds start with
+// long runs of one pick).
+uint32_t seedStart(uint16_t seed);
+
+// Edit Chord's All: every chord but those of the user's own notes takes this inversion or voicing.
+void setInversionAll(Settings& s, uint8_t inversion);
+
 // The Type list: the type on a row (0 .. kTypeRows - 1), and the row of a type.
 uint8_t typeAt(uint8_t row);
 uint8_t typeRow(uint8_t type);
@@ -250,23 +283,27 @@ void clamp(Settings& s);
 
 // ---- the record and the library files ----------------------------------------------------------
 
-// The two names are followed by Rests and ties, the chords' own notes, then the rhythm steps' FX and their
-// values. The size tells the older records apart: kRecordSizeV4 has no FX, kRecordSizeV3 no own notes,
-// kRecordSizeV2 names of 16 characters, and kRecordSizeV1 those and no Rests and ties (Mute note). Settings
-// with no FX are still written as kRecordSizeV4, which Arp Fill 1.0 reads.
+// The two names are followed by Rests and ties, the chords' own notes, the rhythm steps' FX and their values,
+// then All's inversion and Repeat. The size tells the older records apart: kRecordSizeV5 has no inversion for
+// All and no Repeat, kRecordSizeV4 no FX, kRecordSizeV3 no own notes, kRecordSizeV2 names of 16 characters, and
+// kRecordSizeV1 those and no Rests and ties (Mute note). Settings are written in the oldest size that holds
+// them, so a project that uses nothing newer still opens with its settings in Arp Fill 1.0 and 1.1.
 constexpr size_t kOldNameLength = 16;
 constexpr size_t kRecordNamesAt = 15 + kMaxChords * 6 + 1 + 2 * kMaxRhythm;
 constexpr size_t kRecordSizeV1 = kRecordNamesAt + 2 * kOldNameLength;
 constexpr size_t kRecordSizeV2 = kRecordSizeV1 + 1;
 constexpr size_t kRecordSizeV3 = kRecordNamesAt + 2 * (kNameSize - 1) + 1;
 constexpr size_t kRecordSizeV4 = kRecordSizeV3 + kMaxChords * kMaxNotes;
-constexpr size_t kRecordSize = kRecordSizeV4 + 2 * kMaxRhythm;
+constexpr size_t kRecordSizeV5 = kRecordSizeV4 + 2 * kMaxRhythm;
+constexpr size_t kRecordSize = kRecordSizeV5 + 2;
 size_t encode(const Settings& s, uint8_t* out); // out: kRecordSize bytes. Returns how many are used
-bool decode(const uint8_t* data, size_t length, Settings& s); // one of the five sizes
+bool decode(const uint8_t* data, size_t length, Settings& s); // one of the six sizes
 
 // A library file: magic, version, a spare byte, then the progression (count, chords, their own notes) or the
 // rhythm (length, levels, instruments, FX and their values). A version 1 progression has no own notes, and a
-// version 1 rhythm no FX: one without any is still written so, for Arp Fill 1.0.
+// version 1 rhythm no FX: one without any is still written so, for Arp Fill 1.0. A chord's Near root or Smooth is
+// in its inversion byte. A progression with neither, as every one before 1.2 is, puts its Root chords on
+// inversionAll when it's read: decodeChords().
 constexpr size_t kChordsFileSizeV1 = 4 + 1 + 1 + 1 + kMaxChords * 6;
 constexpr size_t kChordsFileSize = kChordsFileSizeV1 + kMaxChords * kMaxNotes;
 constexpr size_t kRhythmFileSizeV1 = 4 + 1 + 1 + 1 + 2 * kMaxRhythm;

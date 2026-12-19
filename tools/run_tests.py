@@ -244,9 +244,9 @@ def jobs_for(args, projects):
         # every button and three pads on each of Arp Fill's pages, and with a question, the note list or a held
         # list up, tapped, held and with Shift, then MIDI, saves,
         # pattern switches and the card with it open: the diag13 unit run opened CE's Fill over it
-        jobs.append(Job("arpfill keys", e / "test_arpfill_keys.py", mods, args.project, "--pages", "0,1,2,3,11,12",
+        jobs.append(Job("arpfill keys", e / "test_arpfill_keys.py", mods, args.project, "--pages", "0,1,2,3,11,12,13",
                         "--states", "stopped", "--events", inputs=[mods, Path(args.project)]))
-        jobs.append(Job("arpfill keys 2", e / "test_arpfill_keys.py", mods, args.project, "--pages", "4,5,6,7,8,9,10",
+        jobs.append(Job("arpfill keys 2", e / "test_arpfill_keys.py", mods, args.project, "--pages", "4,5,6,7,8,9,10,14",
                         "--states", "stopped", inputs=[mods, Path(args.project)]))
         jobs.append(Job("arpfill keys playing", e / "test_arpfill_keys.py", mods, args.project, "--states", "playing",
                         "--how", "hold", inputs=[mods, Path(args.project)]))

@@ -98,6 +98,9 @@ enum Item : uint8_t
     itOrderChord, // Note Order's: All, or one chord
     itChordOrder,
     itStart,
+    itEditChord,  // Edit Chord's: All, or one chord (1.2)
+    itSeed,       // Note Order on All, while Random is used
+    itRepeat,     // Note Order on All
     itAdd,
     itDelete,
     itLength,
@@ -118,8 +121,8 @@ constexpr uint8_t kPads = 48;
 constexpr Item kItems[kPages][kColumns] = {
     { itRoot, itScale, itTime, itGate, itVelocity },
     { itChords, itChord, itSteps, itAdd, itDelete },
-    { itChord, itDegree, itType, itInversion, itNotes },
-    { itOrderChord, itChordOrder, itStart, itOctaves, itNone }, // itemAt(): what All and one chord show
+    { itEditChord, itDegree, itType, itInversion, itNotes },     // itemAt(): what All and one chord show
+    { itOrderChord, itChordOrder, itStart, itOctaves, itRepeat }, // itemAt(): what All and one chord show
     { itRhythm, itLength, itStep, itLevel, itInstr }, // itemAt(): FX and Value in the step FX view
     { itShow, itName, itLoad, itSave, itLibDelete },
     { itRoot, itChords, itTime, itGate, itOrder },
@@ -190,6 +193,7 @@ uint8_t column = 0;        // the one with the red frame: always a setting
 uint8_t pickedColumn = 0;  // the one the user picked, kept past a page where it's a button
 uint8_t chordAt = 0;       // the chord the Chords, Edit Chord and Note Order pages are on
 bool orderAll = true;      // Note Order's Chord is All: the order and octaves of every chord
+bool editAll = false;      // Edit Chord's Chord is All: the voicing of every chord
 uint8_t noteAt = 0;        // Edit Chord's note
 uint8_t stepAt = 0;        // the Rhythm page's step
 bool fxView = false;       // and its step FX view: the columns FX and Value in place of Level and Instrument
@@ -279,8 +283,12 @@ MT_SDRAM(const char*) libraryRhythmRows[kLibraryMax];
 
 const char* const kOctaveRows[4] = { "1", "2", "3", "4" };
 const char* const kShowRows[2] = { "Chords", "Rhythms" };
-const char* const kInversionRows[4] = { "Root", "1st", "2nd", "3rd" };
-MT_SDRAM(const char*) chordOrderRows[1 + kOrders]; // "Same", then orderName's
+// Edit Chord's Voicing list: the inversions, then the voicings that move a chord by octaves (1.2)
+const char* const kVoicingRows[6] = { "Root", "1st", "2nd", "3rd", "Near root", "Smooth" };
+MT_SDRAM(const char*) voicingRows[6]; // one chord's: the inversions it has notes for, then the voicings
+MT_SDRAM(const char*) chordOrderRows[1 + kOrders]; // "Same", then the Order list's rows (orderAt)
+MT_SDRAM(const char*) seedRows[kMaxSeed];
+MT_SDRAM(char) seedTexts[kMaxSeed][4];
 const char* const kNumbers[1 + kMaxChords] = { "All", "1", "2", "3", "4", "5", "6", "7", "8" };
 
 MT_SDRAM(char) valueTexts[kColumns][24];
@@ -318,10 +326,17 @@ uint8_t chordNotes(const Chord& c)
     return chordTones(settings.root, settings.scale, c, tones);
 }
 
+// Chord i's notes as it plays them (Near root and Smooth applied)
+uint8_t voicedNotes(uint8_t i, int16_t* tones)
+{
+    return voicedTones(settings, i, tones);
+}
+
 // Edit Chord's note, where its chord has that many
 uint8_t noteIndex()
 {
-    const uint8_t n = chordNotes(settings.chord[chordAt]);
+    int16_t tones[kMaxNotes];
+    const uint8_t n = voicedNotes(chordAt, tones);
     return noteAt < n ? noteAt : static_cast<uint8_t>(n - 1);
 }
 
@@ -330,13 +345,37 @@ uint32_t nowMs()
     return Tracker::getInstance()->getPlatform()->getTimer()->millis();
 }
 
-// The chord's cycle, for Start (Note Order)
-uint8_t chordCycle(const Chord& c, int8_t* out)
+// Chord i's cycle, for Start (Note Order)
+uint8_t chordCycle(uint8_t i, int8_t* out)
 {
     int16_t tones[kMaxNotes];
-    const uint8_t n = chordTones(settings.root, settings.scale, c, tones);
+    const uint8_t n = voicedNotes(i, tones);
+    const Chord& c = settings.chord[i];
     const uint8_t order = c.order ? static_cast<uint8_t>(c.order - 1) : settings.order;
     return cycle(tones, n, settings.octaves, order, out);
+}
+
+// A chord's order on its Order list's row: 0 Same, else 1 + the All list's row
+uint8_t chordOrderRow(const Chord& c)
+{
+    return c.order == 0 || c.order > kOrders ? 0 : static_cast<uint8_t>(1 + orderRow(static_cast<uint8_t>(c.order - 1)));
+}
+
+// Whether Random is used, on All or by a chord: Note Order shows Seed then
+bool randomUsed()
+{
+    if (settings.order == orderRandom)
+    {
+        return true;
+    }
+    for (uint8_t i = 0; i < settings.chordCount && i < kMaxChords; i++)
+    {
+        if (settings.chord[i].order == 1 + orderRandom)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 // What a chord's Degree list goes up to: the scale's notes, or the chord's own degree from a longer scale
@@ -346,13 +385,47 @@ uint8_t degreesFor(const Chord& c)
     return c.degree > n && c.degree <= 12 ? c.degree : n;
 }
 
-// The inversion and the first note that play, as chordTones() and fill() take them: another Type, Order or
-// Octaves can leave a chord with fewer notes than it was set on
-uint8_t inversionOf(const Chord& c)
+// One chord's Voicing list: Root up to the inversions it has notes for (as chordTones() takes them: another Type
+// can leave a chord with fewer notes than it was set on), then Near root and Smooth, which a chord of the user's
+// own notes doesn't have. Rows and the inversion they stand for.
+uint8_t inversionRows(const Chord& c)
 {
     const uint8_t notes = chordNotes(c);
-    const uint8_t last = static_cast<uint8_t>((notes < 4 ? notes : 4) - 1);
-    return c.inversion < last ? c.inversion : last;
+    return static_cast<uint8_t>(notes < 4 ? notes : 4);
+}
+
+uint8_t voicingCount(const Chord& c)
+{
+    return static_cast<uint8_t>(inversionRows(c) + (c.type == kOwnType ? 0 : 2));
+}
+
+uint8_t voicingRow(const Chord& c)
+{
+    const uint8_t base = inversionRows(c);
+    if (c.inversion >= kNearRoot && c.type != kOwnType)
+    {
+        return static_cast<uint8_t>(base + c.inversion - kNearRoot);
+    }
+    const uint8_t inv = c.inversion >= kNearRoot ? 0 : c.inversion;
+    return inv < base ? inv : static_cast<uint8_t>(base - 1);
+}
+
+uint8_t voicingAt(const Chord& c, uint8_t row)
+{
+    const uint8_t base = inversionRows(c);
+    return row < base ? row : static_cast<uint8_t>(kNearRoot + row - base);
+}
+
+// Edit Chord on All: the whole list, whatever each chord has (a chord without a 3rd inversion plays its last)
+uint8_t allVoicingRow()
+{
+    const uint8_t v = settings.inversionAll;
+    return v >= kNearRoot ? static_cast<uint8_t>(4 + v - kNearRoot) : (v < 4 ? v : 0);
+}
+
+uint8_t allVoicingAt(uint8_t row)
+{
+    return row < 4 ? row : static_cast<uint8_t>(kNearRoot + row - 4);
 }
 
 uint8_t startOf(const Chord& c, uint8_t length)
@@ -379,10 +452,15 @@ Item itemAt(uint8_t c)
         switch (item)
         {
             case itChordOrder: return orderAll ? itOrder : item;
-            case itStart: return orderAll ? itNone : item;
-            case itOctaves: return orderAll ? item : itNone;
+            case itStart: return orderAll ? (randomUsed() ? itSeed : itNone) : item;
+            case itOctaves:
+            case itRepeat: return orderAll ? item : itNone;
             default: break;
         }
+    }
+    if (page == pageEdit && editAll)
+    {
+        return item == itEditChord || item == itInversion ? item : itNone;
     }
     if (page == pageRhythm && fxView)
     {
@@ -907,9 +985,14 @@ void buildTextRows()
         instrumentRows[1 + i] = interfaceGlobals.ptrIntrumentsNames[i];
     }
     chordOrderRows[0] = "Same";
-    for (uint8_t i = 0; i < kOrders; i++)
+    for (uint8_t row = 0; row < kOrders; row++)
     {
-        chordOrderRows[1 + i] = orderName(1 + i); // orderName takes a chord's order: 0 Same, 1 + Order
+        chordOrderRows[1 + row] = orderName(static_cast<uint8_t>(1 + orderAt(row))); // a chord's order: 1 + Order
+    }
+    for (uint16_t i = 0; i < kMaxSeed; i++)
+    {
+        snprintf(seedTexts[i], sizeof(seedTexts[i]), "%d", i + 1);
+        seedRows[i] = seedTexts[i];
     }
     for (uint8_t i = 0; i <= kMaxChords; i++)
     {
@@ -999,10 +1082,27 @@ void describe(Item item, uint8_t c, Column& col)
             break;
         case itOrder:
             col.title = "Order";
-            col.value = orderName(1 + settings.order);
+            col.value = orderName(static_cast<uint8_t>(1 + settings.order));
             col.rows = &chordOrderRows[1];
             col.count = kOrders;
-            col.at = settings.order;
+            col.at = orderRow(settings.order);
+            break;
+        case itSeed:
+        {
+            col.title = "Seed";
+            const uint16_t seed = settings.seed >= 1 && settings.seed <= kMaxSeed ? settings.seed : 1;
+            col.value = seedRows[seed - 1];
+            col.rows = seedRows;
+            col.count = kMaxSeed;
+            col.at = static_cast<int16_t>(seed - 1);
+            break;
+        }
+        case itRepeat:
+            col.title = "Repeat";
+            col.value = kNumbers[settings.repeat];
+            col.rows = &kNumbers[1];
+            col.count = kMaxRepeat;
+            col.at = static_cast<int16_t>(settings.repeat - 1);
             break;
         case itTime:
             col.title = "Time";
@@ -1051,8 +1151,11 @@ void describe(Item item, uint8_t c, Column& col)
             col.at = chordAt;
             break;
         case itOrderChord:
+        case itEditChord:
+        {
+            const bool all = item == itOrderChord ? orderAll : editAll;
             col.title = "Chord";
-            if (orderAll)
+            if (all)
             {
                 col.value = kNumbers[0];
             }
@@ -1062,8 +1165,9 @@ void describe(Item item, uint8_t c, Column& col)
             }
             col.rows = chordNumberRows;
             col.count = static_cast<uint16_t>(1 + settings.chordCount);
-            col.at = static_cast<int16_t>(orderAll ? 0 : 1 + chordAt);
+            col.at = static_cast<int16_t>(all ? 0 : 1 + chordAt);
             break;
+        }
         case itDegree:
         {
             col.title = "Degree";
@@ -1090,21 +1194,34 @@ void describe(Item item, uint8_t c, Column& col)
             col.count = kTypeRows;
             col.at = typeRow(chord.type);
             break;
-        case itInversion:
+        case itInversion: // titled Voicing: Near root and Smooth aren't inversions
         {
-            col.title = "Inversion";
-            const uint8_t notes = chordNotes(chord);
-            col.value = kInversionRows[inversionOf(chord)];
-            col.rows = kInversionRows;
-            col.count = static_cast<uint16_t>(notes < 4 ? notes : 4);
-            col.at = inversionOf(chord);
+            col.title = "Voicing";
+            if (page == pageEdit && editAll)
+            {
+                col.rows = kVoicingRows;
+                col.count = 6;
+                col.at = allVoicingRow();
+                col.value = kVoicingRows[col.at];
+                break;
+            }
+            const uint8_t base = inversionRows(chord);
+            const uint8_t count = voicingCount(chord);
+            for (uint8_t i = 0; i < count; i++)
+            {
+                voicingRows[i] = kVoicingRows[i < base ? i : 4 + i - base];
+            }
+            col.rows = voicingRows;
+            col.count = count;
+            col.at = voicingRow(chord);
+            col.value = voicingRows[col.at];
             break;
         }
         case itNotes:
         {
             col.title = "Notes";
             int16_t tones[kMaxNotes];
-            col.count = chordTones(settings.root, settings.scale, chord, tones);
+            col.count = voicedNotes(chordAt, tones);
             for (uint8_t i = 0; i < col.count; i++)
             {
                 noteRows[i] = noteText(tones[i]);
@@ -1123,16 +1240,16 @@ void describe(Item item, uint8_t c, Column& col)
             break;
         case itChordOrder:
             col.title = "Order";
-            col.value = chordOrderRows[chord.order <= kOrders ? chord.order : 0];
+            col.at = chordOrderRow(chord);
+            col.value = chordOrderRows[col.at];
             col.rows = chordOrderRows;
             col.count = 1 + kOrders;
-            col.at = chord.order;
             break;
         case itStart:
         {
             col.title = "Start";
             int8_t notes[kMaxCycle];
-            const uint8_t n = chordCycle(chord, notes);
+            const uint8_t n = chordCycle(chordAt, notes);
             for (uint8_t i = 0; i < n; i++)
             {
                 snprintf(startTexts[i], sizeof(startTexts[i]), "%d %s", i + 1, noteText(notes[i]));
@@ -1262,6 +1379,7 @@ void pick(bool chords, int index)
             settings.chords = static_cast<uint8_t>(index);
             chordAt = 0;
             orderAll = true;
+            editAll = false;
             noteAt = 0;
         }
         else
@@ -1318,7 +1436,18 @@ bool change(Item item, int16_t delta)
             break;
         }
         case itOctaves: settings.octaves = static_cast<uint8_t>(clampTo(settings.octaves + delta, 1, 4)); break;
-        case itOrder: settings.order = static_cast<uint8_t>(clampTo(settings.order + delta, 0, kOrders - 1)); break;
+        case itOrder:
+            settings.order = orderAt(static_cast<uint8_t>(clampTo(orderRow(settings.order) + delta, 0, kOrders - 1)));
+            break;
+        case itSeed:
+        {
+            const int seed = settings.seed >= 1 && settings.seed <= kMaxSeed ? settings.seed : 1;
+            settings.seed = static_cast<uint16_t>(clampTo(seed + delta, 1, kMaxSeed));
+            break;
+        }
+        case itRepeat:
+            settings.repeat = static_cast<uint8_t>(clampTo(settings.repeat + delta, 1, kMaxRepeat));
+            break;
         case itTime:
         {
             int t = settings.time;
@@ -1369,10 +1498,12 @@ bool change(Item item, int16_t delta)
             noteAt = 0;
             return false;
         case itOrderChord:
+        case itEditChord:
         {
-            const int to = clampTo((orderAll ? 0 : 1 + chordAt) + delta, 0, settings.chordCount);
-            orderAll = to == 0;
-            if (!orderAll && chordAt != to - 1)
+            bool& all = item == itOrderChord ? orderAll : editAll;
+            const int to = clampTo((all ? 0 : 1 + chordAt) + delta, 0, settings.chordCount);
+            all = to == 0;
+            if (!all && chordAt != to - 1)
             {
                 chordAt = static_cast<uint8_t>(to - 1);
                 noteAt = 0;
@@ -1380,8 +1511,11 @@ bool change(Item item, int16_t delta)
             return false;
         }
         case itNotes:
-            noteAt = static_cast<uint8_t>(clampTo(noteIndex() + delta, 0, chordNotes(chord) - 1));
+        {
+            int16_t tones[kMaxNotes];
+            noteAt = static_cast<uint8_t>(clampTo(noteIndex() + delta, 0, voicedNotes(chordAt, tones) - 1));
             return false;
+        }
         case itDegree:
             chord.degree = static_cast<uint8_t>(clampTo(chord.degree + delta, 1, degreesFor(chord)));
             clamp(settings);
@@ -1392,20 +1526,31 @@ bool change(Item item, int16_t delta)
             clamp(settings);
             break;
         case itInversion:
-        {
-            const uint8_t notes = chordNotes(chord);
-            chord.inversion = static_cast<uint8_t>(clampTo(inversionOf(chord) + delta, 0, (notes < 4 ? notes : 4) - 1));
+            if (page == pageEdit && editAll) // every chord: like Root or Scale, the progression keeps its name
+            {
+                const uint8_t to = allVoicingAt(static_cast<uint8_t>(clampTo(allVoicingRow() + delta, 0, 5)));
+                if (to == settings.inversionAll)
+                {
+                    return false;
+                }
+                setInversionAll(settings, to);
+                return true;
+            }
+            chord.inversion =
+              voicingAt(chord, static_cast<uint8_t>(clampTo(voicingRow(chord) + delta, 0, voicingCount(chord) - 1)));
             break;
-        }
         case itSteps: chord.steps = static_cast<uint8_t>(clampTo(chord.steps + delta, 1, kMaxSteps)); break;
         case itChordOrder:
-            chord.order = static_cast<uint8_t>(clampTo(chord.order + delta, 0, kOrders));
+        {
+            const uint8_t row = static_cast<uint8_t>(clampTo(chordOrderRow(chord) + delta, 0, kOrders));
+            chord.order = row == 0 ? 0 : static_cast<uint8_t>(1 + orderAt(static_cast<uint8_t>(row - 1)));
             chord.start = 0; // a new order starts at its first note (5.3)
             break;
+        }
         case itStart:
         {
             int8_t notes[kMaxCycle];
-            const uint8_t n = chordCycle(chord, notes);
+            const uint8_t n = chordCycle(chordAt, notes);
             chord.start = static_cast<uint8_t>(clampTo(startOf(chord, n) + delta, 0, n ? n - 1 : 0));
             break;
         }
@@ -1507,7 +1652,7 @@ bool changeByPad(uint8_t c, uint8_t padIndex)
                 return false;
             }
             int16_t tones[kMaxNotes];
-            const uint8_t n = chordTones(settings.root, settings.scale, settings.chord[chordAt], tones);
+            const uint8_t n = voicedNotes(chordAt, tones);
             for (uint8_t i = 0; i < n; i++)
             {
                 if (tones[i] == note) // added: the list goes to it
@@ -1769,7 +1914,8 @@ class cArpFillRow : public cDisplayControl
     void hints()
     {
         constexpr int16_t x = kColumnWidth * 5 + 14;
-        const bool full = chordNotes(settings.chord[chordAt]) >= kMaxNotes;
+        int16_t tones[kMaxNotes];
+        const bool full = voicedNotes(chordAt, tones) >= kMaxNotes;
         drawText(x, kLowerY + 20, kFont14, OPT_CENTERY,
                  full ? "6 notes: remove one first" : "Pads: add or remove a note", kGrey90);
         drawText(x, kLowerY + 47, kFont14, OPT_CENTERY, "Delete: remove this note", kGrey90);
@@ -1827,7 +1973,7 @@ class cArpFillRow : public cDisplayControl
         {
             rect(columnX(i), kListY, w, kRowH, kGrey0A);
         }
-        if (page != pageOrder || !orderAll)
+        if (!(page == pageOrder && orderAll) && !(page == pageEdit && editAll))
         {
             outline(static_cast<int16_t>(columnX(chordAt) + 2), kListY + 2, kColumnWidth - 7, kRowH - 4, kWhite);
         }
@@ -1843,14 +1989,17 @@ class cArpFillRow : public cDisplayControl
             snprintf(t, sizeof(t), "%d", settings.chord[i].steps);
             drawText(x + kColumnWidth - 12, kListY + 14, kFont12, OPT_CENTERY | OPT_RIGHTX, t, kGrey57);
         }
+        int16_t voiced[kMaxChords][kMaxNotes]; // as they play: Smooth works from the chord before
+        uint8_t counts[kMaxChords] = {};
+        voiceAll(settings, voiced, counts);
         for (uint8_t i = 0; i < settings.chordCount; i++)
         {
             const Chord& c = settings.chord[i];
             const int16_t mid = static_cast<int16_t>(columnX(i) + w / 2);
             degreeName(settings.root, settings.scale, c, t, sizeof(t));
             drawText(mid, kListY + 40, kFont17Bold, OPT_CENTERX | OPT_CENTERY, t, kWhite);
-            int16_t tones[kMaxNotes];
-            const uint8_t n = chordTones(settings.root, settings.scale, c, tones);
+            const int16_t* tones = voiced[i];
+            const uint8_t n = counts[i];
             for (uint8_t k = 0; k < n; k++)
             {
                 // 5 or 6 in two columns of 3: a 5th line would be on the order's text
@@ -1865,8 +2014,8 @@ class cArpFillRow : public cDisplayControl
             if (c.order != 0 || c.start != 0)
             {
                 int8_t notes[kMaxCycle];
-                const uint8_t length = chordCycle(c, notes);
-                snprintf(t, sizeof(t), "%s %s", chordOrderRows[c.order <= kOrders ? c.order : 0],
+                const uint8_t length = chordCycle(i, notes);
+                snprintf(t, sizeof(t), "%s %s", orderName(c.order <= kOrders ? c.order : 0),
                          length ? noteText(notes[startOf(c, length)]) : "");
                 drawText(static_cast<int16_t>(columnX(i) + w / 2), kListY + 126, kFont12,
                          OPT_CENTERX | OPT_CENTERY, t, kGrey77);
@@ -2069,7 +2218,7 @@ void lightPads()
     else if (item == itNotes)
     {
         int16_t tones[kMaxNotes];
-        const uint8_t n = chordTones(settings.root, settings.scale, settings.chord[chordAt], tones);
+        const uint8_t n = voicedNotes(chordAt, tones);
         for (uint8_t i = 0; i < n; i++)
         {
             lightNote(tones[i]);
@@ -2080,6 +2229,10 @@ void lightPads()
 void showPage()
 {
     cPatternEditor& e = editor();
+    if (!isSetting(itemAt(column))) // a column that went with its setting: Seed when Random is no longer used
+    {
+        placeFrame();
+    }
     hideFillControls();
     lightPads();
     for (uint8_t i = 0; i < 8; i++) // as CE's Fill sets them; the name keyboard changes them
@@ -2782,6 +2935,7 @@ void open()
     heldOpen = false;
     chordAt = 0;
     orderAll = true;
+    editAll = false;
     noteAt = 0;
     libraryRhythms = false;
     loadAsked = false;
@@ -2916,7 +3070,7 @@ void deleteKey()
     else if (item == itNotes && column == last) // the note the list is on
     {
         int16_t tones[kMaxNotes];
-        chordTones(settings.root, settings.scale, settings.chord[chordAt], tones);
+        voicedNotes(chordAt, tones);
         if (toggleNote(settings, chordAt, tones[noteIndex()]))
         {
             noteAt = noteIndex();
@@ -3064,6 +3218,7 @@ void update(bool cardLent)
                     {
                         chordAt = 0;
                         orderAll = true;
+                        editAll = false;
                         noteAt = 0;
                     }
                     else

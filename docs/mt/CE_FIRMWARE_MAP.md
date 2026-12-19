@@ -263,17 +263,16 @@ in file-transfer mode. `handleFileTransferMode` swaps the class and resets the b
 
 ## 15. Memory budget
 
-Exact, from the ELF, with `tools/mem_budget.py`, on `modular` after Legato 1.0 (`f6dfac9`, CE `603fd11`)
-(Synths 1.1, Resample 1.0, Project Templates 1.0, Slice Loop 1.0, Legato 1.0, the heap trim below), 2026-12-02. "Mods" is the release mod build, every mod in, with the 1 MiB
+Exact, from the ELF, with `tools/mem_budget.py`, on `modular` at Arp Fill 1.2 (`b98f94f`, CE `95333a0`), 2026-12-19. "Mods" is the release mod build, every mod in, with the 1 MiB
 taken from sample memory.
 
 | Region | Size | Plain CE free | Mods free | Floor | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Flash | 16,580,608 | 15,255,508 | 15,093,572 | 1 MiB | 1.2.0 images up to 8 MB flashed whole; CE 422e0ed's fmt without `std::locale` freed about 125 KB |
-| ITCM | 131,064 | 67,784 | 36,800 | 1,024 | closed libs, audio code, masterfx's 5,584 |
-| DTCM unreserved | gap | 13,440 | 6,360 | 4,096 | heap end to stack base; 6,416 before Legato 1.0 (its two menu items), 6,448 before CE 603fd11 (CE's own: its USB audio and audio-interrupt-mask state; plain CE lost 20), 6,944 before Project Templates and Slice Loop, 8,352 before CE 1e9a9e5 (its File Manager module's 1,084 and the info viewer's 616, less the image viewer's 220 and the file manager's 272), 8,872 before Resample 1.0, 8,936 before CE cf8bd7b (the file browser's 64-byte `deleteDeniedText`), 4,616 before CE 422e0ed (its fmt build without `std::locale` gave back 4,320), 5,152 before CE 922bba0 (its stereo mirror in each voice and the menus' vectors took 536), 4,128 before the trim; the recorder (diag) build has 4,888 |
+| Flash | 16,580,608 | 15,243,048 | 15,033,584 | 1 MiB | 1.2.0 images up to 8 MB flashed whole; CE 422e0ed's fmt without `std::locale` freed about 125 KB |
+| ITCM | 131,064 | 63,904 | 31,968 | 1,024 | closed libs, audio code, masterfx's 5,584 |
+| DTCM unreserved | gap | 13,116 | 5,264 | 4,096 | heap end to stack base; 6,360 after Legato 1.0, 6,416 before Legato 1.0 (its two menu items), 6,448 before CE 603fd11 (CE's own: its USB audio and audio-interrupt-mask state; plain CE lost 20), 6,944 before Project Templates and Slice Loop, 8,352 before CE 1e9a9e5 (its File Manager module's 1,084 and the info viewer's 616, less the image viewer's 220 and the file manager's 272), 8,872 before Resample 1.0, 8,936 before CE cf8bd7b (the file browser's 64-byte `deleteDeniedText`), 4,616 before CE 422e0ed (its fmt build without `std::locale` gave back 4,320), 5,152 before CE 922bba0 (its stereo mirror in each voice and the menus' vectors took 536), 4,128 before the trim; the recorder (diag) build has 5,120 |
 | OCRAM | 32,768 | 9,556 | 9,556 | 1,024 | mods stay out |
-| SDRAM unreserved | 67,108,864 | 26,692 | 606,004 | 256 KiB | the pool takes all the rest in plain CE |
+| SDRAM unreserved | 67,108,864 | 26,692 | 570,868 | 256 KiB | the pool takes all the rest in plain CE |
 
 **Heap trim (mods builds only).** `platforms/imx/makefile` passes `--defsym=_MtHeapTrim=0x400` to
 the link of a Tracker+ build without `MT_NO_MODS` (the same rule as `core/mods/modsBuild.h`), and
@@ -296,6 +295,11 @@ saving templates while playing: free heap about 100 KB, max stack 7,525.
 `play_microStep` and its `legatoNote` helper), DTCM +56 (its two Config menu items), OCRAM and SDRAM 0. No
 state: the old note's copy is a local. Recorder build on the unit, 16 tracks with G on every step at
 200 BPM: 19 % average and 30-32 % slowest of the audio interrupt, On and Off alike.
+
+**Arp Fill (1.1 measured 2026-12-17, 1.2 on 2026-12-18):** 1.1 against the same tree without it: flash +37,392,
+SDRAM +26,560, DTCM gap -624. 1.2 against 1.1: flash +3,048, SDRAM +8,064 (nearly all of it Seed's list of 999 rows).
+ITCM and OCRAM 0, and nothing in the audio interrupt. Recorder build on the unit, 1.2: lowest free heap 72,576 B,
+max stack 7,121.
 
 **DTCM layout** (mods, an older reading): `.data` 6,120, `.bss` about 123 KB, `.noinit` 32,768 (reverb), heap
 138,752 fixed (`_HeapSize`; 137,728 in mods builds since the trim), free gap 15,480, stack 20,480 at 0x20053000–0x20058000. The
