@@ -108,11 +108,13 @@ class CodeArea(TextArea):
 
     def undo(self) -> None:
         super().undo()
-        self._rebuild_rows()
+        with guarded(asked=True):
+            self._rebuild_rows()
 
     def redo(self) -> None:
         super().redo()
-        self._rebuild_rows()
+        with guarded(asked=True):
+            self._rebuild_rows()
 
     def _rebuild_rows(self) -> None:
         self.wrapped_document.wrap(self.wrap_width, self.indent_width)

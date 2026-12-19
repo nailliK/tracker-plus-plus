@@ -49,6 +49,12 @@ def starts_statement(line: str) -> bool:
     return line.startswith(("jumpMod", "jumpIn", "setcps", "hush", "synth"))
 
 
+def _number(digits: str) -> int | None:
+    """None if it is too large for the engine's `int`, and so for a slot. Any number of leading zeros is fine."""
+    digits = digits.lstrip("0") or "0"
+    return int(digits) if len(digits) <= 9 else None
+
+
 def _classify(body: str) -> tuple[str, int | None]:
     m = _WORD.match(body.lstrip(_SPACE))
     word = m.group() if m else ""
@@ -61,9 +67,9 @@ def _classify(body: str) -> tuple[str, int | None]:
         return "synth", None
     if word in ("jumpMod", "jumpIn"):
         s = _SLOT.match(rest)
-        return "pattern", int(s.group(1)) if s else None
+        return "pattern", _number(s.group(1)) if s else None
     if re.fullmatch(r"d[0-9]+", word):
-        return "pattern", int(word[1:])
+        return "pattern", _number(word[1:])
     return "other", None
 
 
@@ -127,15 +133,15 @@ _SYNTH = re.compile(_SYNTH_SLOT + r'\s+"([^"\r\n]+)"(?:\s+([0-9]+))?\s*', re.ASC
 def synth_slot(body: str) -> int | None:
     """The slot that a synth line is about, also if there is a mistake further on."""
     m = re.match(_SYNTH_SLOT, body, re.ASCII)
-    return int(m[1]) if m else None
+    return _number(m[1]) if m else None
 
 
 def parse_synth(body: str) -> SynthLine:
     m = _SYNTH.fullmatch(body)
     if m:
-        slot, voices = int(m.group(1)), None if m.group(3) is None else int(m.group(3))
-        if slot >= 1 and (voices is None or voices >= 1):
-            return SynthLine(slot, m.group(2), voices)
+        slot, voices = _number(m[1]), _number(m[3]) if m[3] else None
+        if slot and (voices or not m[3]):
+            return SynthLine(slot, m[2], voices)
     raise ValueError('expected: synth 4 "name" or synth 4 "name" 3 (slot, quoted name, optional voices)')
 
 

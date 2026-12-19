@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import traceback
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 LOGGER = "tracker_live"  # the parent of all our loggers
@@ -39,8 +39,18 @@ class FaultLog(logging.Handler):
         self.path = path
         self._show = show
         self._seen: set[object] = set()
+        self._broken = False
 
     def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self._emit(record)
+        except Exception:
+            if not self._broken or getattr(record, "asked", False):
+                self._broken = True
+                with suppress(Exception):
+                    self._show("Something went wrong, and the details could not be written")
+
+    def _emit(self, record: logging.LogRecord) -> None:
         error = record.exc_info[1] if record.exc_info else None
         if error:
             place = tuple((f.filename, f.lineno) for f in traceback.extract_tb(error.__traceback__))

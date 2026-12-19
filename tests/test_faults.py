@@ -6,9 +6,11 @@ import logging
 from pathlib import Path
 
 import pytest
-from desk import alone, until
+from desk import alone, at_the_simulator, until
 
 from tracker_live.faults import LOGGER, FaultLog, guarded
+from tracker_live.session import Session
+from tracker_live.ui.app import TrackerLiveApp
 
 pytestmark = pytest.mark.faults
 
@@ -119,6 +121,106 @@ async def test_in_the_link_state_callback(desk):
         await still_works(d)
 
 
+TEXT_FAULTS = ["split_blocks", "_show", "superseded", "check", "Evaluations", "MessageLine", "text_changed", "stay"]
+
+
+@pytest.mark.parametrize("what", TEXT_FAULTS)
+async def test_hush_and_exit_work_whatever_else_fails(desk, monkeypatch, what):
+    async with desk(text='d1 $ s "bd_01*8"') as d:
+        await d.press("ctrl+e")
+        await d.goes_on(1)
+        if what == "split_blocks":
+            monkeypatch.setattr("tracker_live.evaluations.split_blocks", boom)
+        elif what in ("superseded", "check"):
+            monkeypatch.setattr(d.app._notices, what, boom)
+        elif what == "Evaluations":
+            for name in ("set_text", "submit", "submit_all", "drop_for_hush"):
+                monkeypatch.setattr(d.app._evaluations, name, boom)
+        elif what == "MessageLine":
+            monkeypatch.setattr(d.app._line, "show", boom)
+            monkeypatch.setattr(d.app._line, "fault", boom)
+        else:
+            monkeypatch.setattr(d.app, what, boom)
+        sent = d.count_requests()
+        await d.press("x", "ctrl+k")
+        await until(lambda: ("hush",) in sent)
+        await until(lambda: d.app.session.slots[1].state == "stopped")
+        await d.press("ctrl+x")
+        await d.pilot.pause(0.1)  # whatever still comes must not take the first press back
+        assert d.app.is_running
+        await d.press("ctrl+x")
+        await until(lambda: not d.app.is_running)
+        assert (d.app.state_dir / "errors.log").exists()
+
+
+async def test_nothing_is_evaluated_if_the_text_could_not_be_taken_in(desk, monkeypatch):
+    """It would be an older text, or another block."""
+    async with desk(text=TWO) as d:
+        await d.pilot.pause()
+        monkeypatch.setattr("tracker_live.evaluations.split_blocks", boom)
+        sent = d.count_requests()
+        await d.press("x", "ctrl+e", "ctrl+a", "ctrl+t")
+        await is_told(d)
+        assert sent == []
+
+
+@pytest.mark.parametrize("what", ["_refresh_header", "_ask_for_lit", "sync"])
+async def test_a_fault_at_the_start_does_not_keep_the_tracker_away(built, tmp_path, monkeypatch, what):
+    built("tracker-sim")
+    holder = Session if what == "sync" else TrackerLiveApp
+    right, calls = getattr(holder, what), []
+
+    def once(self, *args):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("injected")
+        return right(self, *args)
+
+    monkeypatch.setattr(holder, what, once)
+    async with at_the_simulator(tmp_path, connected=False) as d:
+        await until(lambda: "● tracker-sim" in d.app.header_text)
+        d.write('d1 $ s "bd_01*8"')
+        await d.press("ctrl+e")
+        await until(lambda: d.notes(1))
+        if what != "_ask_for_lit":
+            await until(lambda: d.lit(0) == "bd_01")
+        if what != "sync":
+            await until(lambda: d.app.session.library.functions)
+
+
+async def test_the_message_is_there_to_be_read(desk):
+    async with desk(text=TWO) as d:
+        d.area.flash = boom
+        await d.press("ctrl+a")
+        await is_told(d)
+        shown, clock = [d.app.status_text], asyncio.get_running_loop().time
+        begin = clock()
+
+        def look():
+            if d.app.status_text != shown[-1]:
+                shown.append(d.app.status_text)
+            return shown[-1] == "All: 2 patterns"
+
+        await until(look)
+        assert len(shown) == 2 and clock() - begin > 1.5
+
+
+async def test_undo_and_redo(desk):
+    async with desk(text=TWO) as d:
+        right, d.area._rebuild_rows = d.area._rebuild_rows, boom
+        await d.press("x", "ctrl+z", "ctrl+y")
+        await is_told(d)
+        d.area._rebuild_rows = right
+        assert d.area.text == TWO + "x"
+
+
+def test_an_error_that_cannot_even_be_formatted(faults, monkeypatch):
+    monkeypatch.setattr("tracker_live.faults.traceback.extract_tb", boom)
+    with guarded():
+        boom()
+    assert len(faults[1]) == 1 and faults[1][0].startswith("Something went wrong")
+
+
 async def test_while_drawing(tmp_path):
     async with alone(tmp_path, text="abc\n\ndef") as d:
         await d.pilot.pause()
@@ -160,3 +262,11 @@ def test_the_home_folder_is_shortened(monkeypatch, faults, tmp_path):
     with guarded():
         boom()
     assert faults[1] == ["Something went wrong; details are in ~/new/errors.log"]
+
+
+async def test_a_hush_block_is_sent_even_if_what_waits_cannot_be_dropped(desk, monkeypatch):
+    async with desk(text="hush") as d:
+        monkeypatch.setattr(d.app._evaluations, "drop_for_hush", boom)
+        sent = d.count_requests()
+        await d.press("ctrl+e")
+        await until(lambda: ("hush",) in sent)

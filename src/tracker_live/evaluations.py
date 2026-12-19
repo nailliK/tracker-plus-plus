@@ -134,8 +134,11 @@ class Evaluations:
         """
         if text == self.text:
             return {i: i for i in range(len(self.blocks))}
-        old, self.text, self.blocks = self.blocks, text, split_blocks(text)
-        moved = _follow(old, self.blocks)
+        blocks = split_blocks(text)
+        moved: dict[int, int] = {}
+        with guarded():  # without it the marks are lost, but what is evaluated is right
+            moved = _follow(self.blocks, blocks)
+        self.text, self.blocks = text, blocks
         self.rejected = {moved[i]: span for i, span in self.rejected.items() if i in moved}
         new = set(range(len(self.blocks))) - set(moved.values())
         for evaluation in self._followed:

@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import logging
 import subprocess
 from functools import partial
 from pathlib import Path
 
 import pytest
 from desk import at_the_simulator
+
+from tracker_live.faults import LOGGER
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -27,15 +30,22 @@ def built():
 
 @pytest.fixture(autouse=True)
 def no_faults(request):
-    """Unexpected exceptions don't end the editor, but they fail the test: each one is in the app's log file.
+    """What the editor survives fails the test: an error that the package logs, here or in a program it starts.
 
     A test that causes some on purpose has the mark `faults`.
     """
     folder = request.getfixturevalue("tmp_path") if "tmp_path" in request.fixturenames else None
+    errors = []
+    handler = logging.Handler(logging.ERROR)
+    handler.emit = lambda record: errors.append(logging.Formatter().format(record))
+    logger = logging.getLogger(LOGGER)
+    logger.addHandler(handler)
     yield
-    if folder and not request.node.get_closest_marker("faults"):
-        logged = "".join(f.read_text() for f in folder.rglob("errors.log"))
-        assert not logged, logged
+    logger.removeHandler(handler)
+    if not request.node.get_closest_marker("faults"):
+        if folder:
+            errors += [f.read_text() for f in folder.rglob("errors.log")]
+        assert not errors, "\n".join(errors)
 
 
 @pytest.fixture

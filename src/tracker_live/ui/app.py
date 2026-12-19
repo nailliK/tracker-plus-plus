@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable, Coroutine
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from tracker_live.evaluations import Evaluation, Evaluations
 from tracker_live.faults import LOGGER, FaultLog, guarded
 from tracker_live.lighting import Lighting
 from tracker_live.link import Link, LinkDown, LinkState, RequestTimeout
+from tracker_live.message_line import Line, MessageLine
 from tracker_live.notices import SEPARATOR, Notices
 from tracker_live.protocol import PROTOCOL_VERSION, Message
 from tracker_live.session import NOT_CONNECTED, NOT_SENT, Outcome, Session
@@ -184,19 +186,31 @@ class TrackerLiveApp(CodeAreaApp):
             progress=self._show_progress,
             all_finished=self._all_evaluated,
         )
-        self._evaluations.set_text(self._area.text)
+        self._seen_text = self._area.text  # for `stay`; `Evaluations` has its own, which can be older after a fault
+        with guarded():
+            self._evaluations.set_text(self._area.text)
         self._progress_text = ""  # the last thing said of an "evaluate all" that is under way
         self._lighting = Lighting()
         self._lit_timer: Timer | None = None  # only while something is lit
         self._refresh_due = False
-        self._notices = Notices(self._show, lambda: self._error_stands(), lambda: self._message.content_size.width)
+        self._line = MessageLine(
+            self._draw_line,
+            lambda seconds, callback: self.set_timer(seconds, guarded()(callback)),
+            lambda: self._leaving,
+            lambda: self._notices.check(),
+        )
+        self._notices = Notices(
+            self._show,
+            lambda: self._error_stands() or self._line.reading,
+            lambda: self._message.content_size.width,
+        )
         self._error_stands: Callable[[], bool] = _no  # the message line shows an error that is still marked
         self._play_errors: dict[int, tuple[str, int]] = {}  # the last one seen of each slot
         self._leaving = False  # the message line asks for a second ^X
         self._faults = FaultLog(
             state_dir / "errors.log",
-            # Later: it can be in the middle of anything, and comes after what that still shows.
-            lambda message: self.call_later(guarded()(self._show), message, error=True),
+            # Later: it can be in the middle of anything.
+            lambda message: self.call_later(guarded()(self._line.fault), message),
         )
 
     def compose(self) -> ComposeResult:
@@ -211,12 +225,14 @@ class TrackerLiveApp(CodeAreaApp):
             self._refresh_header()
             if self._problem:
                 self._show(self._problem, error=True)
+        with guarded():
             await self.link.start()
 
     async def on_unmount(self) -> None:
         # Nothing is sent: the Tracker plays on.
         with guarded():
             await self.link.stop()
+        with guarded():
             self.session.disconnected()
         logging.getLogger(LOGGER).removeHandler(self._faults)
 
@@ -233,14 +249,23 @@ class TrackerLiveApp(CodeAreaApp):
     def header_text(self) -> str:
         return self._header.text
 
-    def _show(self, message: str, error: bool = False, marked: Callable[[], bool] = _no) -> None:
-        """Put this on the message line. While `marked()`, no warning of the device replaces it."""
+    def _show(
+        self, message: str, error: bool = False, marked: Callable[[], bool] = _no, answer: bool = False
+    ) -> None:
+        """Put this on the message line. While `marked()`, no warning of the device replaces it.
+
+        `answer`: it is the direct answer to a key, and doesn't wait until a fault's message was read.
+        """
+        self._line.show(Line(" ".join(message.split()), error, marked), answer)
+
+    def _draw_line(self, line: Line) -> None:
         self._leaving = False
-        self._error_stands = marked
-        self._notices.superseded()
-        self.status_text = " ".join(message.split())
-        self._message.set_class(error, "error")
-        self._message.update(self.status_text)
+        self._error_stands = line.marked
+        self.status_text = line.text
+        self._message.set_class(line.error, "error")
+        self._message.update(line.text)
+        with guarded():
+            self._notices.superseded()
 
     def _refresh_header(self) -> None:
         self._header.file_name = self.path.name if self.path else UNTITLED
@@ -302,10 +327,14 @@ class TrackerLiveApp(CodeAreaApp):
         The editor calls this after an edit. Whatever uses blocks or offsets calls it first, as the
         message about the last edit may still be on its way.
         """
-        if self._area.text == self._evaluations.text:
+        text = self._area.text
+        if text != self._seen_text:
+            self._seen_text = text
+            with guarded():
+                self.stay()
+        if text == self._evaluations.text:
             return
-        self.stay()
-        self._lighting.follow(self._evaluations.set_text(self._area.text))
+        self._lighting.follow(self._evaluations.set_text(text))
         self._refresh_marks()
         self._refresh_header()
 
@@ -327,15 +356,17 @@ class TrackerLiveApp(CodeAreaApp):
     def _on_link_state(self, state: LinkState, fields: dict[str, str]) -> None:
         if state == "connected":
             self._header.connection = f"● {fields.get('device', 'Tracker')}"
-            self._spawn(self._ask_for_lit())
-            self._spawn(self.session.sync(fields))
+            for task in (self._ask_for_lit, partial(self.session.sync, fields)):
+                with guarded():  # neither depends on the other
+                    self._spawn(task())
         elif state == "version_mismatch":
             self._header.connection = (
                 f"○ Tracker speaks protocol {fields.get('proto', '?')}, this editor speaks {PROTOCOL_VERSION}"
             )
         else:
             self._header.connection = SEARCHING
-            self.session.disconnected()
+            with guarded():
+                self.session.disconnected()
             self.call_later(guarded()(self._notices.clear))
         self._on_session_change()
 
@@ -371,15 +402,28 @@ class TrackerLiveApp(CodeAreaApp):
     # ---- commands ------------------------------------------------------------------------------
 
     def run_command(self, name: str) -> None:
-        """Run `command_<name>`, for a key of CodeArea's."""
-        self.text_changed()
+        """Run `command_<name>`, for a key of CodeArea's.
+
+        Hush and exit must work whatever else fails: they depend on nothing but the link and the exit itself.
+        """
+        if name == "hush":
+            self.command_hush()
+        with guarded(asked=True):
+            self.text_changed()
         if name != "exit":
-            self.stay()
+            with guarded():
+                self.stay()
+        if name == "hush":
+            return
         command = getattr(self, f"command_{name}", None)
         if command:
             command()
         else:
-            self._show(f"{NOT_YET[name]} isn't there yet")
+            self._show(f"{NOT_YET[name]} isn't there yet", answer=True)
+
+    def _text_is_known(self) -> bool:
+        """False after a fault in `text_changed`, which is shown: an older text must not be evaluated."""
+        return self._evaluations.text == self._area.text
 
     def _cursor(self) -> int:
         return self._area.location_to_offset(self._area.cursor_location)
@@ -388,20 +432,21 @@ class TrackerLiveApp(CodeAreaApp):
         return block_at(self._evaluations.blocks, self._cursor())
 
     def command_eval(self) -> None:
+        if not self._text_is_known():
+            return
         block = self._block_under_cursor()
         if block is None:
-            self._show(NOTHING_HERE)
+            self._show(NOTHING_HERE, answer=True)
             return
         if block.kind == "hush":
-            self._evaluations.drop_for_hush()
+            with guarded(asked=True):
+                self._evaluations.drop_for_hush()
         self._evaluations.submit(self._evaluations.blocks.index(block), self._place_after(block))
 
     async def _evaluate(self, block: Block) -> Outcome:
         if block.kind == "synth":
-            try:
+            with guarded(), suppress(ValueError):  # the outcome says what is wrong with it
                 self._show(f"synth {parse_synth(block.body).slot}: loading…")
-            except ValueError:
-                pass  # the outcome says so
         return await self.session.eval_block(block)
 
     def _evaluated(self, evaluation: Evaluation, outcome: Outcome) -> None:
@@ -424,14 +469,17 @@ class TrackerLiveApp(CodeAreaApp):
             self._area.flash(*self._place_of(evaluation), outcome.ok, evaluation)
 
     def _answered_of_all(self, evaluation: Evaluation, outcome: Outcome) -> None:
-        self._flash_block(evaluation, outcome)
+        with guarded(asked=True):
+            self._flash_block(evaluation, outcome)
         self._on_session_change()  # one refresh of the marks for all that come together
 
     def command_eval_all(self) -> None:
+        if not self._text_is_known():
+            return
         self._progress_text = ""
         self._error_stands = _no  # the answer to this key replaces whatever is there
         if not self._evaluations.submit_all():
-            self._show(NOTHING_HERE)
+            self._show(NOTHING_HERE, answer=True)
 
     def _show_progress(self, on_their_way: list[Block]) -> None:
         text = EVALUATING_ALL
@@ -490,15 +538,18 @@ class TrackerLiveApp(CodeAreaApp):
         return self._cursor() - block.end, self._area.text[block.end : line_end]
 
     def command_mute(self) -> None:
+        if not self._text_is_known():
+            return
         block = self._block_under_cursor()
         if block is None or block.kind != "pattern" or block.slot is None:
-            self._show("Nothing to mute here")
+            self._show("Nothing to mute here", answer=True)
             return
         self._do(self.session.toggle_mute(block.slot))
 
     def command_hush(self) -> None:
-        self._evaluations.drop_for_hush()
         self._do(self.session.hush())
+        with guarded(asked=True):  # before the request goes out, as that is a task of its own
+            self._evaluations.drop_for_hush()
 
     def _do(self, action: Coroutine[None, None, Outcome]) -> None:
         """Run something that doesn't wait behind evaluations, and show its outcome."""
@@ -513,12 +564,14 @@ class TrackerLiveApp(CodeAreaApp):
         if self._leaving or self._area.text == (self._saved or ""):
             self.exit()
             return
-        self._show(UNSAVED)
+        with guarded(asked=True):
+            self._show(UNSAVED, answer=True)
         self._leaving = True
 
     def stay(self) -> None:
         """Any key but ^X takes the question away. Any other message has done so already."""
         if self._leaving:
+            self._leaving = False
             self._show("")
 
 

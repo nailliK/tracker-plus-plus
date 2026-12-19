@@ -531,6 +531,20 @@ async def test_a_file_is_opened_and_the_star_says_unsaved(tmp_path):
         assert "*" not in d.app.header_text
 
 
+async def test_a_file_with_absurd_numbers_is_opened(desk, tmp_path):
+    path = tmp_path / "set.tidal"
+    path.write_text(f'd1 $ s "bd_01*8"\n\nd{"1" * 5000}\n\nsynth {"1" * 5000} "acid"\n')
+    async with desk(path=path) as d:
+        await d.press("ctrl+e")
+        await d.goes_on(1)
+        await d.press("ctrl+a")
+        await until(lambda: "1 more problem" in d.app.status_text)
+        await d.press("ctrl+k")
+        await d.says("hush ok")
+        await d.press("ctrl+x")
+        await until(lambda: not d.app.is_running)
+
+
 async def test_a_new_file_is_empty_and_unsaved(tmp_path):
     async with alone(tmp_path, tmp_path / "new.tidal") as d:
         assert d.area.text == "" and "new.tidal *" in d.app.header_text

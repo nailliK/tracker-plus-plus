@@ -205,6 +205,7 @@ async def test_no_answer_says_nothing_about_the_block():
     assert b.e.rejected == {0: (0, 2)}  # still the last thing known of it
 
 
+@pytest.mark.faults
 async def test_after_an_exception_the_slot_goes_on_with_what_waits(caplog):
     b = Bench(A)
     await b.submit(0)
@@ -370,6 +371,7 @@ async def test_there_must_be_something_to_play():
     assert not Bench("-- note", "hush").e.submit_all()
 
 
+@pytest.mark.faults
 async def test_after_all_of_it_fails_the_next_one_and_single_blocks_go_on(caplog):
     two = 'synth 2 "b"'
     b = Bench(SYNTH, two, A)
@@ -386,6 +388,7 @@ async def test_after_all_of_it_fails_the_next_one_and_single_blocks_go_on(caplog
     assert len(b.all) == 1
 
 
+@pytest.mark.faults
 async def test_a_fault_in_what_shows_an_outcome_does_not_stop_the_rest(caplog):
     def boom(*args):
         raise RuntimeError("bug")
@@ -413,3 +416,10 @@ async def test_all_shows_at_once_that_it_waits_for_a_cancelled_one():
 def test_set_text_says_where_the_blocks_went():
     b = Bench(A, B, C)
     assert b.e.set_text("\n\n".join([C, A + "x", B, C])) == {1: 2, 2: 3}
+
+
+@pytest.mark.faults
+def test_marks_are_lost_but_not_the_text_if_blocks_cannot_be_followed(monkeypatch):
+    b = Bench(A)
+    monkeypatch.setattr("tracker_live.evaluations._follow", lambda *a: 1 / 0)
+    assert b.e.set_text(B) == {} and [x.body for x in b.e.blocks] == [B]
