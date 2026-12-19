@@ -1487,6 +1487,25 @@ void testStartCap() {
             "%zu notes, up to %d samples in a block, %zu blocks, %d synths late", v.on.size(), most, perBlock.size(), synthLate);
 }
 
+// Samples that wait for the start cap, and the synth notes behind them, don't start after a hush.
+void testHushDropsWaiting() {
+    startMapped();
+    gS.setSlotPlayers(3);
+    gS.setNoteStartCap(1);
+    for (int slot = 0; slot < 4; slot++)
+        if (!evaluate(("d" + std::to_string(slot + 1) + " $ stack [s \"[kick,kick]\" # voices 3, s \"syn4\"]").c_str(), slot)) return;
+    TagVoice v;
+    for (; gS.stats().capped == 0 && gS.block() < 2000; gS.tick(v)) gS.update();
+    const size_t before = v.on.size();
+    LEXPECT(before > 0 && before < 12, "%zu of 12 notes before the hush: some have to wait", before);
+    gS.hush();
+    playTo(Q{9, 2}, v);
+    LEXPECT(v.on.size() == before, "%zu notes from before the hush started after it", v.on.size() - before);
+    if (!evaluate("d1 $ s \"kick\"", 0)) return;  // at 5
+    playTo(Q{6, 1}, v);
+    LEXPECT(v.on.size() == before + 1, "a pattern evaluated after the hush plays");
+}
+
 // Playing, queued and fallback patterns each keep the synth their name was bound to.
 void testBindingsFollowVersion() {
     startMapped();
@@ -1556,6 +1575,7 @@ void testLive(int& pass, int& fail) {
     testStartCap();
     testCapKeepsSynths();
     testStallDropsSynths();
+    testHushDropsWaiting();
     testBindingsFollowVersion();
     LEXPECT(!gHost.asked, "the host was asked about a synth slot it doesn't have");
     printf("live: %s\n", fail == f0 ? "ok" : "FAILED");

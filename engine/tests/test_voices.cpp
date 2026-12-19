@@ -361,6 +361,55 @@ void testStaleNoteOff() {
     VEXPECT(f.pool.sounding(0) == 1, "a tag only works for its own pattern");
 }
 
+// The tag's generation counter has 8 bits: after 256 starts in one place it is the same again.
+void testTagWraps() {
+    Fix f(1, 1);
+    f.pool.setSynthVoices(0, 1);
+    Entry old = synth(0), other = synth(0);
+    old.note = 60;
+    other.note = 61;
+    uint16_t stale = f.play(0, old), tag = 0;
+    for (int i = 0; i < 256; i++) tag = f.play(0, other);
+    f.off(0, old, stale);
+    VEXPECT(stale == tag && f.pool.sounding(0) == 1, "a tag 256 starts old stopped another note");
+    f.off(0, other, tag);
+    VEXPECT(f.pool.sounding(0) == 0, "its own noteOff stops it");
+    Entry kick = sample(1), snare = sample(1);
+    snare.chan = 3;
+    stale = f.play(0, kick);
+    // a track's notes take its three places in turn or not: 256 starts in the same one
+    int starts = 0;
+    while (starts < 256) {
+        tag = f.play(0, snare);
+        starts += (tag & 0xff) == (stale & 0xff);
+    }
+    f.off(0, kick, stale);
+    VEXPECT(stale == tag && f.rec.alive(f.lastId()), "a tag 256 starts old stopped another instrument");
+}
+
+void testInitKeepsGenerations() {
+    Fix f(1, 1);
+    const uint16_t sampleTag = f.play(0, sample()), synthTag = f.play(0, synth(0));
+    f.pool.init(1, 1, &f.rec);
+    f.play(0, sample());
+    f.play(0, synth(0));
+    const int stops = f.rec.stops;
+    f.off(0, sample(), sampleTag);
+    f.off(0, synth(0), synthTag);
+    VEXPECT(f.rec.stops == stops && f.pool.sounding(0) == 1, "a tag from before init stopped a note");
+}
+
+void testBudgetLowered() {
+    Fix f(0, 2);
+    f.play(0, synth(0));
+    const uint32_t bass = f.lastId();
+    for (int i = 0; i < 3; i++) f.play(1, synth(1));
+    f.pool.setSynthBudget(2);
+    VEXPECT(f.pool.sounding(0) == 1 && f.pool.sounding(1) == 1 && f.rec.alive(bass) && f.rec.alive(f.lastId()),
+            "a lower budget takes the oldest of the synth with the most at once");
+    VEXPECT(f.rec.drops == 2 && f.rec.lastDrop == "1l", "reported as load, got %d %s", f.rec.drops, f.rec.lastDrop.c_str());
+}
+
 void testFinished() {
     Fix f(1, 1);
     const Entry e = sample(0, 0);  // plays out
@@ -473,10 +522,12 @@ void testRandom() {
         return (rng >> 8) % n;
     };
     Fix f(5, 4);
-    f.pool.setSynthBudget(9);
+    // the limits in force
+    int budget = 9, voices[4], trackVoices[5] = {3, 3, 3, 3, 3};
+    for (int& v : voices) v = tl::VoicePool::kDefaultSynthVoices;
+    f.pool.setSynthBudget(budget);
     struct Note { int slot; Entry e; uint16_t tag; uint32_t id; };
     std::vector<Note> notes;
-    int maxTotal = 0;
     for (int i = 0; i < 10000; i++) {
         const uint32_t op = next(100);
         if (op < 45) {
@@ -487,6 +538,8 @@ void testRandom() {
             const bool valid = e.kind == EntryKind::Note ? true : e.chan < 4;
             VEXPECT((tag != 0) == valid && (f.rec.ids.size() > before) == valid, "start iff accepted");
             if (tag) notes.push_back({slot, e, tag, f.lastId()});
+            if (tag && e.kind == EntryKind::Note)
+                trackVoices[f.rec.targetOf(f.lastId())] = e.voices == 0 || e.voices > 3 ? 3 : e.voices;
         } else if (op < 70 && !notes.empty()) {
             const size_t k = next((uint32_t)notes.size());
             f.off(notes[k].slot, notes[k].e, notes[k].tag);  // may be stale
@@ -496,9 +549,12 @@ void testRandom() {
             f.finish(notes[k].id);
             if (next(2)) notes.erase(notes.begin() + (long)k);
         } else if (op < 86) {
-            f.pool.setSynthVoices((int)next(5), (int)next(10));
+            const int s = (int)next(5), n = (int)next(10);
+            f.pool.setSynthVoices(s, n);
+            if (s < 4) voices[s] = n < 1 ? 1 : n > tl::VoicePool::kMaxPerTarget ? tl::VoicePool::kMaxPerTarget : n;
         } else if (op < 88) {
-            f.pool.setSynthBudget((int)next(12));
+            budget = (int)next(12);
+            f.pool.setSynthBudget(budget);
         } else if (op < 90) {
             f.pool.silenceSynth((int)next(5));
         } else if (op < 91) {
@@ -511,12 +567,12 @@ void testRandom() {
         for (int s = 0; s < 4; s++) {
             total += f.pool.sounding(s);
             VEXPECT(f.pool.sounding(s) == f.rec.onTarget(true, s), "pool and sink agree on synth %d", s);
-            VEXPECT(f.pool.sounding(s) <= tl::VoicePool::kMaxPerTarget, "synth over kMaxPerTarget");
+            VEXPECT(f.pool.sounding(s) <= voices[s], "synth %d: %d notes, %d voices", s, f.pool.sounding(s), voices[s]);
         }
         VEXPECT(f.pool.sounding(4) == 0, "no synth 4");
         for (int t = 0; t < 5; t++) {
             const int n = f.rec.onTarget(false, t);
-            VEXPECT(n <= 3, "track %d holds %d", t, n);
+            VEXPECT(n <= trackVoices[t], "track %d holds %d, its last start allows %d", t, n, trackVoices[t]);
             int owner = -1, other = 0;
             for (auto& kv : f.rec.live)
                 if (!kv.second.synth && kv.second.target == t) {
@@ -525,7 +581,7 @@ void testRandom() {
                 }
             VEXPECT(other == 0, "track %d holds two patterns", t);
         }
-        if (total > maxTotal) maxTotal = total;
+        VEXPECT(budget == 0 || total <= budget, "%d synth notes, budget %d", total, budget);
         VEXPECT(f.rec.bad == 0, "sink saw a bad start or stop");
         if (*gFailP > 20) return;
     }
@@ -556,6 +612,9 @@ void testVoices(int& pass, int& fail) {
     testBudgetTie();
     testBudgetAfterVoices();
     testStaleNoteOff();
+    testTagWraps();
+    testInitKeepsGenerations();
+    testBudgetLowered();
     testFinished();
     testMixedPattern();
     testNothingToPlayOn();

@@ -221,7 +221,7 @@ public:
     // After silence (or evaluating an empty block) and hush nothing from
     // before comes back, whatever fails later.
     void silence(int slot);           // `dN silence`, switching like evaluate
-    void hush();                      // stop everything now
+    void hush();                      // stop everything now; no note from before it starts after it
     // Cycles per second (exact). Takes effect at the window boundary after
     // everything already queued (<= lookahead + one window from now).
     void setCps(Q cps);

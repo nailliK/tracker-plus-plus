@@ -35,12 +35,14 @@ public:
     static constexpr int kTrackNotes = 3;   // samples of one pattern that ring on a track
     static constexpr int kDefaultSynthVoices = 4;
 
-    // Counts are clamped to the maximums. Forgets every note without stopping it.
+    // Counts are clamped to the maximums. Forgets every note without stopping it; tags from before
+    // don't work afterwards.
     void init(int tracks, int synths, VoiceSink* sink);
     // Voices of a synth slot, 1..kMaxPerTarget. The oldest notes above it are stopped (not reported).
     void setSynthVoices(int synth, int voices);
-    // Synth notes sounding at once over all synths; the device's load limit. 0 = none.
-    void setSynthBudget(int notes) { budget_ = notes < 0 ? 0 : notes; }
+    // Synth notes sounding at once over all synths; the device's load limit. 0 = none. Notes above
+    // a new limit stop at once, as when a note starts (reported, 'l').
+    void setSynthBudget(int notes);
     void silenceSynth(int synth);   // stops its notes (not reported)
     int sounding(int synth) const;
 
@@ -61,8 +63,9 @@ private:
 
     struct Note {
         bool active;
-        uint8_t gen;      // bumped at every start in this place
+        uint8_t gen;      // bumped at every start in this place; wraps, so noteOff checks chan and note too
         uint8_t slot;     // the pattern
+        uint8_t chan, note;  // of its entry
         uint32_t id;
         uint64_t seq;     // when it started: smaller = older
     };
@@ -78,6 +81,7 @@ private:
     void freeNote(int place);                  // ends it without stop(): bookkeeping only
     int oldestOnTrack(int t) const;            // place of its oldest ringing note, -1 = none
     int oldestOfSynth(int s) const;
+    void keepBudget(int starting);             // drops notes until there is room; starting: synth of the new note, -1 = none
     int chooseTrack(int slot) const;
     uint16_t startSample(int slot, const tc::Entry& e);
     uint16_t startSynth(int slot, const tc::Entry& e);

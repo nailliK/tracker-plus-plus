@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "voices.h"
 
-#include <string.h>
-
 namespace tl {
 
 namespace {
@@ -15,7 +13,11 @@ void VoicePool::init(int tracks, int synths, VoiceSink* sink) {
     synths_ = synths < 0 ? 0 : synths > kMaxSynths ? kMaxSynths : synths;
     budget_ = 0;
     seq_ = 0;
-    memset(note_, 0, sizeof note_);
+    for (Note& n : note_) {
+        const uint8_t gen = n.gen;
+        n = Note{};
+        n.gen = gen;
+    }
     for (Track& t : track_) t = Track{-1, -1, 0};
     for (int8_t& l : last_) l = -1;
     for (int s = 0; s < kMaxSynths; s++) {
@@ -68,6 +70,8 @@ uint16_t VoicePool::begin(int place, int slot, const tc::Entry& e) {
     n.active = true;
     n.gen++;
     n.slot = (uint8_t)slot;
+    n.chan = e.chan;
+    n.note = e.note;
     n.id = nextId_++;
     if (nextId_ == 0) nextId_ = 1;
     n.seq = seq_++;
@@ -129,23 +133,15 @@ uint16_t VoicePool::startSample(int slot, const tc::Entry& e) {
     return 0;  // not reached: at most kTrackNotes - 1 ring
 }
 
-uint16_t VoicePool::startSynth(int slot, const tc::Entry& e) {
-    const int s = e.chan;
-    // the slot's own voice count first
-    while (count_[s] >= voices_[s]) {
-        const int p = oldestOfSynth(s);
-        const int owner = note_[p].slot;
-        stopNote(p);
-        sink_->dropped(owner, 'v');
-    }
-    // then the device's load: the synth with the most sounding (the new note counted) gives up its oldest
+// The synth with the most sounding (the new note counted) gives up its oldest.
+void VoicePool::keepBudget(int starting) {
     while (budget_ > 0) {
-        int total = 1, victim = -1, most = 0;
+        int total = starting >= 0, victim = -1, most = 0;
         for (int u = 0; u < synths_; u++) total += count_[u];
         if (total <= budget_) break;
         for (int u = 0; u < synths_; u++) {
             if (count_[u] == 0) continue;
-            const int n = count_[u] + (u == s);
+            const int n = count_[u] + (u == starting);
             if (victim < 0 || n > most || (n == most && note_[oldestOfSynth(u)].seq < note_[oldestOfSynth(victim)].seq)) {
                 victim = u;
                 most = n;
@@ -157,6 +153,23 @@ uint16_t VoicePool::startSynth(int slot, const tc::Entry& e) {
         stopNote(p);
         sink_->dropped(owner, 'l');
     }
+}
+
+void VoicePool::setSynthBudget(int notes) {
+    budget_ = notes < 0 ? 0 : notes;
+    keepBudget(-1);
+}
+
+uint16_t VoicePool::startSynth(int slot, const tc::Entry& e) {
+    const int s = e.chan;
+    // the slot's own voice count first
+    while (count_[s] >= voices_[s]) {
+        const int p = oldestOfSynth(s);
+        const int owner = note_[p].slot;
+        stopNote(p);
+        sink_->dropped(owner, 'v');
+    }
+    keepBudget(s);  // then the device's load
     for (int j = 0; j < kMaxPerTarget; j++)
         if (!note_[synthPlace(s, j)].active) return begin(synthPlace(s, j), slot, e);
     return 0;  // not reached: count_ < voices_ <= kMaxPerTarget
@@ -171,11 +184,11 @@ uint16_t VoicePool::noteOn(int slot, const tc::Entry& e, uint32_t late) {
 }
 
 void VoicePool::noteOff(int slot, uint8_t chan, uint8_t note, uint8_t offset, uint16_t tag) {
-    (void)chan, (void)note, (void)offset;
+    (void)offset;
     const int place = (tag & kNoteMask) - 1;
     if (place < 0 || place >= kPlaces) return;
     const Note& n = note_[place];
-    if (n.active && n.gen == tag >> 8 && n.slot == slot) stopNote(place);
+    if (n.active && n.gen == tag >> 8 && n.slot == slot && n.chan == chan && n.note == note) stopNote(place);
 }
 
 void VoicePool::finished(uint32_t id) {

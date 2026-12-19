@@ -299,11 +299,10 @@ void Scheduler::silence(int i) { switchTo(i, 0, 0, launchTime(Launch::Now, 0, no
 
 void Scheduler::hush() {
     idleValid_ = false;
-    int64_t now = (int64_t)block_ * kBlockSamples;
-    Q nowC = cycleAt(now);
+    const Q nowC = nowCycle();
     for (int i = 0; i < kSlots; i++) {
         Slot& s = slot_[i];
-        truncate(i, now);
+        truncate(i, INT64_MIN);  // all of it: what is due already may be waiting for the start cap
         freeRoot(s.expr);
         freeRoot(s.next);
         freeRoot(s.fallback);

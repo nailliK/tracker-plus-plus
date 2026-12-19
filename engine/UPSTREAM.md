@@ -48,6 +48,8 @@ Every change to a vendored file is listed here.
   `queryWindow` into helpers that `trial` shares.
 - `core/scheduler.h`: a `static_assert` that `kLitSrc` equals `kMaxSrc`. Comments: string ids in `Mapper`, the size
   of the `Scheduler` object, what a full live program does to a slot.
+- `core/scheduler.cpp`, `core/scheduler.h`: `hush` empties the rings. It used to leave entries that were already due,
+  waiting for the start cap, and those started after it.
 - `core/tree.h`: comments only, on `copyTree`, `setRanges` (a copied Program shares the table), `stringCount` and the
   size of the node pool.
 - `tests/test_scheduler.cpp`: `testLit` reads the new `LitRecord` (no check of `offset`, which is gone).
