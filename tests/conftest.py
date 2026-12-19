@@ -25,6 +25,19 @@ def built():
     return build
 
 
+@pytest.fixture(autouse=True)
+def no_faults(request):
+    """Unexpected exceptions don't end the editor, but they fail the test: each one is in the app's log file.
+
+    A test that causes some on purpose has the mark `faults`.
+    """
+    folder = request.getfixturevalue("tmp_path") if "tmp_path" in request.fixturenames else None
+    yield
+    if folder and not request.node.get_closest_marker("faults"):
+        logged = "".join(f.read_text() for f in folder.rglob("errors.log"))
+        assert not logged, logged
+
+
 @pytest.fixture
 def desk(built, tmp_path):
     """`async with desk(*simulator_options, text=...) as d`: the app, connected to a simulator of its own."""

@@ -8,16 +8,14 @@ No I/O and no screen; runs on the event loop.
 from __future__ import annotations
 
 import asyncio
-import re
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from functools import partial
 from weakref import WeakSet
 
-from tracker_live.document import Block, split_blocks
+from tracker_live.document import Block, split_blocks, synth_slot
+from tracker_live.faults import guarded
 from tracker_live.session import Outcome
-
-_SYNTH_SLOT = re.compile(r"synth\s+([0-9]+)", re.ASCII)
 
 type _Key = tuple[str, int | None]
 
@@ -47,8 +45,7 @@ def _key(block: Block) -> _Key:
     """What can be evaluated once at a time: a pattern slot, a synth slot, or any other kind of block."""
     if block.kind == "synth":
         # Also from a line with a mistake: its error must not be overwritten by an earlier load.
-        m = _SYNTH_SLOT.match(block.body)
-        return "synth", int(m[1]) if m else None
+        return "synth", synth_slot(block.body)
     return block.kind, block.slot
 
 
@@ -93,7 +90,10 @@ class Evaluations:
     `submit_all` evaluates the whole text as it is, with `evaluate_all(blocks, may_send, report)`, which is
     `Session.eval_all`. What is newer always wins: it waits for what is on its way, replaces what waits, and
     leaves out the slots of blocks that are submitted after it. `progress` is told what is on its way whenever
-    that changes, `answered` each outcome, and `all_finished` all of them, in the order of the text.
+    that changes and at each press, `answered` each outcome, and `all_finished` all of them, in the order of
+    the text.
+
+    An exception, also one of these functions, is logged, and the next evaluation goes on.
     """
 
     def __init__(
@@ -171,12 +171,16 @@ class Evaluations:
             self._next_all = this
         else:
             self._all = this
-            self._progress([])
             self._spawn(self._run_all())
+        self._show_progress(self._all)
         return True
 
     def drop_for_hush(self) -> None:
-        """What was evaluated before a hush must not start to play after it. Nothing more is sent of all."""
+        """What was evaluated before a hush must not start to play after it.
+
+        So patterns that wait are dropped, and whatever `submit_all` has not sent yet. A tempo or a synth that
+        waits was asked for by itself and makes no sound: it is still sent.
+        """
         self._waiting = {key: e for key, e in self._waiting.items() if key[0] != "pattern"}
         if self._all:
             self._all.left.clear()
@@ -196,9 +200,10 @@ class Evaluations:
             while evaluation := self._waiting.pop(key, None):
                 self._running[key] = evaluation
                 self._moved_on.set()
-                outcome = await self._evaluate(evaluation.block)
-                if self._take(evaluation, outcome, later=(self._all, self._next_all)):
-                    self._finished(evaluation, outcome)
+                with guarded(asked=True):
+                    outcome = await self._evaluate(evaluation.block)
+                    if self._take(evaluation, outcome, later=(self._all, self._next_all)):
+                        self._finished(evaluation, outcome)
         finally:
             del self._running[key]
             self._moved_on.set()
@@ -220,25 +225,32 @@ class Evaluations:
     async def _run_all(self) -> None:
         try:
             while this := self._all:
-                while not this.hushed and self._must_wait(this):
-                    self._moved_on.clear()
-                    await self._moved_on.wait()
-                if not this.hushed:
-                    blocks = [e.block for e in this.evaluations.values()]
-                    await self._evaluate_all(blocks, partial(self._may_send, this), partial(self._report, this))
-                    results = sorted(this.results, key=lambda result: result[0].block.start)
-                    # If the next one tells it all again, or the hush has had the last word: only what went wrong.
-                    if not (this.hushed or self._next_all) or any(not outcome.ok for _, outcome in results):
-                        self._all_finished(results)
+                with guarded(asked=True):
+                    await self._run_this(this)
+                this.left.clear()  # if it failed, a part of it may still go on: it must not send anything
+                while this.sent:
+                    self._release(this.sent.pop())
                 self._all, self._next_all = self._next_all, None
         except asyncio.CancelledError:  # the program ends: nothing more is to be started
             self._waiting.clear()
             raise
-        finally:
-            if this := self._all:  # it failed
-                self._all = self._next_all = None
-                for evaluation in this.sent:
-                    self._release(evaluation)
+
+    async def _run_this(self, this: _All) -> None:
+        while not this.hushed and self._must_wait(this):
+            self._moved_on.clear()
+            await self._moved_on.wait()
+        if this.hushed:
+            return
+        blocks = [e.block for e in this.evaluations.values()]
+        await self._evaluate_all(blocks, partial(self._may_send, this), partial(self._report, this))
+        results = sorted(this.results, key=lambda result: result[0].block.start)
+        # If the next one tells it all again, or the hush has had the last word: only what went wrong.
+        if not (this.hushed or self._next_all) or any(not outcome.ok for _, outcome in results):
+            self._all_finished(results)
+
+    def _show_progress(self, this: _All) -> None:
+        with guarded():
+            self._progress([e.block for e in this.sent] if not this.hushed else [])
 
     def _must_wait(self, this: _All) -> bool:
         under_way = [*self._running.values(), *self._waiting.values()]
@@ -255,7 +267,7 @@ class Evaluations:
         if evaluation not in this.sent:
             this.sent.append(evaluation)
             self._running[key] = evaluation
-            self._progress([e.block for e in this.sent])
+            self._show_progress(this)
         return True
 
     def _report(self, this: _All, block: Block, outcome: Outcome) -> None:
@@ -265,15 +277,17 @@ class Evaluations:
             return  # it is no longer ours to tell
         if self._take(evaluation, outcome, later=(self._next_all,)):
             this.results.append((evaluation, outcome))
-            self._answered(evaluation, outcome)
+            with guarded():
+                self._answered(evaluation, outcome)
         if was_sent:
             this.sent.remove(evaluation)
             self._release(evaluation)
             if this.sent and not this.hushed:
-                self._progress([e.block for e in this.sent])
+                self._show_progress(this)
 
     def _release(self, evaluation: Evaluation) -> None:
         """Its slot is free for the next one."""
         key = _key(evaluation.block)
-        del self._running[key]
-        self._start(key)
+        if self._running.get(key) is evaluation:
+            del self._running[key]
+            self._start(key)

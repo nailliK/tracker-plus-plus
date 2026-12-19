@@ -20,6 +20,8 @@ from textual.strip import Strip
 from textual.timer import Timer
 from textual.widgets import TextArea
 
+from tracker_live.faults import guarded
+
 LIT_STYLE = Style.parse("black on #ff8700")
 ERROR_STYLE = Style.parse("white on #d70000")
 FLASH_OK_STYLE = Style.parse("white on #008700")
@@ -86,6 +88,7 @@ class CodeArea(TextArea):
 
     # -- commands ---------------------------------------------------------
 
+    @guarded(asked=True)
     def action_command(self, name: str) -> None:
         self.post_message(self.Command(name))
 
@@ -183,6 +186,7 @@ class CodeArea(TextArea):
         if self._flashes:
             self._restyle()
 
+    @guarded()
     def _end_flash(self, flash: _Flash) -> None:
         self._flashes.remove(flash)
         self._restyle()
@@ -200,6 +204,11 @@ class CodeArea(TextArea):
 
     def get_line(self, line_index: int) -> Text:
         line = super().get_line(line_index)
+        with guarded():
+            self._stylize(line, line_index)
+        return line
+
+    def _stylize(self, line: Text, line_index: int) -> None:
         start = self._line_starts()[line_index]
         end = start + len(line.plain)
         for columns in self._lit.get(line_index, []):
@@ -210,12 +219,16 @@ class CodeArea(TextArea):
             lo, hi = max(r_start, start), min(r_end, end)
             if lo < hi:
                 line.stylize(style, lo - start, hi - start)
-        return line
 
     # -- markers ----------------------------------------------------------
 
     def render_line(self, y: int) -> Strip:
         strip = super().render_line(y)
+        with guarded():
+            return self._with_marker(strip, y)
+        return strip
+
+    def _with_marker(self, strip: Strip, y: int) -> Strip:
         scroll_x, scroll_y = self.scroll_offset
         row = scroll_y + y
         marker = self._markers.get(row)
@@ -246,6 +259,7 @@ class CodeAreaApp(App):
     ENABLE_COMMAND_PALETTE = False
     BINDINGS = [Binding("ctrl+q", "code_area_command('exit')", show=False, priority=True)]
 
+    @guarded(asked=True)
     def action_code_area_command(self, name: str) -> None:
         focused = self.focused
         if isinstance(focused, CodeArea):

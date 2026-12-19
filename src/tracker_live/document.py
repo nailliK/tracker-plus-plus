@@ -120,7 +120,14 @@ def last_patterns(blocks: list[Block]) -> list[Block]:
     return [b for b in blocks if id(b) in keep]
 
 
-_SYNTH = re.compile(r'\s*synth\s+([0-9]+)\s+"([^"\r\n]+)"(?:\s+([0-9]+))?\s*', re.ASCII)
+_SYNTH_SLOT = r"\s*synth\s+([0-9]+)"
+_SYNTH = re.compile(_SYNTH_SLOT + r'\s+"([^"\r\n]+)"(?:\s+([0-9]+))?\s*', re.ASCII)
+
+
+def synth_slot(body: str) -> int | None:
+    """The slot that a synth line is about, also if there is a mistake further on."""
+    m = re.match(_SYNTH_SLOT, body, re.ASCII)
+    return int(m[1]) if m else None
 
 
 def parse_synth(body: str) -> SynthLine:

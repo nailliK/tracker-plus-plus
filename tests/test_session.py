@@ -9,6 +9,7 @@ import time
 import pytest
 
 from tracker_live.document import Block, fnv1a, split_blocks
+from tracker_live.evaluations import Evaluations
 from tracker_live.link import Link, LinkDown, Reply, RequestTimeout
 from tracker_live.protocol import LitStep, Message
 from tracker_live.session import Library, Outcome, Session
@@ -849,6 +850,30 @@ async def test_eval_all_asks_before_each_request_and_reports_each_outcome_at_onc
     results = await asyncio.wait_for(task, 1)
     assert [b.body for b, _ in results] == ["setcps 1", 'synth 2 "x"', 'jumpMod $ s "c"', "nonsense"]
     assert fake.sent[2:] == [("eval", 'jumpMod $ s "c"')]  # no slot: the device says what is wrong
+
+
+async def test_eval_all_with_indented_synth_lines_and_the_real_queue(fake, session):
+    """`Evaluations` and `Session` must agree on the slot of every line."""
+    tasks, results = [], []
+    e = Evaluations(
+        session.eval_block,
+        lambda *a: None,
+        lambda coroutine: tasks.append(asyncio.create_task(coroutine)),
+        evaluate_all=session.eval_all,
+        answered=lambda *a: None,
+        progress=lambda blocks: None,
+        all_finished=results.extend,
+    )
+    e.set_text('  synth 1 "a"\n\n\tsynth 2 "b"\n\nd1 $ s "a"')
+    fake.handlers["eval"] = lambda args, body: ok(slot=1)
+    await loaded(fake, session)
+    e.submit_all()
+    await ticks()
+    assert set(e._running) == {("synth", 1), ("synth", 2)}
+    session.on_event(synth_ok(1, "a"))
+    session.on_event(synth_ok(2, "b"))
+    await asyncio.wait_for(asyncio.gather(*tasks), 1)
+    assert [o.ok for _, o in results] == [True] * 3 and e._running == {}
 
 
 async def test_a_load_that_waits_for_another_asks_again_before_it_is_sent(fake, session):

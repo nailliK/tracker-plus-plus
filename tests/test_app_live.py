@@ -266,6 +266,60 @@ async def test_many_mistakes_do_not_hold_up_the_editor(tmp_path):
         assert len(d.area._markers) == 300 and len(refreshed) < 10
 
 
+async def test_indented_synth_lines(desk):
+    text = '  synth 4 "acid"\n\n  synth 5 "deep_tom"\n\nd1 $ s "bd_01"'
+    async with desk(text=text, cursor=(0, 0)) as d:
+        await d.press("ctrl+a")
+        await d.says("All: 1 pattern, 2 synths loaded")
+        sent = d.count_requests()
+        await d.press("ctrl+e", "ctrl+e")
+        d.area.move_cursor((2, 0))
+        await d.press("ctrl+e")
+        await until(lambda: [s[1] for s in sent] == [4, 5, 4])  # 5 doesn't wait for 4
+        await d.says("synth 4: acid, 4 voices")
+
+
+async def test_the_error_of_a_block_evaluated_meanwhile_stays_on_the_line(desk):
+    async with desk("--load-time", "1000", text=SET, cursor=(6, 0)) as d:
+        await d.press("ctrl+a")
+        await d.says("Loading synth 4: acid…")
+        d.area.replace("xx ", (6, 3), (6, 5))
+        await d.press("ctrl+e")
+        await until(lambda: "'xx'" in d.app.status_text)
+        error, said = d.app.status_text, d.messages()
+        await d.goes_on(3)
+        await until(lambda: d.app._evaluations._all is None)
+        assert d.app.status_text == error and said == []
+        await d.press("ctrl+a")  # a new press is to be seen, whatever was there
+        assert said[0] == "Evaluating all…"
+        await until(lambda: d.app._evaluations._all is None)
+        assert d.app.status_text == error
+
+
+async def test_nothing_is_said_if_newer_blocks_took_every_slot(desk):
+    old, new = 'd1 $ s "bd_01"', 'd1 $ s "sn_01"'
+    async with desk(text=old) as d:
+        gate, said = d.hold_replies(), d.messages()
+        await d.press("ctrl+e", "ctrl+a")
+        d.write(new)
+        await d.press("ctrl+e")
+        gate.set()
+        await d.says("d1 ok")
+        await until(lambda: d.app._evaluations._all is None)
+        assert said == ["Evaluating all…", "d1 ok"]
+
+
+async def test_all_after_a_hush_shows_at_once_that_it_is_waiting(desk):
+    async with desk("--load-time", "1500", text=SET) as d:
+        await d.press("ctrl+a")
+        await d.says("Loading synth 4: acid…")
+        await d.press("ctrl+k")
+        await d.says("hush ok")
+        await d.press("ctrl+a")
+        assert d.app.status_text == "Evaluating all…" and d.app._evaluations._all.hushed
+        await d.says("All: 3 patterns")
+
+
 async def test_a_long_first_mistake_leaves_room_for_the_count(desk):
     async with desk(text="synth four\n\nsynth five") as d:
         await d.press("ctrl+a")

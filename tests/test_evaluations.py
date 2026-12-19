@@ -87,7 +87,7 @@ async def test_one_at_a_time_per_slot_and_only_the_newest_waits():
 
 
 async def test_what_counts_as_a_slot():
-    blocks = ["d4 $ 1", "jumpMod 4 2 $ 2", 'synth 4 "a"', "synth 4 oops", 'synth 5 "a"', "setcps 1", "hush", "what"]
+    blocks = ["d4 $ 1", "jumpMod 4 2 $ 2", 'synth 4 "a"', "  synth 4 oops", 'synth 5 "a"', "setcps 1", "hush", "what"]
     b = Bench(*blocks)
     for i in range(len(blocks)):
         await b.submit(i)
@@ -205,15 +205,17 @@ async def test_no_answer_says_nothing_about_the_block():
     assert b.e.rejected == {0: (0, 2)}  # still the last thing known of it
 
 
-async def test_a_slot_is_free_again_after_an_exception():
+async def test_after_an_exception_the_slot_goes_on_with_what_waits(caplog):
     b = Bench(A)
+    await b.submit(0)
+    b.write(A + "2")
     await b.submit(0)
     b.pending.pop(A).set_exception(RuntimeError("bug"))
     await b.turn()
-    with pytest.raises(RuntimeError):
-        await b.tasks[0]
+    assert b.sent == [A, A + "2"] and "RuntimeError: bug" in caplog.text
+    await b.answer(A + "2")
     await b.submit(0)
-    assert b.sent == [A, A]
+    assert b.sent == [A, A + "2", A + "2"]
 
 
 # ---- all of it ---------------------------------------------------------------------------------
@@ -311,7 +313,7 @@ async def test_hush_cancels_all_that_is_not_sent():
     b.e.drop_for_hush()
     await b.answer(SYNTH)
     assert b.sent == [SYNTH] and b.all == [] and b.e._all is None
-    assert b.on_way == [[], [SYNTH]]  # and nothing is shown over the hush's own message
+    assert b.on_way == [[], [SYNTH], [SYNTH]]  # for each press; and nothing is shown over the hush's own message
     await b.submit(1)
     assert b.sent == [SYNTH, A]
     b.e.drop_for_hush()
@@ -368,15 +370,44 @@ async def test_there_must_be_something_to_play():
     assert not Bench("-- note", "hush").e.submit_all()
 
 
-async def test_slots_are_free_again_after_all_of_it_fails():
-    b = Bench(A)
+async def test_after_all_of_it_fails_the_next_one_and_single_blocks_go_on(caplog):
+    two = 'synth 2 "b"'
+    b = Bench(SYNTH, two, A)
     await b.press_all()
-    b.pending.pop(A).set_exception(RuntimeError("bug"))
+    await b.submit(1)  # waits
+    await b.press_all()  # replaces it, and waits itself
+    b.pending.pop(SYNTH).set_exception(RuntimeError("bug"))
+    b.sent.clear()
     await b.turn()
-    with pytest.raises(RuntimeError):
-        await b.tasks[0]
-    await b.submit(0)
-    assert b.sent == [A, A] and b.e._all is None
+    assert "RuntimeError: bug" in caplog.text and b.sent == [SYNTH, two]
+    for body in (SYNTH, two, A):
+        await b.answer(body)
+    assert b.e._all is None and b.e._running == {}
+    assert len(b.all) == 1
+
+
+async def test_a_fault_in_what_shows_an_outcome_does_not_stop_the_rest(caplog):
+    def boom(*args):
+        raise RuntimeError("bug")
+
+    b = Bench(SYNTH, A)
+    b.e._answered = b.e._progress = b.e._all_finished = b.e._finished = boom
+    await b.press_all()
+    await b.answer(SYNTH)
+    await b.answer(A)
+    assert b.sent == [SYNTH, A] and b.e._all is None and b.e._running == {}
+    await b.submit(1)
+    await b.answer(A)
+    assert b.e._running == {} and "RuntimeError: bug" in caplog.text
+
+
+async def test_all_shows_at_once_that_it_waits_for_a_cancelled_one():
+    b = Bench(SYNTH, A)
+    await b.press_all()
+    b.e.drop_for_hush()
+    b.on_way.clear()
+    await b.press_all()
+    assert b.on_way == [[]] and b.sent == [SYNTH]
 
 
 def test_set_text_says_where_the_blocks_went():

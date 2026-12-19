@@ -268,14 +268,28 @@ def test_a_signal_while_the_simulator_starts_leaves_nothing(terminal, tmp_path, 
     assert b"Traceback" not in t.output
 
 
-def test_an_exception_leaves_the_terminal_clean(built, terminal):
+BUG = "def bug(*a): raise RuntimeError('a bug')\n"
+
+
+def test_an_exception_in_textual_leaves_the_terminal_clean(built, terminal):
     built("tracker-sim")
-    bug = "from tracker_live.ui.app import TrackerLiveApp as A\ndef bug(*a): raise RuntimeError('a bug')\n"
-    t = terminal("--sim", code=bug + "A.command_help = bug\n" + MAIN)
+    t = terminal("--sim", code=BUG + "from textual.widgets import TextArea\nTextArea.action_cursor_left = bug\n" + MAIN)
     t.wait_for("tracker-sim")
-    t.type(b"\x07")
+    t.type(b"\x1b[D")
     assert t.ended() == 1 and t.is_clean()
     assert b"a bug" in t.output
+
+
+@pytest.mark.faults
+def test_an_exception_of_ours_does_not_end_the_editor(built, terminal, tmp_path):
+    built("tracker-sim")
+    t = terminal("--sim", code=BUG + "from tracker_live.ui.app import TrackerLiveApp as A\nA.command_help = bug\n" + MAIN)
+    t.wait_for("tracker-sim")
+    t.type(b"\x07")
+    t.wait_for("Something went wrong; details are in ~/.local/state/tracker-live/errors.log")
+    assert "RuntimeError: a bug" in (tmp_path / ".local/state/tracker-live/errors.log").read_text()
+    t.type(b"\x18")
+    assert t.ended() == 0 and t.is_clean()
 
 
 def test_the_end_of_the_terminal_ends_everything(built, terminal, tmp_path):

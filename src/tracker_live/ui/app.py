@@ -19,6 +19,7 @@ from textual.widgets import Static, TextArea
 
 from tracker_live.document import Block, block_at, parse_synth
 from tracker_live.evaluations import Evaluation, Evaluations
+from tracker_live.faults import LOGGER, FaultLog, guarded
 from tracker_live.lighting import Lighting
 from tracker_live.link import Link, LinkDown, LinkState, RequestTimeout
 from tracker_live.notices import SEPARATOR, Notices
@@ -86,6 +87,11 @@ class _Header(Widget):
         return self.connection if self.cps is None else f"{self.connection}  {self.cps:g} cps"
 
     def render(self) -> RenderResult:
+        with guarded():
+            return self._line()
+        return ""
+
+    def _line(self) -> Text:
         start, name, end, state = " " + self.TITLE, self.file_name, f"{self._star}  ", self._state + " "
         room = self.size.width - cell_len(start + end + state)
         if room < cell_len(name):
@@ -101,24 +107,31 @@ class _Editor(CodeArea):
 
     app: TrackerLiveApp
 
+    @guarded(asked=True)
     def on_code_area_command(self, message: CodeArea.Command) -> None:
         message.stop()
         self.app.run_command(message.name)
 
+    @guarded()
     def on_text_area_changed(self, message: TextArea.Changed) -> None:
         message.stop()
         self.app.text_changed()
 
+    @guarded()
     def on_key(self, event: events.Key) -> None:
         self.app.stay()
 
     def action_cut(self) -> None:
-        self.app.stay()  # ^U is a priority binding: it never comes to on_key
+        with guarded():
+            self.app.stay()  # ^U is a priority binding: it never comes to on_key
         super().action_cut()
 
 
 class TrackerLiveApp(CodeAreaApp):
-    """Edits one document and plays it on the Tracker that `find_port` finds."""
+    """Edits one document and plays it on the Tracker that `find_port` finds.
+
+    Whatever is called from outside, by Textual or by the link, and every worker is `guarded`.
+    """
 
     CSS = """
     _Header { height: 1; }
@@ -180,6 +193,11 @@ class TrackerLiveApp(CodeAreaApp):
         self._error_stands: Callable[[], bool] = _no  # the message line shows an error that is still marked
         self._play_errors: dict[int, tuple[str, int]] = {}  # the last one seen of each slot
         self._leaving = False  # the message line asks for a second ^X
+        self._faults = FaultLog(
+            state_dir / "errors.log",
+            # Later: it can be in the middle of anything, and comes after what that still shows.
+            lambda message: self.call_later(guarded()(self._show), message, error=True),
+        )
 
     def compose(self) -> ComposeResult:
         yield self._header
@@ -188,18 +206,26 @@ class TrackerLiveApp(CodeAreaApp):
         yield Static(KEYS, id="keys", markup=False)
 
     async def on_mount(self) -> None:
-        self._refresh_header()
-        if self._problem:
-            self._show(self._problem, error=True)
-        await self.link.start()
+        logging.getLogger(LOGGER).addHandler(self._faults)
+        with guarded():
+            self._refresh_header()
+            if self._problem:
+                self._show(self._problem, error=True)
+            await self.link.start()
 
     async def on_unmount(self) -> None:
         # Nothing is sent: the Tracker plays on.
-        await self.link.stop()
-        self.session.disconnected()
+        with guarded():
+            await self.link.stop()
+            self.session.disconnected()
+        logging.getLogger(LOGGER).removeHandler(self._faults)
 
     def _spawn(self, coroutine: Coroutine[None, None, None]) -> None:
-        self.run_worker(coroutine, group="evaluations", exclusive=False)
+        async def run() -> None:
+            with guarded(asked=True):
+                await coroutine
+
+        self.run_worker(run(), exclusive=False)
 
     # ---- what the screen shows -----------------------------------------------------------------
 
@@ -250,6 +276,7 @@ class TrackerLiveApp(CodeAreaApp):
         block = self._evaluations.blocks[evaluation.index]
         return block.start, block.end
 
+    @guarded()
     def _light(self, message: Message, came: float) -> None:
         """Light the steps of a `lit` event, from the next picture on."""
         self.text_changed()
@@ -258,6 +285,7 @@ class TrackerLiveApp(CodeAreaApp):
         if self._lighting and self._lit_timer is None:
             self._lit_timer = self.set_interval(LIT_INTERVAL, self._next_picture)
 
+    @guarded()
     def _next_picture(self) -> None:
         self.text_changed()
         self._draw_lit()
@@ -283,22 +311,24 @@ class TrackerLiveApp(CodeAreaApp):
 
     # ---- the Tracker ---------------------------------------------------------------------------
 
+    @guarded()
     def _on_event(self, message: Message) -> None:
         self.session.on_event(message)
         if message.name == "lit":
             self.call_later(self._light, message, time.monotonic())
         else:
-            self.call_later(self._notices.on_event, message)
+            self.call_later(guarded()(self._notices.on_event), message)
 
     def _play_error_is_marked(self, number: int) -> bool:
         blocks = self._evaluations.blocks
         return any(m == "error" and blocks[i].slot == number for i, m in self.session.markers(blocks).items())
 
+    @guarded()
     def _on_link_state(self, state: LinkState, fields: dict[str, str]) -> None:
         if state == "connected":
             self._header.connection = f"● {fields.get('device', 'Tracker')}"
-            self.run_worker(self._ask_for_lit(), group="sync", exclusive=False)
-            self.run_worker(self.session.sync(fields), group="sync", exclusive=False)
+            self._spawn(self._ask_for_lit())
+            self._spawn(self.session.sync(fields))
         elif state == "version_mismatch":
             self._header.connection = (
                 f"○ Tracker speaks protocol {fields.get('proto', '?')}, this editor speaks {PROTOCOL_VERSION}"
@@ -306,7 +336,7 @@ class TrackerLiveApp(CodeAreaApp):
         else:
             self._header.connection = SEARCHING
             self.session.disconnected()
-            self.call_later(self._notices.clear)
+            self.call_later(guarded()(self._notices.clear))
         self._on_session_change()
 
     async def _ask_for_lit(self) -> None:
@@ -325,6 +355,7 @@ class TrackerLiveApp(CodeAreaApp):
         if not self._refresh_due:
             self._refresh_due = self.call_later(self._session_changed)
 
+    @guarded()
     def _session_changed(self) -> None:
         self._refresh_due = False
         self.text_changed()
@@ -398,6 +429,7 @@ class TrackerLiveApp(CodeAreaApp):
 
     def command_eval_all(self) -> None:
         self._progress_text = ""
+        self._error_stands = _no  # the answer to this key replaces whatever is there
         if not self._evaluations.submit_all():
             self._show(NOTHING_HERE)
 
@@ -408,13 +440,16 @@ class TrackerLiveApp(CodeAreaApp):
                 line = parse_synth(block.body)
                 text = f"Loading synth {line.slot}: {line.name}…"
                 break
-        if text != self._progress_text:  # or it would replace other messages again and again
+        # Not again and again over other messages, and not over a mistake that was made meanwhile.
+        if text != self._progress_text and not self._error_stands():
             self._progress_text = text
             self._show(text)
 
     def _all_evaluated(self, results: list[tuple[Evaluation, Outcome]]) -> None:
         failed = [(evaluation, outcome) for evaluation, outcome in results if not outcome.ok]
         if not failed:
+            if not results or self._error_stands():  # newer blocks took every slot, or one of them is wrong
+                return
             done = [e.block.kind for e, outcome in results if not outcome.unchanged]
             patterns, synths = done.count("pattern"), done.count("synth")
             parts = [_count(patterns, "pattern")] if patterns else []
@@ -472,7 +507,7 @@ class TrackerLiveApp(CodeAreaApp):
             outcome = await action
             self._show(outcome.message, error=not outcome.ok)
 
-        self.run_worker(run(), group="commands", exclusive=False)
+        self._spawn(run())
 
     def command_exit(self) -> None:
         if self._leaving or self._area.text == (self._saved or ""):

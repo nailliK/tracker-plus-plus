@@ -29,4 +29,7 @@ packages = ["src/tracker_live"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-markers = ["project(text): the simulator runs with this project file"]
+markers = [
+    "project(text): the simulator runs with this project file",
+    "faults: the test causes exceptions that the editor logs",
+]
