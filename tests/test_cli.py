@@ -39,18 +39,19 @@ class Terminal:
         )
         self.home, self.output = home, b""
 
-    def read(self):
-        while select.select([self.master], [], [], 0.02)[0]:
+    def read(self, quiet=0.02):
+        """Until nothing has come for so many seconds."""
+        while select.select([self.master], [], [], quiet)[0]:
             data = os.read(self.master, 65536)
             if not data:  # the session the terminal controlled has ended
                 return
             self.output += data
 
-    def wait_for(self, text, since=0):
+    def wait_for(self, text, since=0, quiet=0.02):
         end = time.monotonic() + LIMIT
         while text.encode() not in self.output[since:]:
             assert time.monotonic() < end, f"no {text!r} in {self.output[-2000:]!r}"
-            self.read()
+            self.read(quiet)
 
     def type(self, data):
         os.write(self.master, data)
