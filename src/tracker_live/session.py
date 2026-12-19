@@ -17,7 +17,7 @@ from typing import Literal
 from tracker_live.background import at_once
 from tracker_live.document import Block, byte_to_char, fnv1a, last_patterns, parse_synth
 from tracker_live.lighting import LEAST_MS
-from tracker_live.link import LinkDown, Reply, RequestTimeout
+from tracker_live.link import REPLY_TIMEOUT, LinkDown, Reply, RequestTimeout
 from tracker_live.protocol import Message
 
 Marker = Literal["playing", "queued", "edited", "muted", "error"]
@@ -26,6 +26,8 @@ _MOST_URGENT: list[Marker] = ["error", "muted", "queued", "playing", "edited"]  
 NOT_CONNECTED = "Not connected to a Tracker"
 NOT_SENT = "Not sent: the Tracker did not answer"
 SYNTH_TIMEOUT = 10.0  # seconds to wait for a patch to load
+STATUS_PAUSE = 1.0  # seconds between an unanswered `status` after connecting and the next one
+STATUS_PATIENCE = 8.0  # seconds that the later ones wait at most, for a device that is only slow
 
 _log = logging.getLogger(__name__)
 _POS = re.compile(r"([0-9]+):([0-9]+)\Z")
@@ -153,6 +155,16 @@ def _slot(fields: dict[str, str]) -> tuple[int, Slot] | None:
     )
 
 
+def _versions(slot: Slot) -> dict[int, Marker]:
+    """The hashes of the version that plays and of the one that waits, unless it is the same."""
+    versions: dict[int, Marker] = {}
+    if slot.hash:
+        versions[slot.hash] = "playing"
+    if slot.next:
+        versions.setdefault(slot.next, "queued")
+    return versions
+
+
 def _span(body: str, pos: tuple[int, int] | None) -> tuple[int, int] | None:
     if pos is None:
         return None
@@ -197,7 +209,7 @@ class Session:
         self._on_change = on_change
         self.synth_timeout = synth_timeout
         self.slots: dict[int, Slot] = {}
-        self._status_known = False  # whether a slot that isn't in `slots` is known to be empty
+        self._status_known = False  # whether `slots` is all there is. An event can tell of one slot before that.
         self.library = Library()
         self.limits: dict[str, int] = {}
         self.cps: float | None = None
@@ -223,18 +235,39 @@ class Session:
     # ---- what the device says ------------------------------------------------------------------
 
     async def sync(self, hello: dict[str, str] | None = None) -> None:
-        """Learn everything, after connecting. Events that come meanwhile are not overwritten."""
+        """Learn everything, after connecting. Events that come meanwhile are not overwritten.
+
+        Ends when the `status` is known, or the connection is gone.
+        """
         if hello is not None:
             self.limits = {k: int(v) for k, v in hello.items() if v.isdigit()}
+        await asyncio.gather(self._sync_lists(), self._sync_status())
+
+    async def _sync_lists(self) -> None:
         epoch = self._epoch
-        try:
-            await asyncio.gather(self._load_lists(), self._load_status())
-        except (LinkDown, RequestTimeout) as e:
-            _log.info("sync stopped: %s", e)
-        except Exception:
-            _log.exception("sync failed")
+        await self._load_lists()
         if epoch == self._epoch:
             self._on_change()
+
+    async def _sync_status(self) -> None:
+        """Ask until there is an answer, one at a time: without it, nobody knows which slots play."""
+        epoch, timeout = self._epoch, REPLY_TIMEOUT
+        while True:
+            try:
+                await self._load_status(timeout)
+            except LinkDown as e:
+                _log.info("the status is unknown: %s", e)
+                return
+            except RequestTimeout as e:
+                _log.info("the status is unknown: %s", e)
+            except Exception:
+                _log.exception("the status is unknown")
+                return
+            if not self._status_known and epoch == self._epoch:
+                await asyncio.sleep(STATUS_PAUSE)
+            if self._status_known or epoch != self._epoch:  # it may have been asked elsewhere meanwhile
+                return
+            timeout = min(2 * timeout, STATUS_PATIENCE)
 
     def disconnected(self) -> None:
         self._epoch += 1
@@ -395,13 +428,13 @@ class Session:
         except Exception:
             _log.exception("the synths are unknown")
 
-    async def _load_status(self) -> None:
+    async def _load_status(self, timeout: float = REPLY_TIMEOUT) -> None:
         """Ask for `status`. A slot whose event came meanwhile is newer than the reply: it stays."""
         newer: set[int] = set()
         self._status_watchers.append(newer)
         epoch = self._epoch
         try:
-            reply = await self._request("status")
+            reply = await self._request("status", timeout=timeout)
         finally:
             self._status_watchers = [w for w in self._status_watchers if w is not newer]  # not an equal one
         if not reply.ok or epoch != self._epoch:
@@ -729,12 +762,12 @@ class Session:
         return shown
 
     def slot_states(self, blocks: list[Block], shown: dict[int, Marker]) -> dict[int, Marker | None]:
-        """The state of every pattern slot that is known, in order. None: there is nothing in it.
+        """The state of every pattern slot, in order. None: there is nothing in it. Empty if not all are known.
 
         `shown`: the markers of `blocks`, by index, also those of rejected blocks. A slot has the most urgent one
         of its blocks. Without any, it has the one that its own block would have if it were in the text.
         """
-        if not (self._status_known or self.slots):
+        if not self._status_known:
             return {}
         of_blocks: dict[int, Marker] = {}
         for i, marker in shown.items():
@@ -746,7 +779,7 @@ class Session:
                 states[number] = of_blocks[number]
             elif slot := self.slots.get(number):
                 states[number] = self._without_marker(number, slot, blocks)
-            elif self._status_known:
+            else:
                 states[number] = None
         return states
 
@@ -754,7 +787,7 @@ class Session:
         if slot.muted:
             return "muted"
         if slot.state != "stopped":
-            return "queued" if slot.next or slot.state == "queued" else "playing"
+            return next(reversed(_versions(slot).values()), "playing")
         # It failed and there was no version to go back to. With a block, its text is another one by now.
         if slot.error and not any(b.slot == number for b in blocks):
             return "error"
@@ -771,9 +804,9 @@ class Session:
             if mine:
                 shown[id(last.get(slot.hash) or last.get(slot.next) or mine[-1])] = "muted"
         elif slot.state != "stopped":
-            for h, kind in ((slot.hash, "playing"), (slot.next, "queued")):
-                if h and h in last and id(last[h]) not in shown:
-                    shown[id(last[h])] = kind  # type: ignore[assignment]
+            for h, marker in _versions(slot).items():
+                if h in last:
+                    shown[id(last[h])] = marker
             if not shown and mine:
                 shown[id(mine[-1])] = "edited"
         if slot.error and slot.error_hash in last:

@@ -281,7 +281,12 @@ class TrackerLiveApp(CodeAreaApp):
     def _refresh_marks(self) -> None:
         """Markers, errors, flashes and lit words, at the places where their blocks are now, and the line of slots."""
         blocks, rejected = self._evaluations.blocks, self._evaluations.rejected
-        shown = self.session.markers(blocks) | dict.fromkeys(rejected, "error")
+        try:
+            shown = self.session.markers(blocks) | dict.fromkeys(rejected, "error")
+        except Exception:
+            with guarded():
+                self._slot_line.show({})  # it must not claim that something plays
+            raise
         self._refresh_slot_line(blocks, shown)
         markers, errors = {}, []
         for i, b in enumerate(blocks):

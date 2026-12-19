@@ -1369,7 +1369,7 @@ async def test_one_failed_status_does_not_make_another_miss_events(fake, session
     fake.handlers["status"] = status
     older = asyncio.create_task(session.sync())
     await ticks()
-    newer = asyncio.create_task(session.sync())
+    newer = asyncio.create_task(session._look())  # `sync` would ask again
     await ticks()
     asked[1].set_result(RequestTimeout("slow"))
     await newer

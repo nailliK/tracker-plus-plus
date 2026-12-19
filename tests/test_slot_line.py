@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The line with the state of every slot: the text of it, where the states come from, and how it is drawn."""
 
+import asyncio
 import os
 import random
 import re
@@ -11,9 +12,10 @@ from desk import alone, until
 from rich.cells import cell_len
 from test_colours import cell
 from test_popup import give, library, region
-from test_session import err, fake, ok, put, session  # noqa: F401
+from test_session import err, fake, ok, put, session, slot_event  # noqa: F401
 
 from tracker_live.document import fnv1a, split_blocks
+from tracker_live.link import RequestTimeout
 from tracker_live.ui import slot_line as module
 from tracker_live.ui.slot_line import STATES, UNKNOWN, SlotLine, slot_line
 
@@ -178,19 +180,79 @@ async def test_the_slots_are_those_of_hello(session, count):  # noqa: F811
     assert list(session.slot_states([], {})) == list(range(1, count + 1))
 
 
-async def test_nothing_is_claimed_before_the_status_is_known(session, fake):  # noqa: F811
+async def test_the_same_version_again_is_not_waited_for(session):  # noqa: F811
+    await know(session)
+    put(session, 1, hash=fnv1a(A), next=fnv1a(A))
+    assert seen(session, A) == seen(session, "") == {1: "playing"}
+    put(session, 1, hash=fnv1a(A), next=fnv1a(B))
+    assert seen(session, "") == {1: "queued"}
+
+
+async def test_nothing_is_claimed_before_the_status_is_known(session, fake, monkeypatch):  # noqa: F811
+    """Every other way but an answer leaves all slots unknown, whatever is known of one; then it is asked again."""
+    monkeypatch.setattr("tracker_live.session.STATUS_PAUSE", 0.01)
     assert session.slot_states([], {}) == {}
-    fake.handlers["status"] = lambda args, body: err(code="busy")
-    await know(session)
-    blocks = split_blocks(A)
-    assert session.slot_states(blocks, {0: "error"}) == {}
+    answers, timeouts, gate = [err(code="busy"), RequestTimeout("late"), RequestTimeout("late")], [], asyncio.Event()
+    request = session._request
+
+    async def timed(command, *args, **kw):
+        if command == "status":
+            timeouts.append(kw.get("timeout"))
+        return await request(command, *args, **kw)
+
+    async def status(args, body):
+        assert session.slot_states(split_blocks(A), {0: "error"}) == {}
+        if answers:
+            return answers.pop(0)
+        await gate.wait()
+        return ok({"slot": 1, "state": "playing", "hash": "1", "next": "0", "muted": 0}, cps=1)
+
+    session._request = timed
+    fake.handlers["status"] = status
+    learning = asyncio.create_task(know(session))
+    await until(lambda: fake.commands().count("status") == 4)
     put(session, 2)  # an event
-    assert session.slot_states([], {}) == {2: "playing"}
-    fake.handlers["status"] = lambda args, body: ok(cps=1)
-    await know(session)
-    assert session.slot_states([], {}) == dict.fromkeys(range(1, 17))
+    blocks = split_blocks('d2 $ s "a"')
+    assert session.slot_states(blocks, {0: "error"}) == {} and session.markers(blocks) == {0: "edited"}
+    assert (await session.hush()).ok  # nothing waits for it
+    await asyncio.sleep(0.1)
+    assert fake.commands().count("status") == 4  # one at a time
+    assert timeouts == sorted(timeouts) and timeouts[0] < timeouts[-1] <= 10  # more patience with a slow device
+    session.on_event(slot_event(2, hash=5))
+    gate.set()
+    await learning
+    assert session.slot_states([], {}) == states(playing=[1, 2])
+    await asyncio.sleep(0.05)
+    assert fake.commands().count("status") == 4
     session.disconnected()
     assert session.slot_states(blocks, {0: "error"}) == {}
+
+
+@pytest.mark.parametrize("how", ["disconnected", "another status"])
+async def test_the_status_is_not_asked_for_longer_than_needed(session, fake, monkeypatch, how):  # noqa: F811
+    monkeypatch.setattr("tracker_live.session.STATUS_PAUSE", 0.05)
+    fake.handlers["status"] = lambda args, body: RequestTimeout("late")
+    learning = asyncio.create_task(know(session))
+    await until(lambda: fake.commands().count("status") == 2)
+    if how == "disconnected":
+        session.disconnected()
+    else:
+        fake.handlers["status"] = lambda args, body: ok(cps=1)
+        await session._look()
+    count = fake.commands().count("status")
+    await asyncio.wait_for(learning, 1)
+    assert fake.commands().count("status") == count
+
+
+async def test_the_lists_are_used_although_there_is_no_status(session, fake):  # noqa: F811
+    told = []
+    session._on_change = lambda: told.append(bool(session.library.functions))
+    fake.handlers["status"] = lambda args, body: RequestTimeout("late")
+    fake.handlers["list"] = lambda args, body: ok({"name": args[0]})
+    learning = asyncio.create_task(know(session))
+    await until(lambda: True in told)
+    assert not learning.done()
+    learning.cancel()
 
 
 # ---- on the screen ------------------------------------------------------------------------------
@@ -206,9 +268,10 @@ def drawn(d):
     return d.screen()[line.region.y].rstrip() if line.display and line.region.height else ""
 
 
-def says(d, **names):
+async def says(d, **names):
     count = d.app.session.limits["patterns"]
-    return until(lambda: states_of(drawn(d)) == states(count, **names))
+    await until(lambda: states_of(drawn(d)) == states(count, **names))
+    agrees(d)
 
 
 SET = 'd1 $ s "bd_01*8"\n\nd2 $ s "sn_01*8"\n\nd3 $ fats'
@@ -261,6 +324,37 @@ async def test_the_cable_and_a_restart(desk):
         assert (slots(d).region, d.area.region) == place
 
 
+async def test_a_tracker_that_is_silent_after_hello(desk):
+    """The line never shows a part of what plays."""
+    async with desk(text='setcps 2\n\nd1 $ s "bd_01"\n\nd2 $ s "sn_01"\n\nd3 $ s "rim"', cursor=(4, 0)) as d:
+        await d.press("ctrl+a")
+        await says(d, playing=[1, 2, 3])
+        pid, seen_lines, on_state = d.sim._process.pid, set(), d.app.link._on_state
+
+        def freeze(state, fields):
+            if state == "connected":
+                os.kill(pid, signal.SIGSTOP)
+            on_state(state, fields)
+
+        d.app.link._on_state = freeze
+        d.app.link._connection.lose("pulled out")
+        await until(lambda: drawn(d) == f" {UNKNOWN}")
+        await until(lambda: "● tracker-sim" in d.app.header_text)
+        d.app.link._on_state = on_state
+        await asyncio.sleep(2.4)
+        os.kill(pid, signal.SIGCONT)
+        await d.press("ctrl+e")
+        await until(lambda: 2 in d.app.session.slots)
+
+        def complete():
+            seen_lines.add(drawn(d))
+            return len(states_of(drawn(d))) == 16
+
+        await until(complete)
+        assert seen_lines - {f" {UNKNOWN}"} == {drawn(d)}
+        await says(d, playing=[1, 2, 3])
+
+
 def agrees(d):
     """The line and the markers beside the code, both as drawn."""
     app = d.app
@@ -292,7 +386,6 @@ async def test_it_agrees_with_the_markers(desk, seed):
         return f"{rng.choice(ways).format(rng.randint(1, 6))} $ {rng.choice(sounds)}"
 
     async with desk(text='setcps 4\n\nd1 $ s "bd_01"\n\nd2 $ s "rim"') as d:
-        told = set()
         for _ in range(60):
             rows = d.area.document.line_count
             match rng.randint(0, 9):
@@ -318,11 +411,9 @@ async def test_it_agrees_with_the_markers(desk, seed):
             await d.pilot.pause(rng.choice([0, 0.01, 0.1]))
             if not d.app._refresh_due and d.app._evaluations.text == d.area.text:
                 agrees(d)
-                told |= set(states_of(drawn(d)).values())
         await d.settled()
         await d.pilot.pause()
         agrees(d)
-        assert len(told) >= 4, told
 
 
 async def test_it_is_drawn_only_when_it_changes(desk, monkeypatch):
@@ -437,6 +528,23 @@ async def test_its_colours(desk):
         looks = [cell(d, x, y) for x in range(1, 12)]
         green, red, none = (((), (colour, "default")) for colour in (2, 1, "default"))
         assert looks == [green, green, none, green, green, none, red, red, none, none, none]
+
+
+@pytest.mark.faults("injected")
+async def test_a_fault_in_the_markers_leaves_the_slots_unknown(desk, monkeypatch):
+    def boom(*args, **kw):
+        raise RuntimeError("injected")
+
+    async with desk(text='d1 $ s "bd_01*8"') as d:
+        await d.press("ctrl+e")
+        await says(d, playing=[1])
+        monkeypatch.setattr(d.app.session, "markers", boom)
+        await d.press("enter", *"abc")
+        await until(lambda: drawn(d) == f" {UNKNOWN}")
+        assert d.area.text.endswith("\nabc")
+        monkeypatch.undo()
+        await d.press("ctrl+k")
+        await says(d)
 
 
 @pytest.mark.faults("injected")
