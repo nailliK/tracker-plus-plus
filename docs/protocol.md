@@ -285,6 +285,8 @@ section 8). `VOICES` 1 to `voices`, or 0.
 
 - 0 keeps the slot's current voice count; for a slot that has none yet it gives
   4, or the engine's maximum if lower.
+- Any other number is loaded exactly or refused with `range`, also if it is only
+  above the engine's maximum for the patch. The `synth` event reports that number.
 - The device replies `ok` at once if the request is valid and the load is
   started, then sends a `synth` event when the load finishes or fails.
 - While loading, only that slot is silent. Patterns keep running.
@@ -451,7 +453,9 @@ The sound names the editor shows and completes (`name` in the lists) are
 already shortened by the device. The rule works on UTF-8 bytes, not characters:
 
 - A patch name loses a `.patch` ending, in any case, unless the name is only
-  `.patch`. (A sample name loses its extension, the part after the last `.`.)
+  `.patch`. (A sample name loses its extension, the last `.` and what follows,
+  unless that is the whole name: `.wav` keeps its text. The reference is
+  `sampleToken` in engine/core/mapping.cpp.)
 - Only ASCII letters are lowered. Letters, digits, `-`, `_` and `.` are kept;
   every other byte becomes `_`, so `é` (two bytes) becomes two underscores:
   `Café Pad` is `caf___pad`.

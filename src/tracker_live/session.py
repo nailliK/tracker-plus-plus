@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Literal
@@ -151,8 +151,12 @@ class Session:
         self.notice = ""
         self._loads: dict[int, list[_Load]] = {}  # in order; one `synth` event ends the oldest armed one
         self._observers: dict[int, list[asyncio.Future[Message]]] = {}  # wait for any `synth` event
-        self._synths_known = False  # False from a disconnection until `list synths` has been read
-        self._listing: list[asyncio.Future[None]] = []  # list fetches under way
+        # Whether a slot's entry in `library.synths`, or that it has none, is right: what its last `synth`
+        # event said of it (a failure leaves it unknown), or, if no event is newer than the last reply to
+        # `list synths`, whether there was such a reply since connecting.
+        self._synths_known = False
+        self._synths_heard: dict[int, bool] = {}
+        self._synth_watchers: list[set[int]] = []  # slots whose event came while `list synths` was asked
         self._status_watchers: list[set[int]] = []  # slots whose event came while `status` was asked
         self._fetching: asyncio.Task[None] | None = None
         self._fetch_again = False
@@ -179,6 +183,7 @@ class Session:
         self.slots = {}
         self.cps = None
         self._synths_known = False  # the Tracker may have restarted: what it holds is unknown
+        self._synths_heard = {}
         waiting = [w.future for ws in self._loads.values() for w in ws]
         waiting += [f for fs in self._observers.values() for f in fs]
         for future in waiting:
@@ -188,6 +193,7 @@ class Session:
         self._observers = {}
         if self._fetching:
             self._fetching.cancel()
+            self._fetching = None  # it may take a moment to end: an event must not count on it
         self._fetch_again = False
         self._on_change()
 
@@ -212,9 +218,7 @@ class Session:
         elif m.name == "synth":
             self._synth_event(m)
         elif m.name == "library":
-            self._fetch_again = True
-            if self._fetching is None or self._fetching.done():
-                self._fetching = asyncio.get_running_loop().create_task(self._fetch_lists())
+            self._fetch_soon()
         elif m.name == "warn":
             self.notice = f.get("msg", "")
             self._on_change()
@@ -224,17 +228,24 @@ class Session:
             number = int(m.fields["slot"])
         except (KeyError, ValueError):
             return
-        if m.fields.get("ok") == "1":
+        loaded = m.fields.get("ok") == "1"
+        self._synths_heard[number] = loaded
+        for watcher in self._synth_watchers:
+            watcher.add(number)
+        if loaded:
             entry = {k: v for k, v in m.fields.items() if k != "ok"}
             others = [s for s in self.library.synths if s.get("slot") != str(number)]
             self.library.synths = sorted([*others, entry], key=lambda s: int(s.get("slot", "0")))
             self._on_change()
+        else:
+            # The slot has its previous patch "if possible", or none. No `library` event follows: ask.
+            self._fetch_soon()
         # The device replies to a load before it sends its event, but an event can wait in its queue while
         # later replies go first: a success must name what was asked, or it is an earlier load's. A failure
         # has no name, so a late one can't be told apart: it goes to the oldest load.
         waiting = self._loads.get(number, [])
         for i, load in enumerate(waiting):
-            if load.armed and (m.fields.get("ok") != "1" or _answers(load, m.fields)):
+            if load.armed and (not loaded or _answers(load, m.fields)):
                 del waiting[i]
                 if not load.future.done():
                     load.future.set_result(m)
@@ -243,40 +254,80 @@ class Session:
             if not future.done():
                 future.set_result(m)
 
+    def _fetch_soon(self) -> None:
+        self._fetch_again = True
+        if self._fetching is None or self._fetching.done():
+            self._fetching = asyncio.get_running_loop().create_task(self._fetch_lists())
+
     async def _fetch_lists(self) -> None:
-        # One fetch for a burst of `library` events; one more if one comes while fetching.
-        try:
-            while self._fetch_again:
-                self._fetch_again = False
+        # One fetch for a burst of events; one more if one comes while fetching, also if this one fails.
+        while self._fetch_again:
+            self._fetch_again = False
+            try:
                 await self._load_lists()
                 self._on_change()
-        except (LinkDown, RequestTimeout) as e:
-            _log.info("the lists were not fetched: %s", e)
-        except Exception:
-            _log.exception("the lists were not fetched")
+            except Exception:
+                _log.exception("the lists were not fetched")
 
     async def _load_lists(self) -> None:
-        names = ("instruments", "synths", "patches", "functions")
-        done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        self._listing.append(done)
+        """Ask for all lists. Each is used when its reply comes, whatever becomes of the others."""
+        names = ("instruments", "patches", "functions")
+        results = await asyncio.gather(
+            self._load_synths(), *(self._load_list(n) for n in names), return_exceptions=True
+        )
+        for name, e in zip(("synths", *names), results):
+            if isinstance(e, (LinkDown, RequestTimeout)):
+                _log.info("the list of %s was not fetched: %s", name, e)
+            elif isinstance(e, Exception):
+                _log.error("the list of %s was not fetched", name, exc_info=e)
+
+    async def _load_list(self, name: str) -> None:
+        epoch = self._epoch
+        reply = await self._request("list", name)
+        if reply.ok and epoch == self._epoch:
+            setattr(self.library, name, reply.items)
+
+    async def _load_synths(self) -> bool:
+        """Ask for `list synths`. False if the Tracker refused.
+
+        A slot whose event came meanwhile may have changed after the device wrote its item. After a success
+        the event says what it holds. After a failure nothing does, until a list that was asked for later.
+        """
+        newer: set[int] = set()
+        self._synth_watchers.append(newer)
         epoch = self._epoch
         try:
-            replies = await asyncio.gather(*(self._request("list", n) for n in names))
-            if epoch != self._epoch:
-                return
-            for name, reply in zip(names, replies):
-                if reply.ok:
-                    setattr(self.library, name, reply.items)
-            self._synths_known = self._synths_known or replies[1].ok
+            reply = await self._request("list", "synths")
         finally:
-            self._listing.remove(done)
-            done.set_result(None)
+            # By identity: `remove` would take the first set that is equal, such as another empty one.
+            self._synth_watchers = [w for w in self._synth_watchers if w is not newer]
+        if epoch != self._epoch:
+            return True  # about a connection that is gone: nothing is learned, but it can be asked again
+        if not reply.ok:
+            return False
+        keep = {str(n) for n in newer if self._synths_heard.get(n, True)}
+        synths = [s for s in self.library.synths if s.get("slot") in keep]
+        synths += [s for s in reply.items if s.get("slot") not in keep]
+        self.library.synths = sorted(synths, key=lambda s: int(s.get("slot", "0")))
+        self._synths_heard = {n: known for n, known in self._synths_heard.items() if n in newer}
+        self._synths_known = True
+        self._on_change()
+        return True
 
-    async def _synths_current(self) -> bool:
-        """Whether `library.synths` is the Tracker's now. After a disconnection, once it has been read."""
-        while not self._synths_known and self._listing:
-            await asyncio.wait(list(self._listing))
-        return self._synths_known
+    def _knows_synth(self, slot: int) -> bool:
+        return self._synths_heard.get(slot, self._synths_known)
+
+    async def _learn_synths(self, slots: Iterable[int]) -> None:
+        """Ask what these slots hold if that is unknown. If there is no answer, it stays unknown."""
+        slots = list(slots)
+        try:
+            while not all(self._knows_synth(n) for n in slots):
+                if not await self._load_synths():
+                    return
+        except (LinkDown, RequestTimeout) as e:
+            _log.info("the synths are unknown: %s", e)
+        except Exception:
+            _log.exception("the synths are unknown")
 
     async def _load_status(self) -> None:
         """Ask for `status`. A slot whose event came meanwhile is newer than the reply: it stays."""
@@ -385,7 +436,8 @@ class Session:
                         break
                     if not (patient and reply.fields.get("code") == "busy"):
                         return _failure(reply)
-                    other = await asyncio.wait_for(seen, max(0.0, deadline - loop.time()))  # someone else's load
+                    await asyncio.wait_for(seen, max(0.0, deadline - loop.time()))  # someone else's load
+                    await asyncio.wait_for(self._learn_synths([slot]), max(0.0, deadline - loop.time()))
                 except TimeoutError:
                     return too_late
             finally:
@@ -396,8 +448,7 @@ class Session:
                 for future in (load.future, seen):
                     if future.done() and not future.cancelled():
                         future.exception()  # seen, even if nobody waited for it
-            # What the library holds counts if it is the Tracker's now, or if that load's event just said so.
-            if (self._synths_known or other.fields.get("ok") == "1") and self._has_synth(slot, name, voices):
+            if self._has_synth(slot, name, voices):
                 return Outcome(True, f"synth {slot} ok")
         if event.fields.get("ok") == "1":
             return Outcome(True, f"synth {slot} ok")
@@ -427,16 +478,16 @@ class Session:
                 results[index[id(b)]] = Outcome(False, str(e))
                 continue
             loads[line.slot] = (b, line.name, line.voices)
-        known = await self._synths_current() if loads else True
-        loads = {
-            slot: load for slot, load in loads.items() if not (known and self._has_synth(slot, load[1], load[2]))
-        }
         setcps = [b for b in blocks if b.kind == "setcps"][-1:]
         patterns = last_patterns(blocks)
-        planned = [*setcps, *(b for b, _, _ in loads.values()), *patterns]
 
         if setcps:
             await run(setcps[0], lambda: self._eval(setcps[0]))
+        if not timed_out:
+            await self._learn_synths(loads)
+        # Compared only now, so that events that came meanwhile count.
+        loads = {slot: load for slot, load in loads.items() if not self._has_synth(slot, load[1], load[2])}
+        planned = [*setcps, *(b for b, _, _ in loads.values()), *patterns]
         if not timed_out:
             await asyncio.gather(
                 *(
@@ -456,6 +507,9 @@ class Session:
         return [(blocks[i], results[i]) for i in sorted(results)]
 
     def _has_synth(self, slot: int, name: str, voices: int | None) -> bool:
+        """Whether the slot is known to hold this now. False also if what it holds is unknown."""
+        if not self._knows_synth(slot):
+            return False
         for s in self.library.synths:
             if s.get("slot") != str(slot) or not _same_patch(name, s):
                 continue
