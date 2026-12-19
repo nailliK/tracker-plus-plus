@@ -162,7 +162,11 @@ class CodeArea(TextArea):
         if code_width + MARKER_GAP + marker_width > width:
             return strip
         left = strip.crop(0, width - marker_width)
-        return Strip([*left, Segment(text, Style(color=colour))], width)
+        # Keep the row's own background (it depends on the theme): the blank
+        # cell just before the marker has it.
+        row_style = list(left)[-1].style
+        background = row_style.bgcolor if row_style else None
+        return Strip([*left, Segment(text, Style(color=colour, bgcolor=background))], width)
 
 
 class CodeAreaApp(App):

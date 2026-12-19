@@ -136,3 +136,19 @@ async def test_cut_takes_selection_or_whole_line():
         await pilot.press("ctrl+u")
         assert area.text == ""
         assert app.received == []
+
+
+async def test_marker_keeps_the_row_background_and_uses_its_colour():
+    app = Host()
+    async with app.run_test(size=(60, 10)) as pilot:
+        area = app.query_one(CodeArea)
+        area.set_markers({1: ("▶ playing", "green")})
+        await pilot.pause()
+        row = cells(area, 1)
+        marker_start = len(row) - len("▶ playing")
+        blank_bg = row[marker_start - 1][1]
+        assert blank_bg is not None
+        assert {bg for _, bg in row[marker_start:]} == {blank_bg}
+        marker_segment = list(area.render_line(1))[-1]
+        assert marker_segment.text == "▶ playing"
+        assert marker_segment.style.color.name == "green"
