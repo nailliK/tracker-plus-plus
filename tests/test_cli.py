@@ -20,6 +20,7 @@ import pytest
 from tracker_live import cli, simproc
 
 LIMIT = 30.0
+ESCAPE_DELAY = 500  # ms
 MAIN = "import sys; from tracker_live import cli; sys.exit(cli.main(sys.argv[1:]))"
 
 
@@ -31,6 +32,8 @@ class Terminal:
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         self.before = termios.tcgetattr(self.slave)
         env = {**os.environ, "TERM": "xterm-256color", "HOME": str(home), "TMPDIR": str(home)}
+        # On a busy computer a key's bytes may come apart. After 100 ms Textual takes an arrow for Escape and text.
+        env["ESCDELAY"] = str(ESCAPE_DELAY)
         self.process = subprocess.Popen(
             [sys.executable, "-c", code, *args],
             stdin=self.slave, stdout=self.slave, stderr=self.slave, env=env, start_new_session=True,
@@ -38,6 +41,7 @@ class Terminal:
             preexec_fn=(lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) if controlling else None,
         )
         self.home, self.output = home, b""
+        self.escaped = 0.0  # when Escape was typed last, and nothing since
 
     def read(self, quiet=0.02):
         """Until nothing has come for so many seconds."""
@@ -54,7 +58,10 @@ class Terminal:
             self.read(quiet)
 
     def type(self, data):
+        if self.escaped and not data.startswith(b"\x1b"):  # too early, it would be a part of the same key
+            time.sleep(max(0, self.escaped + ESCAPE_DELAY / 1000 + 0.3 - time.monotonic()))
         os.write(self.master, data)
+        self.escaped = time.monotonic() if data.endswith(b"\x1b") else 0.0
 
     def ended(self):
         end = time.monotonic() + LIMIT
