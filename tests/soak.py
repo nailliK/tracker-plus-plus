@@ -608,7 +608,9 @@ class Soak:
             periods[n] = max(self.period(body) for body in bodies) if item["state"] == "playing" else 0
         since, before, versions = time.monotonic(), self.notes.read(), self.ledger.wanted.copy()
         cycle = 1 / self.app.session.cps
+        # Without what was edited at random, as nobody knows here how that sounds.
         silent = {n for n, period in periods.items() if period and n not in self.ledger.muted}
+        audible = len(silent)
         # One cycle more, and a moment for what is under way.
         while silent and time.monotonic() < since + max(periods[n] for n in silent) * cycle + cycle + 1:
             await asyncio.sleep(0.05)
@@ -624,7 +626,7 @@ class Soak:
             need(codes or loads, f"d{n} is silent without a reason:", self.ledger.bodies.get(self.ledger.wanted.get(n)))
             for code in codes:
                 self.done[f"silent slots with a reason: {code}"] += 1
-        self.done["slots heard"] += len(periods) - len(silent)
+        self.done["slots heard"] += audible - len(silent)
         quiet = [n for n in range(1, 17) if n in self.ledger.muted or n not in periods]
         before = self.notes.read()
         await asyncio.sleep(0.3)
