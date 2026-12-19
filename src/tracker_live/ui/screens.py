@@ -16,6 +16,7 @@ from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
+from textual.geometry import Region
 from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 
@@ -104,6 +105,14 @@ class Bottom(Over):
 class PromptLine(Input):
     """Pastes the first line of the system's clipboard. Every key has its effect before the next one."""
 
+    @guarded()
+    def on_resize(self) -> None:
+        self._show_cursor()
+
+    def _show_cursor(self) -> None:
+        """It is at the end at first. Textual shows it only when it moves, and not for the first text there is."""
+        self.scroll_to_region(Region(self._cursor_offset, 0, 1, 1), force=True, animate=False)
+
     async def _on_key(self, event: events.Key) -> None:
         if await run_bindings(self, event):
             event.prevent_default()
@@ -122,6 +131,7 @@ class PromptLine(Input):
         line = text.lstrip("\r\n").splitlines()
         if line and self.is_attached:
             self.replace(line[0], *sorted(self.selection))
+            self._show_cursor()
 
 
 class PromptScreen(Bottom):

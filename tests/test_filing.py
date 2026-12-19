@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 
 import pytest
 from desk import alone, until
+from textual import events
 
 from tracker_live import files, recovery
 from tracker_live.recovery import Recovery
@@ -674,3 +675,41 @@ async def test_after_a_hush_the_lights_go_out_whatever_fails(desk, monkeypatch, 
             await until(lambda: d.lit(0) == "" and d.app._lit_timer is None)
         else:
             await until(lambda: d.marker(0) == "")
+
+
+# ---- long names --------------------------------------------------------------------------------
+
+
+async def test_a_long_name_is_shown_from_its_end(tmp_path, monkeypatch):
+    """With the cursor there, also after the window has another size."""
+    monkeypatch.chdir(tmp_path)
+    name = "no/" + "".join(f"{i:03}/" for i in range(40)) + "end.tidal"
+    async with alone(tmp_path, text="a") as d:
+        await d.press("ctrl+o")
+        await d.asked("Save as:")
+        d.app.post_message(events.Paste(name))
+        await d.press("enter")
+        await until(lambda: "was not saved" in d.app.status_text)
+        await d.press("ctrl+o")
+        await d.asked("Save as:")
+        for width in (80, 60, 100):
+            await d.pilot.resize_terminal(width, 24)
+            await until(lambda: d.bottom.endswith("038/039/end.tidal"))
+            line = d.app.focused
+            assert line.cursor_position == len(name)
+            assert len(d.screen()[-2].rstrip()) == width - 2  # then the cursor, then the margin
+        await d.press("2")
+        assert d.bottom.endswith("039/end.tidal2")
+        await d.press("home")
+        await until(lambda: d.bottom.startswith("Save as: no/000/"))
+
+
+async def test_a_long_name_to_open_too(tmp_path):
+    async with alone(tmp_path) as d:
+        await d.press("ctrl+r")
+        await d.asked("Open:")
+        d.app.post_message(events.Paste("/".join(f"{i:03}" for i in range(40)) + "/end.tidal"))
+        await until(lambda: d.bottom.endswith("039/end.tidal"))
+        for width in (60, 100):
+            await d.pilot.resize_terminal(width, 24)
+            await until(lambda: d.bottom.endswith("039/end.tidal"), 3)
