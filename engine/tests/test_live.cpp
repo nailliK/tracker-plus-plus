@@ -1117,8 +1117,8 @@ void testChordModifiers() {
         {"n \"c'maj'4'x2\"", "! 'x2' is not a chord modifier (a number, i, o or d1) @ x2"},
         {"n \"c'maj'iio\"", "! 'iio' is not a chord modifier (a number, i, o or d1) @ iio"},
         {"n \"c'maj'4.5\"", "! '4.5' is not a chord modifier (a number, i, o or d1) @ 4.5"},
-        {"n \"c'mni7'4\"", "! chord name not supported yet @ mni7"},
-        {"n \"c'<maj mni7>'4\"", "! chord name not supported yet @ mni7", 2},
+        {"n \"c'mni7'4\"", "! no chord is named 'mni7' @ mni7"},
+        {"n \"c'<maj mni7>'4\"", "! no chord is named 'mni7' @ mni7", 2},
         {"n \"h'maj'4\"", "! 'h' is not a note name @ h"},
         {"n \"c'maj' e\"", "! mini-notation: a chord modifier belongs after ' @  e\""},
         {"n \"c''4\"", "! mini-notation: a chord name belongs after ' @ ''4\""},
@@ -1128,6 +1128,92 @@ void testChordModifiers() {
         {"n \"c'maj'2 .. e\"", "! mini-notation: a chord can't be in a range @ e\""},
         {"n \"c'maj .. e\"", "! a chord can't be in a range @ c'maj"},
         {"s \"c'maj'2\"", "! a chord is not allowed in a String pattern @ c'maj'2"},
+    };
+    expectNotesOf(cases);
+}
+
+// Every chord name of Tidal 1.10 with its notes, by itself, with a number, in a group and behind a long root.
+void testChordNames() {
+    static const char* const chords[][2] = {
+        {"major", "0 4 7"}, {"maj", "0 4 7"}, {"M", "0 4 7"}, {"aug", "0 4 8"}, {"plus", "0 4 8"}, {"sharp5", "0 4 8"},
+        {"six", "0 4 7 9"}, {"6", "0 4 7 9"}, {"sixNine", "0 4 7 9 14"}, {"six9", "0 4 7 9 14"},
+        {"sixby9", "0 4 7 9 14"}, {"6by9", "0 4 7 9 14"}, {"major7", "0 4 7 11"}, {"maj7", "0 4 7 11"},
+        {"M7", "0 4 7 11"}, {"major9", "0 4 7 11 14"}, {"maj9", "0 4 7 11 14"}, {"M9", "0 4 7 11 14"},
+        {"add9", "0 4 7 14"}, {"major11", "0 4 7 11 14 17"}, {"maj11", "0 4 7 11 14 17"}, {"M11", "0 4 7 11 14 17"},
+        {"add11", "0 4 7 17"}, {"major13", "0 4 7 11 14 21"}, {"maj13", "0 4 7 11 14 21"}, {"M13", "0 4 7 11 14 21"},
+        {"add13", "0 4 7 21"}, {"dom7", "0 4 7 10"}, {"dom9", "0 4 7 14"}, {"dom11", "0 4 7 17"}, {"dom13", "0 4 7 21"},
+        {"sevenFlat5", "0 4 6 10"}, {"7f5", "0 4 6 10"}, {"sevenSharp5", "0 4 8 10"}, {"7s5", "0 4 8 10"},
+        {"sevenFlat9", "0 4 7 10 13"}, {"7f9", "0 4 7 10 13"}, {"nine", "0 4 7 10 14"}, {"eleven", "0 4 7 10 14 17"},
+        {"11", "0 4 7 10 14 17"}, {"thirteen", "0 4 7 10 14 17 21"}, {"13", "0 4 7 10 14 17 21"}, {"minor", "0 3 7"},
+        {"min", "0 3 7"}, {"m", "0 3 7"}, {"diminished", "0 3 6"}, {"dim", "0 3 6"}, {"minorSharp5", "0 3 8"},
+        {"msharp5", "0 3 8"}, {"mS5", "0 3 8"}, {"minor6", "0 3 7 9"}, {"min6", "0 3 7 9"}, {"m6", "0 3 7 9"},
+        {"minorSixNine", "0 3 9 7 14"}, {"minor69", "0 3 9 7 14"}, {"min69", "0 3 9 7 14"},
+        {"minSixNine", "0 3 9 7 14"}, {"m69", "0 3 9 7 14"}, {"mSixNine", "0 3 9 7 14"}, {"m6by9", "0 3 9 7 14"},
+        {"minor7flat5", "0 3 6 10"}, {"minor7f5", "0 3 6 10"}, {"min7flat5", "0 3 6 10"}, {"min7f5", "0 3 6 10"},
+        {"m7flat5", "0 3 6 10"}, {"m7f5", "0 3 6 10"}, {"minor7", "0 3 7 10"}, {"min7", "0 3 7 10"}, {"m7", "0 3 7 10"},
+        {"minor7sharp5", "0 3 8 10"}, {"minor7s5", "0 3 8 10"}, {"min7sharp5", "0 3 8 10"}, {"min7s5", "0 3 8 10"},
+        {"m7sharp5", "0 3 8 10"}, {"m7s5", "0 3 8 10"}, {"minor7flat9", "0 3 7 10 13"}, {"minor7f9", "0 3 7 10 13"},
+        {"min7flat9", "0 3 7 10 13"}, {"min7f9", "0 3 7 10 13"}, {"m7flat9", "0 3 7 10 13"}, {"m7f9", "0 3 7 10 13"},
+        {"minor7sharp9", "0 3 7 10 15"}, {"minor7s9", "0 3 7 10 15"}, {"min7sharp9", "0 3 7 10 15"},
+        {"min7s9", "0 3 7 10 15"}, {"m7sharp9", "0 3 7 10 15"}, {"m7s9", "0 3 7 10 15"}, {"diminished7", "0 3 6 9"},
+        {"dim7", "0 3 6 9"}, {"minor9", "0 3 7 10 14"}, {"min9", "0 3 7 10 14"}, {"m9", "0 3 7 10 14"},
+        {"minor11", "0 3 7 10 14 17"}, {"min11", "0 3 7 10 14 17"}, {"m11", "0 3 7 10 14 17"},
+        {"minor13", "0 3 7 10 14 17 21"}, {"min13", "0 3 7 10 14 17 21"}, {"m13", "0 3 7 10 14 17 21"},
+        {"minorMajor7", "0 3 7 11"}, {"minMaj7", "0 3 7 11"}, {"mmaj7", "0 3 7 11"}, {"one", "0"}, {"1", "0"},
+        {"five", "0 7"}, {"5", "0 7"}, {"sus2", "0 2 7"}, {"sus4", "0 5 7"}, {"sevenSus2", "0 2 7 10"},
+        {"7sus2", "0 2 7 10"}, {"sevenSus4", "0 5 7 10"}, {"7sus4", "0 5 7 10"}, {"nineSus4", "0 5 7 10 14"},
+        {"ninesus4", "0 5 7 10 14"}, {"9sus4", "0 5 7 10 14"}, {"sevenFlat10", "0 4 7 10 15"}, {"7f10", "0 4 7 10 15"},
+        {"nineSharp5", "0 1 13"}, {"9sharp5", "0 1 13"}, {"9s5", "0 1 13"}, {"minor9sharp5", "0 1 14"},
+        {"minor9s5", "0 1 14"}, {"min9sharp5", "0 1 14"}, {"min9s5", "0 1 14"}, {"m9sharp5", "0 1 14"},
+        {"m9s5", "0 1 14"}, {"sevenSharp5flat9", "0 4 8 10 13"}, {"7s5f9", "0 4 8 10 13"},
+        {"minor7sharp5flat9", "0 3 8 10 13"}, {"m7sharp5flat9", "0 3 8 10 13"}, {"elevenSharp", "0 4 7 10 14 18"},
+        {"11s", "0 4 7 10 14 18"}, {"minor11sharp", "0 3 7 10 14 18"}, {"m11sharp", "0 3 7 10 14 18"},
+        {"m11s", "0 3 7 10 14 18"},
+    };
+    LEXPECT(sizeof chords / sizeof chords[0] == 134, "%zu chord names", sizeof chords / sizeof chords[0]);
+    for (const auto& c : chords) {
+        const std::string name = c[0], notes = c[1], count = std::to_string(1 + std::count(notes.begin(), notes.end(), ' '));
+        for (const std::string& code : {"c'" + name, "c'" + name + "'" + count, "c'<" + name + ">", "c'<" + name + " maj>'" + count,
+                                        "'" + name, "0'" + name, "cnn5'" + name}) {
+            const std::string got = notesOf("n \"" + code + "\"");
+            LEXPECT(got == notes, "%s: [%s], want [%s]", code.c_str(), got.c_str(), c[1]);
+            char buf[64];
+            Renderer r(buf, sizeof buf);
+            r.expr(gEdit, gEdit.at(gEdit.block[0]).first);
+            LEXPECT("n \"" + code + "\"" == buf, "%s is written as %s", code.c_str(), buf);
+        }
+    }
+    static const NotesCase cases[] = {
+        // the how-to's and the documentation's
+        {"n \"c'min9'8\"", "0 3 7 10 14 12 15 19"},
+        {"n \"c'min9'4\"", "0 3 7 10"},
+        {"n \"e'7sus4'8\"", "4 9 11 14 16 21 23 26"},
+        {"n \"a'm9'8\"", "9 12 16 19 23 21 24 28"},
+        {"note \"<c'min9'8 e'7sus4'8>\"", "0 3 7 10 14 12 15 19|4 9 11 14 16 21 23 26", 2},
+        {"n \"c'min9'o\"", "-12 -5 3 10 14"},
+        {"n \"c'6by9'd3\"", "-5 0 4 9 14"},
+        // names that begin with a digit, or are only digits
+        {"n \"c'6*2 c'11'2 c'5!2\"", "0 4 7 9|0 4 7 9|0 4|0 7|0 7"},
+        {"n \"c'<6 13>'<3 2>\"", "0 4 7|0 4", 2},
+        {"n \"7'7f5 11'11s'3\"", "7 11 13 17|11 15 18"},
+        {"n \"c'1 c'1'1\"", "0|0"},
+        {"n \"c'm c'M\"", "0 3 7|0 4 7"},  // capitals count
+        {"n \"c'm7sharp5flat9'i\"", "3 8 10 13 12"},
+        {"arp \"up\" $ n \"c'm69\"", "0|3|9|7|14"},  // in Tidal's order
+        {"s \"a_name_with_16ch\"", "! mini-notation: word too long (max 15 chars) or too many words @ a_name_with_16ch\""},
+        // not names
+        {"n \"c'mni7\"", "! no chord is named 'mni7' @ c'mni7"},
+        {"n \"c'Maj\"", "! no chord is named 'Maj' @ c'Maj"},
+        {"n \"c'9\"", "! no chord is named '9' @ c'9"},
+        {"n \"c'm7#5\"", "! no chord is named 'm7#5' @ c'm7#5"},
+        {"n \"c'7-5\"", "! no chord is named '7-5' @ c'7-5"},
+        {"n \"c'maj7.5'4\"", "! no chord is named 'maj7.5' @ maj7.5"},
+        {"n \"c'mni7'4\"", "! no chord is named 'mni7' @ mni7"},
+        {"n \"c'<maj mni7>'4\"", "! no chord is named 'mni7' @ mni7", 2},
+        {"n \"c'7+5\"", "! mini-notation: unexpected character @ +5\""},
+        {"n \"c'\"", "! mini-notation: a chord name belongs after ' @ '\""},
+        {"n \"c'+5\"", "! mini-notation: a chord name belongs after ' @ '+5\""},
+        {"n \"c'minor7sharp5flat9x\"", "! mini-notation: chord name too long or too many words @ minor7sharp5flat9x\""},
     };
     expectNotesOf(cases);
 }
@@ -1819,6 +1905,7 @@ void testLive(int& pass, int& fail) {
     testLongSession();
     testLongSessionOfChords();
     testChordModifiers();
+    testChordNames();
     testChordNodes();
     testArpModes();
     testLargePool();

@@ -330,6 +330,12 @@ def test_a_chord_at_once_with_modifiers(sim):
     assert sorted(cycles) == [[60, 64, 67, 72, 76], [63, 67, 72]]  # it can begin in an odd cycle
 
 
+def test_chords_as_in_the_how_to(sim):
+    notes = synth_notes(sim, "d1 $ n \"<c'min9'8 e'7sus4'8>\" # s \"syn4\"")
+    cycles = [sorted(n for ms, n in notes if round(ms / 1000) == c) for c in (0, 1)]
+    assert sorted(cycles) == [[60, 63, 67, 70, 72, 74, 75, 79], [64, 69, 71, 74, 76, 81, 83, 86]]
+
+
 def test_arp_modes_as_in_the_how_to(sim):
     """The four modes take turns, one cycle each, whichever of them is the first to be heard."""
     notes = synth_notes(sim, 'd1 $ arp "<pinkyup down thumbup up>" $ n "c\'maj e\'min" # s "syn4"', cycles=4)

@@ -61,6 +61,7 @@ struct MiniParser {
     int base;
     Error& err;
     int depth = 0;
+    int maxWord = kMaxWordLen;  // kMaxStringLen inside a chord's name
 
     MiniParser(Program& p, const char* t, int l, int b, Error& e)
         : prog(p), s(t), len(l), base(b), err(e) {}
@@ -133,14 +134,14 @@ struct MiniParser {
 
     static bool opensGroup(char c) { return c == '[' || c == '<' || c == '{'; }
 
-    // Ends at the first quote if it is the root of a chord with more to it than root'name.
+    // Ends at the first quote if it is the root of a chord with more to it than root'name, or a long or no name.
     uint16_t word() {
         int st = i;
         int quote = 0, quotes = 0;
         for (; wordChar(i); i++)
             if (s[i] == '\'' && quotes++ == 0) quote = i;
-        if (quotes > 1 || (quotes && quote == i - 1 && opensGroup(peek()))) i = quote;
-        int id = prog.intern(s + st, i - st);
+        if (quotes > 1 || (quotes && (i - st > maxWord || quote == i - 1))) i = quote;
+        int id = i - st > maxWord ? -1 : prog.intern(s + st, i - st);
         if (id < 0) {
             i = st;
             fail("word too long (max 15 chars) or too many words");
@@ -304,7 +305,10 @@ struct MiniParser {
             }
             uint16_t t;
             if (opensGroup(peek())) {
+                const int outside = maxWord;
+                maxWord = kMaxStringLen;
                 t = term();
+                maxWord = outside;
                 if (!ok()) return 0;
             } else {
                 while (peek() != '\'' && wordChar(i)) i++;
@@ -316,7 +320,7 @@ struct MiniParser {
                 const int id = prog.intern(s + st, i - st);
                 if (id < 0) {
                     i = st;
-                    fail("word too long (max 15 chars) or too many words");
+                    fail(parts ? "chord modifier too long or too many words" : "chord name too long or too many words");
                     return 0;
                 }
                 if (!(t = node(Kind::MWord))) return 0;

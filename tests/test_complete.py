@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from tracker_live.complete import Candidate, Context, candidates, context_at, name_end, on_synth_line
+from tracker_live.complete import CHORDS, Candidate, Context, candidates, context_at, name_end, on_synth_line
 from tracker_live.session import Library
 
 
@@ -37,6 +37,14 @@ def at_cursor(marked: str):
         ('d1 $ arp "pin|" $ n "0"', "arp", "pin"),
         ('d1 $ n (arp "<up down&|', "arp", "down&"),
         ('d1 $ arp (slow 2 "|', "arp", ""),
+        ("d1 $ n \"c'mi|", "chord", "mi"),
+        ("d1 $ note \"0 <e4'7s|>\"", "chord", "7s"),
+        ("d1 $ up \"c'|\"", "chord", ""),
+        ("d1 $ arp \"up\" $ n (slow 2 \"c'maj*2 cs5'm|", "chord", "m"),
+        ("d1 $ n \"<c e>'ma|\"", "chord", "ma"),
+        ("d1 $ n \"'ma|\"", "chord", "ma"),
+        ("d1 $ n \"c'<maj mi|>\"", "chord", "mi"),
+        ("d1 $ n \"c'<maj mi|>'4\"", "chord", "mi"),
     ],
 )
 def test_context(text, kind, prefix):
@@ -69,6 +77,16 @@ def test_context(text, kind, prefix):
         'd1 $ n (slow 2 "0 c|"',
         'd1 $ s "kick"\n  # n "c|"',
         'd1 $ s\n\n"ki|"',
+        "d1 $ n \"c'maj'i|\"",
+        "d1 $ n \"c'maj'<4 i|>\"",
+        "d1 $ n \"c'<maj min>'i|\"",
+        "d1 $ n \"c'maj*2|\"",
+        "d1 $ n \"c'maj . e|\"",
+        "d1 $ n \"<c'maj e|>\"",
+        "d1 $ gain \"c'ma|\"",
+        "d1 $ n \"c'maj'<4 5>'i|\"",
+        "d1 $ n \"<c e>'<maj min>'i|\"",
+        "d1 $ n \"c*2'ma|\"",
     ],
 )
 def test_no_completion_here(text):
@@ -196,6 +214,18 @@ def test_arp_modes():
     assert {c.text for c in got[3:]} == {"downup", "down&up", "pinkyup", "pinkyupdown", "thumbup", "thumbupdown"}
     text, offset = at_cursor('d1 $ arp "<u|p&down down>"')
     assert text[name_end(text, offset, "arp") :] == ' down>"'
+
+
+def test_chords():
+    def offered(prefix):
+        return [c.text for c in candidates(Context("chord", prefix, 0), Library(instruments=[{"name": "min_bass"}]))]
+
+    assert candidates(Context("chord", "7sus4", 0), LIB) == [Candidate("7sus4", "0 5 7 10")]
+    assert offered("min9") == ["min9", "min9sharp5", "min9s5"]
+    # what was typed comes first if it is a name: Enter must not make another chord of it
+    assert all(offered(name)[0] == name for name in CHORDS)
+    text, offset = at_cursor("d1 $ n \"c'm|in7'4 e\"")
+    assert text[name_end(text, offset, "chord") :] == "'4 e\""
 
 
 def test_limit():

@@ -22,12 +22,65 @@ ARP_MODES = (
     "up", "down", "updown", "downup", "up&down", "down&up", "converge", "diverge", "disconverge",
     "pinkyup", "pinkyupdown", "thumbup", "thumbupdown",
 )  # fmt: skip
+# The notes behind each name. Those with the same notes are aliases. As in the engine (kChords).
+CHORDS = {name: notes for names, notes in (
+    ("major maj M", "0 4 7"),
+    ("aug plus sharp5", "0 4 8"),
+    ("six 6", "0 4 7 9"),
+    ("sixNine six9 sixby9 6by9", "0 4 7 9 14"),
+    ("major7 maj7 M7", "0 4 7 11"),
+    ("major9 maj9 M9", "0 4 7 11 14"),
+    ("major11 maj11 M11", "0 4 7 11 14 17"),
+    ("major13 maj13 M13", "0 4 7 11 14 21"),
+    ("add9", "0 4 7 14"),
+    ("add11", "0 4 7 17"),
+    ("add13", "0 4 7 21"),
+    ("dom7", "0 4 7 10"),
+    ("dom9", "0 4 7 14"),
+    ("dom11", "0 4 7 17"),
+    ("dom13", "0 4 7 21"),
+    ("nine", "0 4 7 10 14"),
+    ("eleven 11", "0 4 7 10 14 17"),
+    ("thirteen 13", "0 4 7 10 14 17 21"),
+    ("sevenFlat5 7f5", "0 4 6 10"),
+    ("sevenSharp5 7s5", "0 4 8 10"),
+    ("sevenFlat9 7f9", "0 4 7 10 13"),
+    ("sevenFlat10 7f10", "0 4 7 10 15"),
+    ("sevenSharp5flat9 7s5f9", "0 4 8 10 13"),
+    ("elevenSharp 11s", "0 4 7 10 14 18"),
+    ("minor min m", "0 3 7"),
+    ("minorSharp5 msharp5 mS5", "0 3 8"),
+    ("minor6 min6 m6", "0 3 7 9"),
+    ("minorSixNine minor69 min69 minSixNine m69 mSixNine m6by9", "0 3 9 7 14"),
+    ("minor7 min7 m7", "0 3 7 10"),
+    ("minor9 min9 m9", "0 3 7 10 14"),
+    ("minor11 min11 m11", "0 3 7 10 14 17"),
+    ("minor13 min13 m13", "0 3 7 10 14 17 21"),
+    ("minorMajor7 minMaj7 mmaj7", "0 3 7 11"),
+    ("minor7flat5 minor7f5 min7flat5 min7f5 m7flat5 m7f5", "0 3 6 10"),
+    ("minor7sharp5 minor7s5 min7sharp5 min7s5 m7sharp5 m7s5", "0 3 8 10"),
+    ("minor7flat9 minor7f9 min7flat9 min7f9 m7flat9 m7f9", "0 3 7 10 13"),
+    ("minor7sharp9 minor7s9 min7sharp9 min7s9 m7sharp9 m7s9", "0 3 7 10 15"),
+    ("minor7sharp5flat9 m7sharp5flat9", "0 3 8 10 13"),
+    ("minor11sharp m11sharp m11s", "0 3 7 10 14 18"),
+    ("diminished dim", "0 3 6"),
+    ("diminished7 dim7", "0 3 6 9"),
+    ("one 1", "0"),
+    ("five 5", "0 7"),
+    ("sus2", "0 2 7"),
+    ("sus4", "0 5 7"),
+    ("sevenSus2 7sus2", "0 2 7 10"),
+    ("sevenSus4 7sus4", "0 5 7 10"),
+    ("nineSus4 ninesus4 9sus4", "0 5 7 10 14"),
+    ("nineSharp5 9sharp5 9s5", "0 1 13"),
+    ("minor9sharp5 minor9s5 min9sharp5 min9s5 m9sharp5 m9s5", "0 1 14"),
+) for name in names.split()}  # fmt: skip
 _NAME_REST = re.compile(r"[A-Za-z0-9_']*")
 
 
 @dataclass(frozen=True)
 class Context:
-    kind: Literal["sound", "arp", "patch", "function"]
+    kind: Literal["sound", "arp", "chord", "patch", "function"]
     prefix: str
     start: int  # offset where the prefix begins; accepting replaces text[start:offset]
 
@@ -104,7 +157,9 @@ def context_at(text: str, offset: int) -> Context | None:
         code = earlier + " " + code
         if _is_string_of(("s", "sound"), code):
             return _word("sound", inside, offset)
-        return _word("arp", inside, offset) if _is_string_of(("arp",), code) else None
+        if _is_string_of(("arp",), code):
+            return _word("arp", inside, offset)
+        return _chord(inside, offset) if "'" in inside and _is_string_of(("n", "note", "up"), code) else None
     if commented or text.startswith("synth", start):
         return None
     prefix = _NAME.search(code).group()  # type: ignore[union-attr]
@@ -125,7 +180,7 @@ def name_end(text: str, offset: int, kind: str) -> int:
     name, quote, _ = rest.partition('"')
     if kind == "patch" and quote and "--" not in name:  # else the quote is, or may be, in a comment
         return offset + len(name)
-    ends = set(' \t"') if kind == "patch" else _SEPARATORS | {'"'}
+    ends = {"patch": set(' \t"'), "chord": _SEPARATORS | set("\"'")}.get(kind, _SEPARATORS | {'"'})
     return offset + next((i for i, c in enumerate(rest) if c in ends), len(rest))
 
 
@@ -136,7 +191,7 @@ def on_synth_line(text: str, offset: int) -> bool:
     return line.strip() != "" and text.startswith("synth", _block_start(text, begin))
 
 
-def _word(kind: Literal["sound", "arp"], inside: str, offset: int) -> Context | None:
+def _word(kind: Literal["sound", "arp", "chord"], inside: str, offset: int) -> Context | None:
     if inside.count("(") > inside.count(")"):
         return None  # a Euclidean rhythm: numbers
     i = len(inside)
@@ -149,15 +204,41 @@ def _word(kind: Literal["sound", "arp"], inside: str, offset: int) -> Context | 
     return Context(kind, inside[i:], offset - (len(inside) - i))
 
 
-def _numbers_group(inside: str) -> bool:
-    """Whether the cursor is in a group that follows a number operator, as in `kick*<2 3`."""
+def _chord(inside: str, offset: int) -> Context | None:
+    """The chord's name behind the first quote of a step, as in `c'min`, `<c e>'min` and `c'<maj min`."""
+    word = _word("chord", inside, offset)
+    if word is None:
+        return None
+    _, quoted, name = word.prefix.partition("'")
+    if not quoted:  # in a group of names?
+        name = word.prefix
+    before = inside[: len(inside) - len(name)] if quoted else inside[: (_open_groups(inside) or [0])[-1]]
+    if "'" in name or not before.endswith("'"):
+        return None
+    root = before[:-1]
+    if root.endswith((">", "]", "}")):
+        group = _open_groups(root[:-1])
+        if group and root[: group[-1]].endswith("'"):
+            return None  # that group was the name, so this is a modifier
+    elif (step := _word("chord", root, offset)) is None or "'" in step.prefix:
+        return None
+    return Context("chord", name, offset - len(name))
+
+
+def _open_groups(inside: str) -> list[int]:
+    """Where the groups begin that are not closed."""
     openers: list[int] = []
     for i, c in enumerate(inside):
         if c in "<[{":
             openers.append(i)
         elif c in ">]}" and openers:
             openers.pop()
-    return any(i > 0 and inside[i - 1] in _NUMBER_AFTER for i in openers)
+    return openers
+
+
+def _numbers_group(inside: str) -> bool:
+    """Whether the cursor is in a group that follows a number operator, as in `kick*<2 3`."""
+    return any(i > 0 and inside[i - 1] in _NUMBER_AFTER for i in _open_groups(inside))
 
 
 def _lone_dot(s: str, i: int) -> bool:
@@ -172,6 +253,8 @@ def candidates(ctx: Context, lib: Library, limit: int = 50) -> list[Candidate]:
         found += [(f"syn{s['slot']}", _synth_detail(s)) for s in synths if "slot" in s]
     elif ctx.kind == "arp":
         found = [(mode, "arp") for mode in ARP_MODES]
+    elif ctx.kind == "chord":
+        found = sorted(CHORDS.items(), key=lambda chord: chord[0] != ctx.prefix)  # first what is there already
     elif ctx.kind == "patch":
         counts: dict[str, int] = {}
         for p in lib.patches:

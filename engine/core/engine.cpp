@@ -335,14 +335,63 @@ struct NamedSet {
     int8_t n;
     int8_t v[8];
 };
+// Chords: all names of one, with a space between, and its notes in the order in which arp plays them.
 static const NamedSet kChords[] = {
-    {"major", 3, {0, 4, 7}},       {"maj", 3, {0, 4, 7}},         {"M", 3, {0, 4, 7}},
-    {"aug", 3, {0, 4, 8}},         {"plus", 3, {0, 4, 8}},        {"six", 4, {0, 4, 7, 9}},
-    {"minor", 3, {0, 3, 7}},       {"min", 3, {0, 3, 7}},         {"m", 3, {0, 3, 7}},
-    {"major7", 4, {0, 4, 7, 11}},  {"maj7", 4, {0, 4, 7, 11}},    {"dom7", 4, {0, 4, 7, 10}},
-    {"minor7", 4, {0, 3, 7, 10}},  {"min7", 4, {0, 3, 7, 10}},    {"m7", 4, {0, 3, 7, 10}},
-    {"dim", 3, {0, 3, 6}},         {"dim7", 4, {0, 3, 6, 9}},     {"sus2", 3, {0, 2, 7}},
-    {"sus4", 3, {0, 5, 7}},        {"one", 1, {0}},               {"five", 2, {0, 7}},
+    // major
+    {"major maj M", 3, {0, 4, 7}},
+    {"aug plus sharp5", 3, {0, 4, 8}},
+    {"six 6", 4, {0, 4, 7, 9}},
+    {"sixNine six9 sixby9 6by9", 5, {0, 4, 7, 9, 14}},
+    {"major7 maj7 M7", 4, {0, 4, 7, 11}},
+    {"major9 maj9 M9", 5, {0, 4, 7, 11, 14}},
+    {"major11 maj11 M11", 6, {0, 4, 7, 11, 14, 17}},
+    {"major13 maj13 M13", 6, {0, 4, 7, 11, 14, 21}},
+    {"add9", 4, {0, 4, 7, 14}},
+    {"add11", 4, {0, 4, 7, 17}},
+    {"add13", 4, {0, 4, 7, 21}},
+    // dominant (dom9 to dom13 have no seventh; nine to thirteen do)
+    {"dom7", 4, {0, 4, 7, 10}},
+    {"dom9", 4, {0, 4, 7, 14}},
+    {"dom11", 4, {0, 4, 7, 17}},
+    {"dom13", 4, {0, 4, 7, 21}},
+    {"nine", 5, {0, 4, 7, 10, 14}},
+    {"eleven 11", 6, {0, 4, 7, 10, 14, 17}},
+    {"thirteen 13", 7, {0, 4, 7, 10, 14, 17, 21}},
+    {"sevenFlat5 7f5", 4, {0, 4, 6, 10}},
+    {"sevenSharp5 7s5", 4, {0, 4, 8, 10}},
+    {"sevenFlat9 7f9", 5, {0, 4, 7, 10, 13}},
+    {"sevenFlat10 7f10", 5, {0, 4, 7, 10, 15}},
+    {"sevenSharp5flat9 7s5f9", 5, {0, 4, 8, 10, 13}},
+    {"elevenSharp 11s", 6, {0, 4, 7, 10, 14, 18}},
+    // minor
+    {"minor min m", 3, {0, 3, 7}},
+    {"minorSharp5 msharp5 mS5", 3, {0, 3, 8}},
+    {"minor6 min6 m6", 4, {0, 3, 7, 9}},
+    {"minorSixNine minor69 min69 minSixNine m69 mSixNine m6by9", 5, {0, 3, 9, 7, 14}},
+    {"minor7 min7 m7", 4, {0, 3, 7, 10}},
+    {"minor9 min9 m9", 5, {0, 3, 7, 10, 14}},
+    {"minor11 min11 m11", 6, {0, 3, 7, 10, 14, 17}},
+    {"minor13 min13 m13", 7, {0, 3, 7, 10, 14, 17, 21}},
+    {"minorMajor7 minMaj7 mmaj7", 4, {0, 3, 7, 11}},
+    {"minor7flat5 minor7f5 min7flat5 min7f5 m7flat5 m7f5", 4, {0, 3, 6, 10}},
+    {"minor7sharp5 minor7s5 min7sharp5 min7s5 m7sharp5 m7s5", 4, {0, 3, 8, 10}},
+    {"minor7flat9 minor7f9 min7flat9 min7f9 m7flat9 m7f9", 5, {0, 3, 7, 10, 13}},
+    {"minor7sharp9 minor7s9 min7sharp9 min7s9 m7sharp9 m7s9", 5, {0, 3, 7, 10, 15}},
+    {"minor7sharp5flat9 m7sharp5flat9", 5, {0, 3, 8, 10, 13}},
+    {"minor11sharp m11sharp m11s", 6, {0, 3, 7, 10, 14, 18}},
+    {"diminished dim", 3, {0, 3, 6}},
+    {"diminished7 dim7", 4, {0, 3, 6, 9}},
+    // neither
+    {"one 1", 1, {0}},
+    {"five 5", 2, {0, 7}},
+    {"sus2", 3, {0, 2, 7}},
+    {"sus4", 3, {0, 5, 7}},
+    {"sevenSus2 7sus2", 4, {0, 2, 7, 10}},
+    {"sevenSus4 7sus4", 4, {0, 5, 7, 10}},
+    {"nineSus4 ninesus4 9sus4", 5, {0, 5, 7, 10, 14}},
+    // not what a musician would expect, but what Tidal plays
+    {"nineSharp5 9sharp5 9s5", 3, {0, 1, 13}},
+    {"minor9sharp5 minor9s5 min9sharp5 min9s5 m9sharp5 m9s5", 3, {0, 1, 14}},
 };
 static const NamedSet kScales[] = {
     {"major", 7, {0, 2, 4, 5, 7, 9, 11}},     {"ionian", 7, {0, 2, 4, 5, 7, 9, 11}},
@@ -361,7 +410,14 @@ static const NamedSet* findSet(const NamedSet* t, int n, const char* name) {
 }
 
 static const NamedSet* findChord(const char* name) {
-    return findSet(kChords, (int)(sizeof kChords / sizeof kChords[0]), name);
+    const size_t len = strlen(name);
+    for (const NamedSet& chord : kChords)
+        for (const char* s = chord.name; *s;) {
+            const size_t n = strcspn(s, " ");
+            if (n == len && !memcmp(s, name, n)) return &chord;
+            s += n + (s[n] == ' ');
+        }
+    return nullptr;
 }
 
 // Euclidean rhythm: k onsets spread over n steps (Bjorklund's algorithm).
@@ -766,6 +822,11 @@ private:
         int n;
         Q v[kMaxChordNotes];
     };
+    __attribute__((noinline)) void noSuchChord(const char* name, uint16_t at) {
+        if (bad()) return;
+        err.set(-1, "no chord is named '%s'", name);
+        err.node = at;
+    }
     void revoice(ChordNotes& c, const ChordMod& mod);
     __attribute__((noinline)) void qChordPart(uint16_t part, int index, const ChordNotes& notes, Arc whole, Arc a);
     void qEuclid(const Pat& x, int64_t k, int64_t n, int64_t r, bool inv, Arc a);
@@ -1164,12 +1225,8 @@ void Eval::qAtomValues(uint16_t n, Arc a) {
             const char* q = strchr(w, '\'');
             int root = 0;
             if (!q || !parseNoteName(w, (int)(q - w), root)) return fail("bad chord", n);
-            char name[16];
-            int len = 0;
-            for (const char* s = q + 1; *s && *s != '\'' && len < 15; s++) name[len++] = *s;
-            name[len] = 0;
-            const NamedSet* ch = findChord(name);
-            if (!ch) return fail("chord name not supported yet", n);
+            const NamedSet* ch = findChord(q + 1);
+            if (!ch) return noSuchChord(q + 1, n);
             for (int i = 0; i < ch->n; i++) qPure(numQ(qint(root + ch->v[i])), a);
             return;
         }
@@ -1244,7 +1301,7 @@ void Eval::qChordPart(uint16_t part, int index, const ChordNotes& notes, Arc who
             c.v[0] = timeOf(v);
         } else if (index == 1) {
             const NamedSet* ch = v.t == VT::Str ? findChord(valStr(P, v.str)) : nullptr;
-            if (!ch) return fail("chord name not supported yet", at);
+            if (!ch) return noSuchChord(v.t == VT::Str ? valStr(P, v.str) : "", at);
             const Q root = c.v[0];
             for (c.n = 0; c.n < ch->n; c.n++) c.v[c.n] = root + qint(ch->v[c.n]);
         } else {

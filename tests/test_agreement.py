@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """What the editor computes must agree with the engine: block splitting (engine/core/parse.cpp) and
-patch names (patchToken, engine/core/mapping.cpp)."""
+patch names (patchToken, engine/core/mapping.cpp), and chords (kChords, engine/core/engine.cpp)."""
 
 import random
+import re
 import subprocess
 from pathlib import Path
 
 import pytest
 from desk import at_the_simulator
 
+from tracker_live.complete import CHORDS
 from tracker_live.document import SynthLine, parse_synth, split_blocks, synth_slot
 from tracker_live.session import patch_token
 
@@ -57,6 +59,15 @@ def test_the_slot_of_a_synth_line():
                 parse_synth(f'synth {digits} "a"')
     with pytest.raises(ValueError, match="expected: synth"):
         parse_synth(f'synth 4 "a" {"1" * 5000}')
+
+
+def test_same_chords_as_engine():
+    code = (Path(__file__).parent.parent / "engine/core/engine.cpp").read_text()
+    table = code.partition("kChords[] = {")[2].partition("};\n")[0]
+    rows = re.findall(r'{"([^"]+)", (\d), {([\d, ]+)}}', table)
+    theirs = {name: notes.replace(",", "") for names, _, notes in rows for name in names.split()}
+    assert len(theirs) == 134 and theirs == CHORDS
+    assert all(int(count) == len(notes.split(",")) for _, count, notes in rows)
 
 
 NAMES = [

@@ -93,6 +93,16 @@ Every change to a vendored file is listed here.
   - `core/check.h`, `core/check.cpp`: `ChordMod`, `parseChordMod`; modifiers are checked when evaluating. A chord in a
     range (`c'maj .. e`) is refused; it was read as 0.
   - `core/engine.cpp`: `qChordPart`, `revoice`, `findChord`. `atomOrder` counts such a chord as one step.
+- All 134 chord names of Tidal 1.10 (upstream: 21). The names are from Tidal's documentation
+  (https://tidalcycles.org/docs/reference/harmony_melody). It gives the notes of only a few chords, so
+  Tidal's table was consulted for the others, and for `M7`, `M9`, `M11`, `M13` and the three names of the minor
+  major seventh, which the documentation leaves out (tidal-core 1.10.0, `Sound/Tidal/Chords.hs`). Only the names and
+  notes were taken; the table here has its own form.
+  - `core/engine.cpp`: `kChords` has one row per chord with all its names; `findChord` looks in them. A name that
+    doesn't exist gets an error that says it (`noSuchChord`).
+  - `core/tree.h`: `kMaxStringLen` is 17 (was 15), for the longest name. Other words keep their limit, `kMaxWordLen`.
+  - `core/parse.cpp`: `root'name` of more than 15 characters becomes an `MVoiced`. A word that ends with a quote is an
+    error.
 - All of Tidal's arp modes (upstream: `up` and `down`), written from the notes they give.
   - `core/engine.cpp`: `ArpMode`, `kArpModes`, `arpLength`, `arpNote`; `qArp` gets the mode's node, for errors.
   - `core/parse.cpp`: `&` between two letters is part of a word (`up&down`).
