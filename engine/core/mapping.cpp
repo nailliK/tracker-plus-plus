@@ -67,8 +67,8 @@ int tokenOf(const char* s, const char* end, char* out, int cap) {
     return n;
 }
 
-// The N of `synN` (no leading zero; a large number comes out as some large
-// number), or 0 for any other name.
+}  // namespace
+
 int synthNumber(const char* name) {
     if (lowerc(name[0]) != 's' || lowerc(name[1]) != 'y' || lowerc(name[2]) != 'n' || name[3] == '0') return 0;
     int n = 0;
@@ -78,8 +78,6 @@ int synthNumber(const char* name) {
     }
     return n;
 }
-
-}  // namespace
 
 int sampleToken(const char* file, char* out, int cap) {
     if (!file) file = "";

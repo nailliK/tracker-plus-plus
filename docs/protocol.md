@@ -301,7 +301,9 @@ of the mute. After a device restart every slot is empty and unmuted, and
 | `hash` | Hash of the version playing now, `00000000` for none |
 | `next` | Hash of the version waiting to start, `00000000` for none |
 | `muted` | `0` or `1` |
-| `err` | Optional, quoted. Last error while playing |
+| `err` | Optional, quoted. Last error while playing; cleared by the next accepted `eval`, `silence` or `hush` of the slot |
+| `errhash` | Optional, with `err`. Hash of the version that failed, which is usually not the one playing now |
+| `pos` | Optional, with `err`. `A:B`, a byte range in the body identified by `errhash` |
 
 The final `ok` carries: `cps` (tempo), `load` (processor load, whole percent,
 0 to 100) and `now` (device clock, ms, see section 7).
@@ -348,7 +350,7 @@ events.
 
 **One rule for `slot` events.** The device sends exactly one `slot` event for
 each pattern slot whose reported status fields (`state`, `hash`, `next`,
-`muted`, `err`) changed, and none for a slot where nothing changed. This holds
+`muted`, `err`, `errhash`, `pos`) changed, and none for a slot where nothing changed. This holds
 whatever the cause: `eval`, `silence`, `mute`, `unmute`, `hush`, a version
 starting at its cycle, or a failure while playing. Muting an empty slot changes
 its `muted` field, so it sends an event. `jumpMod` and `jumpIn` install
@@ -357,7 +359,7 @@ changing when the version starts).
 
 | Type | Fields | When |
 |---|---|---|
-| `slot` | `slot`, `state`, `hash`, `next`, `muted`, optional `err`, `pos` | Any change of a pattern slot's reported fields (rule above) |
+| `slot` | `slot`, `state`, `hash`, `next`, `muted`, optional `err`, `errhash`, `pos` | Any change of a pattern slot's reported fields (rule above) |
 | `synth` | `slot`, `ok`, then `engine`, `patch`, `name`, `voices` if `ok=1`; `err` if `ok=0` | A patch load ended |
 | `library` | none | Instruments or synths changed: fetch the lists again |
 | `warn` | `code`, optional `slot`, `msg` | Something was dropped or ignored |
@@ -365,8 +367,9 @@ changing when the version starts).
 
 - `slot`: `slot` is the pattern slot; the other fields are as in `status`. When a
   pattern fails while playing, the device goes back to the last version that
-  played well (without a gap) and sends this event with `err` (and `pos`, if
-  known, in the body of the version that failed, identified by `hash`).
+  played well (without a gap) and sends this event with `err` and `errhash`, the
+  hash of the version that failed. `pos`, if known, is a range in that version's
+  body. `hash` is, as always, the version playing now: the one it went back to.
 - `warn` codes: `name` (name clash or unknown sound name), `ignored` (a control
   or note ignored), `tracks` (no free sample track, one was taken over),
   `voices` (a synth dropped a note), `load` (processor time ran short and notes
@@ -377,7 +380,7 @@ changing when the version starts).
 
 ```
 @! slot slot=4 state=playing hash=9c1f02aa next=00000000 muted=0
-@! slot slot=4 state=playing hash=58ea5612 next=00000000 muted=0 err="chord not found" pos=3:9
+@! slot slot=4 state=playing hash=9c1f02aa next=00000000 muted=0 err="chord not found" errhash=58ea5612 pos=3:9
 @! library
 @! warn code=voices slot=4 msg="dropped oldest note"
 ```

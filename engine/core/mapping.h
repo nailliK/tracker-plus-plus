@@ -129,6 +129,9 @@ int sampleToken(const char* file, char* out, int cap);
 // The same for a synth patch, which is no file: only a ".patch" ending goes
 // ("Lead v1.5" -> "lead_v1.5").
 int patchToken(const char* patch, char* out, int cap);
+// The N of `synN` (no leading zero; a large number comes out as some large
+// number), or 0 for any other name.
+int synthNumber(const char* name);
 
 class TrackerMapper : public Mapper {
 public:

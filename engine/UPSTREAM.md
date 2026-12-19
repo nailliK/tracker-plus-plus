@@ -50,6 +50,7 @@ Every change to a vendored file is listed here.
   of the `Scheduler` object, what a full live program does to a slot.
 - `core/scheduler.cpp`, `core/scheduler.h`: `hush` empties the rings. It used to leave entries that were already due,
   waiting for the start cap, and those started after it.
+- `core/mapping.h`, `core/mapping.cpp`: `synthNumber` is public, for the runtime's bindings.
 - `core/tree.h`: comments only, on `copyTree`, `setRanges` (a copied Program shares the table), `stringCount` and the
   size of the node pool.
 - `tests/test_scheduler.cpp`: `testLit` reads the new `LitRecord` (no check of `offset`, which is gone).
@@ -74,5 +75,5 @@ Every change to a vendored file is listed here.
     of control pass in d9 and that `midichan` is refused everywhere. `FakeHost` has synths.
   - `tests/test_scheduler.cpp`: the test mapper makes `s "synth"` a synth note. `testPlayback`, `testIdleUpdates`,
     `testNoteStartCap`, `testMono` and `testHushAndErrors` use it in d9 to d12, where those slots were MIDI.
-- `tests/test_core.cpp`: calls `testLive`.
-- Added, not upstream: `tests/test_live.cpp`, `tests/blocks_main.cpp` (the `blocks` tool), `Makefile` at the repo root.
+- `tests/test_core.cpp`: calls `testLive`, `testVoices` and `testRuntime`.
+- Added, not upstream: `tests/test_live.cpp`, `tests/test_voices.cpp`, `tests/test_runtime.cpp`, `tests/blocks_main.cpp` (the `blocks` tool), `Makefile` at the repo root.

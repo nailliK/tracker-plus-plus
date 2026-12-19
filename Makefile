@@ -24,7 +24,7 @@ CORE_OBJ := $(CORE_SRC:%.cpp=$(BUILD)/%.o)
 LIVE_SRC := $(wildcard engine/live/*.cpp)
 LIVE_OBJ := $(LIVE_SRC:%.cpp=$(BUILD)/%.o)
 TEST_SRC := engine/tests/test_core.cpp engine/tests/test_scheduler.cpp engine/tests/test_mapping.cpp \
-            engine/tests/test_live.cpp engine/tests/test_voices.cpp
+            engine/tests/test_live.cpp engine/tests/test_voices.cpp engine/tests/test_runtime.cpp
 TEST_OBJ := $(TEST_SRC:%.cpp=$(BUILD)/%.o)
 
 .PHONY: all test-engine blocks clean
