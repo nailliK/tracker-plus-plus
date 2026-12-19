@@ -13,7 +13,7 @@ The files under `engine/` come from Tracker Cycles (`tidal/`).
 - `tests/`: `golden.h`, `test_core.cpp`, `test_scheduler.cpp`, `test_mapping.cpp`
 
 `make test-engine` ends with `11419 passed, 0 failed` at the vendoring commit (11430 after the
-block-splitting change below, which adds eleven checks in `test_core.cpp`; 11551 with `test_live.cpp`).
+block-splitting change below, which adds eleven checks in `test_core.cpp`; the rest are in `test_live.cpp`).
 
 ## Changes
 
@@ -36,6 +36,16 @@ Every change to a vendored file is listed here.
   still 16 bytes, has the duration in blocks, slot and step count in one byte, a `version`, and no
   `offset`. `evaluate` takes an optional `version`, kept per slot for the playing and the pending
   pattern and put in `Entry::pad[0]` when the entry is queued.
+- `core/tree.h`, `core/tree.cpp`: `kMaxNodes` is 8192 (was 4096). Added `Program::reclaimStrings`
+  (and the private `markStrings`); `intern` reuses the ids it blanked, except under an open checkpoint.
+  `copyTree` from another program drops a note's spelling (it copied the other program's string id).
+- `core/check.cpp`: only the comment on the checker's size, which follows `kMaxNodes`.
+- `core/scheduler.h`, `core/scheduler.cpp`: a slot keeps the pattern that played before (`fallback`) and
+  goes back to it when the current one fails. `fail` takes the whole `Error`, with its node, and `update`
+  goes on with the slot in the same call. Added `trial`, `versions` (`SlotVersions`), `usesVersion` and
+  `errorVersion`. `evaluate` reclaims strings and retries when the live program is full. The switch moved
+  from `update` into `startNext`; the query, the halving rule and the onset test moved out of
+  `queryWindow` into helpers that `trial` shares.
 - `tests/test_scheduler.cpp`: `testLit` reads the new `LitRecord` (no check of `offset`, which is gone).
 - `tests/test_core.cpp`: calls `testLive`.
 - Added, not upstream: `tests/test_live.cpp`, `tests/blocks_main.cpp` (the `blocks` tool), `Makefile` at the repo root.

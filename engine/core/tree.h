@@ -9,7 +9,7 @@
 namespace tc {
 
 // ---- Limits (spec 6.2) ---------------------------------------------------
-constexpr int kMaxNodes = 4096;       // per program, index 0 = null
+constexpr int kMaxNodes = 8192;       // per program, index 0 = null
 constexpr int kMaxBlockNodes = 512;
 constexpr int kMaxDepth = 32;
 constexpr int kMaxChildren = 64;
@@ -168,11 +168,14 @@ public:
     // Replace node `old` in its parent's child list with `repl` (keeps
     // old's siblings). Does not free `old`.
     void replace(uint16_t old, uint16_t repl);
-    uint16_t copyTree(const Program& src, uint16_t idx);  // 0 on overflow
+    // 0 on overflow (its nodes are freed again; strings it added wait for reclaimStrings()).
+    // A copy from another program loses how its note names were spelled ("ef" reads "ds").
+    uint16_t copyTree(const Program& src, uint16_t idx);
 
     // Source ranges (optional; caller storage, kMaxNodes entries; nullptr = off, the default).
-    // Nodes the program already has start out unknown. The table stays set through clear();
-    // a copy of the Program points at the same table. Block nodes have no range. rollback()
+    // Nodes the program already has start out unknown. The table stays set through clear().
+    // A copy of the Program shares the table: give the copy its own with setRanges (or
+    // nullptr) before it changes. Block nodes have no range. rollback()
     // makes the ranges of nodes reused since the checkpoint unknown.
     void setRanges(SrcRange* table);
     SrcRange range(uint16_t node) const {
@@ -196,7 +199,12 @@ public:
     // strings
     int intern(const char* s, int len);   // -1 if table full or too long
     const char* str(int id) const { return strings_[id]; }
-    int stringCount() const { return nstrings_; }
+    int stringCount() const { return nstrings_; }  // ids given out, blank ones included
+    // Blanks the strings no node under roots[0..n) uses (0 entries skipped); intern() then reuses
+    // their ids. Ids in use never move. Returns how many it blanked. An id held anywhere else
+    // (another tree, a packed undo step) is no longer valid. Does nothing while a checkpoint
+    // is open.
+    int reclaimStrings(const uint16_t* roots, int n);
 
     // blocks: the selected root per slot (0 = empty): what evaluate / check /
     // map use. The file can hold several blocks for one dN (alternatives,
@@ -217,7 +225,7 @@ public:
 private:
     // Nodes [1, hwm_) have been handed out since clear() (live or on the
     // free list); nodes from hwm_ on are never read, so clear() needn't
-    // touch the 64 KB pool (device: uncached SDRAM, tick v5 parse ~12 ms).
+    // touch the 128 KB pool (device: uncached SDRAM, tick v5 parse ~12 ms).
     Node nodes_[kMaxNodes];
     uint16_t freeHead_;
     uint16_t hwm_;
@@ -230,6 +238,7 @@ private:
     struct Checkpoint* cp_;  // open checkpoint, or null
     SrcRange* ranges_ = nullptr;
     bool saveSubtree(struct Checkpoint& cp, uint16_t idx);
+    void markStrings(uint16_t idx, uint32_t* used) const;  // sets the bit of each id under idx
     void saveComments();  // before the block list changes under an open checkpoint
 };
 

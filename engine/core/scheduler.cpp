@@ -37,6 +37,15 @@ Q launchTime(Launch l, uint32_t k, Q now) {
     }
 }
 
+inline bool isOnset(const Event& e) { return e.hasWhole && e.whole.s == e.part.s; }
+
+// The error of a window that can't be queried or queued: `err` as the query
+// left it, or too many events; somewhere in `expr` if it has no node.
+void windowError(Error& err, uint16_t expr) {
+    err.set(-1, "too many events in one window");  // keeps an error already set
+    if (!err.node) err.node = expr;
+}
+
 // Keep cps denominators small so samples-per-cycle stays exact in 64 bits.
 Q tameCps(Q c) {
     if (c.d <= 65536) return qnorm(c);
@@ -66,8 +75,11 @@ void Scheduler::init(Program* live, Event* buf, int cap, Mapper* mapper, Entry* 
         Slot& s = slot_[i];
         s.expr = s.next = 0;
         s.version = s.nextVersion = 0;
+        s.fallback = 0;
+        s.fallbackVersion = s.errVersion = 0;
+        s.playedOk = s.silenced = false;
         s.pending = false;
-        s.at = s.h = s.trig = Q{0, 1};
+        s.at = s.h = s.trig = s.fallbackTrig = Q{0, 1};
         s.failed = false;
         s.err = Error();
         ring_[i].e = storage + i * kRingSize;
@@ -167,20 +179,66 @@ void Scheduler::truncate(int slot, int64_t fromSample) {
     if (hooks_.unlock) hooks_.unlock();
 }
 
+void Scheduler::freeRoot(uint16_t& root) {
+    live_->freeTree(root);
+    root = 0;
+}
+
 void Scheduler::switchTo(int i, uint16_t root, uint8_t version, Q at) {
     idleValid_ = false;
     Slot& s = slot_[i];
-    if (s.pending && s.next) live_->freeTree(s.next);
+    freeRoot(s.next);
+    if (!root) {  // silence: nothing from before it comes back
+        freeRoot(s.fallback);
+        s.silenced = true;
+    }
     if (!s.expr && !s.pending) s.h = at;  // idle slot: starts at `at`
     if (s.h > at) {
         truncate(i, sampleAt(at));
         s.h = at;
+        if (at <= s.trig) s.playedOk = false;  // `expr` was queued, but none of it is left
     }
     s.next = root;
     s.nextVersion = version;
     s.pending = true;
     s.at = at;
     s.failed = false;
+}
+
+// The pending switch takes effect. The outgoing pattern is kept to go back to
+// if it played; else what it would have gone back to stays.
+void Scheduler::startNext(int i) {
+    Slot& s = slot_[i];
+    if (s.playedOk && !s.silenced) {
+        freeRoot(s.fallback);
+        s.fallback = s.expr;
+        s.fallbackVersion = s.version;
+        s.fallbackTrig = s.trig;
+    } else {
+        freeRoot(s.expr);
+    }
+    s.expr = s.next;
+    s.version = s.nextVersion;
+    s.next = 0;
+    s.pending = false;
+    s.trig = s.at;
+    s.playedOk = s.silenced = false;
+}
+
+// A copy of a tree of `edit` in the live program. If it doesn't fit, names
+// no pattern uses any more make room. 0 if it still doesn't.
+uint16_t Scheduler::copyBlock(const Program& edit, uint16_t root) {
+    const uint16_t copy = live_->copyTree(edit, root);
+    if (copy) return copy;
+    uint16_t roots[3 * kSlots];
+    int n = 0;
+    for (const Slot& s : slot_) {
+        roots[n++] = s.expr;
+        roots[n++] = s.next;
+        roots[n++] = s.fallback;
+    }
+    live_->reclaimStrings(roots, n);
+    return live_->copyTree(edit, root);
 }
 
 bool Scheduler::evaluate(const Program& edit, int i, Error& err, uint16_t* liveRoot, uint8_t version) {
@@ -190,7 +248,7 @@ bool Scheduler::evaluate(const Program& edit, int i, Error& err, uint16_t* liveR
     uint32_t k = b ? edit.at(b).b : 0;
     uint16_t copy = 0;
     if (root) {
-        copy = live_->copyTree(edit, root);
+        copy = copyBlock(edit, root);
         if (!copy) {
             err.set(-1, "live program full (too many nodes or strings)");
             return false;
@@ -199,6 +257,40 @@ bool Scheduler::evaluate(const Program& edit, int i, Error& err, uint16_t* liveR
     if (liveRoot) *liveRoot = copy;
     switchTo(i, copy, version, launchTime(l, k, nowCycle()));
     return true;
+}
+
+bool Scheduler::trial(const Program& edit, int i, Error& err) {
+    const uint16_t b = edit.block[i];
+    const uint16_t expr = b ? edit.at(b).first : 0;
+    if (!expr) return true;
+    const Q start = launchTime(blockLaunch(edit.at(b)), edit.at(b).b, nowCycle());
+    const Q end = start + qint(4);
+    for (Q s = start; s < end;) {
+        Q e = gridAfter(s, window());
+        for (;;) {
+            Error qe;
+            const int n = query(edit, expr, start, Arc{s, e}, qe);
+            int onsets = 0;
+            for (int j = 0; j < n; j++) onsets += isOnset(buf_[j]);
+            if (n >= 0 && onsets <= kRingSize) break;
+            if (halveWindow(s, e)) continue;
+            windowError(qe, expr);
+            err = qe;
+            return false;
+        }
+        s = e;
+    }
+    return true;
+}
+
+SlotVersions Scheduler::versions(int i) const {
+    const Slot& s = slot_[i];
+    return SlotVersions{s.expr != 0, s.next != 0, s.expr ? s.version : (uint8_t)0, s.next ? s.nextVersion : (uint8_t)0};
+}
+
+bool Scheduler::usesVersion(int i, uint8_t v) const {
+    const Slot& s = slot_[i];
+    return (s.expr && s.version == v) || (s.next && s.nextVersion == v) || (s.fallback && s.fallbackVersion == v);
 }
 
 void Scheduler::silence(int i) { switchTo(i, 0, 0, launchTime(Launch::Now, 0, nowCycle())); }
@@ -210,10 +302,10 @@ void Scheduler::hush() {
     for (int i = 0; i < kSlots; i++) {
         Slot& s = slot_[i];
         truncate(i, now);
-        if (s.expr) live_->freeTree(s.expr);
-        if (s.pending && s.next) live_->freeTree(s.next);
-        s.expr = s.next = 0;
-        s.pending = false;
+        freeRoot(s.expr);
+        freeRoot(s.next);
+        freeRoot(s.fallback);
+        s.pending = s.playedOk = s.silenced = false;
         s.h = nowC;
     }
     hushReq_ = hushReq_ + 1;
@@ -269,37 +361,57 @@ void Scheduler::setIdle() {
     idleValid_ = true;
 }
 
-void Scheduler::fail(int i, const char* msg) {
+// `expr` can't play on: the fallback takes its place, as it was (it worked, so
+// it may become a fallback again at the next switch). Without one the slot stops.
+void Scheduler::fail(int i, const Error& err) {
     Slot& s = slot_[i];
-    s.err = Error();
-    s.err.set(-1, "%s", msg);
+    s.err = err;
+    s.errVersion = s.version;
     s.failed = true;
-    if (s.expr) live_->freeTree(s.expr);
-    s.expr = 0;
+    freeRoot(s.expr);
+    s.expr = s.fallback;
+    s.version = s.fallbackVersion;
+    s.trig = s.fallbackTrig;
+    s.playedOk = s.expr != 0;
+    s.fallback = 0;
+}
+
+// Query into buf_, with the cycle `expr` took effect at.
+int Scheduler::query(const Program& p, uint16_t expr, Q trig, Arc arc, Error& err) {
+    setQueryTrigger(trig);
+    const int n = queryPattern(p, expr, arc, buf_, bufCap_, err);
+    setQueryTrigger(Q{0, 1});
+    return n;
+}
+
+// A window with too much in it: try [s, e) at half the length. False if it is
+// as short as they get.
+bool Scheduler::halveWindow(Q s, Q& e) const {
+    const Q half = (e - s) / qint(2);
+    if (half < window() / qint(64)) return false;
+    e = s + half;
+    return true;
 }
 
 // Query [s, e) of slot i into its ring. False: the ring has no room yet
-// (try later) or the slot failed.
+// (try later) or the pattern failed (`expr` is then another one, or 0).
 bool Scheduler::queryWindow(int i, Q s, Q e) {
     Slot& sl = slot_[i];
     Ring& r = ring_[i];
-    Q minSpan = window() / qint(64);
     int keyNudge = controlKey("nudge");
     float fs = (float)fsNum_ / (float)fsDen_;
     for (;;) {
         Error err;
         stats_.queries++;
         mapper_->begin(i);
-        setQueryTrigger(sl.trig);
-        int n = queryPattern(*live_, sl.expr, Arc{s, e}, buf_, bufCap_, err);
-        setQueryTrigger(Q{0, 1});
+        int n = query(*live_, sl.expr, sl.trig, Arc{s, e}, err);
         bool tooMany = n < 0;
         int cnt = 0;
         const Anchor& a = anchorFor(s);
         float spc = (float)a.num / (float)a.den;
         for (int j = 0; j < n && !tooMany; j++) {
             const Event& ev = buf_[j];
-            if (!ev.hasWhole || !(ev.whole.s == ev.part.s)) continue;
+            if (!isOnset(ev)) continue;
             if (cnt == kRingSize) {
                 tooMany = true;
                 break;
@@ -340,13 +452,12 @@ bool Scheduler::queryWindow(int i, Q s, Q e) {
         }
         if (tooMany || (uint32_t)cnt > r.space()) {
             if (tooMany || cnt > kRingSize / 2) {
-                Q half = (e - s) / qint(2);
-                if (!(half < minSpan)) {  // retry with half the window
-                    e = s + half;
+                if (halveWindow(s, e)) {
                     stats_.splits++;
                     continue;
                 }
-                fail(i, n < 0 ? err.msg : "too many events in one window");
+                windowError(err, sl.expr);
+                fail(i, err);
                 return false;
             }
             return false;  // wait for the interrupt to drain the ring
@@ -367,6 +478,7 @@ bool Scheduler::queryWindow(int i, Q s, Q e) {
         fence();  // entries before the new tail
         r.tail = t + cnt;
         sl.h = e;
+        sl.playedOk = true;
         return true;
     }
 }
@@ -426,12 +538,7 @@ int Scheduler::update(uint32_t (*clockUs)(), uint32_t budgetUs) {
             stats_.skips++;
         }
         if (s.pending && !(s.h < s.at)) {
-            if (s.expr) live_->freeTree(s.expr);
-            s.expr = s.next;
-            s.version = s.nextVersion;
-            s.next = 0;
-            s.pending = false;
-            s.trig = s.at;
+            startNext(i);
             if (s.h > s.at) truncate(i, sampleAt(s.at));  // after a skip
         }
         if (!s.expr) {  // silent until the switch (or for good)
@@ -443,8 +550,9 @@ int Scheduler::update(uint32_t (*clockUs)(), uint32_t budgetUs) {
         if (s.pending && s.at < e) e = s.at;
         if (hasPrev_ && s.h < cur_.c0 && cur_.c0 < e) e = cur_.c0;
         const uint32_t q0 = clockUs ? clockUs() : 0;
+        const uint16_t expr = s.expr;
         const bool queued = queryWindow(i, s.h, e);
-        if (!queued) waiting |= 1u << i;
+        if (!queued && s.expr == expr) waiting |= 1u << i;  // else it failed: go on with the fallback
         if (clockUs) {
             const uint32_t us = clockUs() - q0;
             stats_.slotUs[i] += us;

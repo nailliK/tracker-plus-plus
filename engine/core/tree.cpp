@@ -324,6 +324,8 @@ uint16_t Program::copyTree(const Program& src, uint16_t idx) {
         }
         nodes_[n].a = (uint32_t)id;
     }
+    // a note's spelling (b = string id + 1) is only for rendering: not worth a string here
+    if (&src != this && sn.kind == Kind::MNote) nodes_[n].b = 0;
     for (uint16_t c = sn.first; c; c = src.at(c).next) {
         uint16_t cc = copyTree(src, c);
         if (!cc) {
@@ -339,10 +341,37 @@ int Program::intern(const char* s, int len) {
     if (len <= 0 || len > kMaxStringLen) return -1;
     for (int i = 0; i < nstrings_; i++)
         if ((int)strlen(strings_[i]) == len && memcmp(strings_[i], s, len) == 0) return i;
-    if (nstrings_ >= kMaxStrings) return -1;
-    memcpy(strings_[nstrings_], s, len);
-    strings_[nstrings_][len] = 0;
-    return nstrings_++;
+    int id = 0;
+    if (cp_) id = nstrings_;  // rollback() only takes back strings added at the end
+    while (id < nstrings_ && strings_[id][0]) id++;  // the first blank, else a new one
+    if (id >= kMaxStrings) return -1;
+    memcpy(strings_[id], s, len);
+    strings_[id][len] = 0;
+    if (id == nstrings_) nstrings_++;
+    return id;
+}
+
+void Program::markStrings(uint16_t idx, uint32_t* used) const {
+    const Node& n = nodes_[idx];
+    uint32_t id = kMaxStrings;
+    if (n.kind == Kind::MWord || n.kind == Kind::MChord) id = n.a;
+    if (n.kind == Kind::MNote && n.b) id = n.b - 1;
+    if (id < (uint32_t)kMaxStrings) used[id / 32] |= 1u << (id % 32);
+    for (uint16_t c = n.first; c; c = nodes_[c].next) markStrings(c, used);
+}
+
+int Program::reclaimStrings(const uint16_t* roots, int n) {
+    if (cp_) return 0;
+    uint32_t used[(kMaxStrings + 31) / 32] = {};
+    for (int i = 0; i < n; i++)
+        if (roots[i]) markStrings(roots[i], used);
+    int freed = 0;
+    for (int i = 0; i < nstrings_; i++)
+        if (strings_[i][0] && !(used[i / 32] >> (i % 32) & 1)) {
+            strings_[i][0] = 0;
+            freed++;
+        }
+    return freed;
 }
 
 const char* kindName(Kind k) {

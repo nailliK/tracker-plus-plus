@@ -50,6 +50,8 @@ static_assert(sizeof(Entry) == 48, "Entry must stay 48 bytes");
 // Event -> entry (step 4c). Called on the main loop for every onset.
 // `lenSamples` is the event's whole length in samples (for legato).
 // Returns false to skip the event.
+// String ids in `p` and the text behind them are only good during the call:
+// evaluate() may give an id to another name. Keep a copy of the text.
 class Mapper {
 public:
     virtual bool map(const Program& p, int slot, const Event& e, float samplesPerCycle, float lenSamples,
@@ -115,6 +117,15 @@ struct LitRecord {
     uint16_t src[kLitSrc];  // live program node ids
 };
 static_assert(sizeof(LitRecord) == 16, "LitRecord must stay 16 bytes");
+static_assert(kLitSrc == kMaxSrc, "an entry keeps every source step of its event");
+
+// What a slot plays now and from its next switch on, by the versions passed
+// to evaluate(). It goes by what update() queues: up to the lookahead before
+// it is heard. A queued silence is not `queued`.
+struct SlotVersions {
+    bool playing, queued;
+    uint8_t playingVersion, queuedVersion;  // 0 unless playing / queued
+};
 
 // Interrupt hooks (device: disable / enable IRQs; host: none).
 struct SchedulerHooks {
@@ -132,7 +143,7 @@ public:
     // `live` is the scheduler's own program (evaluate copies blocks into
     // it); `buf` / `cap` the query output buffer; `storage` holds
     // kStorageEntries entries (main loop + interrupt, may be slow memory).
-    // The object itself (~4 KB) holds what the interrupt reads every block.
+    // The object itself (~5 KB) holds what the interrupt reads every block.
     void init(Program* live, Event* buf, int cap, Mapper* mapper, Entry* storage,
               Hooks hooks = Hooks{nullptr, nullptr});
 
@@ -177,12 +188,24 @@ public:
     // ---- main loop ----------------------------------------------------------
     // Evaluate block `slot` of `edit` (a checked program): copies its tree
     // into the live program, switching at the time its launch mode gives.
-    // False (and `err`) if the live program is full. `liveRoot` (optional)
+    // False (and `err`) if the live program is full: the slot plays on as if
+    // nothing had been evaluated. `liveRoot` (optional)
     // gets the copy's root in the live program (0 for an empty block): the
     // copy has the same shape, so a backend can map its node ids (e.g. the
     // events' source steps) back to `edit`. `version` (the caller's small
     // number for this text) comes back in the LitRecords of its notes.
+    // The pattern it replaces is kept (if any of it was queued): when the new
+    // one fails in a query, the old one goes on from that window, in its own
+    // cycles. That works once; a slot with nothing to go back to stops.
     bool evaluate(const Program& edit, int slot, Error& err, uint16_t* liveRoot = nullptr, uint8_t version = 0);
+    // Try a block of a checked program before evaluating it: queries the 4
+    // cycles it would play first. False (and `err`) if a query fails;
+    // `err.node` is a node of `edit` (the whole expression if the error has no
+    // place). Changes nothing that plays. Main loop only, like evaluate():
+    // it uses the query output buffer. Costs about 4 cycles of queries.
+    bool trial(const Program& edit, int slot, Error& err);
+    // After silence (or evaluating an empty block) and hush nothing from
+    // before comes back, whatever fails later.
     void silence(int slot);           // `dN silence`, switching like evaluate
     void hush();                      // stop everything now
     // Cycles per second (exact). Takes effect at the window boundary after
@@ -199,7 +222,20 @@ public:
 
     // Slot state for the UI.
     bool playing(int slot) const { return slot_[slot].expr || slot_[slot].next; }
+    // The slot's last failure while playing, until the next evaluate() or
+    // silence(); the slot may play its old pattern again, or a queued one.
+    // `err.node` is a node of the live program, in the copy made for
+    // errorVersion(slot) (its root if the error has no place). That copy is
+    // freed and its ids get reused: to find the source, pair the nodes of
+    // `edit` with those under `liveRoot` right after evaluate() (same shape)
+    // and look `err.node` up in the pairs kept for that version.
     const Error* error(int slot) const { return slot_[slot].failed ? &slot_[slot].err : nullptr; }
+    uint8_t errorVersion(int slot) const { return slot_[slot].errVersion; }  // while error(slot)
+    SlotVersions versions(int slot) const;
+    // Is the version playing, queued or kept to go back to? Notes of a version
+    // that failed can still be in the ring for up to the lookahead, so prefer
+    // the version unused for longest.
+    bool usesVersion(int slot, uint8_t version) const;
     Q horizon(int slot) const { return slot_[slot].h; }
     const SchedulerStats& stats() const { return stats_; }
     void resetStats();  // main loop; the interrupt's counters may lose a tick
@@ -233,10 +269,16 @@ private:
         uint16_t next;     // pending root from `at` on (0 = silence)
         uint8_t version;      // of `expr`
         uint8_t nextVersion;  // of `next`
+        uint16_t fallback;    // root to go back to when `expr` fails (0 = none)
+        uint8_t fallbackVersion;
+        uint8_t errVersion;   // of the pattern `err` is about
+        bool playedOk;     // a window of `expr` was queued: it may become the fallback
+        bool silenced;     // silence() since `expr` started: it may not
         bool pending;      // a switch at `at` is pending
         Q at;              // switch cycle
         Q h;               // horizon: everything before h is queued
         Q trig;            // the cycle `expr` took effect at (qtrigger / trigger)
+        Q fallbackTrig;    // of `fallback`
         bool failed;
         Error err;
     };
@@ -256,8 +298,13 @@ private:
     void retireAnchor();
     void truncate(int slot, int64_t fromSample);
     void switchTo(int slot, uint16_t root, uint8_t version, Q at);
+    void startNext(int slot);
+    void freeRoot(uint16_t& root);
+    uint16_t copyBlock(const Program& edit, uint16_t root);
+    int query(const Program& p, uint16_t expr, Q trig, Arc arc, Error& err);
+    bool halveWindow(Q s, Q& e) const;
     bool queryWindow(int slot, Q s, Q e);
-    void fail(int slot, const char* msg);
+    void fail(int slot, const Error& err);
     void setIdle();
 
     Program* live_;

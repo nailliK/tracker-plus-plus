@@ -388,7 +388,7 @@ struct Checker {
     }
 };
 
-// TC_CHECKER_ATTR places the checker (~27 KB), e.g. in SDRAM on the device
+// TC_CHECKER_ATTR places the checker (~35 KB), e.g. in SDRAM on the device
 // (core/tidal/tidal_config.h): it runs on evaluate / edits only, never in
 // the audio path. Raw storage + placement-new, so no static constructor.
 #ifndef TC_CHECKER_ATTR
