@@ -22,7 +22,8 @@ namespace tc {
 constexpr int kBlockSamples = 128;
 constexpr int kRingSize = 128;           // entries per slot (power of two)
 constexpr int kMaxMods = 10;
-constexpr int kMaxPendingOffs = 16;      // per slot (synth chords)
+constexpr int kMaxPendingOffs = 16;      // synth notes per slot (chords)
+constexpr int kMaxSampleOffs = 4;        // samples per slot, apart from those: more than it has players
 
 // Note: a sample; Synth: a synth note. Any slot can hold both. Control is
 // never made here (upstream: MIDI messages without a note).
@@ -145,7 +146,7 @@ public:
     // `live` is the scheduler's own program (evaluate copies blocks into
     // it); `buf` / `cap` the query output buffer; `storage` holds
     // kStorageEntries entries (main loop + interrupt, may be slow memory).
-    // The object itself (~6 KB) holds what the interrupt reads every block.
+    // The object itself (~7 KB) holds what the interrupt reads every block.
     void init(Program* live, Event* buf, int cap, Mapper* mapper, Entry* storage,
               Hooks hooks = Hooks{nullptr, nullptr});
 
@@ -157,8 +158,10 @@ public:
     }
     void setLateLimit(uint32_t blocks) { lateBlocks_ = blocks; }
     // At most n sample starts per block over all slots; the rest wait for the
-    // next block. Synth notes don't count, but one behind a waiting sample of
-    // its own slot waits with it.
+    // next block, and are dropped past the late limit. Synth notes don't
+    // count. One behind a waiting sample of its own slot waits with it and
+    // starts late, but the cap never drops it: only a synth note queued too
+    // late (update() stalled) is dropped.
     void setNoteStartCap(int n) { cap_ = n; }
     // A slot plays at most n samples at a time (the device: n players
     // per track, docs/tidal_voices.md), and a start keeps at most its
@@ -169,7 +172,8 @@ public:
     // pending noteOffs (as does n = 0, the default: no skipping). n >= 2:
     // noteOffs stay pending, each goes back with its noteOn's tag.
     // All of this is about samples only: synth notes in the same slot are
-    // never skipped or cut here, and don't cut samples.
+    // never skipped or cut here, and don't cut samples. n is at most
+    // kMaxSampleOffs, or samples still playing can get their noteOff early.
     void setSlotPlayers(int n) { players_ = n; }
     // Mute (Tidal's mute / solo, editor v2 Play + pad): a muted slot keeps
     // being queried and keeps its timing, but its notes don't play.
@@ -298,7 +302,6 @@ private:
         uint8_t note;
         uint8_t chan;
         bool active;
-        bool synth;
         uint16_t tag;  // what the noteOn returned
     };
 
@@ -348,8 +351,11 @@ private:
     volatile uint32_t hushReq_;   // incremented by hush()
     uint32_t hushSeen_;
     uint8_t rr_;                  // round-robin start among the slots
-    Off off_[kSlots][kMaxPendingOffs];
+    Off off_[kSlots][kMaxPendingOffs + kMaxSampleOffs];  // synth notes, then samples
     uint8_t nOff_[kSlots];        // active entries per off_ row
+    uint8_t nextSampleOff_[kSlots];  // the samples' places are used in turn
+    uint32_t capTail_[kSlots];    // ring tail when the cap last held the slot back: what is before
+                                  // it was queued in time (truncate() lowers it with the tail)
 
     // lit steps (setLitStorage)
     uint16_t* litSrc_;            // per slot ring position, then the sort buffer's row

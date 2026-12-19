@@ -289,7 +289,8 @@ int TrackerMapper::findInstrument(const char* name) {
 
 int TrackerMapper::boundSynth(int slot, const char* name) const {
     const SoundBindings* b = version_ < kVersions ? bindings_[slot][version_] : nullptr;
-    for (int i = 0; b && i < b->count; i++)
+    constexpr int kItems = sizeof b->item / sizeof b->item[0];
+    for (int i = 0; b && i < b->count && i < kItems; i++)
         if (nameIs(name, b->item[i].name) && b->item[i].synth >= 0 && b->item[i].synth < host_->synthSlots())
             return b->item[i].synth;
     return -1;

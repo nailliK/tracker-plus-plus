@@ -1000,6 +1000,12 @@ struct SynthHost : TrackerHost {
         return s.empty() ? nullptr : s.c_str();
     }
 } gHost;
+// A static mapper needs no constructor at run time (mapping.h); checked where the compiler can.
+#if defined(__has_cpp_attribute)
+#if __has_cpp_attribute(clang::require_constant_initialization)
+[[clang::require_constant_initialization]]
+#endif
+#endif
 TrackerMapper gMap;
 
 void resetMap() {
@@ -1139,6 +1145,10 @@ void testBindings() {
             "bindings of another version or slot");
     LEXPECT(target(0, "s \"bass\"", 7) == "s0" && gMap.warnings(0).clash == 0, "a binding comes before an instrument");
     LEXPECT(target(0, "s \"kick\"", 6) == "i0", "a binding to a slot the host doesn't have");
+    SoundBindings tooMany = pad3;  // a wrong count is no reason to read past the table
+    tooMany.count = 1000;
+    gMap.setBindings(0, 4, &tooMany);
+    LEXPECT(target(0, "s \"glass_pad\"", 4) == "s3" && target(0, "s \"nothing\"", 4) == "-", "a count past the table");
     gMap.setBindings(0, 1, nullptr);
     LEXPECT(target(0, "s \"glass_pad\"", 1) == "-", "bindings removed");
     gMap.init(&gHost, 44100.0f);
@@ -1331,6 +1341,98 @@ void testPendingOffs() {
     LEXPECT(v.on.size() == 16 && bad == 0, "%zu notes, %d with an early noteOff", v.on.size(), bad);
 }
 
+int endOf(const Entry& e) { return (int)(((int64_t)e.block * kBlockSamples + e.offset + e.dur) / kBlockSamples); }
+
+// The synth notes of `code` in d1 up to cycle 6 at 3 players: "start-length " in blocks, length -1 if still held.
+std::string synthLengths(const std::string& code, TagVoice& v) {
+    startMapped();
+    gS.setSlotPlayers(3);
+    if (!evaluate(("d1 $ " + code).c_str(), 0)) return "";
+    playTo(Q{6, 1}, v);
+    std::string out;
+    for (const TagVoice::On& o : v.on)
+        if (o.e.kind == EntryKind::Synth)
+            out += std::to_string(o.at) + "-" + std::to_string(o.offs ? o.offAt - (int)o.at : -1) + " ";
+    return out;
+}
+
+// Held samples never end a synth note of the same pattern early, nor the other way round.
+void testOffsOfMixedPattern() {
+    const char* const chord16 = "n \"[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]\" # s \"syn1\" # legato 0.9";
+    const struct {
+        const char *synths, *samples;
+    } cases[] = {{"s \"syn1\"", "s \"kick*16\" # sustain 3"},
+                 {"n \"c'maj\" # s \"syn1\"", "s \"kick*16\" # sustain 2"},
+                 {"s \"syn1\"", "s \"kick*8\" # legato 20"},
+                 {chord16, "s \"kick*8\" # legato 0.5"},
+                 {chord16, "s \"kick*8\" # sustain \"3 3 3 3 3 3 3 0.05\""}};
+    for (const auto& c : cases) {
+        TagVoice alone, both;
+        const std::string want = synthLengths(c.synths, alone);
+        const std::string got = synthLengths("stack [" + std::string(c.synths) + ", " + c.samples + "]", both);
+        LEXPECT(!want.empty() && got == want, "synth notes with %s: %s\n  without: %s", c.samples, got.c_str(), want.c_str());
+        // a sample whose player isn't taken by three later ones ends on time; no other rings on either
+        std::vector<const TagVoice::On*> s;
+        for (const TagVoice::On& o : both.on)
+            if (o.e.kind == EntryKind::Note) s.push_back(&o);
+        int bad = 0;
+        for (size_t i = 0; i < s.size(); i++) {
+            const int end = endOf(s[i]->e);
+            if (end >= (int)gS.block()) continue;
+            const bool taken = i + 3 < s.size() && (int)s[i + 3]->at <= end;
+            bad += s[i]->offs != 1 || !s[i]->offOk || (!taken && s[i]->offAt != end);
+        }
+        LEXPECT(s.size() >= 40 && bad == 0, "%s: %d of %zu samples without their noteOff", c.samples, bad, s.size());
+    }
+}
+
+// Synth notes behind samples that wait for the cap start late, but they start.
+void testCapKeepsSynths() {
+    startMapped();
+    gS.setSlotPlayers(3);
+    for (int slot = 0; slot < kSlots; slot++)
+        if (!evaluate(("d" + std::to_string(slot + 1) + " $ stack [n \"[0,1,2]\" # s \"kick\" # voices 3, n \"c'maj\" # s \"syn4\"]").c_str(), slot))
+            return;
+    TagVoice v;
+    playTo(Q{5, 1}, v);
+    int most = 0;
+    for (const TagVoice::On& o : v.on)
+        if (o.e.kind == EntryKind::Synth) most = std::max(most, (int)(o.at - o.e.block));
+    LEXPECT(v.count(EntryKind::Synth) == 192, "%d of 192 synth notes", v.count(EntryKind::Synth));
+    LEXPECT(most <= 8, "a synth note %d blocks late", most);
+}
+
+// Notes that a stalled main loop queues too late are dropped, synths too, also in a slot the cap held back, and
+// where notes of a replaced pattern were waiting before.
+void testStallDropsSynths() {
+    startMapped();
+    gS.setSlotPlayers(3);
+    gS.setNoteStartCap(1);
+    const char* const text = "d1 $ stack [n \"[0,1]*16\" # s \"kick\" # voices 3, s \"syn4*16\"]";
+    if (!evaluate(text, 0, 1)) return;
+    static TagVoice v;
+    v = TagVoice();
+    playTo(Q{4, 1} - Q{1, 32}, v);  // cycle 4 is in the ring already
+    LEXPECT(gS.stats().capped > 0 && gS.stats().dropped == 0 && gS.horizon(0) > (Q{4, 1}), "the cap holds notes back");
+    const size_t before = v.on.size();
+    if (!evaluate(text, 0, 2)) return;
+    gS.update(
+        [] {  // the interrupt goes on for 60 blocks while update() works
+            for (static int n = 60; n > 0; n--) v.now = gS.block(), gS.tick(v);
+            return (uint32_t)0;
+        },
+        1);
+    playTo(Q{5, 1}, v);
+    int most = 0, fresh = 0;
+    for (size_t i = before; i < v.on.size(); i++) {
+        if (v.on[i].e.kind != EntryKind::Synth) continue;
+        most = std::max(most, (int)(v.on[i].at - v.on[i].e.block));
+        fresh += v.on[i].e.pad[0] == 2;
+    }
+    LEXPECT(gS.stats().dropped > 0 && most <= 8, "after a stall: %u dropped, a synth note %d blocks late", gS.stats().dropped, most);
+    LEXPECT(fresh >= 13 && fresh < 16, "%d of 16 synth notes in the cycle of the stall", fresh);
+}
+
 // The cap on sample starts per block is shared by all 16 patterns; synth notes don't count.
 void testStartCap() {
     startMapped();
@@ -1412,7 +1514,10 @@ void testLive(int& pass, int& fail) {
     testNameCache();
     testSynthChords();
     testPendingOffs();
+    testOffsOfMixedPattern();
     testStartCap();
+    testCapKeepsSynths();
+    testStallDropsSynths();
     testBindingsFollowVersion();
     LEXPECT(!gHost.asked, "the host was asked about a synth slot it doesn't have");
     printf("live: %s\n", fail == f0 ? "ok" : "FAILED");

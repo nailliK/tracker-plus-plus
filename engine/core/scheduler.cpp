@@ -88,6 +88,8 @@ void Scheduler::init(Program* live, Event* buf, int cap, Mapper* mapper, Entry* 
     }
     memset(off_, 0, sizeof off_);
     memset(nOff_, 0, sizeof nOff_);
+    memset(nextSampleOff_, 0, sizeof nextSampleOff_);
+    memset(capTail_, 0, sizeof capTail_);
     litSrc_ = nullptr;
     litRing_ = nullptr;
     litHead_ = litTail_ = 0;
@@ -176,6 +178,7 @@ void Scheduler::truncate(int slot, int64_t fromSample) {
         t--;
     }
     r.tail = t;
+    if ((int32_t)(capTail_[slot] - t) > 0) capTail_[slot] = t;
     if (hooks_.unlock) hooks_.unlock();
 }
 
@@ -595,12 +598,13 @@ void Scheduler::tick(Voice& v) {
             const Entry& e = r.e[h & (kRingSize - 1)];
             int32_t late = (int32_t)(b - e.block);
             if (late < 0) break;
-            if ((uint32_t)late > lateBlocks_) {
+            const bool sample = e.kind != EntryKind::Synth;
+            const bool waited = !sample && (int32_t)(capTail_[i] - h) > 0;  // behind capped samples
+            if ((uint32_t)late > lateBlocks_ && !waited) {
                 stats_.dropped++;
                 h++;
                 continue;
             }
-            const bool sample = e.kind != EntryKind::Synth;
             // a later start due now that keeps fewer than k others ringing
             // (its own `voices`, at most players_) would cut this one anyway:
             // the k-th sample after it cuts it if k >= that start's voices
@@ -627,12 +631,13 @@ void Scheduler::tick(Voice& v) {
             }
             if (sample && cap_ > 0 && starts >= cap_) {
                 stats_.capped++;
+                capTail_[i] = t;
                 break;
             }
             Off* offs = off_[i];
             if (sample && players_ <= 1 && nOff_[i])  // one sample per slot: a new one cuts the old one
-                for (int j = 0; j < kMaxPendingOffs; j++)
-                    if (offs[j].active && !offs[j].synth) {
+                for (int j = kMaxPendingOffs; j < kMaxPendingOffs + kMaxSampleOffs; j++)
+                    if (offs[j].active) {
                         offs[j].active = false;
                         nOff_[i]--;
                     }
@@ -657,12 +662,17 @@ void Scheduler::tick(Voice& v) {
             if (e.dur) {
                 uint64_t at = (uint64_t)e.block * kBlockSamples + e.offset + e.dur;
                 Off* slotFor = nullptr;
-                for (int j = 0; j < kMaxPendingOffs && !slotFor; j++)
-                    if (!offs[j].active) slotFor = &offs[j];
-                if (!slotFor) {  // full: release the oldest now
-                    slotFor = &offs[0];
-                    for (int j = 1; j < kMaxPendingOffs; j++)
-                        if ((int32_t)(offs[j].block - slotFor->block) < 0) slotFor = &offs[j];
+                if (sample) {
+                    // in turn: one still pending there has had kMaxSampleOffs
+                    // samples start after it, so its player is taken
+                    slotFor = &offs[kMaxPendingOffs + nextSampleOff_[i]];
+                    nextSampleOff_[i] = (uint8_t)((nextSampleOff_[i] + 1) % kMaxSampleOffs);
+                } else {
+                    slotFor = &offs[0];  // a free place, or the one due first
+                    for (int j = 1; j < kMaxPendingOffs && slotFor->active; j++)
+                        if (!offs[j].active || (int32_t)(offs[j].block - slotFor->block) < 0) slotFor = &offs[j];
+                }
+                if (slotFor->active) {  // full: release that note now
                     v.noteOff(i, slotFor->chan, slotFor->note, 0, slotFor->tag);
                 } else {
                     nOff_[i]++;
@@ -672,7 +682,6 @@ void Scheduler::tick(Voice& v) {
                 slotFor->note = e.note;
                 slotFor->chan = e.chan;
                 slotFor->tag = tag;
-                slotFor->synth = !sample;
                 slotFor->active = true;
             }
             h++;
