@@ -5,6 +5,7 @@ import asyncio
 import random
 import subprocess
 import time
+import tracemalloc
 
 import pytest
 
@@ -1518,6 +1519,23 @@ def test_the_work_per_lit_event_does_not_grow_with_the_steps(session):
         return min(times)
 
     assert fastest(32) < 6 * fastest(1)  # going through all blocks for each step: about 32 times
+
+
+def test_versions_of_a_long_block_take_no_memory_but_long_blocks_cost_no_time(session, monkeypatch):
+    counted = []
+    monkeypatch.setattr("tracker_live.session._Hashes.ROOM", 400_000)
+    monkeypatch.setattr("tracker_live.session.fnv1a", lambda body: counted.append(len(body)) or fnv1a(body))
+    for n in range(1, 9):
+        put(session, n)
+    others = "\n\n".join(f'd{i % 8 + 1} $ s "{"bd " * 100}{i}"' for i in range(200))
+    tracemalloc.start()
+    try:
+        for i in range(60):  # as if a letter was typed each time
+            session.markers(blocks_of(f'{others}\n\nd1 $ s "{"bd " * 7000}{i}"'))
+        assert tracemalloc.get_traced_memory()[0] < 900_000  # all of it would be 1.3 million
+    finally:
+        tracemalloc.stop()
+    assert len(counted) == 200 + 60
 
 
 # ---- the real link ----------------------------------------------------------------------------

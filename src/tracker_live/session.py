@@ -12,7 +12,6 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
 from typing import Literal
 
 from tracker_live.background import at_once
@@ -85,9 +84,34 @@ def patch_token(name: str) -> str:
     return bytes(c if c in b"abcdefghijklmnopqrstuvwxyz0123456789-_." else 95 for c in raw.lower()[:15]).decode()
 
 
-@lru_cache(maxsize=4096)
-def _hash(body: str) -> int:
-    return fnv1a(body)
+class _Hashes:
+    """`fnv1a`, kept for the bodies that were used last.
+
+    After a key press all blocks but one are the same, and working out a thousand long ones takes 10 ms and more.
+    But every version of a long one would fill the memory. So what counts is the size of them all.
+    """
+
+    ROOM = 4_000_000  # characters
+    ENTRY = 200  # what an entry takes besides its text, about
+
+    def __init__(self) -> None:
+        self._known: dict[str, int] = {}  # the one used last is at the end
+        self._size = 0
+
+    def __call__(self, body: str) -> int:
+        h = self._known.pop(body, None)
+        if h is None:
+            h = fnv1a(body)
+            self._size += len(body) + self.ENTRY
+        self._known[body] = h
+        while self._size > self.ROOM:
+            oldest = next(iter(self._known))
+            del self._known[oldest]
+            self._size -= len(oldest) + self.ENTRY
+        return h
+
+
+_hash = _Hashes()
 
 
 def _same_patch(name: str, entry: dict[str, str]) -> bool:
