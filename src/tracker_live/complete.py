@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
+from tracker_live.document import _starts_statement
 from tracker_live.session import Library, short_name
 
 # In mini-notation these end a word; `.` does too, when it stands alone.
@@ -29,54 +30,80 @@ class Candidate:
     detail: str
 
 
-def _open_string(line: str) -> int | None:
-    """Index in `line` of the quote of a string that is still open at its end, if any.
+def _code(line: str) -> tuple[str, int | None]:
+    """The line without comments and with its strings emptied (`""`), and where a string is left open.
 
-    None also when a comment begins outside a string: then there is nothing to complete.
+    A string doesn't go on over a line break, and a backslash in it is nothing special. The open
+    string's quote is not in the code; its place in `line` is the second value. A comment inside it
+    is not one.
     """
-    quote = None
+    out: list[str] = []
     i = 0
     while i < len(line):
-        c = line[i]
-        if quote is None:
-            if c == '"':
-                quote = i
-            elif line.startswith("--", i):
-                return -1
-        elif c == "\\":
+        if line[i] == '"':
+            end = line.find('"', i + 1)
+            if end < 0:
+                return "".join(out), i
+            out.append('""')
+            i = end + 1
+        elif line.startswith("--", i):
+            break
+        else:
+            out.append(line[i])
             i += 1
-        elif c == '"':
-            quote = None
-        i += 1
-    return quote
+    return "".join(out), None
 
 
-def _word_before(line: str, quote: int) -> str:
-    return _NAME.search(line[:quote].rstrip()).group()  # type: ignore[union-attr]
+def _block_start(text: str, begin: int) -> int:
+    """Where the block holding the line that begins at `begin` starts: only its own lines are read."""
+    while begin > 0 and not _starts_statement(text[begin : begin + 8]):
+        before = text.rfind("\n", 0, begin - 1) + 1
+        if text[before : begin - 1].strip(" \t\v\f\r") == "":
+            break
+        begin = before
+    return begin
+
+
+def _is_sound_string(code: str) -> bool:
+    """Whether a string that follows `code` holds sound names: it is the argument of `s` or `sound`."""
+    names = ("s", "sound")
+    head = code.rstrip(" \t\n$")
+    if _NAME.search(head).group() in names:  # type: ignore[union-attr]
+        return True
+    depth = 0
+    for i in range(len(head) - 1, -1, -1):  # the innermost bracket still open, e.g. `s (slow 2 `
+        if head[i] == ")":
+            depth += 1
+        elif head[i] == "(":
+            if depth == 0:
+                return _NAME.search(head[:i].rstrip(" \t\n$")).group() in names  # type: ignore[union-attr]
+            depth -= 1
+    return False
 
 
 def context_at(text: str, offset: int) -> Context | None:
     offset = max(0, min(offset, len(text)))
     begin = text.rfind("\n", 0, offset) + 1
     line = text[begin:offset]
-    quote = _open_string(line)
-    if quote == -1:
-        return None
+    code, quote = _code(line)
+    start = _block_start(text, begin)
     if quote is not None:
         inside = line[quote + 1 :]
-        if line.startswith("synth"):
+        if text.startswith("synth", start):
             return Context("patch", inside, begin + quote + 1)
-        if _word_before(line, quote) not in ("s", "sound"):
+        before = text[start:begin]
+        earlier = " ".join(_code(l)[0] for l in before.split("\n"))
+        if not _is_sound_string(earlier + " " + code):
             return None
         return _sound(inside, offset)
-    if line.startswith(("synth", "-")) or line.lstrip().startswith("--"):
+    if text.startswith("synth", start) or line.lstrip().startswith("--"):
         return None
-    prefix = _NAME.search(line).group()  # type: ignore[union-attr]
+    prefix = _NAME.search(code).group()  # type: ignore[union-attr]
     if not prefix or prefix[0].isdigit() or len(prefix) == len(line):
         return None  # nothing typed, a number, or a statement's first word
-    before = line[: len(line) - len(prefix)]
-    if before.endswith("."):
-        return None  # part of a number
+    before = code[: len(code) - len(prefix)]
+    if before.endswith(".") and before[-2:-1].isdigit():
+        return None  # the end of a number: 0.5
     return Context("function", prefix, offset - len(prefix))
 
 
@@ -88,6 +115,8 @@ def _sound(inside: str, offset: int) -> Context | None:
         i -= 1
     if i > 0 and (inside[i - 1] in _NUMBER_AFTER or _lone_dot(inside, i - 1)):
         return None
+    if inside[i:].isdigit():
+        return None  # a number
     return Context("sound", inside[i:], offset - (len(inside) - i))
 
 

@@ -25,6 +25,12 @@ def at_cursor(marked: str):
         ('d1 $ s "é kick|"', "sound", "kick"),
         ('d1 $ s "a . ki|"', "sound", "ki"),
         ("  # ga|", "function", "ga"),
+        ('d1 $ s\n  "ki|"', "sound", "ki"),
+        ('d1 $ s (slow 2 "ki|', "sound", "ki"),
+        ('d1 $ s $ "ki|', "sound", "ki"),
+        ('d1 $ s "a" # n (slow 2 "0") # s "ki|"', "sound", "ki"),
+        ("d1 $ (rev.fa|", "function", "fa"),
+        ('d1 $ s "a\\b ki|"', "sound", "ki"),
     ],
 )
 def test_context(text, kind, prefix):
@@ -47,6 +53,12 @@ def test_context(text, kind, prefix):
         "d1 $ fast 0.5|",
         'd1 $ s "a" -- fa|',
         "d1 $ |",
+        'd1 $ s "kick*<2 3|"',
+        'd1 $ s "kick*[2 3|"',
+        'd1 $ s "808|"',
+        'd1 $ n (slow 2 "0 c|"',
+        'd1 $ s "kick"\n  # n "c|"',
+        'd1 $ s\n\n"ki|"',
     ],
 )
 def test_no_completion_here(text):
@@ -60,11 +72,17 @@ def test_only_the_cursors_line_counts():
 
 
 def test_fast_in_a_long_file():
-    text = "\n\n".join(f'd{i % 16 + 1} $ s "bd*{i}"' for i in range(1000)) + '\n\nd1 $ s "ki'
-    begin = time.perf_counter()
-    for _ in range(200):
-        assert context_at(text, len(text)).prefix == "ki"
-    assert (time.perf_counter() - begin) / 200 < 0.001
+    # the cost does not grow with the document: compare a short one with one of 2000 lines
+    def time_it(text):
+        begin = time.perf_counter()
+        for _ in range(300):
+            assert context_at(text, len(text)).prefix == "ki"
+        return time.perf_counter() - begin
+
+    short = 'd1 $ s "ki'
+    long = "\n\n".join(f'd{i % 16 + 1} $ s "bd*{i}"' for i in range(1000)) + "\n\n" + short
+    assert long.count("\n") >= 2000
+    assert time_it(long) < time_it(short) * 5 + 0.05
 
 
 LIB = Library(

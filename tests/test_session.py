@@ -125,6 +125,16 @@ def test_a_muted_stopped_slot_shows_muted(session):
     assert [session.marker(x, [a, b]) for x in (a, b)] == [None, "error"]
 
 
+def test_muted_marks_exactly_one_block(session):
+    a, b, c = blocks_of('d1 $ s "a"\n\nd1 $ s "b"\n\nd1 $ s "c"')
+    put(session, 1, hash=fnv1a(a.body), next=fnv1a(b.body), muted=True)
+    assert [session.marker(x, [a, b, c]) for x in (a, b, c)] == ["muted", None, None]
+    put(session, 1, state="queued", next=fnv1a(b.body), muted=True)
+    assert [session.marker(x, [a, b, c]) for x in (a, b, c)] == [None, "muted", None]
+    put(session, 1, hash=fnv1a("old"), muted=True)
+    assert [session.marker(x, [a, b, c]) for x in (a, b, c)] == [None, None, "muted"]
+
+
 def test_two_blocks_of_a_slot(session):
     a, b = blocks_of('d1 $ s "a"\n\nd1 $ s "b"')
     put(session, 1, hash=fnv1a(a.body))
@@ -157,9 +167,9 @@ def test_muted_and_error_win(session):
 
 def test_error_span_in_characters(session):
     (a,) = blocks_of('d1 $ s "é😀" # fats')
-    put(session, 1, error="unknown", error_hash=fnv1a(a.body), error_pos=(a.body.encode().index(b"fats"),) * 2)
     start = a.body.index("fats")
-    session.slots[1].error_pos = (len(a.body[:start].encode()), len(a.body[:start].encode()) + 4)
+    first = len(a.body[:start].encode())
+    put(session, 1, error="unknown", error_hash=fnv1a(a.body), error_pos=(first, first + 4))
     assert session.error_span(a) == (start, start + 4)
     assert session.error_span(blocks_of("d1 $ other")[0]) is None
 
@@ -173,6 +183,10 @@ async def test_disconnected_clears_everything(fake, session):
 
 
 # ---- events -----------------------------------------------------------------------------------
+
+
+def test_the_default_wait_for_a_load_is_ten_seconds(fake):
+    assert Session(fake, lambda: None).synth_timeout == 10.0
 
 
 def test_slot_event_sets_the_slot(session):
@@ -340,7 +354,7 @@ async def test_an_event_that_comes_before_the_reply_is_not_missed(fake, session)
     (b,) = blocks_of('synth 2 "x"')
 
     def quick(args, body):
-        session.on_event(event("synth", slot=2, ok=0, err="no patch 'x'"))
+        asyncio.get_running_loop().call_soon(session.on_event, event("synth", slot=2, ok=0, err="no patch 'x'"))
         return ok()
 
     fake.handlers["synth"] = quick
@@ -441,13 +455,16 @@ hush
 nonsense"""
 
 
-def loaded(session, *lines):
-    session.library = Library(synths=[dict(slot=str(s), engine=e, patch="P", name=n, voices=str(v)) for s, e, n, v in lines])
+async def loaded(fake, session, *lines):
+    """The Tracker holds these synths, and the session has read them."""
+    synths = [dict(slot=str(s), engine=e, patch="P", name=n, voices=str(v)) for s, e, n, v in lines]
+    fake.handlers["list"] = lambda args, body: ok(*(synths if args[0] == "synths" else []))
+    await session.sync()
 
 
 async def test_eval_all_in_order(fake, session):
     blocks = blocks_of(FILE)
-    loaded(session, (1, "FAT", "glass_pad", 4), (2, "FAT", "bass", 4))
+    await loaded(fake, session, (1, "FAT", "glass_pad", 4), (2, "FAT", "bass", 4))
     fake.handlers["eval"] = lambda args, body: ok(cps="0.6") if body.startswith("setcps") else ok(slot=body[1], hash="1")
 
     def accept(args, body):
@@ -456,6 +473,7 @@ async def test_eval_all_in_order(fake, session):
         return ok()
 
     fake.handlers["synth"] = accept
+    fake.sent.clear()
     results = await session.eval_all(blocks)
     # slot 1 is right (any voice count); slot 2 has 4 voices, not 3; slot 3 is empty
     assert fake.sent == [
@@ -510,11 +528,156 @@ async def test_eval_all_reports_synth_lines_it_cannot_read(fake, session):
 
 
 async def test_eval_all_matches_synths_by_engine_when_given(fake, session):
-    loaded(session, (2, "FAT", "bass", 3), (3, "VAP", "bass", 3))
+    await loaded(fake, session, (2, "FAT", "bass", 3), (3, "VAP", "bass", 3))
     blocks = blocks_of('synth 2 "fat/bass" 3\n\nsynth 3 "fat/bass"')
     fake.handlers["synth"] = lambda args, body: (session.on_event(event("synth", slot=args[0], ok=1)), ok())[1]
+    fake.sent.clear()
     await session.eval_all(blocks)
     assert fake.sent == [("synth", 3, 0, "fat/bass")]
+
+
+async def test_one_event_ends_one_load_the_oldest(fake, session):
+    # "x" is loading; "y" is asked for, and x's event comes before the reply to y: it is not y's
+    x, y = blocks_of('synth 2 "x"\n\nsynth 2 "y"')
+    gate = asyncio.Event()
+
+    async def accept(args, body):
+        if body == "y":
+            await gate.wait()
+        return ok()
+
+    fake.handlers["synth"] = accept
+    first = asyncio.create_task(session.eval_block(x))
+    await settle(lambda: fake.sent)
+    await asyncio.sleep(0.01)
+    second = asyncio.create_task(session.eval_block(y))
+    await settle(lambda: len(fake.sent) == 2)
+    session.on_event(event("synth", slot=2, ok=1, engine="E", patch="X", name="x", voices=4))
+    assert await first == Outcome(True, "synth 2 ok")
+    gate.set()
+    await asyncio.sleep(0.02)
+    assert not second.done()
+    session.on_event(event("synth", slot=2, ok=0, err="no memory"))
+    assert await second == Outcome(False, "synth 2: no memory")
+
+
+async def test_eval_all_waits_for_a_load_it_did_not_start(fake, session):
+    # something else is loading slot 2: busy. Wait for it, and do not load again if it is what we want.
+    blocks = blocks_of('synth 2 "x"\n\nd1 $ s "a"')
+    fake.handlers["synth"] = lambda args, body: err(code="busy", msg="slot 2 is loading")
+    fake.handlers["eval"] = lambda args, body: ok(slot=1)
+    task = asyncio.create_task(session.eval_all(blocks))
+    await settle(lambda: fake.sent)
+    await asyncio.sleep(0.02)
+    assert fake.commands() == ["synth"]  # the pattern waits
+    session.on_event(event("synth", slot=2, ok=1, engine="E", patch="X", name="x", voices=4))
+    results = await asyncio.wait_for(task, 1)
+    assert fake.commands() == ["synth", "eval"] and [o.ok for _, o in results] == [True, True]
+
+
+async def test_eval_all_loads_again_if_the_other_load_was_something_else(fake, session):
+    blocks = blocks_of('synth 2 "x"\n\nd1 $ s "a"')
+    replies = [err(code="busy", msg="slot 2 is loading"), ok()]
+
+    def synth(args, body):
+        reply = replies.pop(0)
+        if reply.ok:
+            asyncio.get_running_loop().call_soon(
+                session.on_event, event("synth", slot=2, ok=1, engine="E", patch="X", name="x", voices=4)
+            )
+        return reply
+
+    fake.handlers["synth"] = synth
+    fake.handlers["eval"] = lambda args, body: ok(slot=1)
+    task = asyncio.create_task(session.eval_all(blocks))
+    await settle(lambda: fake.sent)
+    await asyncio.sleep(0.02)
+    session.on_event(event("synth", slot=2, ok=1, engine="E", patch="Y", name="y", voices=4))
+    results = await asyncio.wait_for(task, 1)
+    assert fake.commands() == ["synth", "synth", "eval"] and [o.ok for _, o in results] == [True, True]
+
+
+async def test_the_whole_wait_for_a_busy_slot_is_one_time_limit(fake, session):
+    blocks = blocks_of('synth 2 "x"\n\nd1 $ s "a"')
+    fake.handlers["synth"] = lambda args, body: err(code="busy", msg="slot 2 is loading")
+    fake.handlers["eval"] = lambda args, body: ok(slot=1)
+    begin = time.monotonic()
+    results = await session.eval_all(blocks)
+    assert time.monotonic() - begin < 1 and [o.ok for _, o in results] == [False, True]
+
+
+async def test_eval_block_reports_busy(fake, session):
+    (b,) = blocks_of('synth 2 "x"')
+    fake.handlers["synth"] = lambda args, body: err(code="busy", msg="slot 2 is loading")
+    assert await session.eval_block(b) == Outcome(False, "slot 2 is loading")
+
+
+async def test_after_a_restart_the_synths_are_loaded_again(fake, session):
+    blocks = blocks_of('synth 1 "glass_pad"')
+    await loaded(fake, session, (1, "FAT", "glass_pad", 4))
+    session.disconnected()  # the Tracker restarted and is empty: what the library holds is from before
+    fake.sent.clear()
+    fake.handlers["synth"] = lambda args, body: (
+        asyncio.get_running_loop().call_soon(session.on_event, event("synth", slot=1, ok=1, name="glass_pad", voices=4)),
+        ok(),
+    )[1]
+    results = await session.eval_all(blocks)
+    assert fake.commands() == ["synth"] and results[0][1].ok
+
+
+async def test_after_a_brief_drop_the_right_synths_stay(fake, session):
+    blocks = blocks_of('synth 1 "glass_pad"\n\nd1 $ s "a"')
+    await loaded(fake, session, (1, "FAT", "glass_pad", 4))
+    session.disconnected()
+    fake.handlers["eval"] = lambda args, body: ok(slot=1)
+    gate = asyncio.Event()
+    lists = fake.handlers["list"]
+
+    async def slow(args, body):
+        await gate.wait()
+        return lists(args, body)
+
+    fake.handlers["list"] = slow
+    fake.sent.clear()
+    syncing = asyncio.create_task(session.sync())
+    await settle(lambda: "list" in fake.commands())
+    task = asyncio.create_task(session.eval_all(blocks))  # waits for the lists under way
+    await asyncio.sleep(0.02)
+    assert "eval" not in fake.commands() and "synth" not in fake.commands()
+    gate.set()
+    await syncing
+    await task
+    assert "synth" not in fake.commands() and fake.commands()[-1] == "eval"
+
+
+async def test_when_the_list_does_not_come_the_synths_are_loaded(fake, session):
+    blocks = blocks_of('synth 1 "glass_pad"')
+    await loaded(fake, session, (1, "FAT", "glass_pad", 4))
+    session.disconnected()
+    fake.sent.clear()
+    fake.handlers["list"] = lambda args, body: LinkDown("gone")
+    await session.sync()
+    fake.handlers["synth"] = lambda args, body: (
+        asyncio.get_running_loop().call_soon(session.on_event, event("synth", slot=1, ok=1, name="glass_pad", voices=4)),
+        ok(),
+    )[1]
+    await session.eval_all(blocks)
+    assert "synth" in fake.commands()
+
+
+async def test_the_other_lists_stay_while_offline(fake, session):
+    session.library = Library(functions=[{"name": "fast"}])
+    session.disconnected()
+    assert session.library.functions == [{"name": "fast"}]
+
+
+async def test_eval_all_stops_at_a_timeout(fake, session):
+    blocks = blocks_of('setcps 1\n\nd1 $ s "a"\n\nd2 $ s "b"')
+    fake.handlers["eval"] = lambda args, body: RequestTimeout("slow")
+    results = await session.eval_all(blocks)
+    assert fake.commands() == ["eval", "status"]
+    assert [o.ok for _, o in results] == [False, False, False]
+    assert [o.message for _, o in results][1:] == ["Not sent: the Tracker did not answer"] * 2
 
 
 # ---- lit --------------------------------------------------------------------------------------
