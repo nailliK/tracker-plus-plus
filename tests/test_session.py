@@ -1019,13 +1019,169 @@ async def test_when_the_load_that_made_it_busy_fails_the_slot_is_asked_for(fake,
     await ticks()
     session.on_event(synth_ok(1, "a"))  # it was right, but then one more load failed
     fake.handlers["list"] = lambda args, body: ok(*([held(1, "a")] if kept and args[0] == "synths" else []))
-    session.on_event(event("synth", slot=1, ok=0, err="no memory"))
     gate.set()
+    await ticks()
+    assert fake.commands().count("synth") == 1  # the success came before `busy`: it was another load's
+    session.on_event(event("synth", slot=1, ok=0, err="no memory"))
     await ticks()
     assert fake.commands().count("synth") == (1 if kept else 2)
     if not kept:
         session.on_event(synth_ok(1, "a"))
     assert [o.message for _, o in await asyncio.wait_for(task, 1)] == ["synth 1 ok"]
+
+
+async def other_load(fake, session, *replies):
+    """Slot 1 holds "a", and `eval_block` has "b" under way there. Gives its task."""
+    await loaded(fake, session, (1, "E", "a", 4), (2, "E", "c", 4))
+    replies = [ok(), *replies]
+    fake.handlers["synth"] = lambda args, body: replies.pop(0)
+    fake.handlers["eval"] = lambda args, body: ok(slot=1)
+    (b,) = blocks_of('synth 1 "b"')
+    task = asyncio.create_task(session.eval_block(b))
+    await ticks()
+    fake.sent.clear()
+    return task
+
+
+BACK = 'synth 1 "a"\n\nsynth 2 "c"\n\nd1 $ s "a"'  # slot 2 is right, and nothing loads there
+
+
+async def test_eval_all_waits_for_our_other_load_and_loads_again(fake, session):
+    other = await other_load(fake, session, ok())
+    task = asyncio.create_task(session.eval_all(blocks_of(BACK)))
+    await ticks()
+    assert fake.sent == []  # the patterns wait too
+    session.on_event(synth_ok(1, "b"))
+    await ticks()
+    assert fake.sent == [("synth", 1, 0, "a")]
+    session.on_event(synth_ok(1, "a"))
+    assert [o.message for _, o in await asyncio.wait_for(task, 1)] == ["synth 1 ok", "d1 ok"]
+    assert fake.commands() == ["synth", "eval"] and (await other).ok
+
+
+async def test_eval_all_does_not_repeat_our_other_load_of_the_same_patch(fake, session):
+    other = await other_load(fake, session)
+    task = asyncio.create_task(session.eval_all(blocks_of(BACK.replace('synth 1 "a"', 'synth 1 "b"'))))
+    await ticks()
+    session.on_event(synth_ok(1, "b"))
+    assert [o.message for _, o in await asyncio.wait_for(task, 1)] == ["synth 1 ok", "d1 ok"]
+    assert fake.commands() == ["eval"] and (await other).ok
+
+
+@pytest.mark.parametrize("kept", [True, False])
+async def test_eval_all_when_our_other_load_fails(fake, session, kept):
+    other = await other_load(fake, session, ok())
+    task = asyncio.create_task(session.eval_all(blocks_of(BACK)))
+    await ticks()
+    assert fake.sent == []
+    now = [held(1, "a"), held(2, "c")] if kept else [held(2, "c")]
+    fake.handlers["list"] = lambda args, body: ok(*(now if args[0] == "synths" else []))
+    session.on_event(event("synth", slot=1, ok=0, err="no memory"))
+    await ticks()
+    assert fake.commands().count("synth") == (0 if kept else 1)
+    if not kept:
+        assert "eval" not in fake.commands()
+        session.on_event(synth_ok(1, "a"))
+    assert [o.message for _, o in await asyncio.wait_for(task, 1)] == ["synth 1 ok", "d1 ok"]
+    assert (await other).message == "synth 1: no memory"
+
+
+async def test_eval_all_when_our_other_load_never_answers(fake, session):
+    other = await other_load(fake, session, *[err(code="busy", msg="loading")] * 2, ok())
+    begin = time.monotonic()
+    results = await session.eval_all(blocks_of(BACK))
+    assert time.monotonic() - begin < 2 * session.synth_timeout  # one limit for all of it
+    assert "synth 1: no answer" in results[0][1].message and results[1][1].ok
+    assert not (await other).ok
+    # It may still be loading, whatever the library says: the next time the Tracker is asked to load.
+    fake.sent.clear()
+    task = asyncio.create_task(session.eval_all(blocks_of(BACK)))
+    await ticks()
+    assert fake.sent == [("synth", 1, 0, "a")]  # busy
+    session.on_event(synth_ok(1, "b"))
+    await ticks()
+    session.on_event(synth_ok(1, "a"))
+    assert all(o.ok for _, o in await asyncio.wait_for(task, 1))
+    assert await loads_of(fake, session, BACK) == []  # right, and nothing under way
+
+
+@pytest.mark.parametrize("busy", [False, True])
+async def test_the_link_drops_while_eval_all_waits_for_another_load(fake, session, busy):
+    other = await other_load(fake, session, err(code="busy", msg="loading"))
+    if busy:  # a load of the device's own: it says so when asked for another patch
+        session.on_event(synth_ok(1, "b"))
+        await ticks()
+    task = asyncio.create_task(session.eval_all(blocks_of(BACK)))
+    await ticks()
+    assert fake.commands() == (["synth"] if busy else [])
+    fake.handlers["eval"] = lambda args, body: LinkDown("gone")
+    session.disconnected()
+    results = await asyncio.wait_for(task, 0.1)
+    assert [o.message for _, o in results] == [DOWN, DOWN]
+    assert fake.commands().count("synth") == int(busy)
+    await other
+    # nothing of it is left for the next connection
+    fake.handlers["list"] = lambda args, body: ok(*([held(1, "a"), held(2, "c")] if args[0] == "synths" else []))
+    await session.sync()
+    assert await loads_of(fake, session, BACK) == []
+
+
+async def test_eval_all_after_our_other_load_is_refused(fake, session):
+    await loaded(fake, session, (1, "E", "a", 4), (2, "E", "c", 4))
+    gate = asyncio.Event()
+
+    async def refuse(args, body):
+        await gate.wait()
+        return err(code="check", msg="no patch 'b'")
+
+    fake.handlers["synth"] = refuse
+    (b,) = blocks_of('synth 1 "b"')
+    other = asyncio.create_task(session.eval_block(b))
+    await ticks()
+    task = asyncio.create_task(session.eval_all(blocks_of(BACK)))
+    await ticks()
+    assert "eval" not in fake.commands()
+    gate.set()  # no event will come
+    assert [o.ok for _, o in await asyncio.wait_for(task, 0.1)] == [True, True]
+    assert fake.commands().count("synth") == 1 and not (await other).ok
+
+
+async def test_after_busy_the_slot_is_not_skipped(fake, session):
+    # `eval_block` was told `busy`: something loads there, though the library still has the old patch
+    await loaded(fake, session, (1, "E", "a", 4), (2, "E", "c", 4))
+    fake.handlers["synth"] = lambda args, body: err(code="busy", msg="loading")
+    (b,) = blocks_of('synth 1 "b"')
+    assert not (await session.eval_block(b)).ok
+    assert await loads_of(fake, session, BACK) == [1]
+
+
+async def test_a_load_that_was_never_sent_is_not_under_way(fake, session):
+    await loaded(fake, session, (1, "E", "a", 4), (2, "E", "c", 4))
+    fake.handlers["synth"] = lambda args, body: ValueError("body of 9000 bytes; this device takes at most 4096")
+    (b,) = blocks_of('synth 1 "b"')
+    assert not (await session.eval_block(b)).ok
+    assert await loads_of(fake, session, BACK) == []
+
+
+async def test_one_failed_status_does_not_make_another_miss_events(fake, session):
+    asked = []
+
+    async def status(args, body):
+        asked.append(asyncio.get_running_loop().create_future())
+        return await asked[-1]
+
+    fake.handlers["status"] = status
+    older = asyncio.create_task(session.sync())
+    await ticks()
+    newer = asyncio.create_task(session.sync())
+    await ticks()
+    asked[1].set_result(RequestTimeout("slow"))
+    await newer
+    session.on_event(slot_event(1, hash=2))
+    item = {"state": "playing", "next": "0", "muted": 0}
+    asked[0].set_result(ok({"slot": 1, "hash": "1", **item}, {"slot": 2, "hash": "3", **item}))
+    await older
+    assert {n: x.hash for n, x in session.slots.items()} == {1: 2, 2: 3}
 
 
 @pytest.mark.parametrize("seed", range(40))

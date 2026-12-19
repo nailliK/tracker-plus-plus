@@ -30,9 +30,10 @@ _POS = re.compile(r"([0-9]+):([0-9]+)\Z")
 
 @dataclass(eq=False)
 class _Load:
-    """A `synth` request of ours that the device has accepted, and waits for its event."""
+    """A `synth` request of ours, from before it is sent until its event came or nobody waits any more."""
 
     future: asyncio.Future[Message]
+    ended: asyncio.Future[None]  # done when this load is no longer in `_loads`, for whatever reason
     name: str  # as the line gave it: `name` or `engine/name`
     voices: int | None  # as the line gave it
     armed: bool = False  # set when the reply says ok: an event before that is an older load's
@@ -150,6 +151,10 @@ class Session:
         self.cps: float | None = None
         self.notice = ""
         self._loads: dict[int, list[_Load]] = {}  # in order; one `synth` event ends the oldest armed one
+        # Slots that may be loading although no load of ours waits for it: we gave up waiting, or the device said
+        # `busy`. Until the next event. A load started on the device itself is unknown here until then, so a
+        # slot can be skipped that is about to change; its event then corrects the library.
+        self._maybe_loading: set[int] = set()
         self._observers: dict[int, list[asyncio.Future[Message]]] = {}  # wait for any `synth` event
         # Whether a slot's entry in `library.synths`, or that it has none, is right: what its last `synth`
         # event said of it (a failure leaves it unknown), or, if no event is newer than the last reply to
@@ -190,6 +195,7 @@ class Session:
             if not future.done():
                 future.set_exception(LinkDown(NOT_CONNECTED))
         self._loads = {}
+        self._maybe_loading = set()
         self._observers = {}
         if self._fetching:
             self._fetching.cancel()
@@ -230,6 +236,7 @@ class Session:
             return
         loaded = m.fields.get("ok") == "1"
         self._synths_heard[number] = loaded
+        self._maybe_loading.discard(number)
         for watcher in self._synth_watchers:
             watcher.add(number)
         if loaded:
@@ -314,6 +321,10 @@ class Session:
         self._on_change()
         return True
 
+    def _loading(self, slot: int) -> bool:
+        """Whether a load of the slot is or may be under way. What the slot holds now then says little."""
+        return bool(self._loads.get(slot)) or slot in self._maybe_loading
+
     def _knows_synth(self, slot: int) -> bool:
         return self._synths_heard.get(slot, self._synths_known)
 
@@ -337,7 +348,7 @@ class Session:
         try:
             reply = await self._request("status")
         finally:
-            self._status_watchers.remove(newer)
+            self._status_watchers = [w for w in self._status_watchers if w is not newer]  # not an equal one
         if not reply.ok or epoch != self._epoch:
             return
         slots = {}
@@ -416,40 +427,71 @@ class Session:
         return await self._load_synth(line.slot, line.name, line.voices)
 
     async def _load_synth(self, slot: int, name: str, voices: int | None, patient: bool = False) -> Outcome:
-        """Load a patch and wait for the event. `patient`: if the slot is busy, wait for that load to end
-        and load only if the slot still doesn't hold what is asked. All of it within `synth_timeout`."""
+        """Load a patch and wait for the event. `patient`: if another load of the slot is under way, wait for
+        its end and load only if the slot then doesn't hold what is asked. All of it within `synth_timeout`."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.synth_timeout
+        epoch = self._epoch
         too_late = Outcome(False, f"synth {slot}: no answer from the Tracker after {self.synth_timeout:g} s")
+        waited = False  # for another load
         while True:
-            # Register before asking: the event may come at once.
-            load = _Load(loop.create_future(), name, voices)
-            seen: asyncio.Future[Message] = loop.create_future()
-            self._loads.setdefault(slot, []).append(load)
-            self._observers.setdefault(slot, []).append(seen)
-            try:
-                reply = await self._request("synth", slot, voices or 0, body=name.encode())
+            while patient and (others := self._loads.get(slot)):
+                waited = True
+                _, pending = await asyncio.wait([x.ended for x in others], timeout=max(0.0, deadline - loop.time()))
+                if pending:
+                    return too_late
+            if waited and slot not in self._maybe_loading:
                 try:
-                    if reply.ok:
-                        load.armed = True
-                        event = await asyncio.wait_for(load.future, max(0.0, deadline - loop.time()))
-                        break
-                    if not (patient and reply.fields.get("code") == "busy"):
-                        return _failure(reply)
-                    await asyncio.wait_for(seen, max(0.0, deadline - loop.time()))  # someone else's load
                     await asyncio.wait_for(self._learn_synths([slot]), max(0.0, deadline - loop.time()))
                 except TimeoutError:
                     return too_late
+                if self._loading(slot):
+                    continue  # one more load began meanwhile
+                if epoch == self._epoch and self._has_synth(slot, name, voices):
+                    return Outcome(True, f"synth {slot} ok")
+            if epoch != self._epoch:
+                raise LinkDown(NOT_CONNECTED)
+            # Register before asking: the event may come at once.
+            load = _Load(loop.create_future(), loop.create_future(), name, voices)
+            self._loads.setdefault(slot, []).append(load)
+            refused = False
+            try:
+                reply = await self._request("synth", slot, voices or 0, body=name.encode())
+                refused = not reply.ok
+                if reply.ok:
+                    load.armed = True
+                    try:
+                        event = await asyncio.wait_for(load.future, max(0.0, deadline - loop.time()))
+                    except TimeoutError:
+                        return too_late
+                    break
+            except ValueError:  # it breaks a limit and was not sent
+                refused = True
+                raise
             finally:
                 if load in self._loads.get(slot, []):
                     self._loads[slot].remove(load)
+                load.ended.set_result(None)
+                if load.future.done() and not load.future.cancelled():
+                    load.future.exception()  # seen, even if nobody waited for it
+                elif not refused and epoch == self._epoch:
+                    self._maybe_loading.add(slot)  # it can still go through
+            if reply.fields.get("code") != "busy" or epoch != self._epoch:
+                return _failure(reply)
+            self._maybe_loading.add(slot)
+            if not patient:
+                return _failure(reply)
+            # Only an event from now on can be the end of the load that made the slot busy.
+            seen: asyncio.Future[Message] = loop.create_future()
+            self._observers.setdefault(slot, []).append(seen)
+            try:
+                await asyncio.wait_for(seen, max(0.0, deadline - loop.time()))
+            except TimeoutError:
+                return too_late
+            finally:
                 if seen in self._observers.get(slot, []):
                     self._observers[slot].remove(seen)
-                for future in (load.future, seen):
-                    if future.done() and not future.cancelled():
-                        future.exception()  # seen, even if nobody waited for it
-            if self._has_synth(slot, name, voices):
-                return Outcome(True, f"synth {slot} ok")
+            waited = True
         if event.fields.get("ok") == "1":
             return Outcome(True, f"synth {slot} ok")
         return Outcome(False, f"synth {slot}: {event.fields.get('err') or 'the load failed'}")
@@ -484,9 +526,13 @@ class Session:
         if setcps:
             await run(setcps[0], lambda: self._eval(setcps[0]))
         if not timed_out:
-            await self._learn_synths(loads)
+            await self._learn_synths(slot for slot in loads if not self._loading(slot))
         # Compared only now, so that events that came meanwhile count.
-        loads = {slot: load for slot, load in loads.items() if not self._has_synth(slot, load[1], load[2])}
+        loads = {
+            slot: load
+            for slot, load in loads.items()
+            if self._loading(slot) or not self._has_synth(slot, load[1], load[2])
+        }
         planned = [*setcps, *(b for b, _, _ in loads.values()), *patterns]
         if not timed_out:
             await asyncio.gather(
