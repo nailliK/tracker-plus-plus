@@ -380,6 +380,8 @@ class TrackerLiveApp(CodeAreaApp):
             self._header.connection = (
                 f"○ Tracker speaks protocol {fields.get('proto', '?')}, this editor speaks {PROTOCOL_VERSION}"
             )
+        elif state == "bad_limits":
+            self._header.connection = f"○ Can't use this Tracker: {fields['problem']}"
         else:
             self._header.connection = SEARCHING
             with guarded():

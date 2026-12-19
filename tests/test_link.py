@@ -4,6 +4,7 @@
 import asyncio
 import fcntl
 import os
+import re
 import select
 import signal
 import subprocess
@@ -613,6 +614,25 @@ async def test_unplugged(host, device, how):
     device()
     await h.connected(2)
     assert (await h.request("status")).ok
+
+
+@pytest.mark.parametrize("bad", ["patterns=400000000", "patterns=²", "synths=257", "body=zz", "body=0"])
+async def test_impossible_limits_are_like_a_wrong_version(host, device, bad):
+    name = bad.partition("=")[0]
+    d = device(hello=re.sub(rf"{name}=\w+", bad, HELLO))
+    h = await host(d.path, connected=False)
+    await until(lambda: h.states)
+    assert h.states == [("bad_limits", {"problem": bad})]
+    with pytest.raises(LinkDown):
+        await h.request("status")
+    await asyncio.sleep(1.2)
+    assert d.commands() == ["hello"]
+    new = device(name="new")
+    d.unplug()
+    Path(d.path).unlink()
+    Path(d.path).symlink_to(os.readlink(new.path))
+    await h.connected()
+    assert h.names == ["bad_limits", "searching", "connected"]
 
 
 async def test_right_version_after_wrong_one(host, device):

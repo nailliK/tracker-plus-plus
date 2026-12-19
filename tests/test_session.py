@@ -21,7 +21,7 @@ DOWN = "Not connected to a Tracker"
 
 
 def ok(*items, **fields):
-    return Reply(True, {k: str(v) for k, v in fields.items()}, [dict(i) for i in items])
+    return Reply(True, {k: str(v) for k, v in fields.items()}, [{k: str(v) for k, v in i.items()} for i in items])
 
 
 def err(**fields):
@@ -217,11 +217,11 @@ def test_bad_events_are_ignored(session):
 
 
 async def test_library_event_fetches_the_lists_again(fake, session):
-    fake.handlers["list"] = lambda args, body: ok({"name": args[0]})
+    fake.handlers["list"] = lambda args, body: ok({"slot": 1, "name": args[0]})
     session.on_event(event("library"))
     await settle(lambda: session.library.synths)
     assert sorted(fake.sent) == [("list", n) for n in ("functions", "instruments", "patches", "synths")]
-    assert session.library.functions == [{"name": "functions"}]
+    assert session.library.functions == [{"slot": "1", "name": "functions"}]
 
 
 async def test_a_burst_of_library_events_is_one_fetch(fake, session):
@@ -1814,3 +1814,78 @@ async def test_names_the_device_shortens_differently_load_and_stay_loaded(sim):
         assert "synth" not in sent
     finally:
         await link.stop()
+
+
+# ---- numbers that can't be -----------------------------------------------------------------------
+
+BAD_SLOTS = ["zz", "0", "-1", "²", "257", "400000000", "9" * 5000]
+LIMITS = {"patterns": "16", "tracks": "8", "synths": "12", "voices": "8", "body": "4096"}
+
+
+@pytest.mark.parametrize("bad", BAD_SLOTS)
+async def test_one_bad_item_does_not_spoil_a_list(fake, session, bad):
+    good, odd = held(12, "pad"), held(bad, "odd")
+    fake.handlers["list"] = lambda args, body: ok(odd, good, {"name": "none"}) if args == ("synths",) else ok()
+    fake.handlers["status"] = lambda args, body: ok(
+        {"slot": bad, "state": "playing", "hash": "2"}, {"slot": 16, "state": "playing", "hash": "1"}, cps=1
+    )
+    await session.sync(LIMITS)
+    assert session.library.synths == [good]
+    assert list(session.slots) == [16] and session.cps == 1
+    assert not session._missing
+
+
+async def test_a_bad_count_of_voices_leaves_an_item_out(fake, session):
+    items = {
+        "synths": [held(1, "a") | {"voices": "400000000"}, held(2, "b")],
+        "patches": [{"name": "a", "voices": "²"}, {"name": "b", "voices": "16"}],
+    }
+    fake.handlers["list"] = lambda args, body: ok(*items.get(args[0], []))
+    await session.sync(LIMITS)
+    assert [s["name"] for s in session.library.synths] == ["b"]
+    assert [p["name"] for p in session.library.patches] == ["b"]
+
+
+@pytest.mark.parametrize("bad", BAD_SLOTS)
+async def test_events_with_a_bad_slot_are_ignored(session, bad):
+    session.on_event(event("slot", slot=bad, state="playing", hash="1"))
+    session.on_event(event("synth", slot=bad, ok=1, engine="E", patch="P", name="p", voices=4))
+    session.on_event(event("synth", slot=bad, ok=0, err="x"))
+    session.on_event(event("synth", slot=1, ok=1, engine="E", patch="P", name="p", voices="9" * 5000))
+    assert session.slots == {} and session.library.synths == [] and not session._asking
+
+
+async def test_slots_beyond_those_of_hello_are_ignored(fake, session):
+    await session.sync(LIMITS)
+    session.on_event(event("slot", slot=17, state="playing", hash="1"))
+    session.on_event(event("synth", slot=13, ok=1, engine="E", patch="P", name="p", voices=4))
+    assert session.slots == {} and session.library.synths == []
+    session.on_event(event("slot", slot=16, state="playing", hash="1"))
+    session.on_event(event("synth", slot=12, ok=1, engine="E", patch="P", name="p", voices=4))
+    assert list(session.slots) == [16] and len(session.library.synths) == 1
+
+
+@pytest.mark.parametrize("bad", ["1e999", "inf", "nan", "-1", "1001", "9" * 5000])
+async def test_an_impossible_tempo_is_not_shown(fake, session, bad):
+    fake.handlers["status"] = lambda args, body: ok(cps=bad)
+    fake.handlers["eval"] = lambda args, body: ok(cps=bad)
+    await session.sync(LIMITS)
+    assert await session.eval_block(blocks_of("setcps 1")[0]) == Outcome(True, "setcps ok")
+    assert session.cps is None
+
+
+async def test_a_mistake_at_an_impossible_place_has_none(fake, session):
+    (b,) = blocks_of("d1 $ fats")
+    fake.handlers["eval"] = lambda args, body: err(code="check", pos=f"5:{'9' * 5000}", msg="no")
+    assert await session.eval_block(b) == Outcome(False, "no")
+    session.on_event(slot_event(1, hash=1, err="x", errhash="1", pos=f"{'9' * 5000}:3"))
+    assert session.slots[1].error == "x" and session.slots[1].error_pos is None
+
+
+async def test_lit_with_an_impossible_time_lights_nothing(session):
+    (b,) = blocks_of('d1 $ s "bd"')
+    put(session, 1, hash=fnv1a(b.body))
+    step = LitStep(1, fnv1a(b.body), 8, 10, 0, 125)
+    assert session.lit_spans(lit(0, step), [b])
+    for bad in ("²", "9" * 5000, 2**32):
+        assert session.lit_spans(lit(bad, step), [b]) == []

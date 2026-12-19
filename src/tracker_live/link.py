@@ -20,9 +20,9 @@ from typing import Literal
 import serial
 from serial.tools import list_ports
 
-from tracker_live.protocol import MAX_ID, PROTOCOL_VERSION, Message, encode_request, parse_line
+from tracker_live.protocol import MAX_ID, PROTOCOL_VERSION, Message, encode_request, parse_line, read_limits
 
-LinkState = Literal["searching", "connected", "version_mismatch"]
+LinkState = Literal["searching", "connected", "version_mismatch", "bad_limits"]
 
 USB_IDS = {(0x16D0, 0x1118), (0x16D0, 0x1119)}
 MAX_LINE = 1024  # bytes, including the LF
@@ -296,7 +296,8 @@ class Link:
 
     The callbacks run on the event loop. The state is "searching" until `on_state` says otherwise,
     and `on_state` is called once per change. Its dict has the fields of the reply to `hello`, and
-    is empty for "searching". `stop` itself reports nothing.
+    is empty for "searching". For "bad_limits" it has the `problem`: nothing but `hello` is sent to a device with
+    impossible limits, as to one with another version. `stop` itself reports nothing.
     """
 
     def __init__(
@@ -385,20 +386,26 @@ class Link:
     async def _use(self, connection: _Connection, path: str) -> None:
         hello = await connection.request("hello", PROTOCOL_VERSION, timeout=REPLY_TIMEOUT)
         if hello.ok:
-            connection.body_limit = int(hello.fields["body"])
-            self._connection = connection
-            self._set_state("connected", hello.fields)
-            await connection.lost.wait()
+            limits, problem = read_limits(hello.fields)
+            if not problem:
+                connection.body_limit = limits["body"]
+                self._connection = connection
+                self._set_state("connected", hello.fields)
+                await connection.lost.wait()
+                return
+            self._set_state("bad_limits", {"problem": problem})
         elif hello.fields.get("code") == "version":
             self._set_state("version_mismatch", hello.fields)
-            while True:
-                try:
-                    await asyncio.wait_for(connection.lost.wait(), RETRY_INTERVAL)
-                    return
-                except TimeoutError:
-                    pass
-                if await asyncio.to_thread(self._find_port) not in (None, path):
-                    return  # another device
+        else:
+            return
+        while True:
+            try:
+                await asyncio.wait_for(connection.lost.wait(), RETRY_INTERVAL)
+                return
+            except TimeoutError:
+                pass
+            if await asyncio.to_thread(self._find_port) not in (None, path):
+                return  # another device
 
     def _event(self, connection: _Connection, message: Message) -> None:
         if connection is self._connection:  # not from before `hello`, or after the end

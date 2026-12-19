@@ -55,10 +55,38 @@ escape = "\"" / "\\" / "\n" / "\x" 2HEXDIG        ; hex digits of either case
   two hex digits, or text directly after the closing quote makes the whole line
   unparseable.
 - A key appears once per line. If it repeats, readers keep the last.
+- Every number has the bounds in section 2.1. The host uses none that is outside
+  them.
 - Names and text are UTF-8. **Positions and lengths are in bytes**, never
   characters.
 - Numbers are decimal ASCII, without sign or leading `+`, unless said to be hex.
   Hashes are exactly 8 lower-case hex digits. A reader accepts either case.
+
+### 2.1 Bounds
+
+A number out of these bounds is a mistake in the device, and believing it could
+cost the host all its memory. The bounds are no statement about what a device
+has: they are far above that, and a device says in `hello` what it has.
+
+| Number | Bounds |
+|---|---|
+| `patterns` in `hello` | 1 to 256 |
+| `tracks`, `synths`, `voices` in `hello` | 0 to 256 |
+| `body` in `hello` | 64 to 65536 (a device of this version says 4096 at most, see section 1) |
+| `slot` of a pattern, of a synth | 1 to 256, and at most `patterns` or `synths` |
+| `voices` in lists and events | 0 to 256 |
+| `cps` | 0 to 1000, digits with or without a decimal point, no exponent |
+| `pos`, and the ranges in `lit` | 0 to 65536 |
+| `now`, `AT`, `DUR` | 0 to 4294967295 (2^32 - 1) |
+
+What the host does with a number that is missing where it is needed, isn't a
+number, or is out of bounds:
+
+- In `hello`: it treats the device like one with another protocol version. It says
+  which number is wrong and sends nothing but `hello`.
+- In an `item`: it leaves out that item and uses the rest of the list.
+- In a `slot` or `synth` event: it ignores the event. In `lit`: that step.
+- `cps` and `pos`: it goes on as if the field weren't there.
 
 ## 3. Requests
 
@@ -135,7 +163,8 @@ Reply fields:
 
 If the device does not speak the host's version it replies
 `err code=version proto=N msg="..."`; the host then does not send anything but
-`hello`. Nothing in the host or device may assume a count: use these fields.
+`hello`. The host does the same if a limit is missing or impossible (section 2.1).
+Nothing in the host or device may assume a count: use these fields.
 
 An accepted `hello` starts a new session: the device turns `lit` off and drops
 the events it has not sent yet (a line it has begun is finished). Patterns,

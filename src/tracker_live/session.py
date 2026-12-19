@@ -18,7 +18,7 @@ from tracker_live.background import at_once
 from tracker_live.document import Block, byte_to_char, fnv1a, last_patterns, parse_synth
 from tracker_live.lighting import LEAST_MS
 from tracker_live.link import REPLY_TIMEOUT, LinkDown, Reply, RequestTimeout
-from tracker_live.protocol import Message
+from tracker_live.protocol import MAX_CLOCK, MOST, MOST_BYTES, Message, read_limits, tempo, whole_number
 
 Marker = Literal["playing", "queued", "edited", "muted", "error"]
 _MOST_URGENT: list[Marker] = ["error", "muted", "queued", "playing", "edited"]  # if a slot has several
@@ -32,7 +32,7 @@ LIST_PAUSE = 1.0  # seconds before a list without an answer is asked for again; 
 LIST_PAUSE_MOST = 60.0  # up to this: the device may be busy with the last request, and others wait behind it
 
 _log = logging.getLogger(__name__)
-_POS = re.compile(r"([0-9]+):([0-9]+)\Z")
+_HASH = re.compile(r"[0-9a-fA-F]{1,8}")
 
 
 @dataclass(eq=False)
@@ -134,26 +134,26 @@ def _answers(load: _Load, event: dict[str, str]) -> bool:
 
 
 def _hex(fields: dict[str, str], key: str) -> int:
-    try:
-        return int(fields.get(key, "0"), 16)
-    except ValueError:
-        return 0
+    text = fields.get(key, "")
+    return int(text, 16) if _HASH.fullmatch(text) else 0
 
 
-def _slot(fields: dict[str, str]) -> tuple[int, Slot] | None:
-    try:
-        number = int(fields["slot"])
-    except (KeyError, ValueError):
-        return None
-    pos = _POS.match(fields.get("pos", ""))
-    return number, Slot(
+def _pos(fields: dict[str, str]) -> tuple[int, int] | None:
+    """Bytes in the body. None if the place isn't known."""
+    a, _, b = fields.get("pos", "").partition(":")
+    start, end = whole_number(a, 0, MOST_BYTES), whole_number(b, 0, MOST_BYTES)
+    return None if start is None or end is None else (start, end)
+
+
+def _slot(fields: dict[str, str]) -> Slot:
+    return Slot(
         fields.get("state", "stopped"),
         _hex(fields, "hash"),
         _hex(fields, "next"),
         fields.get("muted") == "1",
         fields.get("err", ""),
         _hex(fields, "errhash"),
-        (int(pos[1]), int(pos[2])) if pos else None,
+        _pos(fields),
     )
 
 
@@ -176,8 +176,7 @@ def _span(body: str, pos: tuple[int, int] | None) -> tuple[int, int] | None:
 
 def _failure(reply: Reply, body: str | None = None) -> Outcome:
     f = reply.fields
-    pos = _POS.match(f.get("pos", ""))
-    span = _span(body, (int(pos[1]), int(pos[2]))) if pos and body is not None else None
+    span = _span(body, _pos(f)) if body is not None else None
     return Outcome(False, f.get("msg") or f.get("code") or "The Tracker refused it", span)
 
 
@@ -254,7 +253,7 @@ class Session:
         Ends when the `status` is known, or the connection is gone.
         """
         if hello is not None:
-            self.limits = {k: int(v) for k, v in hello.items() if v.isdigit()}
+            self.limits, _ = read_limits(hello)
         await asyncio.gather(self._sync_lists(), self._sync_status())
 
     async def _sync_lists(self) -> None:
@@ -319,47 +318,55 @@ class Session:
     def _event(self, m: Message) -> None:
         f = m.fields
         if m.name == "slot":
-            if (parsed := _slot(f)) is None:
+            if (n := self._slot_number(f, "patterns")) is None:
                 return
-            number, slot = parsed
-            self.slots[number] = slot
+            self.slots[n] = _slot(f)
             for watcher in self._status_watchers:
-                watcher.add(number)
+                watcher.add(n)
             self._on_change()
         elif m.name == "synth":
             self._synth_event(m)
         elif m.name == "library":
             self._fetch_soon()
 
+    def _slot_number(self, fields: dict[str, str], kind: Literal["patterns", "synths"]) -> int | None:
+        """None if the device has no such slot."""
+        return whole_number(fields.get("slot"), 1, self.limits.get(kind, MOST))
+
+    def _is_usable(self, item: dict[str, str], is_synth: bool) -> bool:
+        """Whether the numbers in this entry of a list, or in this event, can be right."""
+        if "voices" in item and whole_number(item["voices"], 0, MOST) is None:
+            return False
+        return not is_synth or self._slot_number(item, "synths") is not None
+
     def _synth_event(self, m: Message) -> None:
-        try:
-            number = int(m.fields["slot"])
-        except (KeyError, ValueError):
+        n = self._slot_number(m.fields, "synths")
+        if n is None or not self._is_usable(m.fields, is_synth=True):
             return
         loaded = m.fields.get("ok") == "1"
-        self._synths_heard[number] = loaded
-        self._maybe_loading.discard(number)
+        self._synths_heard[n] = loaded
+        self._maybe_loading.discard(n)
         for watcher in self._synth_watchers:
-            watcher.add(number)
+            watcher.add(n)
         if loaded:
             entry = {k: v for k, v in m.fields.items() if k != "ok"}
-            others = [s for s in self.library.synths if s.get("slot") != str(number)]
-            self.library.synths = sorted([*others, entry], key=lambda s: int(s.get("slot", "0")))
+            others = [s for s in self.library.synths if int(s["slot"]) != n]
+            self.library.synths = sorted([*others, entry], key=lambda s: int(s["slot"]))
             self._on_change()
         else:
             # The slot has its previous patch "if possible", or none. No `library` event follows: ask.
-            self._keep(asyncio.get_running_loop().create_task(self._learn_synths([number])))
+            self._keep(asyncio.get_running_loop().create_task(self._learn_synths([n])))
         # The device replies to a load before it sends its event, but an event can wait in its queue while
         # later replies go first: a success must name what was asked, or it is an earlier load's. A failure
         # has no name, so a late one can't be told apart: it goes to the oldest load.
-        waiting = self._loads.get(number, [])
+        waiting = self._loads.get(n, [])
         for i, load in enumerate(waiting):
             if load.armed and (not loaded or _answers(load, m.fields)):
                 del waiting[i]
                 if not load.future.done():
                     load.future.set_result(m)
                 break
-        for future in self._observers.pop(number, []):
+        for future in self._observers.pop(n, []):
             if not future.done():
                 future.set_result(m)
 
@@ -450,7 +457,7 @@ class Session:
                 reply = await self._ask("list", name, timeout=timeout)
                 loaded = reply.ok
                 if loaded and is_newest():
-                    setattr(self.library, name, reply.items)
+                    setattr(self.library, name, [i for i in reply.items if self._is_usable(i, is_synth=False)])
         finally:
             if is_newest():
                 self._missing = [n for n in self._missing if n != name] + ([] if loaded else [name])
@@ -475,8 +482,8 @@ class Session:
             return False
         keep = {str(n) for n in newer if self._synths_heard.get(n, True)}
         synths = [s for s in self.library.synths if s.get("slot") in keep]
-        synths += [s for s in reply.items if s.get("slot") not in keep]
-        self.library.synths = sorted(synths, key=lambda s: int(s.get("slot", "0")))
+        synths += [s for s in reply.items if s.get("slot") not in keep and self._is_usable(s, is_synth=True)]
+        self.library.synths = sorted(synths, key=lambda s: int(s["slot"]))
         self._synths_heard = {n: known for n, known in self._synths_heard.items() if n in newer}
         self._synths_known = True
         self._on_change()
@@ -514,17 +521,15 @@ class Session:
             return
         slots = {}
         for item in reply.items:
-            if (parsed := _slot(item)) is not None:
-                slots[parsed[0]] = parsed[1]
-        for number in newer:
-            if number in self.slots:
-                slots[number] = self.slots[number]
+            if (n := self._slot_number(item, "patterns")) is not None:
+                slots[n] = _slot(item)
+        for n in newer:
+            if n in self.slots:
+                slots[n] = self.slots[n]
         self.slots = slots
         self._status_known = True
-        try:
-            self.cps = float(reply.fields["cps"])
-        except (KeyError, ValueError):
-            pass
+        if (cps := tempo(reply.fields.get("cps"))) is not None:
+            self.cps = cps
         self._on_change()
 
     # ---- what the editor asks for --------------------------------------------------------------
@@ -572,14 +577,13 @@ class Session:
             return _failure(reply, b.body)
         f = reply.fields
         if "cps" in f:
-            try:
-                self.cps = float(f["cps"])
-            except ValueError:
+            if (cps := tempo(f["cps"])) is None:
                 return Outcome(True, "setcps ok")
+            self.cps = cps
             self._on_change()
             return Outcome(True, f"{self.cps:g} cps")
-        if "slot" in f:
-            return Outcome(True, f"d{f['slot']} ok")
+        if (slot := self._slot_number(f, "patterns")) is not None:
+            return Outcome(True, f"d{slot} ok")
         return Outcome(True, "ok")
 
     async def _eval_synth(self, b: Block) -> Outcome:
@@ -907,9 +911,7 @@ class Session:
 
         Steps that are over are left out, but not those that could be too short to be seen: they have 0 ms.
         """
-        try:
-            now = int(m.fields["now"])
-        except (KeyError, ValueError):
+        if (now := whole_number(m.fields.get("now"), 0, MAX_CLOCK)) is None:
             return []
         mine: dict[int, list[Block]] = {step.slot: [] for step in m.lit if self.sounds(step.slot)}
         for b in blocks:

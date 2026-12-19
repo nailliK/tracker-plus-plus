@@ -3,7 +3,9 @@ import random
 
 import pytest
 
-from tracker_live.protocol import PROTOCOL_VERSION, LitStep, Message, encode_request, parse_line
+from tracker_live.protocol import (
+    PROTOCOL_VERSION, LitStep, Message, encode_request, parse_line, read_limits, tempo, whole_number,
+)
 from tracker_live.session import patch_token
 
 
@@ -120,3 +122,59 @@ def test_parse_never_raises():
         line = bytes(rng.choice(alphabet) for _ in range(rng.randrange(0, 40)))
         result = parse_line(line)
         assert result is None or isinstance(result, Message)
+
+
+# ---- numbers ---------------------------------------------------------------------------------------
+
+NONSENSE = [None, "", "-1", "+1", " 1", "1 ", "1.0", "1e3", "0x1", "1_0", "²", "١", "zz", "9" * 5000]
+
+
+@pytest.mark.parametrize("text", NONSENSE)
+def test_what_is_no_number(text):
+    assert whole_number(text, 0, 10**30) is None
+
+
+def test_a_number_within_its_bounds():
+    assert [whole_number(t, 1, 12) for t in ("0", "1", "012", "12", "13")] == [None, 1, 12, 12, None]
+
+
+@pytest.mark.parametrize("text", [*NONSENSE[:5], "1e999", "inf", "nan", "1001", "١", "0x1", "1_0", "9" * 5000, "."])
+def test_what_is_no_tempo(text):
+    assert tempo(text) is None
+
+
+def test_a_tempo():
+    assert [tempo(t) for t in ("0", "0.575", "50", "1000")] == [0, 0.575, 50, 1000]
+
+
+HELLO = {"patterns": "16", "tracks": "8", "synths": "8", "voices": "8", "body": "4096"}
+
+
+@pytest.mark.parametrize("more", [
+    {}, {"synths": "0", "voices": "0", "tracks": "0"}, {"synths": "12", "voices": "16"},
+    {"patterns": "256", "synths": "256", "voices": "256", "tracks": "256", "body": "65536"}, {"body": "64"},
+])  # fmt: skip
+def test_limits_a_device_can_have(more):
+    limits, problem = read_limits({"device": "x", **HELLO, **more})
+    assert not problem and limits == {k: int(v) for k, v in (HELLO | more).items()}
+
+
+@pytest.mark.parametrize("name, value, problem", [
+    ("patterns", "400000000", "patterns=400000000"), ("patterns", "0", "patterns=0"), ("patterns", "²", "patterns=²"),
+    ("synths", "257", "synths=257"), ("voices", "", "voices="), ("tracks", "-1", "tracks=-1"),
+    ("body", "63", "body=63"), ("body", "9" * 5000, "body=99999999999…"),
+])  # fmt: skip
+def test_impossible_limits(name, value, problem):
+    limits, what = read_limits({**HELLO, name: value})
+    assert what == problem and name not in limits
+
+
+def test_missing_limits():
+    assert read_limits({"patterns": "16"}) == ({"patterns": 16}, "no tracks")
+
+
+def test_a_step_out_of_bounds_is_left_out():
+    good = "4:9c1f02aa:10-12:990:125"
+    bad = ["0:9c1f02aa:1-2:3:4", "257:9c1f02aa:1-2:3:4", "1:9c1f02aa:1-65537:3:4", f"1:9c1f02aa:1-2:{2**32}:4"]
+    m = parse_line(f"@! lit now=1 steps={','.join([*bad, good, '1:9c1f02aa:1-2:3:' + '9' * 5000])}".encode())
+    assert m.lit == (LitStep(4, 0x9C1F02AA, 10, 12, 990, 125),)
