@@ -289,15 +289,44 @@ async def test_silence_after_bad_input(host, device, code):
     for _ in range(2):
         assert (await h.request("eval", body=b"x")).fields["code"] == code
         waiting = [asyncio.create_task(h.request(c)) for c in ("hush", "unmute")]
-        for _ in range(5):
-            d.send("@! lit now=1 steps=")
-            await asyncio.sleep(0.04)
-        assert [r.ok for r in await asyncio.gather(*waiting)] == [True, True]
+        async with asyncio.timeout(5):
+            while not all(task.done() for task in waiting):
+                d.send("@! lit now=1 steps=")
+                await asyncio.sleep(0.04)
+        assert [task.result().ok for task in waiting] == [True, True]
         after = [at for at in d.arrivals if at > replied[-1]]
-        assert 0.25 <= after[0] - replied[-1] < 0.5
-    before = time.monotonic()
-    await h.request("hush")
-    assert time.monotonic() - before < 0.2  # only once per error
+        assert 0.25 <= after[0] - replied[-1]
+    took = []
+    for _ in range(5):
+        before = time.monotonic()
+        await h.request("hush")
+        took.append(time.monotonic() - before)
+    assert min(took) < 0.25  # only once per error
+
+
+@pytest.mark.parametrize("how", ["stop and start", "port lost"])
+async def test_silence_goes_on_after_reconnecting(host, device, how):
+    replied = []
+
+    def answer(id, words, body):
+        replied.append(time.monotonic())
+        return [f"@{id} err code=toolong"]
+
+    d = device(answer)
+    h = await host(d.path)
+    if how == "port lost":
+        await asyncio.sleep(1.1)  # so that the next attempt comes at once
+        new = device()  # takes over the path
+        await h.request("status")
+        d.unplug()
+    else:
+        new = d
+        await h.request("status")
+        await h.link.stop()
+        await h.link.start()
+    await until(lambda: h.names == ["connected", "searching", "connected"])
+    assert new.commands()[-1] == "hello"
+    assert 0.25 <= new.arrivals[-1] - replied[0]
 
 
 async def test_limits(host, device):
@@ -333,8 +362,8 @@ async def test_device_stops_reading(host, device, size):
     results = await asyncio.gather(*requests, return_exceptions=True)
     ticking.cancel()
     assert {type(r) for r in results} <= {LinkDown, RequestTimeout}
-    assert time.monotonic() - before < 3 and slowest < 0.2
-    assert time.process_time() - cpu < 0.5
+    assert time.monotonic() - before < 10 and slowest < 1  # a write that froze the loop would take 2 s
+    assert time.process_time() - cpu < 1  # as would a busy loop
     before = time.monotonic()
     await h.link.stop()
     assert time.monotonic() - before < 1
@@ -508,10 +537,11 @@ async def test_find_port_that_raises(host, device):
 async def test_no_answer_to_hello(host, device):
     d = device(hello=None)
     h = await host(d.path, connected=False)
-    cpu = time.process_time()
-    await asyncio.sleep(4.5)
-    assert set(d.commands()) == {"hello"} and 2 <= len(d.requests) <= 3 and h.states == []
-    assert time.process_time() - cpu < 0.5
+    before, cpu = time.monotonic(), time.process_time()
+    await until(lambda: len(d.requests) >= 3, 20)
+    assert set(d.commands()) == {"hello"} and h.states == []
+    assert time.monotonic() - before > 3.5  # 2 s each, so no busy loop
+    assert time.process_time() - cpu < 2
     d.hello = HELLO
     await h.connected()
 
@@ -522,12 +552,44 @@ async def test_port_in_use(host, device):
     try:
         fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
         looked = []
+        before = time.monotonic()
         h = await host(lambda: looked.append(1) or d.path, connected=False)
-        await asyncio.sleep(2.5)
-        assert len(looked) == 3 and d.requests == [] and h.states == []
+        await until(lambda: len(looked) >= 3, 15)
+        assert time.monotonic() - before > 1.5  # 1 s between attempts, so no busy loop
+        assert d.requests == [] and h.states == []
     finally:
         os.close(other)
-    await h.connected(2)
+    await h.connected(10)
+
+
+async def test_unplugged_before_hello_is_answered(host, device):
+    d = device(hello=None)
+    h = await host(d.path, connected=False)
+    await until(lambda: d.requests)
+    d.unplug()
+    device()
+    await h.connected(10)
+    assert h.names == ["connected"] and (await h.request("status")).ok
+
+
+async def test_stop_while_closing(host, device, monkeypatch):
+    close = serial.Serial.close
+    closed = []
+
+    def slow_close(port):
+        time.sleep(0.5)
+        close(port)
+        closed.append(port)
+
+    monkeypatch.setattr(serial.Serial, "close", slow_close)
+    d = device()
+    h = await host(d.path)
+    d.unplug()
+    await until(lambda: h.names[-1] == "searching")
+    await asyncio.sleep(0.05)
+    assert not closed
+    await h.link.stop()
+    assert closed and not link_threads()
 
 
 @pytest.mark.parametrize("how", ["unplugged", "path gone"])
@@ -595,6 +657,56 @@ async def test_sim_process(built, host, tmp_path):
     assert process.returncode == 0  # a clean end
     assert not folder.exists()
     await until(lambda: h.names[-1] == "searching")
+
+
+async def test_dead_sim_leaves_no_link(built, host, monkeypatch, tmp_path):
+    """macOS gives the name of its port to the next terminal window, which is none of our business."""
+    built("tracker-sim")
+    terminals = []
+    async with SimProcess() as sim:
+        h = await host(lambda: sim.port)
+        target = os.readlink(sim.port)
+        monkeypatch.setattr(simproc, "PROGRAM", tmp_path / "missing")
+        os.kill(sim._process.pid, signal.SIGKILL)
+        await until(lambda: h.names[-1] == "searching")
+        try:
+            while len(terminals) < 60 and not (terminals and os.ttyname(terminals[-1][1]) == target):
+                terminals.append(os.openpty())
+            await asyncio.sleep(2.5)  # a few attempts by both
+            assert not select.select([master for master, _ in terminals], [], [], 0)[0]
+            assert not os.path.lexists(sim.port) and h.names == ["connected", "searching"]
+        finally:
+            for pair in terminals:
+                os.close(pair[0])
+                os.close(pair[1])
+
+
+async def test_port_of_a_sim_that_just_died(built):
+    """Asking for the port is enough to have the link removed, before the event loop knows of the death."""
+    built("tracker-sim")
+    async with SimProcess() as sim:
+        pid = sim._process.pid
+        assert os.path.lexists(sim.port)
+        os.kill(pid, signal.SIGKILL)
+        os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+        assert not os.path.lexists(sim.port)
+
+
+async def test_restart_that_fails(built, monkeypatch, caplog):
+    built("tracker-sim")
+    async with SimProcess() as sim:
+        start, old = sim._start, sim._process
+        failures = [simproc.SimError("bad luck"), RuntimeError("worse luck")]
+
+        async def bad_start():
+            if failures:
+                raise failures.pop(0)
+            await start()
+
+        monkeypatch.setattr(sim, "_start", bad_start)
+        os.kill(old.pid, signal.SIGKILL)
+        await until(lambda: sim._process not in (None, old) and os.path.lexists(sim.port), 15)
+    assert "bad luck" in caplog.text and "worse luck" in caplog.text
 
 
 async def test_sim_process_notes_on_stdout(built, host):

@@ -169,10 +169,34 @@ class _Request:
             self.reply.set_exception(RequestTimeout(f"no reply to {self.command!r} within {self.timeout:g} s"))
 
 
+class _Silence:
+    """Whether the device discards its input until it was quiet. Outlives connections."""
+
+    def __init__(self) -> None:
+        self.needed = False
+        self.since = 0.0  # when the device last got or may have got something, or asked for silence
+
+    async def wait(self) -> None:
+        # What counts is that the device receives nothing. What it sends, such as `lit`, doesn't matter.
+        loop = asyncio.get_running_loop()
+        while self.needed:
+            wait = self.since + SILENCE - loop.time()
+            if wait <= 0:
+                self.needed = False
+            else:
+                await asyncio.sleep(wait)
+
+
 class _Connection:
     """The requests and replies on one open port, from opening to losing it."""
 
-    def __init__(self, path: str, next_id: Callable[[], int], on_event: Callable[[_Connection, Message], None]) -> None:
+    def __init__(
+        self,
+        path: str,
+        next_id: Callable[[], int],
+        silence: _Silence,
+        on_event: Callable[[_Connection, Message], None],
+    ) -> None:
         self.lost = asyncio.Event()
         self.body_limit = 0  # set from `hello`
         self._reason = ""
@@ -181,8 +205,7 @@ class _Connection:
         self._loop = asyncio.get_running_loop()
         self._requests: dict[int, _Request] = {}  # everything unanswered, sent or not
         self._unsent: asyncio.Queue[_Request] = asyncio.Queue()
-        self._discarding = False  # the device ignores its input until there was silence
-        self._silent_since = 0.0
+        self._silence = silence
         self._opened = asyncio.Event()
         self._port = _Port(path, self._opened.set, self._receive, self.lose)
         self._writer = asyncio.create_task(self._write_requests())
@@ -223,13 +246,14 @@ class _Connection:
         self._port.close()
         await asyncio.wait([self._writer])
         await self._port.closed()
+        self._silence.since = self._loop.time()  # a write may have gone on until now
 
     async def _write_requests(self) -> None:
         """Writes one request after the other, each one whole, even if it is cancelled meanwhile."""
         await self._opened.wait()
         while True:
             request = await self._unsent.get()
-            await self._silence()
+            await self._silence.wait()
             if request.reply.done():
                 continue
             try:
@@ -238,18 +262,9 @@ class _Connection:
                 # Part of the request may have been sent, so nothing can follow it.
                 self.lose(str(e))
                 return
-            self._silent_since = self._loop.time()
+            self._silence.since = self._loop.time()
             if not request.reply.done():
                 request.timer = self._loop.call_later(request.timeout, request.expire)
-
-    async def _silence(self) -> None:
-        # What counts is that the device receives nothing. What it sends, such as `lit`, doesn't matter.
-        while self._discarding:
-            wait = self._silent_since + SILENCE - self._loop.time()
-            if wait <= 0:
-                self._discarding = False
-            else:
-                await asyncio.sleep(wait)
 
     def _receive(self, lines: list[bytes]) -> None:
         for line in lines:
@@ -265,8 +280,8 @@ class _Connection:
             # Also for a request that nobody waits for any more. `range` can be about a slot number,
             # when no silence is needed, but the reply doesn't tell. Requests already sent are not
             # repeated: they time out if the device discarded them.
-            self._discarding = True
-            self._silent_since = self._loop.time()
+            self._silence.needed = True
+            self._silence.since = self._loop.time()
         request = self._requests.get(message.id or 0)
         if request is None or request.reply.done():
             return
@@ -299,6 +314,7 @@ class Link:
         # Ids go on over reconnects, and don't start where the last run of the editor did: a late
         # reply must not fit a new request.
         self._id = random.randrange(MAX_ID)
+        self._silence = _Silence()
 
     async def start(self) -> None:
         """Begin to search. Returns at once; does nothing if already started."""
@@ -351,7 +367,7 @@ class Link:
         path = await asyncio.to_thread(self._find_port)
         if path is None:
             return
-        connection = _Connection(path, self._new_id, self._event)
+        connection = _Connection(path, self._new_id, self._silence, self._event)
         try:
             with suppress(LinkDown, RequestTimeout):
                 await self._use(connection, path)
@@ -359,7 +375,12 @@ class Link:
             self._set_state("searching")
         finally:
             self._connection = None
-            await connection.close()
+            closing = asyncio.create_task(connection.close())
+            try:
+                await asyncio.shield(closing)
+            except asyncio.CancelledError:  # `stop` returns when the port is closed
+                await asyncio.wait([closing])
+                raise
 
     async def _use(self, connection: _Connection, path: str) -> None:
         hello = await connection.request("hello", PROTOCOL_VERSION, timeout=REPLY_TIMEOUT)
