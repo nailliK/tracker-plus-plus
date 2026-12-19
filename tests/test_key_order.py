@@ -7,6 +7,7 @@ from random import Random
 import pytest
 from desk import alone, until
 from textual import events
+from textual.selection import SELECT_ALL
 from textual.widgets import Input, TextArea
 from test_popup import library
 
@@ -230,6 +231,26 @@ async def test_a_paste_comes_before_the_keys_behind_it(tmp_path, clipboard, keys
         assert d.area.text == text
 
 
+@pytest.mark.parametrize("before", [[], ["ctrl+f", "b"], ["ctrl+p", "b"]])
+async def test_copy_never_takes_what_is_selected_later(tmp_path, clipboard, before):
+    clipboard.write_text("CLIP")
+    async with alone(tmp_path, text="T") as d:
+        give(d, library())
+        burst(d, *before, "ctrl+c", "shift+home")
+        await calm(d)
+        await until(lambda: d.area.selected_text == "T")
+        assert (d.app.clipboard, clipboard.read_text()) == ("", "CLIP")
+
+
+async def test_copy_takes_what_the_mouse_selected_elsewhere(tmp_path, clipboard):
+    async with alone(tmp_path, text="T") as d:
+        d.app.show("a message")
+        await d.pilot.pause()
+        d.app.screen.selections = {d.app._message: SELECT_ALL}
+        burst(d, "ctrl+c", "shift+home")
+        await until(lambda: clipboard.exists() and clipboard.read_text() == "a message")
+
+
 async def test_a_paste_in_a_prompt_too(tmp_path, clipboard):
     clipboard.write_text("CLIP")
     async with alone(tmp_path, text="T") as d:
@@ -260,10 +281,10 @@ def stuck(tmp_path, monkeypatch):
 async def test_keys_do_not_wait_for_ever_for_a_paste_and_hush_not_at_all(tmp_path, stuck):
     async with alone(tmp_path, text="T") as d:
         hushed, hush = [], d.app.command_hush
-        d.app.command_hush = lambda: (hushed.append(1), hush())
+        d.app.command_hush = lambda: (hushed.append((d.app.keys.holding, "b" in d.area.text)), hush())
         burst(d, "a", "ctrl+v", "b", "ctrl+k")
-        await until(lambda: hushed, 0.3)
-        assert d.app.keys.holding and d.area.text == "Ta"
+        await until(lambda: hushed)
+        assert hushed[0] == (True, False)  # at that moment
         await until(lambda: d.area.text == "Tab", 2)
         burst(d, "ctrl+v", "c")  # this one waits for the first one
         stuck()
@@ -412,7 +433,7 @@ KEYS += ["left", "right", "up", "down", "home", "end", "pageup", "pagedown", "ct
 KEYS += ["shift+left", "shift+right", "shift+up", "shift+down", "shift+home", "shift+end"]
 KEYS += ["ctrl+shift+left", "ctrl+shift+right", "f6", "f7"]
 KEYS += ["ctrl+z", "ctrl+z", "ctrl+y", "ctrl+u", "ctrl+w", "ctrl+d", "alt+delete", "ctrl+shift+k"]
-KEYS += [V, V, V, E, E, E, K, K]
+KEYS += [V, V, V, E, E, E, K, K, "ctrl+c", "ctrl+c"]
 OPENED = [
     ["ctrl+f", "b", "d", "enter", "escape"],
     ["ctrl+f", "s", "backspace", "k", "ctrl+x"],
@@ -423,6 +444,7 @@ OPENED = [
     ["ctrl+o", "n", "escape"],
     ["ctrl+f", "b", V, "backspace", "d", "escape"],
     ["ctrl+p", V, "backspace", "escape"],
+    ["ctrl+f", "b", "ctrl+c", "shift+home"],
     ["ctrl+p", "b", E, K, E, "escape"],
 ]
 # Not more than two ^A: only the newest text waits, so that of three the second one can be left out.

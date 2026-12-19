@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 from itertools import accumulate
@@ -15,6 +16,7 @@ from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
 from textual import events
+from textual.actions import SkipAction
 from textual.app import App
 from textual.binding import Binding
 from textual.document._document import Document, EditResult, Location
@@ -283,7 +285,17 @@ class CodeArea(TextArea):
         self.move_cursor((0, 0))
         return edit
 
-    # -- paste ------------------------------------------------------------
+    # -- copy and paste ---------------------------------------------------
+
+    def action_copy(self) -> None:
+        """Ends here in any case. Textual would hand ^C on if nothing is selected, and come back to this later:
+        then it would copy what the keys behind it have selected.
+        """
+        if self.selected_text:
+            super().action_copy()
+            return
+        with suppress(SkipAction):  # there is nothing
+            self.screen.action_copy_text()  # what the mouse has selected elsewhere
 
     def _on_paste(self, event: events.Paste) -> None:
         event.stop()
