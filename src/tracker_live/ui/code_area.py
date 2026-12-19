@@ -455,7 +455,7 @@ class CodeArea(TextArea):
         if marker is None or scroll_x or row >= self.document.line_count:
             return strip
         text, colour = marker
-        width = self.size.width
+        width = self.scrollable_content_region.width  # `size` counts the cells under the scrollbar too
         code_width = cell_len(self.document.get_line(row).expandtabs(self.indent_width))
         marker_width = cell_len(text)
         if code_width + MARKER_GAP + marker_width > width:

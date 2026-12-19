@@ -12,6 +12,7 @@ from tracker_live.ui.code_area import (
     FLASH_ERROR_STYLE,
     FLASH_OK_STYLE,
     LIT_STYLE,
+    MARKER_GAP,
     SELECTION_STYLE,
     CodeArea,
     CodeAreaApp,
@@ -416,3 +417,48 @@ async def test_a_random_mix_of_edits_never_raises_and_can_be_undone(seed):
             area.undo()
             await pilot.pause(0.002)
         assert area.text == first
+
+
+# ---- markers and the scrollbar -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("width", [40, 80])
+async def test_markers_are_whole_with_and_without_a_scrollbar(width):
+    """Also when it comes or goes, and after a resize."""
+    texts = ["▶ playing", "error", "muted"]
+    app = Host()
+
+    async def seen(scrollbar):
+        await pilot.pause()
+        assert area.show_vertical_scrollbar == scrollbar
+        strips = app.screen._compositor.render_strips(app.size)
+        top, edge = area.content_region.y, area.scrollable_content_region.right
+        shown = texts[: area.scrollable_content_region.height]
+        rows = ["".join(s.text for s in strip)[:edge] for strip in strips[top : top + len(shown)]]
+        assert len(shown) > 1 and all(row.endswith("  " + text) for row, text in zip(rows, shown)), rows
+
+    async with app.run_test(size=(width, 12)) as pilot:
+        area = app.query_one(CodeArea)
+        area.focus()
+        few, many = "a\nb\nc", "a\nb\nc" + "\nd" * 40
+        area.load_text(few)
+        area.set_markers({i: (text, "green") for i, text in enumerate(texts)})
+        await seen(False)
+        area.replace("\nd" * 40, area.document.end, area.document.end)
+        await seen(True)
+        area.undo()
+        await seen(False)
+        await pilot.resize_terminal(width, 4)
+        await seen(True)
+        await pilot.resize_terminal(width + 7, 4)
+        await seen(True)
+        await pilot.resize_terminal(width, 20)
+        await seen(False)
+        area.load_text(many)
+        await seen(True)
+        fits = area.scrollable_content_region.width - len(texts[0]) - MARKER_GAP
+        area.replace("x" * fits, (0, 0), (0, 1))
+        await seen(True)
+        area.replace("xx", (0, 0), (0, 1))  # no room: no marker, rather than a part of one
+        await pilot.pause()
+        assert "▶" not in text_of(area, 0) and "playi" not in text_of(area, 0)

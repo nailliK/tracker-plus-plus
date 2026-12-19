@@ -75,7 +75,7 @@ def test_only_the_terminals_own_colours_are_sent(terminal, tmp_path, monkeypatch
     do(b"\x01", "more problem")
     do(b"\x1b[1;2B\x1b[1;2C", None, 1, 4)  # selection, with the cursor at its end
     do(b"\x1b[A\x1b[H", None, 4)  # a bracket and its partner
-    do(b"\x1b[A\x1b[A\x14", "mut")  # the marker, as far as the scrollbar leaves it
+    do(b"\x1b[A\x1b[A\x14", "muted")  # the marker
     do(b'\x1b[F # s "b', "instrument", 1)  # the popup
     do(b"\x1b[B\x1b")
     do(b"\x1b[<35;79;5M")  # the mouse over a scrollbar, then dragging it
