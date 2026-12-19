@@ -177,7 +177,7 @@ async def test_6_killing_and_restarting_the_simulator(built, tmp_path):
             os.kill(first.pid, signal.SIGKILL)
             killed = time.monotonic()
             await until(lambda: "○ Looking for a Tracker…" in app.header_text)
-            print(f"\nkilled to shown as gone: {(time.monotonic() - killed) * 1000:.0f} ms")
+            gone = time.monotonic() - killed
         assert "Slots: unknown" in "\n".join(d.screen())
         await d.press("backspace")
         d.area.move_cursor(d.area.document.end)
@@ -189,7 +189,7 @@ async def test_6_killing_and_restarting_the_simulator(built, tmp_path):
             started = time.monotonic()
             d._notes_file = tmp_path / "after"
             await until(lambda: "● tracker-sim" in app.header_text and " 16·" in d.screen()[-3])
-            print(f"started to shown as connected: {(time.monotonic() - started) * 1000:.0f} ms")
+            back = time.monotonic() - started
             assert " 1· 2· 3· 4·" in d.screen()[-3]
             await asyncio.sleep(1.5)  # nothing comes by itself
             assert not [command for command, *_ in sent if command in ("eval", "synth")]
@@ -203,6 +203,7 @@ async def test_6_killing_and_restarting_the_simulator(built, tmp_path):
             await d.press("ctrl+o")
             await d.says("Saved set.tidal")
             assert path.read_text() == text + "\n"
+    print(f"\nkilled to shown as gone: {gone * 1000:.0f} ms, started to shown as connected: {back * 1000:.0f} ms")
 
 
 # 7. On the simulator, the time from `^E` to the reply is under 50 ms. Here even to the answer on the terminal,
