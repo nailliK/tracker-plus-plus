@@ -1,0 +1,125 @@
+# Notes for the firmware design
+
+The editor, the protocol and the simulated Tracker are done; the firmware is a project of its own, with a design that is
+still to be written. This file holds what was learned and decided on the way and that the design must know. It is for a
+reader who was not there.
+
+- `docs/protocol.md` is normative. What is said here about the protocol only points to it.
+- `docs/superpowers/specs/2026-12-18-tracker-live-editor-design.md` is the design of the editor. Its "Known risks" are
+  also about the firmware.
+- `engine/UPSTREAM.md` lists what was changed in the pattern engine of Tracker Cycles.
+
+Nothing here was measured on a Tracker+. All numbers are from a Mac.
+
+## Before planning
+
+**Read the current state of the base firmware first.** The firmware will be built on another custom firmware for the
+Tracker+, which is being worked on at the same time. It is to have 12 synths. It has limits of its own on the number of
+synths and on the total of voices, which all synths share, and these limits are changing. So no number from this file, or
+from any older note, may be used to plan for them.
+
+- **The protocol has no way yet to report a total of voices that all synths share.** `hello` reports `voices`, which is the
+  most that any one synth can have. Section 8.1 says that there is no fixed total across synths. If the base firmware has
+  one, the protocol needs a field for it, and the editor has to use it.
+- `VoicePool` (`engine/live/voices.h`) has room for 16 synths and 16 sample tracks, with at most 8 voices for a synth.
+  Synths above 16 are ignored. Its place numbers must stay below 256, as a note's tag holds one in a byte.
+- `VoicePool::setSynthBudget` limits the notes that sound at once over all synths. It is the place where a shared total can
+  be enforced today. The editor only learns of it by `warn code=load`.
+- The simulator's limit of 24 notes at once is a placeholder and not a prediction.
+
+## The protocol
+
+- **Versions.** The protocol has one version number, and both sides compare it for equality. So every addition means that
+  editor and firmware change together. That is fine while both are built together. Before others use it, think of optional
+  fields that an older side can ignore.
+- **Numbers have bounds** (section 2.1). The editor refuses a device whose `hello` has impossible limits or lacks one. The
+  bounds are 256 slots and 256 voices, far above what is planned.
+- **The times were never tried on hardware:** 2 seconds for a reply, 200 ms of silence that end the discarding of input and
+  250 ms that the host waits, and 20 `lit` events a second.
+- **Two Trackers:** if one with another protocol version is plugged in, it can hide a good one, as the editor takes the
+  first by name.
+
+These decisions bind the firmware:
+
+- A `slot` event is sent for each slot whose reported fields changed, exactly one, and none if nothing changed. The mute
+  belongs to the slot, also to an empty one (section 5).
+- `hash` is always the version that plays now. The version that failed is `errhash`, and `pos` belongs to it.
+- `silence` works from the next cycle on, as Tidal's `dN silence` does, and the slot is `playing` until then. `hush` works at
+  once. An error of a slot is cleared by its next accepted `eval`, its `silence` or a `hush`.
+- `jumpMod` and `jumpIn` are patterns for a slot that start later. They are answered like `dN`.
+- `status` also lists a slot that is muted or has an error but no pattern, so that a host that reconnects learns of it.
+- `setcps` takes 0.01 to 50. A slower tempo would block the next change of it for a minute and more, and a much faster one
+  uses up the processor.
+- A voice count in `synth` is loaded exactly, or refused with `range`. The `synth` event reports the same number. The order
+  of the checks is fixed, as the editor concludes from `check` that the synth isn't loading (section 4.5).
+- The device stops discarding input after 200 ms of silence, and the host waits 250 ms. The margin is needed, as neither
+  main loop is exact.
+- A sample that plays to its end has no length that the device knows. Its `lit` steps say 125 ms.
+- The names in the lists are shortened by the rule of section 8. The editor's copy of the rule is tested against the
+  engine's (`tests/test_agreement.py`), so use `patchToken` and `sampleToken` and no other rule.
+
+## Memory
+
+- A `Runtime` takes about 1 MB, which is too much for the fast memory of the device. `tick()` works in two of its members in
+  every audio block, the scheduler and the voice pool, together 12 KB. These should be in fast memory. The comment at `Runtime`
+  in `engine/live/runtime.h` says more.
+- The scheduler itself takes about 7 KB and the mapper 5 KB, more than upstream, where the interrupt reads them from internal
+  memory.
+- The table with the source ranges takes 8 bytes for each node, so 64 KB for the 8192 nodes of a program.
+- `snprintf` with `%g` may call `malloc` in newlib, the C library that is usual on such devices. It is used for `cps` in
+  `engine/live/server.cpp`, and with `%.9g` in `engine/core/engine.cpp`. The code must not use the heap there.
+- On a Mac the deepest stack seen was 21 KB, for a chord with eight patterned modifiers in six groups inside `arp`. There was
+  no compiler for the device to measure with.
+
+## Processor time
+
+- **Notes must be dropped before the device silences all synths.** Tracker CE gives the synths about 2.1 ms of each audio block
+  of 2.9 ms, and silences all of them for about 93 ms when they take longer. The design promises that music never stops
+  because of load. How many notes the Tracker+ can play is unknown and depends on the engines. Older custom engines may
+  take time even when they are silent.
+- **The trial before `ok`** asks the new pattern for its notes at least 64 times, in one call from the main loop. The notes that
+  play are prepared 250 ms ahead. If a trial takes longer than that, they come late. It has to be measured.
+- **A query ends after 50,000 steps** (`kMaxEvalSteps`), so that no pattern can hang the device. How long these take there is not
+  known. The scheduler can try up to seven windows for a pattern, each half as long as the one before, so the worst case is
+  seven times as long. After this error it should not try a shorter window.
+- `Runtime::update()` has no limit on its time. The scheduler below it can take one (`clockUs` and `budgetUs`).
+- `lit` can be turned off and may be dropped under load, if the device can't keep up.
+
+## Building and running the engine
+
+- `TC_EVENT_SRC` is 0 on ARM by default (`engine/core/engine.h`). The firmware must set it to 1, or there are no lit steps. It
+  makes every event in the arena 8 bytes larger.
+- What happens in `tick()`, which is the audio interrupt, is only noted there. Events are delivered from `update()`, on the
+  main loop, and never from the interrupt. The hooks that keep the interrupt out are never nested. Whether this holds on ARM,
+  with a real interrupt, has not been tried.
+- Every started note ends with exactly one `stop` or one `finished`. The firmware must call `Runtime::finished` for a sample
+  that has played out by itself. Otherwise its track looks busy for ever, and the warnings about tracks are wrong.
+- A host must not call `Runtime::loadDone` from inside `startLoad`.
+
+## Samples and synths
+
+- **Sample tracks.** There are 8 today, and up to 16 patterns may want one. Whether the firmware can have more is open. The
+  editor uses the number in `hello`.
+- **At most 4 samples start in one audio block,** as upstream, to protect its time. 16 hits at once are spread over 4 blocks,
+  about 12 ms. With 16 patterns of three samples each, up to 48 can be due at once. That takes 12 blocks, and a sample that
+  is more than about 7 blocks (20 ms) late is dropped. The limits may need another choice.
+- Synth notes can start late behind samples that wait, but are never dropped for that reason. A synth note that is shorter than
+  this delay ends one block late.
+- `list synths` reads a synth's state while a patch may be loading into it, when it can be anything. The contract between
+  `LiveHost` and the server has to say what it is then.
+- Steps of a synth that is loading still light up, although it is silent.
+
+## Things to improve when the engine is changed
+
+- Whether a refusal says `syntax` or `check` depends on the text of the parser's message.
+- If more than 64 different warnings come within a second, the others are lost.
+- `engine/live/runtime.cpp` has 600 lines. The loading of synths and the warnings could be files of their own.
+- Tests are missing for: a pending evaluation that is replaced, with its version; a pattern that fails in the middle of a cycle
+  without another one to go back to; and a stall just before the version to go back to is queued.
+
+## The editor, with real loads
+
+- `src/tracker_live/session.py` follows the loading of patches with eight pieces of state. On a real device loads will be slower and
+  fail in new ways. Give this a class of its own before adding to it, and keep the tests.
+- A load that was started on the device itself is unknown to the editor until its event comes, or until the device
+  says `busy`.

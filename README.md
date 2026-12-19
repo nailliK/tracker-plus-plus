@@ -210,6 +210,7 @@ uv run python tests/soak.py     # random use for 10 minutes, with checks
 
 - `docs/protocol.md`: what editor and Tracker say to each other over USB
 - `docs/superpowers/specs/`: the design
+- `docs/firmware-notes.md`: what the design of the firmware must know
 - `src/` is the editor, `sim/` the simulated Tracker, and `engine/` the pattern engine, which the firmware can use too.
   `engine/UPSTREAM.md` lists every change to it.
 
