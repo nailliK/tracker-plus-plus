@@ -18,7 +18,7 @@ constexpr int kMaxStrings = 256;
 constexpr int kMaxStringLen = 15;     // chars, excluding terminator
 constexpr int kMaxTypes = 255;
 constexpr int kSlots = 16;            // d1..d16
-constexpr int kSampleSlots = 8;       // d1..d8; d9..d16 are MIDI 1..8
+constexpr int kSampleSlots = kSlots;  // those that can play samples: all (synths too)
 constexpr int kMaxCommentLen = 127;
 constexpr int kMaxBlocks = 32;         // blocks per file (several may share a dN)
 

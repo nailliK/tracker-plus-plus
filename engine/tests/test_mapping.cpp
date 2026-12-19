@@ -68,6 +68,8 @@ struct FakeHost : TrackerHost {
         return (uint8_t)(v > 100 ? 100 : v < 0 ? 0 : lroundf(v));
     }
     int fallbackInstrument(const char*) const override { return fallback; }
+    int synthSlots() const override { return 6; }
+    const char* synthName(int slot) const override { return slot == 1 || slot == 5 ? "lead" : nullptr; }
 } gHost;
 
 Program gProg;
@@ -151,7 +153,7 @@ void testInstruments() {
     MEXPECT(gMap.warnings(0).unknownName == 2 && !strcmp(gMap.warnings(0).lastUnknown, "hh"),
             "unknown names: %u, last '%s'", gMap.warnings(0).unknownName, gMap.warnings(0).lastUnknown);
     o = one(0, "n 3");
-    MEXPECT(!o.ok && gMap.warnings(0).noSound == 1, "event without s on a sample slot");
+    MEXPECT(!o.ok && gMap.warnings(0).noSound == 1, "event without s");
     // `n` on a plain sample = pitch; on a sliced one = slice (mod count)
     o = one(0, "s \"bd:3\"");
     MEXPECT(o.ok && o.e.note == 63 && o.mod(TMod::Slice) < 0, "bd:3: note %d", o.e.note);
@@ -311,33 +313,25 @@ void testOverflow() {
             "kept the wrong overrides");
 }
 
-void testMidi() {
+// Synth notes: pitch, level and length as upstream's MIDI notes.
+void testSynth() {
     gMap.init(&gHost, kFs);
-    std::vector<Out> v = mapCode(8, "n \"0 7\" # s \"midi\"");
-    MEXPECT(v.size() == 2 && v[0].ok && v[0].e.chan == 0 && v[0].e.note == 60 && v[1].e.note == 67 &&
-                v[0].e.vel == 127 && v[0].e.dur == (uint32_t)(kSpc / 2),
+    std::vector<Out> v = mapCode(8, "n \"0 7\" # s \"syn2\"");
+    MEXPECT(v.size() == 2 && v[0].ok && v[0].e.kind == EntryKind::Synth && v[0].e.chan == 1 && v[0].e.note == 60 &&
+                v[1].e.note == 67 && v[0].e.vel == 127 && v[0].e.dur == (uint32_t)(kSpc / 2),
             "d9 basic (velocity 1 = 127)");
-    Out o = one(11, "note 3 # midichan 9 # velocity 0.5 # legato 0.5");
-    MEXPECT(o.ok && o.e.chan == 9 && o.e.note == 63 && o.e.vel == 64 && o.e.dur == (uint32_t)(kSpc / 2),
+    Out o = one(11, "note 3 # s \"syn6\" # velocity 0.5 # legato 0.5");
+    MEXPECT(o.ok && o.e.chan == 5 && o.e.note == 63 && o.e.vel == 64 && o.e.dur == (uint32_t)(kSpc / 2),
             "d12: chan %d note %d vel %d dur %u", o.e.chan, o.e.note, o.e.vel, o.e.dur);
-    o = one(9, "n 0 # ccn 7 # ccv 64 # midibend 100");
-    MEXPECT(o.e.chan == 1 && o.mod(TMod::Cc) == (7 << 8 | 64) && o.mod(TMod::Bend) == 8292, "cc / bend");
-    o = one(8, "n 0 # progNum 5 # miditouch 90");
-    MEXPECT(o.mod(TMod::Program) == 5 && o.mod(TMod::Touch) == 90, "program / aftertouch");
-    // no n / note but MIDI controls: those messages only (no note, no noteOff)
-    o = one(8, "ccv \"64\" # ccn 74");
-    MEXPECT(o.ok && o.e.kind == EntryKind::Control && o.e.dur == 0 && o.mod(TMod::Cc) == (74 << 8 | 64),
-            "CC only: kind %d dur %u", (int)o.e.kind, o.e.dur);
-    o = one(8, "midibend 100");
-    MEXPECT(o.ok && o.e.kind == EntryKind::Control && o.mod(TMod::Bend) == 8292, "bend only");
-    o = one(8, "s \"midi\"");
-    MEXPECT(o.ok && o.e.kind == EntryKind::Note && o.e.note == 60, "no n and no controls: note 60 (n 0)");
-    o = one(8, "n 0 # ccn 7 # ccv 64");
-    MEXPECT(o.ok && o.e.kind == EntryKind::Note && o.mod(TMod::Cc) == (7 << 8 | 64), "a note with a CC: both");
-    o = one(8, "n 0 # ccn 7");
-    MEXPECT(o.mod(TMod::Cc) < 0, "ccn without ccv");
-    o = one(8, "n 0 # gain 2");
-    MEXPECT(o.e.vel == 127, "midi vel clamp: %d", o.e.vel);
+    o = one(8, "n 0 # s \"lead\" # gain 2");
+    MEXPECT(o.e.chan == 1 && o.e.vel == 127, "synth vel clamp: %d", o.e.vel);
+    // a name nothing has, then the host's fallback instrument; synths come first
+    gHost.fallback = 3;
+    o = one(8, "s \"lead\"");
+    MEXPECT(o.ok && o.e.kind == EntryKind::Synth, "the fallback instrument hides a synth");
+    o = one(8, "s \"other\"");
+    MEXPECT(o.ok && o.e.kind == EntryKind::Note && o.e.chan == 3, "fallback instrument in d9");
+    gHost.fallback = -1;
 }
 
 // The scheduler carries the 48-byte entries through unchanged.
@@ -383,36 +377,33 @@ void testThroughScheduler() {
     }
     MEXPECT(ok, "entries through the scheduler: %zu notes", voice.on.size());
 
-    // MIDI noteOffs go to the channel their noteOn used (midichan varies)
+    // noteOffs go to the synth their noteOn used
     gLive.clear();
     gS.init(&gLive, gBuf, 256, &gMap, gStorage);
-    const char* midi = "d9 $ n \"0 1\" # midichan \"1 5\" # legato 0.5\n";
+    const char* synth = "d9 $ n \"0 1\" # s \"syn2 syn6\" # legato 0.5\n";
     gProg.clear();
-    if (!parseFile(gProg, midi, (int)strlen(midi), e) || !checkProgram(gProg, ce)) {
-        MEXPECT(false, "parse midi");
+    if (!parseFile(gProg, synth, (int)strlen(synth), e) || !checkProgram(gProg, ce)) {
+        MEXPECT(false, "parse synth");
         return;
     }
     gS.evaluate(gProg, 8, err);
-    RecVoice mv;
+    RecVoice sv;
     for (int b = 0; b < 2000; b++) {
         if (b % 8 == 0) gS.update();
-        gS.tick(mv);
+        gS.tick(sv);
     }
-    bool chans = mv.off.size() >= 4;
-    for (const auto& o : mv.off) chans &= (o.second == 60 && o.first == 1) || (o.second == 61 && o.first == 5);
-    MEXPECT(chans, "MIDI noteOff channels: %zu offs", mv.off.size());
+    bool chans = sv.off.size() >= 4;
+    for (const auto& o : sv.off) chans &= (o.second == 60 && o.first == 1) || (o.second == 61 && o.first == 5);
+    MEXPECT(chans, "noteOff channels: %zu offs", sv.off.size());
 }
 
-// Tracker mode: which functions / controls the device takes, per slot kind.
+// Tracker mode: which functions / controls the device takes.
 void testTrackerCheck() {
     // every library control has an explicit rule (a new control must decide)
     for (int id = 0; id < libCount(); id++) {
         if (lib(id).cat != Cat::Control) continue;
-        const char* a = trackerLibIssue(id, 0);
-        const char* b = trackerLibIssue(id, 8);
-        bool unmapped = (a && !strcmp(a, "isn't mapped on the Tracker")) || (b && !strcmp(b, "isn't mapped on the Tracker"));
-        MEXPECT(!unmapped, "control '%s' has no Tracker rule", lib(id).name);
-        MEXPECT(!a || !b || strstr(a, "isn't available"), "control '%s' works on no slot kind", lib(id).name);
+        const char* a = trackerLibIssue(id);
+        MEXPECT(!a || strstr(a, "isn't available"), "control '%s' has no Tracker rule", lib(id).name);
     }
     struct C {
         int slot;
@@ -421,13 +412,12 @@ void testTrackerCheck() {
     } cases[] = {
         {0, "s \"bd*2\" # cutoff 300 # pan sine # speed 2 # legato 0.5", nullptr},
         {0, "every 2 (# crush 4) $ n \"0 3\" # s \"arpy\" # lpf 800 # lpq 0.2", nullptr},
-        {8, "n \"0 7\" # velocity 0.8 # midichan 3 # ccn 74 # ccv sine # legato 0.9", nullptr},
-        {8, "n \"0\" # cutoff 300", "tracker mode: 'cutoff' has no effect on MIDI slots (d9-d16)"},
-        {8, "n \"0\" |* speed 2", "tracker mode: 'speed' has no effect on MIDI slots (d9-d16)"},
-        {9, "s \"bd\"", "tracker mode: 's' has no effect on MIDI slots (d9-d16)"},
-        {0, "s \"bd\" # midichan 2", "tracker mode: 'midichan' only works on MIDI slots (d9-d16)"},
+        {8, "n \"0 7\" # s \"syn1\" # velocity 0.8 # macro1 sine # legato 0.9", nullptr},
+        {8, "s \"bd\" # cutoff 300 # speed 2", nullptr},
+        {0, "s \"bd\" # midichan 2",
+         "tracker mode: 'midichan' isn't available: tracker-live has no MIDI output"},
         {2, "n \"c'maj\" # s \"arpy\" # voices 3", nullptr},
-        {8, "n \"0\" # voices 3", "tracker mode: 'voices' has no effect on MIDI slots (d9-d16)"},
+        {8, "n \"0\" # s \"arpy\" # voices 3", nullptr},
         {0, "s \"bd\" # orbit 1", "tracker mode: 'orbit' isn't available on the Tracker (one effects bus)"},
         {3, "s \"bd\" # unit \"c\"", "tracker mode: 'unit' isn't available on the Tracker (no cycle-relative speed)"},
         {0, "chop 4 $ s \"break\"", "tracker mode: 'chop' isn't available on the Tracker"},
@@ -472,7 +462,7 @@ void testMapping(int& pass, int& fail) {
     testLengths();
     testVoices();
     testOverflow();
-    testMidi();
+    testSynth();
     testThroughScheduler();
     testTrackerCheck();
     printf("mapping: %s\n", fail == f0 ? "ok" : "FAILED");

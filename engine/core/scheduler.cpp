@@ -403,7 +403,7 @@ bool Scheduler::queryWindow(int i, Q s, Q e) {
     for (;;) {
         Error err;
         stats_.queries++;
-        mapper_->begin(i);
+        mapper_->begin(i, sl.version);
         int n = query(*live_, sl.expr, sl.trig, Arc{s, e}, err);
         bool tooMany = n < 0;
         int cnt = 0;
@@ -585,8 +585,7 @@ void Scheduler::tick(Voice& v) {
     }
     int starts = 0;
     for (int k = 0; k < kSlots; k++) {
-        const bool sample = k < kSampleSlots;
-        const int i = sample ? (rr_ + k) % kSampleSlots : k;
+        const int i = (rr_ + k) % kSlots;
         Ring& r = ring_[i];
         uint32_t h = r.head;
         const uint32_t t = r.tail;
@@ -601,16 +600,19 @@ void Scheduler::tick(Voice& v) {
                 h++;
                 continue;
             }
+            const bool sample = e.kind != EntryKind::Synth;
             // a later start due now that keeps fewer than k others ringing
             // (its own `voices`, at most players_) would cut this one anyway:
-            // the k-th start after it cuts it if k >= that start's voices
+            // the k-th sample after it cuts it if k >= that start's voices
             if (sample && players_ > 0) {
                 bool cut = false;
-                for (int k = 1; h + k != t && k <= players_ && !cut; k++) {
-                    const Entry& later = r.e[(h + k) & (kRingSize - 1)];
+                int k = 1;
+                for (uint32_t at = h + 1; at != t && k <= players_ && !cut; at++) {
+                    const Entry& later = r.e[at & (kRingSize - 1)];
                     if ((int32_t)(b - later.block) < 0) break;
+                    if (later.kind == EntryKind::Synth) continue;
                     const int v = later.voices && later.voices < players_ ? later.voices : players_;
-                    cut = k >= v;
+                    cut = k++ >= v;
                 }
                 if (cut) {
                     stats_.superseded++;
@@ -628,10 +630,12 @@ void Scheduler::tick(Voice& v) {
                 break;
             }
             Off* offs = off_[i];
-            if (sample && players_ <= 1 && nOff_[i]) {  // one voice per sample slot: a new note cuts the old one
-                for (int j = 0; j < kMaxPendingOffs; j++) offs[j].active = false;
-                nOff_[i] = 0;
-            }
+            if (sample && players_ <= 1 && nOff_[i])  // one sample per slot: a new one cuts the old one
+                for (int j = 0; j < kMaxPendingOffs; j++)
+                    if (offs[j].active && !offs[j].synth) {
+                        offs[j].active = false;
+                        nOff_[i]--;
+                    }
             const uint16_t tag = v.noteOn(i, e, (uint32_t)late);
             if (sample) starts++;
             if (litRing_) {  // the steps it came from, for the editor
@@ -668,6 +672,7 @@ void Scheduler::tick(Voice& v) {
                 slotFor->note = e.note;
                 slotFor->chan = e.chan;
                 slotFor->tag = tag;
+                slotFor->synth = !sample;
                 slotFor->active = true;
             }
             h++;
@@ -675,7 +680,7 @@ void Scheduler::tick(Voice& v) {
         fence();  // done with the entries before publishing the head
         r.head = h;
     }
-    rr_ = (uint8_t)((rr_ + 1) % kSampleSlots);
+    rr_ = (uint8_t)((rr_ + 1) % kSlots);
     block_ = b + 1;
 }
 

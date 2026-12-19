@@ -22,11 +22,11 @@ namespace tc {
 constexpr int kBlockSamples = 128;
 constexpr int kRingSize = 128;           // entries per slot (power of two)
 constexpr int kMaxMods = 10;
-constexpr int kMaxPendingOffs = 8;       // per slot (MIDI chords)
+constexpr int kMaxPendingOffs = 16;      // per slot (synth chords)
 
-// Note: a note (sample or MIDI); Control: MIDI messages only (CC, bend,
-// program, aftertouch: a MIDI event with no n / note), no note, no noteOff.
-enum class EntryKind : uint8_t { Note = 0, Control = 1 };
+// Note: a sample; Synth: a synth note. Any slot can hold both. Control is
+// never made here (upstream: MIDI messages without a note).
+enum class EntryKind : uint8_t { Note = 0, Control = 1, Synth = 2 };
 
 // One trigger, 48 bytes. The control mapping (step 4c, mapping.h) fills
 // everything but the timing; the interrupt applies it as given.
@@ -35,13 +35,13 @@ struct Entry {
     uint32_t dur;        // samples until the noteOff (0 = none, plays out)
     uint8_t offset;      // sample within the block (0..127)
     EntryKind kind;
-    uint8_t chan;        // instrument (sample slots) / MIDI channel
+    uint8_t chan;        // Note: instrument; Synth: synth slot, 0-based
     uint8_t note;
-    uint8_t vel;         // sample: volume step 0..100, 255 = instrument's; MIDI: velocity
+    uint8_t vel;         // Note: volume step 0..100, 255 = instrument's; Synth: velocity 0..127
     uint8_t nmods;
     uint8_t modId[kMaxMods];
     uint16_t modVal[kMaxMods];
-    uint8_t voices;      // sample: notes the slot lets ring, this one included (1-3; `voices`, default 1)
+    uint8_t voices;      // Note: samples the slot lets ring, this one included (1-3; `voices`, default 1)
     uint8_t pad[1];      // pad[0]: the scheduler's own: the version passed to evaluate()
                          // (while queueing, the entry's index before the sort)
 };
@@ -57,13 +57,15 @@ public:
     virtual bool map(const Program& p, int slot, const Event& e, float samplesPerCycle, float lenSamples,
                      Entry& out) = 0;
     // Optional (host backends that keep more per entry than 32 bytes):
-    // begin() before each query attempt's map() calls; commit() with the
-    // sorted entries just before they are queued (may rewrite them).
-    virtual void begin(int slot) { (void)slot; }
+    // begin() before each query attempt's map() calls, with the version (as
+    // passed to evaluate()) of the pattern queried, also when that is the one
+    // the slot went back to; commit() with the sorted entries just before they
+    // are queued (may rewrite them).
+    virtual void begin(int slot, uint8_t version) { (void)slot, (void)version; }
     virtual void commit(int slot, Entry* e, int n) { (void)slot, (void)e, (void)n; }
 };
 
-// What the interrupt drives (playerEngine / MIDI on the device, a recorder
+// What the interrupt drives (playerEngine / synths on the device, a recorder
 // in tests). Called from tick() only.
 class Voice {
 public:
@@ -72,7 +74,7 @@ public:
     // device: which of the slot's players, and that player's note number,
     // so a noteOff for a stolen voice is ignored).
     virtual uint16_t noteOn(int slot, const Entry& e, uint32_t late) = 0;
-    // `chan` = the noteOn entry's chan (MIDI: the channel it went out on)
+    // `chan` = the noteOn entry's chan (instrument or synth slot)
     virtual void noteOff(int slot, uint8_t chan, uint8_t note, uint8_t offset, uint16_t tag) = 0;
     virtual void allOff() = 0;
 };
@@ -95,7 +97,7 @@ struct SchedulerStats {
     uint32_t skips;       // horizon skipped forward after a stall
     uint32_t queries;     // queries run
     uint32_t splits;      // windows halved (too many events / ring space)
-    uint32_t superseded;  // mono slots: due starts skipped for a later due one
+    uint32_t superseded;  // samples: due starts skipped for a later due one
     uint32_t muted;       // due starts of muted slots (not played)
     uint32_t idleUpdates; // update() calls that returned at once (nothing due yet)
     // per slot, when update() gets a clock: time in query windows (query,
@@ -143,7 +145,7 @@ public:
     // `live` is the scheduler's own program (evaluate copies blocks into
     // it); `buf` / `cap` the query output buffer; `storage` holds
     // kStorageEntries entries (main loop + interrupt, may be slow memory).
-    // The object itself (~5 KB) holds what the interrupt reads every block.
+    // The object itself (~6 KB) holds what the interrupt reads every block.
     void init(Program* live, Event* buf, int cap, Mapper* mapper, Entry* storage,
               Hooks hooks = Hooks{nullptr, nullptr});
 
@@ -154,8 +156,11 @@ public:
         idleValid_ = false;
     }
     void setLateLimit(uint32_t blocks) { lateBlocks_ = blocks; }
+    // At most n sample starts per block over all slots; the rest wait for the
+    // next block. Synth notes don't count, but one behind a waiting sample of
+    // its own slot waits with it.
     void setNoteStartCap(int n) { cap_ = n; }
-    // Sample slots play at most n notes at a time (the device: n players
+    // A slot plays at most n samples at a time (the device: n players
     // per track, docs/tidal_voices.md), and a start keeps at most its
     // Entry::voices - 1 others ringing (0 = n). Starts due in the same
     // block that a later one would cut at once are skipped (counted in
@@ -163,6 +168,8 @@ public:
     // n = 1: one note at a time, and a new note also cancels the slot's
     // pending noteOffs (as does n = 0, the default: no skipping). n >= 2:
     // noteOffs stay pending, each goes back with its noteOn's tag.
+    // All of this is about samples only: synth notes in the same slot are
+    // never skipped or cut here, and don't cut samples.
     void setSlotPlayers(int n) { players_ = n; }
     // Mute (Tidal's mute / solo, editor v2 Play + pad): a muted slot keeps
     // being queried and keeps its timing, but its notes don't play.
@@ -291,6 +298,7 @@ private:
         uint8_t note;
         uint8_t chan;
         bool active;
+        bool synth;
         uint16_t tag;  // what the noteOn returned
     };
 
@@ -339,7 +347,7 @@ private:
     volatile uint32_t block_;
     volatile uint32_t hushReq_;   // incremented by hush()
     uint32_t hushSeen_;
-    uint8_t rr_;                  // round-robin start among sample slots
+    uint8_t rr_;                  // round-robin start among the slots
     Off off_[kSlots][kMaxPendingOffs];
     uint8_t nOff_[kSlots];        // active entries per off_ row
 

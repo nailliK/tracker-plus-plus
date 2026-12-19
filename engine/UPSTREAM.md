@@ -51,5 +51,24 @@ Every change to a vendored file is listed here.
 - `core/tree.h`: comments only, on `copyTree`, `setRanges` (a copied Program shares the table), `stringCount` and the
   size of the node pool.
 - `tests/test_scheduler.cpp`: `testLit` reads the new `LitRecord` (no check of `offset`, which is gone).
+- Samples and synths in every slot, no MIDI (upstream: d1 to d8 play samples, d9 to d16 MIDI):
+  - `core/tree.h`: `kSampleSlots` is `kSlots` (was 8).
+  - `core/engine.cpp`, `core/library.cpp`: controls `macro1` to `macro6`, at the end of both tables. The MIDI
+    controls stay, so that the checker refuses them with a reason and ids don't move.
+  - `core/mapping.h`, `core/mapping.cpp`: the MIDI branch of `map` became the synth branch (same pitch, velocity and
+    length). Added `TMod::Macro1` to `Macro6`, `TrackerHost::synthSlots` and `synthName`, `SoundBindings`,
+    `setBindings`, `begin`, `patchToken`, and `ignored` and `clash` in `MapWarnings`. The `TMod` entries only MIDI
+    used stay, unused, to keep upstream's numbers. `fallbackInstrument` is asked after the synths, by `map`
+    (`findInstrument` no longer asks it), and no longer cached. The name cache replaces the entry unused for longest
+    among 8 places; it used to stop taking names when full. `trackerLibIssue` lost its `slot` argument, and the
+    texts about MIDI slots went. `sampleToken` shares its rule with `patchToken`.
+  - `core/scheduler.h`, `core/scheduler.cpp`: `EntryKind::Synth`; `Mapper::begin` gets the version;
+    `kMaxPendingOffs` is 16 (was 8). `tick` goes by the entry's kind where it went by the slot: the start cap,
+    `setSlotPlayers` and the cut of pending noteOffs are about samples only. The round robin covers all slots.
+  - `tests/test_mapping.cpp`: `testMidi` replaced by `testSynth`; the MIDI half of `testThroughScheduler` uses two
+    synths instead of two channels; `testTrackerCheck` has no slot kinds, and its MIDI cases check that both kinds
+    of control pass in d9 and that `midichan` is refused everywhere. `FakeHost` has synths.
+  - `tests/test_scheduler.cpp`: the test mapper makes `s "synth"` a synth note. `testPlayback`, `testIdleUpdates`,
+    `testNoteStartCap`, `testMono` and `testHushAndErrors` use it in d9 to d12, where those slots were MIDI.
 - `tests/test_core.cpp`: calls `testLive`.
 - Added, not upstream: `tests/test_live.cpp`, `tests/blocks_main.cpp` (the `blocks` tool), `Makefile` at the repo root.

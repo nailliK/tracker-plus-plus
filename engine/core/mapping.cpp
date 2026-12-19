@@ -6,7 +6,7 @@
 // a fraction of the event, sustain in seconds; speed = playback rate,
 // negative plays backwards; crush 1..16 bits; shape / pan / room / delay /
 // resonance 0..1; cutoff / hcutoff / bandf in Hz; attack / release in
-// seconds. MIDI: note 0 = MIDI 60.
+// seconds. Synths: note 0 = MIDI note 60.
 #include "mapping.h"
 
 #include "library.h"
@@ -38,33 +38,62 @@ inline uint16_t percent(float v) { return (uint16_t)lroundf(clampf(v, 0.0f, 1.0f
 
 int lowerc(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 
-// `name` equals the file name without its extension, ignoring case.
-bool stemMatches(const char* name, const char* file) {
-    if (!file) return false;
-    char tok[16];
-    sampleToken(file, tok, sizeof tok);
+// `name` equals the sound name `tok`, ignoring the case of `name`.
+bool nameIs(const char* name, const char* tok) {
     int i = 0;
     for (; name[i]; i++)
         if (lowerc((unsigned char)name[i]) != tok[i]) return false;
     return tok[i] == 0 && i > 0;
 }
 
-}  // namespace
+// `name` equals the file name without its extension, ignoring case.
+bool stemMatches(const char* name, const char* file) {
+    if (!file) return false;
+    char tok[16];
+    sampleToken(file, tok, sizeof tok);
+    return nameIs(name, tok);
+}
 
-int sampleToken(const char* file, char* out, int cap) {
+// The sound name of the text [s, end).
+int tokenOf(const char* s, const char* end, char* out, int cap) {
     if (cap <= 0) return 0;
     int n = 0;
-    if (file) {
-        const char* dot = strrchr(file, '.');  // only the last dot starts the extension
-        const char* end = dot && dot != file ? dot : file + strlen(file);
-        const int max = cap - 1 < 15 ? cap - 1 : 15;
-        for (const char* c = file; c < end && n < max; c++) {
-            const int ch = lowerc((unsigned char)*c);
-            out[n++] = (char)(isalnum(ch) || ch == '-' || ch == '_' || ch == '.' ? ch : '_');
-        }
+    const int max = cap - 1 < 15 ? cap - 1 : 15;
+    for (const char* c = s; c < end && n < max; c++) {
+        const int ch = lowerc((unsigned char)*c);
+        out[n++] = (char)(isalnum(ch) || ch == '-' || ch == '_' || ch == '.' ? ch : '_');
     }
     out[n] = 0;
     return n;
+}
+
+// The N of `synN` (no leading zero; a large number comes out as some large
+// number), or 0 for any other name.
+int synthNumber(const char* name) {
+    if (lowerc(name[0]) != 's' || lowerc(name[1]) != 'y' || lowerc(name[2]) != 'n' || name[3] == '0') return 0;
+    int n = 0;
+    for (const char* c = name + 3; *c; c++) {
+        if (*c < '0' || *c > '9') return 0;
+        if (n < 100000) n = n * 10 + (*c - '0');
+    }
+    return n;
+}
+
+}  // namespace
+
+int sampleToken(const char* file, char* out, int cap) {
+    if (!file) file = "";
+    const char* dot = strrchr(file, '.');  // only the last dot starts the extension
+    return tokenOf(file, dot && dot != file ? dot : file + strlen(file), out, cap);
+}
+
+int patchToken(const char* patch, char* out, int cap) {
+    static const char kEnding[] = ".patch";
+    constexpr size_t kLen = sizeof kEnding - 1;
+    if (!patch) patch = "";
+    const char* end = patch + strlen(patch);
+    if ((size_t)(end - patch) > kLen && nameIs(end - kLen, kEnding)) end -= kLen;
+    return tokenOf(patch, end, out, cap);
 }
 
 namespace {
@@ -85,29 +114,33 @@ struct ModList {
 };
 
 // Where each control does something on the Tracker (design sections 3-4).
-enum Where : uint8_t { kNowhere = 0, kSample = 1, kMidi = 2, kBoth = 3 };
+enum Where : uint8_t { kNowhere = 0, kSample = 1, kSynth = 2, kBoth = 3 };
 struct CtlRule {
-    const char* name;
+    const char* name;  // in the library, or an output control (engine.h)
     Where where;
     const char* why;  // kNowhere: the reason
 };
+const char kNoMidi[] = "isn't available: tracker-live has no MIDI output";
 const CtlRule kCtlRules[] = {
-    {"s", kSample, nullptr},        {"sound", kSample, nullptr},    {"n", kBoth, nullptr},
+    {"s", kBoth, nullptr},          {"sound", kBoth, nullptr},      {"n", kBoth, nullptr},
     {"note", kBoth, nullptr},       {"up", kBoth, nullptr},         {"gain", kBoth, nullptr},
     {"amp", kBoth, nullptr},        {"velocity", kBoth, nullptr},   {"legato", kBoth, nullptr},
-    {"sustain", kBoth, nullptr},    {"nudge", kBoth, nullptr},      {"pan", kSample, nullptr},
+    {"sustain", kBoth, nullptr},    {"nudge", kBoth, nullptr},      {"pan", kBoth, nullptr},
     {"cutoff", kSample, nullptr},   {"lpf", kSample, nullptr},      {"resonance", kSample, nullptr},
     {"lpq", kSample, nullptr},      {"hpf", kSample, nullptr},      {"hresonance", kSample, nullptr},
     {"hpq", kSample, nullptr},      {"bandf", kSample, nullptr},    {"bpf", kSample, nullptr},
-    {"delay", kSample, nullptr},    {"room", kSample, nullptr},     {"crush", kSample, nullptr},
+    {"delay", kBoth, nullptr},      {"room", kBoth, nullptr},       {"crush", kSample, nullptr},
     {"shape", kSample, nullptr},    {"distort", kSample, nullptr},  {"begin", kSample, nullptr},
     {"end", kSample, nullptr},      {"speed", kSample, nullptr},    {"attack", kSample, nullptr},
     {"att", kSample, nullptr},      {"release", kSample, nullptr},  {"rel", kSample, nullptr},
-    {"cut", kSample, nullptr},      {"midichan", kMidi, nullptr},   {"ccn", kMidi, nullptr},
-    {"ccv", kMidi, nullptr},        {"midibend", kMidi, nullptr},   {"voices", kSample, nullptr},
+    {"cut", kSample, nullptr},      {"midichan", kNowhere, kNoMidi}, {"ccn", kNowhere, kNoMidi},
+    {"ccv", kNowhere, kNoMidi},     {"midibend", kNowhere, kNoMidi}, {"voices", kSample, nullptr},
     {"size", kSample, nullptr},     {"sz", kSample, nullptr},       {"delaytime", kSample, nullptr},
     {"delayt", kSample, nullptr},   {"delayfeedback", kSample, nullptr}, {"delayfb", kSample, nullptr},
-    {"djf", kSample, nullptr},      {"progNum", kMidi, nullptr},    {"miditouch", kMidi, nullptr},
+    {"djf", kSample, nullptr},      {"progNum", kNowhere, kNoMidi}, {"miditouch", kNowhere, kNoMidi},
+    {"hcutoff", kSample, nullptr},  // what hpf sets
+    {"macro1", kSynth, nullptr},    {"macro2", kSynth, nullptr},    {"macro3", kSynth, nullptr},
+    {"macro4", kSynth, nullptr},    {"macro5", kSynth, nullptr},    {"macro6", kSynth, nullptr},
     {"coarse", kNowhere, "isn't available on the Tracker (no sample-rate reduction: use crush)"},
     {"orbit", kNowhere, "isn't available on the Tracker (one effects bus)"},
     {"unit", kNowhere, "isn't available on the Tracker (no cycle-relative speed)"},
@@ -115,25 +148,19 @@ const CtlRule kCtlRules[] = {
 
 }  // namespace
 
-const char* trackerLibIssue(int libId, int slot) {
+const char* trackerLibIssue(int libId) {
     const LibEntry& e = lib(libId);
     if (e.device == Device::HostOnly) return "isn't available on the Tracker";
     if (e.cat != Cat::Control) return nullptr;
-    const bool midi = slot >= kSampleSlots;
-    for (const CtlRule& r : kCtlRules) {
-        if (strcmp(r.name, e.name) != 0) continue;
-        if (r.where == kNowhere) return r.why;
-        if (midi && !(r.where & kMidi)) return "has no effect on MIDI slots (d9-d16)";
-        if (!midi && !(r.where & kSample)) return "only works on MIDI slots (d9-d16)";
-        return nullptr;
-    }
+    for (const CtlRule& r : kCtlRules)
+        if (!strcmp(r.name, e.name)) return r.why;
     return "isn't mapped on the Tracker";
 }
 
 namespace {
 // Depth-first; depth is bounded by the tree's nesting (the parser and the
 // editor cap it far below this), width by nothing.
-bool checkNode(const Program& p, uint16_t x, int slot, int depth, Error& err) {
+bool checkNode(const Program& p, uint16_t x, int depth, Error& err) {
     if (depth > 200) {
         err = Error();
         err.set(-1, "tracker mode: expression too deep to check");
@@ -141,7 +168,7 @@ bool checkNode(const Program& p, uint16_t x, int slot, int depth, Error& err) {
     }
     const Node& n = p.at(x);
     if (n.kind == Kind::Fn) {
-        if (const char* why = trackerLibIssue((int)n.a, slot)) {
+        if (const char* why = trackerLibIssue((int)n.a)) {
             err = Error();
             err.set(-1, "tracker mode: '%s' %s", lib((int)n.a).name, why);
             err.node = x;
@@ -149,14 +176,14 @@ bool checkNode(const Program& p, uint16_t x, int slot, int depth, Error& err) {
         }
     }
     for (uint16_t c = n.first; c; c = p.at(c).next)
-        if (!checkNode(p, c, slot, depth + 1, err)) return false;
+        if (!checkNode(p, c, depth + 1, err)) return false;
     return true;
 }
 }  // namespace
 
 bool trackerCheck(const Program& p, int slot, Error& err) {
     const uint16_t b = p.block[slot];
-    return !b || checkNode(p, b, slot, 0, err);
+    return !b || checkNode(p, b, 0, err);
 }
 
 void TrackerMapper::init(const TrackerHost* host, float sampleRate) {
@@ -186,17 +213,21 @@ void TrackerMapper::init(const TrackerHost* host, float sampleRate) {
     kRelease_ = controlKey("release");
     kLegato_ = controlKey("legato");
     kSustain_ = controlKey("sustain");
-    kMidichan_ = controlKey("midichan");
     kVoices_ = controlKey("voices");
-    kCcn_ = controlKey("ccn");
-    kCcv_ = controlKey("ccv");
-    kBend_ = controlKey("midibend");
     kSize_ = controlKey("size");
     kDelayTime_ = controlKey("delaytime");
     kDelayFb_ = controlKey("delayfeedback");
     kDjf_ = controlKey("djf");
-    kProg_ = controlKey("progNum");
-    kTouch_ = controlKey("miditouch");
+    kMacro1_ = controlKey("macro1");
+    sampleOnly_ = synthOnly_ = 0;
+    for (const CtlRule& r : kCtlRules) {
+        const int k = controlKey(r.name);
+        if (k < 0) continue;  // another name for a control
+        if (r.where == kSample) sampleOnly_ |= 1ull << k;
+        if (r.where == kSynth) synthOnly_ |= 1ull << k;
+    }
+    memset(bindings_, 0, sizeof bindings_);
+    version_ = 0;
     instrumentsChanged();
     resetWarnings();
 }
@@ -205,7 +236,17 @@ void TrackerMapper::instrumentsChanged() {
     for (CacheSlot& c : cache_) c.instr = -2;
 }
 
-void TrackerMapper::resetWarnings() { memset(warn_, 0, sizeof warn_); }
+void TrackerMapper::resetWarnings() {
+    memset(warn_, 0, sizeof warn_);
+    memset(clashes_, 0, sizeof clashes_);
+    nextClash_ = 0;
+}
+
+void TrackerMapper::setBindings(int slot, uint8_t version, const SoundBindings* b) {
+    if (version < kVersions) bindings_[slot][version] = b;
+}
+
+void TrackerMapper::begin(int, uint8_t version) { version_ = version; }
 
 uint16_t TrackerMapper::cutoffValue(float hz) {
     if (!(hz > kFilterLowHz)) return 0;
@@ -215,16 +256,21 @@ uint16_t TrackerMapper::cutoffValue(float hz) {
 
 int TrackerMapper::findInstrument(const char* name) {
     const size_t len = strlen(name);
-    CacheSlot* slot = nullptr;
+    CacheSlot* slot = nullptr;  // where the name goes if it isn't there
+    cacheClock_++;
     if (len < sizeof cache_[0].name) {
         uint32_t h = hashName(name);
-        for (int k = 0; k < kCache; k++) {
+        for (int k = 0; k < kCacheProbe; k++) {
             CacheSlot& c = cache_[(h + k) % kCache];
-            if (c.instr == -2) {
+            if (c.instr == -2) {  // empty, and so are the places after it that were never filled
                 slot = &c;
                 break;
             }
-            if (!strcmp(c.name, name)) return c.instr;
+            if (!strcmp(c.name, name)) {
+                c.used = cacheClock_;
+                return c.instr;
+            }
+            if (!slot || cacheClock_ - c.used > cacheClock_ - slot->used) slot = &c;
         }
     }
     int found = -1;
@@ -233,12 +279,60 @@ int TrackerMapper::findInstrument(const char* name) {
         InstrumentInfo info = host_->instrument(i);
         if (info.active && stemMatches(name, info.name)) found = i;
     }
-    if (found < 0) found = host_->fallbackInstrument(name);
-    if (slot) {  // a full cache just stops caching new names
+    if (slot) {
         memcpy(slot->name, name, len + 1);
         slot->instr = (int8_t)found;
+        slot->used = cacheClock_;
     }
     return found;
+}
+
+int TrackerMapper::boundSynth(int slot, const char* name) const {
+    const SoundBindings* b = version_ < kVersions ? bindings_[slot][version_] : nullptr;
+    for (int i = 0; b && i < b->count; i++)
+        if (nameIs(name, b->item[i].name) && b->item[i].synth >= 0 && b->item[i].synth < host_->synthSlots())
+            return b->item[i].synth;
+    return -1;
+}
+
+int TrackerMapper::loadedSynth(const char* name) const {
+    for (int i = 0; i < host_->synthSlots(); i++) {
+        const char* s = host_->synthName(i);
+        if (s && nameIs(name, s)) return i;
+    }
+    return -1;
+}
+
+TrackerMapper::Sound TrackerMapper::findSound(int slot, const char* name) {
+    int synth = boundSynth(slot, name);  // even while the slot is empty: a patch may be loading
+    if (synth >= 0) return Sound{true, synth};
+    if (const int number = synthNumber(name))
+        return Sound{true, number <= host_->synthSlots() && host_->synthName(number - 1) ? number - 1 : -1};
+    synth = loadedSynth(name);
+    const int instr = findInstrument(name);
+    if (instr >= 0) {
+        if (synth >= 0) countClash(slot, host_->synthName(synth));
+        return Sound{false, instr};
+    }
+    if (synth >= 0) return Sound{true, synth};
+    return Sound{false, host_->fallbackInstrument(name)};
+}
+
+void TrackerMapper::countClash(int slot, const char* name) {
+    const uint16_t bit = (uint16_t)(1u << slot);
+    Clash* c = nullptr;
+    for (Clash& k : clashes_)
+        if (!strcmp(k.name, name)) c = &k;
+    if (!c) {
+        c = &clashes_[nextClash_];
+        nextClash_ = (nextClash_ + 1) % kClashes;
+        snprintf(c->name, sizeof c->name, "%s", name);
+        c->slots = 0;
+    }
+    if (c->slots & bit) return;
+    c->slots |= bit;
+    warn_[slot].clash++;
+    snprintf(warn_[slot].lastClash, sizeof warn_[slot].lastClash, "%s", name);
 }
 
 bool TrackerMapper::map(const Program& p, int slot, const Event& e, float, float lenSamples, Entry& out) {
@@ -255,13 +349,14 @@ bool TrackerMapper::map(const Program& p, int slot, const Event& e, float, float
     int filters = 0;
     bool hasRes = false, hasHres = false, hasPan = false, hasDrive = false, hasCrush = false, hasRoom = false,
          hasDelay = false, hasBegin = false, hasEnd = false, hasAttack = false, hasRelease = false,
-         hasLegato = false, hasSustain = false, hasChan = false, hasCcn = false, hasCcv = false, hasBend = false,
-         hasSize = false, hasDelayTime = false, hasDelayFb = false, hasDjf = false, hasProg = false, hasTouch = false,
-         hasN = false, hasNote = false;
-    float size = 0, delayTime = 0, delayFb = 0, djf = 0.5f, prog = 0, touch = 0;
+         hasLegato = false, hasSustain = false, hasSize = false, hasDelayTime = false, hasDelayFb = false,
+         hasDjf = false;
+    float size = 0, delayTime = 0, delayFb = 0, djf = 0.5f;
     float voices = 1;
     float res = 0, hres = 0, pan = 0.5f, drive = 0, crush = 16, room = 0, delay = 0, begin = 0, end = 1, attack = 0,
-          release = 0, legato = 1, sustain = 0, chan = 0, ccn = 0, ccv = 0, bend = 0;
+          release = 0, legato = 1, sustain = 0;
+    float macro[6] = {};
+    bool hasMacro[6] = {};
     for (int i = 0; i < e.nctl; i++) {
         const Ctl& c = e.ctl[i];
         const int k = c.key;
@@ -270,9 +365,9 @@ bool TrackerMapper::map(const Program& p, int slot, const Event& e, float, float
             formatCtl(p, c, name, sizeof name);
             hasName = true;
         } else if (k == kN_) {
-            n = v, hasN = true;
+            n = v;
         } else if (k == kNote_) {
-            note = v, hasNote = true;
+            note = v;
         } else if (k == kSpeed_) {
             speed = v;
         } else if (k == kGain_) {
@@ -312,14 +407,6 @@ bool TrackerMapper::map(const Program& p, int slot, const Event& e, float, float
             legato = v, hasLegato = true;
         } else if (k == kSustain_) {
             sustain = v, hasSustain = true;
-        } else if (k == kMidichan_) {
-            chan = v, hasChan = true;
-        } else if (k == kCcn_) {
-            ccn = v, hasCcn = true;
-        } else if (k == kCcv_) {
-            ccv = v, hasCcv = true;
-        } else if (k == kBend_) {
-            bend = v, hasBend = true;
         } else if (k == kVoices_) {
             voices = v;
         } else if (k == kSize_) {
@@ -330,50 +417,51 @@ bool TrackerMapper::map(const Program& p, int slot, const Event& e, float, float
             delayFb = v, hasDelayFb = true;
         } else if (k == kDjf_) {
             djf = v, hasDjf = true;
-        } else if (k == kProg_) {
-            prog = v, hasProg = true;
-        } else if (k == kTouch_) {
-            touch = v, hasTouch = true;
+        } else if (k >= kMacro1_ && k < kMacro1_ + 6) {
+            macro[k - kMacro1_] = v, hasMacro[k - kMacro1_] = true;
         }
     }
     const float ratio = (amp / kDefaultAmp) * powf(clampf(gain, 0.0f, 2.0f), 4.0f) * velocity;
 
-    ModList m;
-    memset(&m, 0, sizeof m);
     out.kind = EntryKind::Note;
     out.voices = (uint8_t)clampi((int)lroundf(voices), 1, kMaxVoices);
 
-    if (slot >= kSampleSlots) {  // ---- MIDI
-        out.chan = (uint8_t)(hasChan ? clampi((int)lroundf(chan), 0, 15) : (slot - kSampleSlots) % 16);
+    if (!hasName) {
+        w.noSound++;
+        return false;
+    }
+    // `s "bd:3"`: the engine already split it into s "bd" + n 3
+    const Sound sound = findSound(slot, name);
+    if (sound.index < 0) {
+        w.unknownName++;
+        snprintf(w.lastUnknown, sizeof w.lastUnknown, "%s", name);
+        return false;
+    }
+    const uint64_t noEffect = sound.synth ? sampleOnly_ : synthOnly_;
+    for (int i = 0; i < e.nctl; i++) {
+        const int k = e.ctl[i].key;
+        if (!(noEffect >> k & 1)) continue;
+        w.ignored++;  // hcutoff isn't a name a pattern can use
+        snprintf(w.lastIgnored, sizeof w.lastIgnored, "%s", k == kHcutoff_ ? "hpf" : controlDef(k).name);
+    }
+
+    ModList m;
+    memset(&m, 0, sizeof m);
+    if (sound.synth) {  // ---- synth note
+        out.kind = EntryKind::Synth;
+        out.chan = (uint8_t)sound.index;
         out.note = (uint8_t)clampi(60 + (int)lroundf(note + n), 0, 127);
-        // velocity 1 (the default) = MIDI velocity 127 (user, before 1.0.0)
+        // velocity 1 (the default) = 127
         out.vel = (uint8_t)(hasVolume ? clampi((int)lroundf(127.0f * ratio), 0, 127) : 127);
         float len = hasLegato ? lenSamples * legato : hasSustain ? sustain * fs_ : lenSamples;
         out.dur = len > 1.0f ? (uint32_t)len : 1;
-        // no n / note but MIDI controls (`ccv "0 64" # ccn 74`): just those
-        // messages, as Tidal users send them; no note (an event with neither
-        // plays note 60, n 0, as in Tidal)
-        if (!hasN && !hasNote && ((hasCcn && hasCcv) || hasBend || hasProg || hasTouch)) {
-            out.kind = EntryKind::Control;
-            out.dur = 0;  // no noteOff
-        }
-        if (hasCcn && hasCcv)
-            m.set(TMod::Cc, (uint16_t)(clampi((int)lroundf(ccn), 0, 127) << 8 | clampi((int)lroundf(ccv), 0, 127)));
-        if (hasBend) m.set(TMod::Bend, (uint16_t)clampi(8192 + (int)lroundf(bend), 0, 16383));
-        if (hasProg) m.set(TMod::Program, (uint16_t)clampi((int)lroundf(prog), 0, 127));
-        if (hasTouch) m.set(TMod::Touch, (uint16_t)clampi((int)lroundf(touch), 0, 127));
+        if (hasPan) m.set(TMod::Pan, percent(pan));
+        if (hasRoom) m.set(TMod::Reverb, percent(room));
+        if (hasDelay) m.set(TMod::Delay, percent(delay));
+        for (int i = 0; i < 6; i++)
+            if (hasMacro[i]) m.set((TMod)((int)TMod::Macro1 + i), unit16(macro[i]));
     } else {  // ---- sample track
-        if (!hasName) {
-            w.noSound++;
-            return false;
-        }
-        // `s "bd:3"`: the engine already split it into s "bd" + n 3
-        const int instr = findInstrument(name);
-        if (instr < 0) {
-            w.unknownName++;
-            snprintf(w.lastUnknown, sizeof w.lastUnknown, "%s", name);
-            return false;
-        }
+        const int instr = sound.index;
         if (speed == 0.0f) return false;  // rate 0: nothing plays
         const InstrumentInfo info = host_->instrument(instr);
         const bool sliced = info.kind == InstrKind::Slice && info.slices > 0;

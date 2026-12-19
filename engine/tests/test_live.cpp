@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // tracker-live additions to the engine: source ranges, lit records, trial runs, the fallback to the
-// last working pattern, and string reuse.
+// last working pattern, string reuse, and synths in every pattern.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -271,6 +273,7 @@ uint32_t hashText(const char* s) {
 struct LiveMapper : Mapper {
     uint32_t dur = 0;
     int calls = 0;  // of any kind
+    uint8_t version = 0;  // what begin() was told
     bool map(const Program& p, int, const Event& e, float, float, Entry& out) override {
         calls++;
         out.dur = dur;
@@ -285,9 +288,13 @@ struct LiveMapper : Mapper {
         }
         out.modVal[0] = (uint16_t)h;
         out.modVal[1] = (uint16_t)(h >> 16);
+        out.modVal[2] = version;
         return true;
     }
-    void begin(int) override { calls++; }
+    void begin(int, uint8_t v) override {
+        calls++;
+        version = v;
+    }
     void commit(int, Entry*, int) override { calls++; }
 } gMapper;
 
@@ -301,9 +308,11 @@ struct Played {
 
 struct LiveVoice : Voice {
     std::vector<uint8_t> versions;  // of the entries played
+    int wrongBegin = 0;  // entries mapped after begin() with another version than theirs, in all tests
     std::vector<Played> notes;
     uint16_t noteOn(int slot, const Entry& e, uint32_t) override {
         versions.push_back(e.pad[0]);
+        wrongBegin += e.modVal[2] != e.pad[0];
         notes.push_back(Played{slot, (int64_t)e.block * kBlockSamples + e.offset,
                                e.modVal[0] | (uint32_t)e.modVal[1] << 16, e.note, e.pad[0]});
         return 0;
@@ -967,6 +976,399 @@ void testLargePool() {
     gEdit.clear();
 }
 
+// ---- synths in every pattern --------------------------------------------------------
+
+struct SynthHost : TrackerHost {
+    std::vector<std::string> files, synths;  // "" = an empty slot
+    mutable int looked = 0;  // instrument() calls
+    mutable bool asked = false;  // about a synth slot that doesn't exist
+    SynthHost() { reset(); }
+    void reset() {
+        files = {"kick.wav", "bass.wav"};
+        synths = {"bass", "", "", "glass_pad", "", "", "", ""};
+    }
+    int instrumentCount() const override { return (int)files.size(); }
+    InstrumentInfo instrument(int i) const override {
+        looked++;
+        return InstrumentInfo{true, InstrKind::OneShot, 0, files[(size_t)i].c_str()};
+    }
+    uint8_t volumeStep(int, float) const override { return 50; }
+    int synthSlots() const override { return (int)synths.size(); }
+    const char* synthName(int slot) const override {
+        if (slot < 0 || slot >= synthSlots()) return asked = true, nullptr;
+        const std::string& s = synths[(size_t)slot];
+        return s.empty() ? nullptr : s.c_str();
+    }
+} gHost;
+TrackerMapper gMap;
+
+void resetMap() {
+    gHost.reset();
+    gMap.init(&gHost, 44100.0f);
+}
+
+int modOf(const Entry& e, TMod m) {  // -1 if absent
+    for (int i = 0; i < e.nmods; i++)
+        if (e.modId[i] == (uint8_t)m) return e.modVal[i];
+    return -1;
+}
+
+constexpr float kCycle = 44100.0f;  // samples
+
+// The entries of cycle 0 of "d<slot+1> $ <code>", through gMap.
+std::vector<Entry> mapped(int slot, const std::string& code, uint8_t version = 0) {
+    std::vector<Entry> out;
+    Error e;
+    if (!parse("d" + std::to_string(slot + 1) + " $ " + code)) return out;
+    LEXPECT(checkProgram(gEdit, e) && trackerCheck(gEdit, slot, e), "%s: %s", code.c_str(), e.msg);
+    const int n = queryPattern(gEdit, gEdit.at(gEdit.block[slot]).first, Arc{Q{0, 1}, Q{1, 1}}, gBuf, 256, e);
+    LEXPECT(n >= 0, "%s: %s", code.c_str(), e.msg);
+    gMap.begin(slot, version);
+    for (int i = 0; i < n; i++) {
+        if (!(gBuf[i].whole.s == gBuf[i].part.s)) continue;
+        const Q len = gBuf[i].whole.e - gBuf[i].whole.s;
+        Entry x;
+        memset(&x, 0, sizeof x);
+        if (gMap.map(gEdit, slot, gBuf[i], kCycle, (float)len.n / (float)len.d * kCycle, x)) out.push_back(x);
+    }
+    return out;
+}
+
+// What a pattern of one event plays: 's' + synth slot, 'i' + instrument, "-" for nothing.
+std::string target(int slot, const std::string& code, uint8_t version = 0) {
+    const std::vector<Entry> v = mapped(slot, code, version);
+    if (v.empty()) return "-";
+    return (v[0].kind == EntryKind::Synth ? "s" : v[0].kind == EntryKind::Note ? "i" : "?") + std::to_string(v[0].chan);
+}
+
+void testSynthNames() {
+    resetMap();
+    for (const auto& c : {std::make_pair(0, "s \"syn4\""), std::make_pair(11, "s \"glass_pad\""), std::make_pair(8, "s \"Syn4\"")}) {
+        const std::vector<Entry> v = mapped(c.first, c.second);
+        LEXPECT(v.size() == 1 && v[0].kind == EntryKind::Synth && v[0].chan == 3 && v[0].note == 60 && v[0].vel == 127 &&
+                    v[0].nmods == 0 && v[0].dur == (uint32_t)kCycle,
+                "d%d $ %s: %zu entries", c.first + 1, c.second, v.size());
+    }
+    const std::vector<Entry> chord = mapped(4, "n \"c'min7\" # s \"syn4\"");
+    std::vector<int> notes;
+    for (const Entry& e : chord) notes.push_back(e.chan == 3 && e.kind == EntryKind::Synth ? e.note : -1);
+    std::sort(notes.begin(), notes.end());
+    LEXPECT(notes == (std::vector<int>{60, 63, 67, 70}), "c'min7 gives %zu notes", notes.size());
+    LEXPECT(mapped(0, "s \"syn4:3\" # note 1.4")[0].note == 64, "note + n, rounded");
+
+    // a synth slot's name that can't play is unknown, as is any other name nothing has
+    for (const char* name : {"syn9", "syn5", "syn99999999999", "syn", "syn0", "syn04", "syn4x", "nothing"}) {
+        const uint32_t before = gMap.warnings(2).unknownName;
+        LEXPECT(target(2, "s \"" + std::string(name) + "\"") == "-" && gMap.warnings(2).unknownName == before + 1 &&
+                    !strcmp(gMap.warnings(2).lastUnknown, name),
+                "%s isn't unknown", name);
+    }
+    const uint32_t before = gMap.warnings(15).noSound;
+    LEXPECT(target(15, "n \"0\"") == "-" && gMap.warnings(15).noSound == before + 1, "no sound name in d16");
+
+    // synN is always the slot; names that only look like one are ordinary
+    gHost.files = {"syn4.wav", "syn5.wav", "syn0.wav", "syn04.wav", "syn4x.wav"};
+    gHost.synths[7] = "syn7";
+    gMap.instrumentsChanged();
+    LEXPECT(target(0, "s \"syn4\"") == "s3" && target(0, "s \"syn5\"") == "-" && target(0, "s \"syn7\"") == "-",
+            "synN isn't the slot");
+    LEXPECT(target(0, "s \"syn0\"") == "i2" && target(0, "s \"syn04\"") == "i3" && target(0, "s \"syn4x\"") == "i4",
+            "syn0, syn04 and syn4x aren't instruments");
+    LEXPECT(gMap.warnings(0).clash == 0, "a synN name counts as a clash");
+    // the number of slots is the host's
+    gHost.synths.resize(12, "late");
+    LEXPECT(target(0, "s \"syn12\"") == "s11" && target(0, "s \"syn13\"") == "-", "twelve synth slots");
+}
+
+void testPatchToken() {
+    const struct {
+        const char *patch, *want;
+    } cases[] = {{"Lead v1.5", "lead_v1.5"}, {"ost-pad.patch", "ost-pad"}, {"OST.PATCH", "ost"}, {".patch", ".patch"},
+                 {"a.patch.bak", "a.patch.bak"}, {"A Very Long Patch Name.patch", "a_very_long_pat"}, {"", ""}};
+    for (const auto& c : cases) {
+        char t[16];
+        const int n = patchToken(c.patch, t, sizeof t);
+        LEXPECT(!strcmp(t, c.want) && n == (int)strlen(c.want), "%s -> %s, want %s", c.patch, t, c.want);
+    }
+    char small[4];
+    LEXPECT(patchToken("ost-pad.patch", small, sizeof small) == 3 && !strcmp(small, "ost"), "a short buffer: %s", small);
+}
+
+void testClash() {
+    resetMap();
+    for (int i = 0; i < 3; i++) LEXPECT(target(0, "s \"bass*4\"") == "i1", "bass is the instrument");
+    LEXPECT(target(0, "s \"BASS\"") == "i1", "BASS is bass");
+    const MapWarnings& w = gMap.warnings(0);
+    LEXPECT(w.clash == 1 && !strcmp(w.lastClash, "bass") && w.unknownName == 0, "clash %u, last '%s'", w.clash, w.lastClash);
+    LEXPECT(target(5, "s \"bass\"") == "i1" && gMap.warnings(5).clash == 1 && w.clash == 1, "each pattern counts its own");
+    target(0, "s \"kick glass_pad syn1\"");
+    gMap.instrumentsChanged();
+    target(0, "s \"bass\"");
+    LEXPECT(w.clash == 1, "names without a clash, or the same one again: %u", w.clash);
+    gHost.synths[1] = "kick";
+    target(0, "s \"kick\"");
+    LEXPECT(w.clash == 2 && !strcmp(w.lastClash, "kick"), "another name: %u", w.clash);
+    gMap.resetWarnings();
+    target(0, "s \"bass\"");
+    LEXPECT(w.clash == 1, "after resetWarnings: %u", w.clash);
+}
+
+SoundBindings bind(const char* name, int synth) {
+    SoundBindings b = {};
+    b.count = 1;
+    snprintf(b.item[0].name, sizeof b.item[0].name, "%s", name);
+    b.item[0].synth = (int8_t)synth;
+    return b;
+}
+
+void testBindings() {
+    resetMap();
+    const SoundBindings pad3 = bind("glass_pad", 3), pad5 = bind("glass_pad", 5), bass0 = bind("bass", 0), far = bind("kick", 8);
+    gMap.setBindings(0, 1, &pad3);
+    gMap.setBindings(0, 2, &pad5);
+    gMap.setBindings(0, 7, &bass0);
+    gMap.setBindings(0, 6, &far);
+    gHost.synths[3] = "other";
+    LEXPECT(target(0, "s \"glass_pad\"", 1) == "s3" && target(0, "s \"Glass_Pad\"", 1) == "s3", "bound to slot 3");
+    LEXPECT(target(0, "s \"other\"", 1) == "s3", "names that aren't bound still work");
+    gHost.synths[3] = "";  // loading
+    LEXPECT(target(0, "s \"glass_pad\"", 1) == "s3", "bound to slot 3 while it is empty");
+    LEXPECT(target(0, "s \"glass_pad\"", 2) == "s5", "each version has its own");
+    LEXPECT(target(0, "s \"glass_pad\"", 3) == "-" && target(0, "s \"glass_pad\"", 200) == "-" &&
+                target(1, "s \"glass_pad\"", 1) == "-",
+            "bindings of another version or slot");
+    LEXPECT(target(0, "s \"bass\"", 7) == "s0" && gMap.warnings(0).clash == 0, "a binding comes before an instrument");
+    LEXPECT(target(0, "s \"kick\"", 6) == "i0", "a binding to a slot the host doesn't have");
+    gMap.setBindings(0, 1, nullptr);
+    LEXPECT(target(0, "s \"glass_pad\"", 1) == "-", "bindings removed");
+    gMap.init(&gHost, 44100.0f);
+    LEXPECT(target(0, "s \"glass_pad\"", 2) == "-", "init forgets bindings");
+}
+
+void testSynthControls() {
+    resetMap();
+    LEXPECT(controlCount() <= 64 && libCount() <= 256, "%d controls, %d library entries", controlCount(), libCount());
+    std::vector<Entry> v = mapped(0, "s \"syn4\" # macro1 0.5 # pan 0 # room 1 # delay 0.25");
+    LEXPECT(v.size() == 1 && v[0].nmods == 4 && modOf(v[0], TMod::Macro1) == 32768 && modOf(v[0], TMod::Pan) == 0 &&
+                modOf(v[0], TMod::Reverb) == 100 && modOf(v[0], TMod::Delay) == 25,
+            "macro1, pan, room, delay: %d mods", v.empty() ? -1 : v[0].nmods);
+    v = mapped(0, "s \"syn4\" # macro1 0 # macro2 0.2 # macro3 0.4 # macro4 0.6 # macro5 1 # macro6 7 # pan 1 # room 0 # delay 0");
+    const int want[6] = {0, 13107, 26214, 39321, 65535, 65535};
+    for (int k = 0; k < 6; k++)
+        LEXPECT(modOf(v[0], (TMod)((int)TMod::Macro1 + k)) == want[k], "macro%d is %d, want %d", k + 1,
+                modOf(v[0], (TMod)((int)TMod::Macro1 + k)), want[k]);
+    LEXPECT(v[0].nmods == 9 && gMap.warnings(0).droppedMods == 0 && gMap.warnings(0).ignored == 0, "all nine fit");
+
+    // level and length, as upstream's MIDI notes
+    const struct {
+        const char* code;
+        int vel;
+    } vols[] = {{"gain 1", 127}, {"gain 0.9", 83}, {"gain 2", 127}, {"gain 0", 0}, {"velocity 0.5", 64}, {"amp 0.2", 64}, {"amp 0.4", 127}};
+    for (const auto& c : vols) {
+        v = mapped(0, std::string("s \"syn4\" # ") + c.code);
+        LEXPECT(v.size() == 1 && v[0].vel == c.vel, "%s: vel %d, want %d", c.code, v.empty() ? -1 : v[0].vel, c.vel);
+    }
+    LEXPECT(mapped(0, "s \"syn4*2\" # legato 0.5")[0].dur == (uint32_t)(kCycle / 4), "legato");
+    LEXPECT(mapped(0, "s \"syn4\" # sustain 0.1")[0].dur == (uint32_t)(44100.0f * 0.1f), "sustain");
+    LEXPECT(mapped(0, "s \"syn4\" # note 100")[0].note == 127 && mapped(0, "s \"syn4\" # note (-100)")[0].note == 0, "range");
+    LEXPECT(gMap.warnings(0).ignored == 0, "a control that works counts as ignored");
+
+    // controls with no effect: the note plays without them
+    const struct {
+        const char *code, *name;
+        EntryKind kind;
+    } none[] = {{"s \"syn4\" # cutoff 800", "cutoff", EntryKind::Synth},   {"s \"syn4\" # lpf 800", "cutoff", EntryKind::Synth},
+                {"s \"syn4\" # hpf 800", "hpf", EntryKind::Synth},         {"s \"syn4\" # crush 4", "crush", EntryKind::Synth},
+                {"s \"syn4\" # speed 0", "speed", EntryKind::Synth},       {"s \"syn4\" # size 1", "size", EntryKind::Synth},
+                {"s \"syn4\" # voices 2", "voices", EntryKind::Synth},     {"s \"syn4\" # delayfb 1", "delayfeedback", EntryKind::Synth},
+                {"loopAt 1 $ s \"syn4\"", "speed", EntryKind::Synth},      {"s \"kick\" # macro1 1", "macro1", EntryKind::Note},
+                {"s \"kick\" # macro6 1", "macro6", EntryKind::Note}};
+    for (const auto& c : none) {
+        gMap.resetWarnings();
+        v = mapped(9, c.code);
+        const MapWarnings& w = gMap.warnings(9);
+        LEXPECT(v.size() == 1 && v[0].kind == c.kind && v[0].nmods == 0 && w.ignored == 1 && !strcmp(w.lastIgnored, c.name),
+                "%s: %zu entries, ignored %u, last '%s'", c.code, v.size(), w.ignored, w.lastIgnored);
+    }
+    mapped(9, "s \"syn4*3\" # cutoff 800 # shape 1");
+    LEXPECT(gMap.warnings(9).ignored == 1 + 6, "counted for every note and control: %u", gMap.warnings(9).ignored);
+}
+
+void testNoMidi() {
+    resetMap();
+    Error e;
+    for (int slot = 0; slot < kSlots; slot++) {
+        const std::string d = "d" + std::to_string(slot + 1) + " $ ";
+        for (const char* code : {"s \"kick\" # cutoff 800", "s \"syn4\" # macro1 (range 0.2 0.8 sine)"})
+            LEXPECT(parse(d + code) && checkProgram(gEdit, e) && trackerCheck(gEdit, slot, e), "%s%s: %s", d.c_str(), code, e.msg);
+        LEXPECT(target(slot, "s \"kick\" # cutoff 800") == "i0", "d%d: kick", slot + 1);
+        for (const char* ctl : {"ccn", "ccv", "midichan", "midibend", "progNum", "miditouch"}) {
+            Error te;
+            const std::string want = "tracker mode: '" + std::string(ctl) + "' isn't available: tracker-live has no MIDI output";
+            LEXPECT(parse(d + "s \"syn4\" # " + ctl + " 1") && checkProgram(gEdit, e) && !trackerCheck(gEdit, slot, te) &&
+                        want == te.msg && te.node,
+                    "d%d %s: '%s'", slot + 1, ctl, te.msg);
+        }
+    }
+}
+
+// Names are looked up in the instrument list once, however many the session has seen.
+void testNameCache() {
+    resetMap();
+    auto lookups = [&](const std::string& name) {
+        const int before = gHost.looked;
+        target(0, "s \"" + name + "\"");
+        return gHost.looked - before;
+    };
+    lookups("kick");
+    int kicks = 0, again = 0;
+    for (int i = 0; i < 300; i++) {
+        const std::string name = "new" + std::to_string(i);
+        lookups(name);
+        again += lookups(name);
+        kicks += lookups("kick") - 1;  // map() reads the instrument it plays
+    }
+    LEXPECT(again == 0, "a new name is looked up %d more times after 300", again);
+    LEXPECT(kicks == 0, "a name in use is looked up %d times again", kicks);
+
+    // nothing from before a change stays
+    gHost.files = {"new299.wav", "new298.wav", "new0.wav"};
+    gMap.instrumentsChanged();
+    LEXPECT(target(0, "s \"new299\"") == "i0" && target(0, "s \"new298\"") == "i1" && target(0, "s \"new0\"") == "i2" &&
+                target(0, "s \"kick\"") == "-",
+            "after instrumentsChanged");
+    gHost.synths[6] = "kick";  // no call for this one
+    LEXPECT(target(0, "s \"kick\"") == "s6", "a patch loaded under a name that was unknown");
+    gHost.synths[6] = "snare";
+    LEXPECT(target(0, "s \"kick\"") == "-" && target(0, "s \"snare\"") == "s6", "another patch in the same slot");
+}
+
+struct TagVoice : Voice {
+    struct On {
+        Entry e;
+        int slot;
+        uint32_t at;
+        int offs, offAt;
+        bool offOk;
+    };
+    std::vector<On> on;
+    uint32_t now = 0;
+    uint16_t noteOn(int slot, const Entry& e, uint32_t) override {
+        on.push_back(On{e, slot, now, 0, -1, true});
+        return (uint16_t)(on.size() - 1);
+    }
+    void noteOff(int slot, uint8_t chan, uint8_t note, uint8_t, uint16_t tag) override {
+        On& o = on[tag];
+        o.offs++;
+        o.offAt = (int)now;
+        o.offOk = o.slot == slot && o.e.chan == chan && o.e.note == note;
+    }
+    void allOff() override {}
+    int count(EntryKind k) const {
+        int n = 0;
+        for (const On& o : on) n += o.e.kind == k;
+        return n;
+    }
+};
+
+// Plays gS into `v` with the real mapper from cycle 0.
+void startMapped() {
+    resetMap();
+    gLive.setRanges(nullptr);
+    gLive.clear();
+    gS.init(&gLive, gBuf, 256, &gMap, gStorage);
+}
+void playTo(Q cycle, TagVoice& v) {
+    const uint32_t end = (uint32_t)(gS.sampleAt(cycle) / kBlockSamples);
+    for (; gS.block() < end; gS.tick(v)) {
+        gS.update();
+        v.now = gS.block();
+    }
+}
+
+// Sample notes of a pattern cut each other as before; synth notes neither cut nor are cut.
+void testSynthChords() {
+    for (int players : {0, 1, 3}) {
+        startMapped();
+        gS.setSlotPlayers(players);
+        // in each half cycle: one sample, a chord of four, four more samples
+        if (!evaluate("d3 $ stack [s \"kick*2\", n \"c'min7*2\" # s \"syn4\" # legato 0.5, "
+                      "n \"[0,1,2,3]*2\" # s \"kick\" # legato 0.8]", 2))
+            return;
+        TagVoice v;
+        playTo(Q{5, 1}, v);  // cycles 1 to 4
+        LEXPECT(v.count(EntryKind::Synth) == 32, "players %d: %d synth notes, want 32", players, v.count(EntryKind::Synth));
+        LEXPECT(v.count(EntryKind::Note) == (players ? 8 : 40), "players %d: %d sample notes", players, v.count(EntryKind::Note));
+        int bad = 0;
+        for (const TagVoice::On& o : v.on) {
+            if (o.e.kind != EntryKind::Synth) continue;
+            const int want = (int)(((int64_t)o.e.block * kBlockSamples + o.e.offset + o.e.dur) / kBlockSamples);
+            bad += o.offs != 1 || !o.offOk || o.offAt != want;
+        }
+        LEXPECT(bad == 0, "players %d: %d synth notes without their own noteOff at their end", players, bad);
+    }
+    // only `voices` of the samples count what is left of a sample chord, with synth notes among them
+    startMapped();
+    gS.setSlotPlayers(3);
+    if (!evaluate("d1 $ stack [n \"0\" # s \"kick\" # voices 2, s \"syn4\", n \"1\" # s \"kick\" # voices 2, s \"syn1\", "
+                  "n \"2\" # s \"kick\" # voices 2]", 0))
+        return;
+    TagVoice v;
+    playTo(Q{2, 1}, v);
+    std::string order;
+    for (const TagVoice::On& o : v.on) order += (o.e.kind == EntryKind::Synth ? "s" : "i") + std::to_string(o.e.note) + " ";
+    LEXPECT(order == "s60 i61 s60 i62 ", "two of three samples and both synths: %s", order.c_str());
+}
+
+// More notes held at once than upstream's 8.
+void testPendingOffs() {
+    startMapped();
+    if (!evaluate("d1 $ n \"[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]\" # s \"syn4\" # legato 0.9", 0)) return;
+    TagVoice v;
+    playTo(Q{2, 1}, v);
+    int bad = 0;
+    for (const TagVoice::On& o : v.on) bad += o.offs != 1 || o.offAt <= (int)o.at + 100;
+    LEXPECT(v.on.size() == 16 && bad == 0, "%zu notes, %d with an early noteOff", v.on.size(), bad);
+}
+
+// The cap on sample starts per block is shared by all 16 patterns; synth notes don't count.
+void testStartCap() {
+    startMapped();
+    for (int slot = 0; slot < kSlots; slot++)
+        if (!evaluate(("d" + std::to_string(slot + 1) + " $ stack [s \"syn4\", s \"kick\"]").c_str(), slot)) return;
+    TagVoice v;
+    playTo(Q{3, 1}, v);
+    std::map<uint32_t, int> perBlock;
+    int synthLate = 0, most = 0;
+    for (const TagVoice::On& o : v.on) {
+        if (o.e.kind == EntryKind::Synth) synthLate += o.at != o.e.block;
+        else most = std::max(most, ++perBlock[o.at]);
+    }
+    LEXPECT(v.on.size() == 64 && most == 4 && perBlock.size() == 8 && synthLate == 0,
+            "%zu notes, up to %d samples in a block, %zu blocks, %d synths late", v.on.size(), most, perBlock.size(), synthLate);
+}
+
+// Playing, queued and fallback patterns each keep the synth their name was bound to.
+void testBindingsFollowVersion() {
+    startMapped();
+    const SoundBindings first = bind("pad", 1), second = bind("pad", 2), third = bind("pad", 4);
+    gMap.setBindings(0, 1, &first);
+    gMap.setBindings(0, 2, &second);
+    gMap.setBindings(0, 3, &third);
+    const std::string late = "$ n \"<0 0 0 0 0 c'mni7>\" # s \"pad\"";
+    if (!evaluate("d1 $ s \"pad\"", 0, 1)) return;
+    TagVoice v;
+    playTo(Q{11, 2}, v);
+    if (!evaluate(("d1 " + late).c_str(), 0, 2)) return;  // at 6, fails at 11
+    playTo(Q{21, 2}, v);
+    if (!evaluate("jumpIn 1 2 $ s \"pad\"", 0, 3)) return;  // at 13
+    playTo(Q{15, 1}, v);
+    std::string chans;
+    for (const TagVoice::On& o : v.on) chans += std::to_string(o.e.chan);
+    LEXPECT(chans == "11111" "22222" "11" "44", "cycles 1 to 14 played synths %s", chans.c_str());
+    LEXPECT(gS.errorVersion(0) == 2, "version 2 didn't fail");
+}
+
 }  // namespace
 
 void testLive(int& pass, int& fail) {
@@ -1000,5 +1402,18 @@ void testLive(int& pass, int& fail) {
     testReusedIdSound();
     testLongSession();
     testLargePool();
+    LEXPECT(gVoice.wrongBegin == 0, "%d notes mapped with another version's begin()", gVoice.wrongBegin);
+    testSynthNames();
+    testPatchToken();
+    testClash();
+    testBindings();
+    testSynthControls();
+    testNoMidi();
+    testNameCache();
+    testSynthChords();
+    testPendingOffs();
+    testStartCap();
+    testBindingsFollowVersion();
+    LEXPECT(!gHost.asked, "the host was asked about a synth slot it doesn't have");
     printf("live: %s\n", fail == f0 ? "ok" : "FAILED");
 }

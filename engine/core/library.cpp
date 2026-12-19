@@ -260,6 +260,13 @@ static const LibEntry kLib[] = {
     OP("-", "Num a => Pat a -> Pat a -> Pat a", 6, Left, true),
     OP("*", "Num a => Pat a -> Pat a -> Pat a", 7, Left, true),
     OP("/", "Frac a => Pat a -> Pat a -> Pat a", 7, Left, true),
+    // ---- tracker-live: a synth's six macros, 0..1 (at the end: ids are stable) ----
+    CTL("macro1", "Double"),
+    CTL("macro2", "Double"),
+    CTL("macro3", "Double"),
+    CTL("macro4", "Double"),
+    CTL("macro5", "Double"),
+    CTL("macro6", "Double"),
 };
 
 #undef FN

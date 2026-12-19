@@ -51,7 +51,7 @@ uint8_t hashNote(const char* s, float n) {
     return (uint8_t)((h + (int)n * 7) & 127);
 }
 
-// Test mapping: note = hash of (s, n), dur from legato.
+// Test mapping: note = hash of (s, n), dur from legato; `s "synth"` is a synth note.
 bool mapEvent(const Program& p, int slot, const Event& e, float lenSamples, Entry& out) {
     const char* s = "";
     float n = 0, legato = 0;
@@ -64,7 +64,7 @@ bool mapEvent(const Program& p, int slot, const Event& e, float lenSamples, Entr
             else if (!strcmp(name, "legato")) legato = c.f;
             else if (!strcmp(name, "voices")) out.voices = (uint8_t)c.f;
         }
-    out.kind = EntryKind::Note;
+    out.kind = strcmp(s, "synth") ? EntryKind::Note : EntryKind::Synth;
     out.chan = (uint8_t)slot;
     out.note = hashNote(s, n);
     out.vel = 100;
@@ -280,7 +280,7 @@ void testPlayback() {
               "d2 $ s \"hh*8\" # pan sine\n"
               "d3 $ every 3 (fast 2) $ s \"arpy*3\" # n \"0 .. 2\"\n"
               "d4 $ s \"bd? sd*3 ~ [~ cp]\" # nudge 0.01\n"
-              "d9 $ n \"c'maj e4\" # s \"midi\" # legato 1\n"))
+              "d9 $ n \"c'maj e4\" # s \"synth\" # legato 1\n"))
         return;
     const int slots[] = {0, 1, 2, 3, 8};
     for (int s : slots) evalSlot(s);
@@ -303,7 +303,7 @@ void testPlayback() {
     SEXPECT(mono, "a slot's notes played out of order");
     SEXPECT(gS.stats().dropped == 0 && gS.stats().skips == 0, "dropped %u skips %u", gS.stats().dropped,
             gS.stats().skips);
-    // MIDI legato 1: each note gets its noteOff after one event length
+    // synth, legato 1: each note gets its noteOff after one event length
     int offs9 = 0;
     for (const Rec& r : gVoice.off) offs9 += r.slot == 8;
     int ons9 = 0;
@@ -316,7 +316,7 @@ void testPlayback() {
 // still switches on time.
 void testIdleUpdates() {
     reset();
-    if (!load("d1 $ s \"bd*4\"\nd2 $ s \"hh*8\"\nd9 $ n \"0 7\" # s \"midi\" # legato 0.5\n")) return;
+    if (!load("d1 $ s \"bd*4\"\nd2 $ s \"hh*8\"\nd9 $ n \"0 7\" # s \"synth\" # legato 0.5\n")) return;
     evalSlot(0);
     evalSlot(8);
     const uint32_t mid = (uint32_t)(refSample(Q{5, 2}) / kBlockSamples);
@@ -337,37 +337,37 @@ void testIdleUpdates() {
             calls);
 }
 
-// 8 sample slots hitting together: at most 4 starts per block, the rest one
-// block later, fairly; MIDI never waits.
+// 8 slots with samples hitting together: at most 4 starts per block, the rest one
+// block later, fairly; synth notes never wait.
 void testNoteStartCap() {
     reset();
     std::string text;
-    for (int i = 1; i <= 12; i++) text += "d" + std::to_string(i) + " $ s \"bd*4\"\n";
+    for (int i = 1; i <= 12; i++) text += "d" + std::to_string(i) + (i <= 8 ? " $ s \"bd*4\"\n" : " $ s \"synth*4\"\n");
     if (!load(text.c_str())) return;
-    for (int i = 0; i < 12; i++) evalSlot(i < 8 ? i : i);
+    for (int i = 0; i < 12; i++) evalSlot(i);
     uint32_t end = (uint32_t)(refSample(Q{17, 1}) / kBlockSamples);
     run(end, 30);
     std::map<uint32_t, int> perBlock;
     int lateCount[16] = {0}, total[16] = {0};
     uint32_t maxLate = 0;
-    bool midiLate = false;
+    bool synthLate = false;
     for (const Rec& r : gVoice.on) {
-        if (r.slot < kSampleSlots) {
+        if (r.slot < 8) {
             perBlock[r.at]++;
             lateCount[r.slot] += r.late > 0;
             total[r.slot]++;
             maxLate = std::max(maxLate, r.late);
         } else if (r.late) {
-            midiLate = true;
+            synthLate = true;
         }
     }
     int maxPer = 0;
     for (auto& kv : perBlock) maxPer = std::max(maxPer, kv.second);
     SEXPECT(maxPer <= 4, "%d sample note starts in one block", maxPer);
     SEXPECT(maxLate == 1, "max lateness %u blocks, want 1", maxLate);
-    SEXPECT(!midiLate, "MIDI notes were held back");
+    SEXPECT(!synthLate, "synth notes were held back");
     SEXPECT(total[0] == 64, "slot 1 played %d notes, want 64", total[0]);
-    for (int i = 0; i < kSampleSlots; i++)
+    for (int i = 0; i < 8; i++)
         SEXPECT(lateCount[i] > total[i] / 5 && lateCount[i] < total[i] * 4 / 5,
                 "slot %d late %d of %d times (round robin)", i + 1, lateCount[i], total[i]);
 }
@@ -533,12 +533,12 @@ void testDense() {
     SEXPECT(gS.stats().dropped == 0, "dense: %u dropped", gS.stats().dropped);
 }
 
-// Mono slots: of several starts due in one block only the last plays (sample
-// slots); MIDI slots play every note.
+// Mono slots: of several starts due in one block only the last sample plays;
+// synth notes all play.
 void testMono() {
     reset();
     gS.setMonoSlots(true);
-    if (!load("d1 $ s \"bd*1024\"\nd9 $ s \"bd*1024\"\n")) return;
+    if (!load("d1 $ s \"bd*1024\"\nd9 $ s \"synth*1024\"\n")) return;
     evalSlot(0);
     evalSlot(8);
     Q endC{3, 1};
@@ -550,13 +550,13 @@ void testMono() {
     for (size_t i = 0; i < ref.size(); i++)
         if (i + 1 == ref.size() || ref[i + 1].sample / kBlockSamples != ref[i].sample / kBlockSamples)
             want.push_back(ref[i]);
-    std::vector<Onset> got, midi;
-    for (const Onset& o : played(0, refSample(endC) - 1)) (o.slot == 0 ? got : midi).push_back(o);
+    std::vector<Onset> got, synth;
+    for (const Onset& o : played(0, refSample(endC) - 1)) (o.slot == 0 ? got : synth).push_back(o);
     sameOnsets(got, want, "mono bd*1024");
     SEXPECT(want.size() < ref.size() * 3 / 4, "test pattern too sparse (%zu of %zu)", want.size(), ref.size());
-    std::vector<Onset> wantMidi;
-    refOnsets(8, Q{1, 1}, endC, wantMidi);
-    sameOnsets(midi, wantMidi, "MIDI slot not mono");
+    std::vector<Onset> wantSynth;
+    refOnsets(8, Q{1, 1}, endC, wantSynth);
+    sameOnsets(synth, wantSynth, "synth slot not mono");
     SEXPECT(gS.stats().superseded >= ref.size() - want.size(), "superseded %u, want >= %zu", gS.stats().superseded,
             ref.size() - want.size());
     SEXPECT(gS.stats().dropped == 0 && gS.stats().capped == 0, "mono: dropped %u capped %u", gS.stats().dropped,
@@ -677,7 +677,7 @@ void testMute() {
 
 void testHushAndErrors() {
     reset();
-    if (!load("d1 $ s \"bd*8\"\nd9 $ n \"0 3\" # s \"midi\" # legato 2\n")) return;
+    if (!load("d1 $ s \"bd*8\"\nd9 $ n \"0 3\" # s \"synth\" # legato 2\n")) return;
     evalSlot(0);
     evalSlot(8);
     uint32_t h = (uint32_t)(refSample(Q{5, 2}) / kBlockSamples);
