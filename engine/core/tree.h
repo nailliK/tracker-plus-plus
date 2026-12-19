@@ -115,6 +115,12 @@ struct Error {
     void set(int p, const char* fmt, ...);
 };
 
+// Where a node came from: UTF-8 bytes [start, end) of the parsed text (plus the parser's
+// `base`, as for error positions). {-1, -1} = unknown.
+struct SrcRange {
+    int32_t start, end;
+};
+
 // ---- Checkpoint: in-place edits with rollback (device editor) ---------------
 // An editor edit touches only the subtree(s) it starts from (the block or the
 // setcps expression), nodes it allocates, the free list, the string count
@@ -164,6 +170,18 @@ public:
     void replace(uint16_t old, uint16_t repl);
     uint16_t copyTree(const Program& src, uint16_t idx);  // 0 on overflow
 
+    // Source ranges (optional; caller storage, kMaxNodes entries; nullptr = off, the default).
+    // Nodes the program already has start out unknown. The table stays set through clear();
+    // a copy of the Program points at the same table. Block nodes have no range. rollback()
+    // makes the ranges of nodes reused since the checkpoint unknown.
+    void setRanges(SrcRange* table);
+    SrcRange range(uint16_t node) const {
+        return ranges_ && node && node < hwm_ ? ranges_[node] : SrcRange{-1, -1};
+    }
+    // For the parsers, once `node` has its children: a child without text of its own (an empty
+    // sequence) takes the same range. An empty range leaves `node` unknown.
+    void setRange(uint16_t node, int start, int end);
+
     // In-place edits with rollback (see CheckpointData). begin() saves the
     // subtrees at roots[0..n) (0 entries skipped) and the header; false if
     // they don't fit (nothing is open then). While open, alloc() fails
@@ -210,6 +228,7 @@ private:
     char blockComment_[kMaxBlocks][kMaxCommentLen + 1];
     int nblocks_;
     struct Checkpoint* cp_;  // open checkpoint, or null
+    SrcRange* ranges_ = nullptr;
     bool saveSubtree(struct Checkpoint& cp, uint16_t idx);
     void saveComments();  // before the block list changes under an open checkpoint
 };

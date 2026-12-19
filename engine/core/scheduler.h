@@ -42,7 +42,8 @@ struct Entry {
     uint8_t modId[kMaxMods];
     uint16_t modVal[kMaxMods];
     uint8_t voices;      // sample: notes the slot lets ring, this one included (1-3; `voices`, default 1)
-    uint8_t pad[1];      // pad[0]: the scheduler's own (lit steps: index while queueing)
+    uint8_t pad[1];      // pad[0]: the scheduler's own: the version passed to evaluate()
+                         // (while queueing, the entry's index before the sort)
 };
 static_assert(sizeof(Entry) == 48, "Entry must stay 48 bytes");
 
@@ -104,15 +105,13 @@ struct SchedulerStats {
 
 // Lit steps (editor highlighting on the device, TC_EVENT_SRC): when an entry
 // plays, the interrupt records the live program's source steps of its event.
-constexpr int kLitSrc = 2;     // steps kept per entry
+constexpr int kLitSrc = 4;     // steps kept per entry
 constexpr int kLitRing = 256;  // records between two takeLit() calls
 struct LitRecord {
     uint32_t block;   // onset block
-    uint32_t dur;     // samples (0 = plays out)
-    uint8_t offset;   // sample in the block
-    uint8_t slot;
-    uint8_t n;        // src used
-    uint8_t pad;
+    uint16_t durBlocks;    // rounded up, at most 65535 (0 = plays out)
+    uint8_t slotAndCount;  // slot << 4 | src used
+    uint8_t version;       // of the slot's text, as passed to evaluate()
     uint16_t src[kLitSrc];  // live program node ids
 };
 static_assert(sizeof(LitRecord) == 16, "LitRecord must stay 16 bytes");
@@ -181,8 +180,9 @@ public:
     // False (and `err`) if the live program is full. `liveRoot` (optional)
     // gets the copy's root in the live program (0 for an empty block): the
     // copy has the same shape, so a backend can map its node ids (e.g. the
-    // events' source steps) back to `edit`.
-    bool evaluate(const Program& edit, int slot, Error& err, uint16_t* liveRoot = nullptr);
+    // events' source steps) back to `edit`. `version` (the caller's small
+    // number for this text) comes back in the LitRecords of its notes.
+    bool evaluate(const Program& edit, int slot, Error& err, uint16_t* liveRoot = nullptr, uint8_t version = 0);
     void silence(int slot);           // `dN silence`, switching like evaluate
     void hush();                      // stop everything now
     // Cycles per second (exact). Takes effect at the window boundary after
@@ -231,6 +231,8 @@ private:
     struct Slot {
         uint16_t expr;     // live program root playing now (0 = none)
         uint16_t next;     // pending root from `at` on (0 = silence)
+        uint8_t version;      // of `expr`
+        uint8_t nextVersion;  // of `next`
         bool pending;      // a switch at `at` is pending
         Q at;              // switch cycle
         Q h;               // horizon: everything before h is queued
@@ -253,7 +255,7 @@ private:
     Q nowCycle() const;
     void retireAnchor();
     void truncate(int slot, int64_t fromSample);
-    void switchTo(int slot, uint16_t root, Q at);
+    void switchTo(int slot, uint16_t root, uint8_t version, Q at);
     bool queryWindow(int slot, Q s, Q e);
     void fail(int slot, const char* msg);
     void setIdle();

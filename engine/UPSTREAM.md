@@ -13,7 +13,7 @@ The files under `engine/` come from Tracker Cycles (`tidal/`).
 - `tests/`: `golden.h`, `test_core.cpp`, `test_scheduler.cpp`, `test_mapping.cpp`
 
 `make test-engine` ends with `11419 passed, 0 failed` at the vendoring commit (11430 after the
-block-splitting change below, which adds eleven checks in `test_core.cpp`).
+block-splitting change below, which adds eleven checks in `test_core.cpp`; 11551 with `test_live.cpp`).
 
 ## Changes
 
@@ -26,4 +26,16 @@ Every change to a vendored file is listed here.
   implementation. `parseFile` still parses each statement as soon as it is found (same errors in the
   same order, same "too many blocks" check, which counts only dN blocks) and keeps no block list.
 - `tests/test_core.cpp`: added `testSplitBlocks`.
-- Added, not upstream: `tests/blocks_main.cpp` (the `blocks` tool), `Makefile` at the repo root.
+- `core/tree.h`, `core/tree.cpp`: source ranges. Added `SrcRange`, `Program::setRanges`, `range` and
+  `setRange`. `alloc` resets a node's range, `copyTree` copies ranges, and `rollback` makes the ranges
+  of the nodes it restores from the journal unknown, all only when a table is set.
+- `core/parse.cpp`: both parsers set the range of every node they make (`mark`). `modifiers` takes the
+  start of its step, `ExprParser::next` keeps the end of the last token. Trees and errors are unchanged.
+  `core/parse.h`: the comment on `base` mentions ranges.
+- `core/scheduler.h`, `core/scheduler.cpp`: four lit steps per entry (`kLitSrc` was 2). `LitRecord`,
+  still 16 bytes, has the duration in blocks, slot and step count in one byte, a `version`, and no
+  `offset`. `evaluate` takes an optional `version`, kept per slot for the playing and the pending
+  pattern and put in `Entry::pad[0]` when the entry is queued.
+- `tests/test_scheduler.cpp`: `testLit` reads the new `LitRecord` (no check of `offset`, which is gone).
+- `tests/test_core.cpp`: calls `testLive`.
+- Added, not upstream: `tests/test_live.cpp`, `tests/blocks_main.cpp` (the `blocks` tool), `Makefile` at the repo root.

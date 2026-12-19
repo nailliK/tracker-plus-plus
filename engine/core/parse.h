@@ -7,7 +7,8 @@
 namespace tc {
 
 // Parse one expression (e.g. `fast 2 $ s "bd*2"`). Returns the root node or
-// 0 with err set. `base` is added to error positions.
+// 0 with err set. `base` is added to error positions and source ranges
+// (Program::setRanges).
 uint16_t parseExpr(Program& prog, const char* text, int len, Error& err, int base = 0);
 
 // Parse the contents of a mini-notation string (without the quotes).

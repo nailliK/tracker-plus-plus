@@ -20,7 +20,8 @@ CPPFLAGS += -Iengine/core -MMD -MP
 
 CORE_SRC := $(wildcard engine/core/*.cpp)
 CORE_OBJ := $(CORE_SRC:%.cpp=$(BUILD)/%.o)
-TEST_SRC := engine/tests/test_core.cpp engine/tests/test_scheduler.cpp engine/tests/test_mapping.cpp
+TEST_SRC := engine/tests/test_core.cpp engine/tests/test_scheduler.cpp engine/tests/test_mapping.cpp \
+            engine/tests/test_live.cpp
 TEST_OBJ := $(TEST_SRC:%.cpp=$(BUILD)/%.o)
 
 .PHONY: all test-engine blocks clean

@@ -65,6 +65,7 @@ void Scheduler::init(Program* live, Event* buf, int cap, Mapper* mapper, Entry* 
     for (int i = 0; i < kSlots; i++) {
         Slot& s = slot_[i];
         s.expr = s.next = 0;
+        s.version = s.nextVersion = 0;
         s.pending = false;
         s.at = s.h = s.trig = Q{0, 1};
         s.failed = false;
@@ -166,7 +167,7 @@ void Scheduler::truncate(int slot, int64_t fromSample) {
     if (hooks_.unlock) hooks_.unlock();
 }
 
-void Scheduler::switchTo(int i, uint16_t root, Q at) {
+void Scheduler::switchTo(int i, uint16_t root, uint8_t version, Q at) {
     idleValid_ = false;
     Slot& s = slot_[i];
     if (s.pending && s.next) live_->freeTree(s.next);
@@ -176,12 +177,13 @@ void Scheduler::switchTo(int i, uint16_t root, Q at) {
         s.h = at;
     }
     s.next = root;
+    s.nextVersion = version;
     s.pending = true;
     s.at = at;
     s.failed = false;
 }
 
-bool Scheduler::evaluate(const Program& edit, int i, Error& err, uint16_t* liveRoot) {
+bool Scheduler::evaluate(const Program& edit, int i, Error& err, uint16_t* liveRoot, uint8_t version) {
     uint16_t b = edit.block[i];
     uint16_t root = b ? edit.at(b).first : 0;
     Launch l = b ? blockLaunch(edit.at(b)) : Launch::Now;
@@ -195,11 +197,11 @@ bool Scheduler::evaluate(const Program& edit, int i, Error& err, uint16_t* liveR
         }
     }
     if (liveRoot) *liveRoot = copy;
-    switchTo(i, copy, launchTime(l, k, nowCycle()));
+    switchTo(i, copy, version, launchTime(l, k, nowCycle()));
     return true;
 }
 
-void Scheduler::silence(int i) { switchTo(i, 0, launchTime(Launch::Now, 0, nowCycle())); }
+void Scheduler::silence(int i) { switchTo(i, 0, 0, launchTime(Launch::Now, 0, nowCycle())); }
 
 void Scheduler::hush() {
     idleValid_ = false;
@@ -351,7 +353,11 @@ bool Scheduler::queryWindow(int i, Q s, Q e) {
         }
         mapper_->commit(i, tmp_, cnt);
         uint32_t t = r.tail;
-        for (int j = 0; j < cnt; j++) r.e[(t + j) & (kRingSize - 1)] = tmp_[j];
+        for (int j = 0; j < cnt; j++) {
+            Entry& q = r.e[(t + j) & (kRingSize - 1)];
+            q = tmp_[j];
+            q.pad[0] = sl.version;  // tmp_ keeps the sort index for the lit steps below
+        }
         if (litSrc_)
             for (int j = 0; j < cnt; j++) {
                 const uint16_t* from = litSrc_ + (kSlots * kRingSize + tmp_[j].pad[0]) * kLitSrc;
@@ -422,6 +428,7 @@ int Scheduler::update(uint32_t (*clockUs)(), uint32_t budgetUs) {
         if (s.pending && !(s.h < s.at)) {
             if (s.expr) live_->freeTree(s.expr);
             s.expr = s.next;
+            s.version = s.nextVersion;
             s.next = 0;
             s.pending = false;
             s.trig = s.at;
@@ -524,11 +531,13 @@ void Scheduler::tick(Voice& v) {
                 if (src[0]) {
                     LitRecord& l = litRing_[litTail_ & (kLitRing - 1)];
                     l.block = e.block;
-                    l.dur = e.dur;
-                    l.offset = e.offset;
-                    l.slot = (uint8_t)i;
-                    l.n = 0;
-                    for (int k = 0; k < kLitSrc && src[k]; k++) l.src[l.n++] = src[k];
+                    const uint32_t blocks = e.dur / kBlockSamples + (e.dur % kBlockSamples != 0);
+                    l.durBlocks = (uint16_t)(blocks < 65535 ? blocks : 65535);
+                    l.version = e.pad[0];
+                    int n = 0;
+                    for (; n < kLitSrc && src[n]; n++) l.src[n] = src[n];
+                    l.slotAndCount = (uint8_t)(i << 4 | n);
+                    for (; n < kLitSrc; n++) l.src[n] = 0;
                     fence();
                     litTail_ = litTail_ + 1;
                 }

@@ -71,8 +71,22 @@ uint16_t Program::alloc(Kind k) {
     }
     nodes_[idx] = Node{};
     nodes_[idx].kind = k;
+    if (ranges_) ranges_[idx] = SrcRange{-1, -1};
     live_++;
     return idx;
+}
+
+void Program::setRanges(SrcRange* table) {
+    ranges_ = table;
+    if (ranges_)
+        for (int i = 1; i < hwm_; i++) ranges_[i] = SrcRange{-1, -1};
+}
+
+void Program::setRange(uint16_t n, int start, int end) {
+    if (!ranges_ || !n || end <= start) return;
+    ranges_[n] = SrcRange{start, end};
+    for (uint16_t c = nodes_[n].first; c; c = nodes_[c].next)
+        if (ranges_[c].start < 0) ranges_[c] = ranges_[n];
 }
 
 bool Program::saveSubtree(Checkpoint& cp, uint16_t idx) {
@@ -112,7 +126,10 @@ void Program::saveComments() {
 void Program::rollback(Checkpoint& cp) {
     // allocated nodes first, newest first (a node freed and taken again
     // ends with its oldest contents), then the saved subtrees
-    for (int i = cp.d.njournal - 1; i >= 0; i--) nodes_[cp.d.journalIdx[i]] = cp.journal[i];
+    for (int i = cp.d.njournal - 1; i >= 0; i--) {
+        nodes_[cp.d.journalIdx[i]] = cp.journal[i];
+        if (ranges_) ranges_[cp.d.journalIdx[i]] = SrcRange{-1, -1};
+    }
     for (int i = 0; i < cp.d.nsaved; i++) nodes_[cp.d.savedIdx[i]] = cp.saved[i];
     freeHead_ = cp.d.freeHead;
     hwm_ = cp.d.hwm;
@@ -296,6 +313,7 @@ uint16_t Program::copyTree(const Program& src, uint16_t idx) {
     dn.flags = sn.flags;
     dn.a = sn.a;
     dn.b = sn.b;
+    if (ranges_) ranges_[n] = src.range(idx);
     // strings are per program: re-intern if this node refers to one
     if (&src != this && (sn.kind == Kind::MWord || sn.kind == Kind::MChord)) {
         const char* s = src.str((int)sn.a);

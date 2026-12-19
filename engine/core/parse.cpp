@@ -71,6 +71,13 @@ struct MiniParser {
         while (i < len && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) i++;
     }
     void fail(const char* m) { err.set(base + i, "mini-notation: %s", m); }
+    // source range of a finished node: s[a..b) without the spaces around it
+    void mark(uint16_t n, int a, int b) {
+        auto space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; };
+        while (a < b && space(s[a])) a++;
+        while (b > a && space(s[b - 1])) b--;
+        prog.setRange(n, base + a, base + b);
+    }
     uint16_t node(Kind k) {
         uint16_t n = prog.alloc(k);
         if (!n) fail("too many nodes");
@@ -110,6 +117,7 @@ struct MiniParser {
         }
         uint16_t n = node(Kind::MNum);
         if (n) setNodeRational(prog.at(n), r, dec);
+        mark(n, st, i);
         return n;
     }
 
@@ -131,11 +139,13 @@ struct MiniParser {
             while (isdigit((unsigned char)peek())) v = v * 10 + (s[i++] - '0');
             prog.at(n).b = (uint32_t)v + 1;
         }
+        mark(n, st, i);
         return n;
     }
 
     // [ ... ], < ... >, { ... }: layers separated by ',' (or '|' for [ ])
     uint16_t group(char open, char close) {
+        const int start = i;
         i++;  // open
         if (++depth > kMaxDepth) {
             fail("nesting too deep");
@@ -169,12 +179,14 @@ struct MiniParser {
         }
         if (sepSeen == '|') prog.at(g).kind = Kind::MChoice;
         depth--;
+        mark(g, start, i);
         if (k == Kind::MPoly && peek() == '%') {
             i++;
             uint16_t st = term();
             if (!ok()) return 0;
             prog.appendChild(g, st);
             prog.at(g).flags |= kHasSteps;
+            mark(g, start, i);
         }
         return g;
     }
@@ -183,7 +195,9 @@ struct MiniParser {
         char c = peek();
         if (c == '~' ) {
             i++;
-            return node(Kind::MRest);
+            uint16_t r = node(Kind::MRest);
+            mark(r, i - 1, i);
+            return r;
         }
         if (c == '[') return group('[', ']');
         if (c == '<') return group('<', '>');
@@ -220,11 +234,13 @@ struct MiniParser {
     // Argument of a modifier: a single term (patterned via < > or [ ]),
     // wrapped in an MSeq so every modifier arg has the same shape.
     uint16_t argSeq() {
+        const int start = i;
         uint16_t t = term();
         if (!ok()) return 0;
         uint16_t sq = node(Kind::MSeq);
         if (!sq) return 0;
         prog.appendChild(sq, t);
+        mark(sq, start, i);
         return sq;
     }
 
@@ -235,9 +251,11 @@ struct MiniParser {
         return m;
     }
 
-    uint16_t modifiers(uint16_t t) {
+    // `start`: where the step `t` begins
+    uint16_t modifiers(uint16_t t, int start) {
         for (;;) {
             if (!ok()) return 0;
+            mark(t, start, i);  // with the modifiers so far
             char c = peek();
             if (c == '*' || c == '/') {
                 i++;
@@ -273,6 +291,7 @@ struct MiniParser {
                 }
                 t = m;
             } else if (c == '(') {
+                const int open = i;
                 i++;
                 uint16_t m = wrap(Kind::MEuclid, t);
                 for (int argn = 0;; argn++) {
@@ -291,6 +310,7 @@ struct MiniParser {
                     fail("euclid needs (k,n) or (k,n,r)");
                     return 0;
                 }
+                mark(m, open, i);  // an empty argument gets the parentheses
                 t = m;
             } else {
                 return t;
@@ -306,12 +326,19 @@ struct MiniParser {
         uint16_t group = 0;     // current '.' group when dotted
         bool dotted = false;
         uint16_t last = 0;      // last step in the current (group) sequence
+        const int start = i;
+        int groupStart = i;     // of the current '.' group
+        int lastStart = i;      // of `last`
         int steps = 0;
         auto target = [&]() { return dotted ? group : sq; };
         for (;;) {
             ws();
             char c = peek();
-            if (!c || c == ',' || c == '|' || c == ']' || c == '>' || c == '}' || c == ')') break;
+            if (!c || c == ',' || c == '|' || c == ']' || c == '>' || c == '}' || c == ')') {
+                if (dotted) mark(group, groupStart, i);
+                mark(sq, start, i);
+                break;
+            }
             if (c == '.' && peek(1) == '.') {  // range
                 i += 2;
                 ws();
@@ -327,6 +354,7 @@ struct MiniParser {
                 prog.appendChild(r, last);
                 prog.appendChild(r, hi);
                 last = r;
+                mark(last, lastStart, i);
                 continue;
             }
             if (c == '.' && !isdigit((unsigned char)peek(1))) {  // group separator
@@ -340,7 +368,10 @@ struct MiniParser {
                     prog.at(sq).first = 0;
                     prog.appendChild(sq, g0);
                     prog.at(sq).flags |= kDots;
+                    group = g0;
                 }
+                mark(group, groupStart, i - 1);
+                groupStart = i;
                 group = node(Kind::MSeq);
                 if (!group) return 0;
                 prog.appendChild(sq, group);
@@ -365,6 +396,7 @@ struct MiniParser {
                     prog.at(w).a = 2;
                     last = w;
                 }
+                mark(last, lastStart, i);
                 continue;
             }
             if (c == '!') {
@@ -385,11 +417,13 @@ struct MiniParser {
                     prog.at(r).a = 2;
                     last = r;
                 }
+                mark(last, lastStart, i);
                 continue;
             }
+            lastStart = i;
             uint16_t t = term();
             if (!ok()) return 0;
-            t = modifiers(t);
+            t = modifiers(t, lastStart);
             if (!ok()) return 0;
             if (++steps > kMaxSeqSteps) {
                 fail("too many steps");
@@ -421,6 +455,8 @@ struct MiniParser {
             uint16_t root = node(Kind::MSeq);
             if (!root) return 0;
             prog.appendChild(root, g);
+            mark(g, 0, i);
+            mark(root, 0, i);
             sq = root;
         }
         ws();
@@ -453,6 +489,7 @@ struct ExprParser {
     Error& err;
     int i = 0;
     Token cur{};
+    int prevEnd = 0;  // end of the token before `cur`
     int depth = 0;
 
     ExprParser(Program& p, const char* t, int l, int b, Error& e)
@@ -467,6 +504,8 @@ struct ExprParser {
         if (!n) fail(cur.pos, "too many nodes");
         return n;
     }
+    // source range of a finished node: from `start` to the last token taken
+    void mark(uint16_t n, int start) { prog.setRange(n, base + start, base + prevEnd); }
 
     Token lex() {
         // skip whitespace and -- comments
@@ -532,6 +571,7 @@ struct ExprParser {
         return t;
     }
     void next() {
+        prevEnd = cur.pos + cur.len;
         cur = lex();
         if (cur.t == Tok::Bad)
             fail(cur.pos, s[cur.pos] == '"' ? "unterminated string" : "unexpected character");
@@ -575,6 +615,7 @@ struct ExprParser {
     }
 
     uint16_t number(bool neg) {
+        const int start = cur.pos;
         Rational r;
         int dec;
         if (!parseDecimal(s + cur.pos, cur.len, neg, r, dec)) {
@@ -587,6 +628,7 @@ struct ExprParser {
             if (neg) prog.at(n).flags |= kNegParen;
         }
         next();
+        mark(n, start);
         return n;
     }
 
@@ -616,6 +658,7 @@ struct ExprParser {
                 uint16_t f = node(Kind::Fn);
                 if (f) prog.at(f).a = (uint32_t)id;
                 next();
+                mark(f, t.pos);
                 return f;
             }
             case Tok::Num: return number(false);
@@ -626,6 +669,7 @@ struct ExprParser {
                 if (!root) return 0;
                 prog.appendChild(m, root);
                 next();
+                mark(m, t.pos);
                 return m;
             }
             case Tok::LBrack: {
@@ -634,6 +678,7 @@ struct ExprParser {
                 if (!l) return 0;
                 if (cur.t == Tok::RBrack) {
                     next();
+                    mark(l, t.pos);
                     return l;
                 }
                 for (;;) {
@@ -646,6 +691,7 @@ struct ExprParser {
                     }
                     if (cur.t == Tok::RBrack) {
                         next();
+                        mark(l, t.pos);
                         return l;
                     }
                     fail(cur.pos, "expected ',' or ']' in list");
@@ -656,7 +702,9 @@ struct ExprParser {
             case Tok::Op:
                 if (isOp(t, "??")) {  // editor hole, kept so drafts survive save/load
                     next();
-                    return node(Kind::Hole);
+                    uint16_t h = node(Kind::Hole);
+                    mark(h, t.pos);
+                    return h;
                 }
                 fail(t.pos, "expected an expression");
                 return 0;
@@ -687,6 +735,7 @@ struct ExprParser {
                         return 0;
                     }
                     next();
+                    mark(n, open);
                     return n;
                 }
             }
@@ -712,6 +761,7 @@ struct ExprParser {
             if (!sec) return 0;
             prog.at(sec).a = (uint32_t)libId;
             prog.appendChild(sec, rhs);
+            mark(sec, open);
             return sec;
         }
         uint16_t e = expr(0);
@@ -730,6 +780,7 @@ struct ExprParser {
             if (!sec) return 0;
             prog.at(sec).a = (uint32_t)libId;
             prog.appendChild(sec, e);
+            mark(sec, open);
             return sec;
         }
         if (cur.t == Tok::Comma) {  // a pair (a, b), as within's (0, 0.5)
@@ -749,6 +800,7 @@ struct ExprParser {
             if (!t) return 0;
             prog.appendChild(t, e);
             prog.appendChild(t, b);
+            mark(t, open);
             return t;
         }
         if (cur.t != Tok::RParen) {
@@ -761,6 +813,7 @@ struct ExprParser {
 
     // Function application: atom atom ...
     uint16_t app() {
+        const int start = cur.pos;
         uint16_t head = atom();
         if (!ok()) return 0;
         if (!startsAtom(cur)) return head;
@@ -785,6 +838,7 @@ struct ExprParser {
             prog.appendChild(a, arg);
             if (nl) prog.at(arg).flags |= kBreak;
         }
+        mark(a, start);
         return a;
     }
 
@@ -811,6 +865,7 @@ struct ExprParser {
             fail(cur.pos, "nesting too deep");
             return 0;
         }
+        const int start = cur.pos;
         uint16_t lhs = app();
         int lastPrec = -1;
         Assoc lastAssoc = Assoc::None;
@@ -852,6 +907,7 @@ struct ExprParser {
                 prog.appendChild(o, rhs);
                 lhs = o;
             }
+            mark(lhs, start);
             if (opTok.nl && lhs) prog.at(lhs).flags |= kBreakOp;  // a line break before the symbol
             lastPrec = prec;
             lastAssoc = assoc;

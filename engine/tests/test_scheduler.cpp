@@ -762,21 +762,22 @@ void testLit() {
     for (size_t i = 0; i < got.size() && i < gVoice.on.size(); i++) {
         const LitRecord& l = got[i];
         const Rec& r = gVoice.on[i];
-        bool ok = l.slot == r.slot && l.block == r.block && l.offset == r.offset;
-        if (l.slot == 0) {  // bd / sd with 0 / 1, alternating
-            ok = ok && l.n == 2 && idx(0, l.src[0]) == k1 % 2 && idx(0, l.src[1]) == 2 + k1 % 2;
+        const int slot = l.slotAndCount >> 4, n = l.slotAndCount & 15;
+        bool ok = slot == r.slot && l.block == r.block;
+        if (slot == 0) {  // bd / sd with 0 / 1, alternating
+            ok = ok && n == 2 && idx(0, l.src[0]) == k1 % 2 && idx(0, l.src[1]) == 2 + k1 % 2;
             k1++;
-        } else if (l.slot == 1) {
-            ok = ok && l.n == 1 && idx(1, l.src[0]) == 0;
+        } else if (slot == 1) {
+            ok = ok && n == 1 && idx(1, l.src[0]) == 0;
         } else {  // d3: a step's number always plays the same note
-            ok = ok && l.slot == 2 && l.n >= 1 && gLive.at(l.src[0]).kind == Kind::MNum;
+            ok = ok && slot == 2 && n >= 1 && gLive.at(l.src[0]).kind == Kind::MNum;
             const int v = ok ? (int32_t)gLive.at(l.src[0]).a : 0;
             if (ok && noteOf.count(v)) ok = noteOf[v] == r.note;
             if (ok) noteOf[v] = r.note;
         }
         if (!ok && bad++ < 3)
             printf("  lit %zu: slot %d block %u n %d src %d (%s %d) %d (%s %d) (note: slot %d block %u note %d)\n", i,
-                   l.slot, l.block, l.n, l.src[0], kindName(gLive.at(l.src[0]).kind), (int32_t)gLive.at(l.src[0]).a,
+                   slot, l.block, n, l.src[0], kindName(gLive.at(l.src[0]).kind), (int32_t)gLive.at(l.src[0]).a,
                    l.src[1], kindName(gLive.at(l.src[1]).kind), (int32_t)gLive.at(l.src[1]).a, r.slot, r.block, r.note);
     }
     SEXPECT(bad == 0, "%d lit records don't match their notes", bad);
