@@ -80,6 +80,44 @@ def test_one_that_comes_soon_after_is_added_and_a_later_one_replaces(line):
     assert line.text == "other"
 
 
+def test_the_same_text_of_several_patterns_is_there_once(line):
+    """As of two patterns that use one synth without a patch."""
+    no_patch = {"code": "nopatch", "synth": 4, "msg": "empty"}
+    line.event("warn", slot=1, **no_patch)
+    line.warn("a", slot=1)
+    line.event("warn", slot=2, **no_patch)
+    assert line.text == "empty · a"
+    line.read()
+    line.other()
+    for slot in (1, 2):
+        line.event("warn", slot=slot, **no_patch)
+    assert line.text == "other"  # seen for both
+    line.slot("stopped", slot=2)
+    line.slot("playing", slot=2, next=1)
+    line.slot("playing", slot=2)
+    line.event("warn", slot=1, **no_patch)
+    assert line.text == "other"
+    line.event("warn", slot=2, **no_patch)
+    assert line.text == "empty"
+    line.event("synth", slot=4, ok=1)
+    assert line.text == ""
+
+
+def test_the_same_text_takes_the_room_of_one(line):
+    line.width = 12
+    line.error = True
+    for slot, w in ((1, "aaaa"), (2, "aaaa"), (1, "bbbb"), (1, "cccc")):
+        line.warn(w, slot=slot)
+    line.error = False
+    line.notices.check()
+    assert line.text == "aaaa · bbbb…"
+    line.read()
+    line.other()
+    for slot, w in ((1, "aaaa"), (2, "aaaa"), (1, "bbbb"), (1, "cccc")):
+        line.warn(w, slot=slot)
+    assert line.text == "cccc"
+
+
 def test_code_slot_and_message_tell_warnings_apart(line):
     seen(line, "a", slot=1)
     line.warn("a", slot=2)

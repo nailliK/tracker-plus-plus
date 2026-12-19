@@ -102,9 +102,10 @@ class Notices:
 
     def _present(self, warnings: list[_Warning]) -> None:
         now, before = self._clock(), self._on_line
-        text, room_for = _fit([message for _, _, message, _ in warnings], self._width())
+        messages = list(dict.fromkeys(message for _, _, message, _ in warnings))  # two patterns can have the same
+        text, room_for = _fit(messages, self._width())
         self._show(text)  # calls `superseded`
-        self._on_line = {w: before.get(w, now) for w in warnings[:room_for]}
+        self._on_line = {w: before.get(w, now) for w in warnings if w[2] in messages[:room_for]}
 
     def _has_a_patch(self, synth: str | None) -> None:
         def stays(warning: _Warning) -> bool:
