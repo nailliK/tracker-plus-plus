@@ -2,15 +2,20 @@
 """Exceptions nobody expected: the editor goes on, says so and keeps the traceback."""
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 
 import pytest
 from desk import alone, at_the_simulator, until
+from textual.document._edit import Edit
+from textual.document._wrapped_document import WrappedDocument
+from textual.widgets import TextArea
 
 from tracker_live.faults import LOGGER, FaultLog, guarded
 from tracker_live.session import Session
 from tracker_live.ui.app import TrackerLiveApp
+from tracker_live.ui.code_area import LineDocument
 
 pytestmark = pytest.mark.faults("injected")
 
@@ -269,3 +274,105 @@ async def test_a_hush_block_is_sent_even_if_what_waits_cannot_be_dropped(desk, m
         sent = d.count_requests()
         await d.press("ctrl+e")
         await until(lambda: ("hush",) in sent)
+
+
+# ---- in Textual's editing ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def broken(monkeypatch):
+    """`broken(owner, name)`: the next call of this fails, before it has done anything."""
+
+    def breaks(owner, name):
+        def fail_once(*args, **kw):
+            monkeypatch.setattr(owner, name, right)
+            boom()
+
+        right = getattr(owner, name)
+        monkeypatch.setattr(owner, name, fail_once)
+
+    return breaks
+
+
+LINES = 'd1 $ s "bd_01*8"\n\nd2 $ s "sn_01"\nlast one'
+
+
+@pytest.mark.parametrize("where", [(WrappedDocument, "wrap_range"), (TextArea, "_build_highlight_map"), (Edit, "after")])
+@pytest.mark.parametrize(
+    "keys, text, then",
+    [
+        (["backspace"], "last on", "last onx"),
+        (["left", "left", "backspace"], "last ne", "last xne"),
+        (["home", "backspace"], 'd2 $ s "sn_01"last one', 'd2 $ s "sn_01"xlast one'),
+        (["shift+up", "shift+up", "delete"], "", "x"),
+        (["ctrl+w"], "last ", "last x"),
+        (["ctrl+u"], "", "x"),
+        (["home", "enter"], "\nlast one", "\nxlast one"),
+        (["home", "y"], "ylast one", "yxlast one"),
+        (["tab"], "last one  ", "last one  x"),
+        (["home", "ctrl+v"], "CL\nIPlast one", "CL\nIPxlast one"),
+    ],
+)
+async def test_in_an_edit(tmp_path, broken, clipboard, where, keys, text, then):
+    """The text, the rows, the cursor and the recovery file go together, whatever was done of the edit."""
+    clipboard.write_text("CL\nIP")
+    async with alone(tmp_path, text=LINES) as d:
+        await d.press("z", "backspace", *keys[:-1])
+        cut = "last one" if keys == ["ctrl+u"] else None
+        broken(*where)
+        await d.press(keys[-1])
+        await until(lambda: d.area.text.endswith(text) and "Something went wrong" in d.app.status_text)
+        whole = d.area.text
+        if cut:
+            await until(lambda: clipboard.read_text() == cut)
+        await drawn(d)
+        await d.press("ctrl+z")
+        assert d.area.text == whole
+        await until(lambda: [json.loads(f.read_text())["text"] for f in d.recovery_files()] == [whole])
+        await d.press("x")
+        assert d.area.text == whole.removesuffix(text) + then
+        await drawn(d)
+        await d.press("ctrl+z")
+        assert d.area.text == whole
+        await drawn(d)
+        assert "○" in d.app.header_text and " *" in d.app.header_text
+
+
+async def drawn(d):
+    """Every row is on the screen as it is in the text."""
+    await d.pilot.pause()
+    assert d.app.is_running
+    for y, line in enumerate(d.area.text.split("\n")):
+        assert d.row(y).strip() == line.strip()
+    assert d.area.wrapped_document.height == d.area.document.line_count
+    row, column = d.area.cursor_location
+    assert column <= len(d.area.document.get_line(row))
+
+
+@pytest.mark.parametrize("keys", [["ctrl+z"], ["ctrl+z", "ctrl+z"], ["ctrl+z", "ctrl+z", "ctrl+y"]])
+async def test_in_undo_and_redo(desk, broken, keys):
+    async with desk(text='d1 $ s "bd_01*8"') as d:
+        await d.press("enter", *'d2 $ s "x"', "enter", "enter", "up", "y")
+        await d.press(*keys[:-1])
+        sent = d.count_requests()
+        broken(WrappedDocument, "wrap_range")
+        await d.press(keys[-1], "ctrl+k")
+        await until(lambda: ("hush",) in sent)
+        await drawn(d)
+        whole = d.area.text
+        await d.press("ctrl+z", "ctrl+y")
+        assert d.area.text == whole
+        await still_works(d)
+
+
+async def test_in_a_redo_of_recovered_text(tmp_path, broken):
+    """A recovered text that did not come back must not count as if it stood: saving would delete it."""
+    async with alone(tmp_path, text="one") as d:
+        edit = d.area.replace_all("recovered")
+        assert edit.stands
+        await d.press("ctrl+z")
+        assert not edit.stands
+        broken(LineDocument, "replace_range")
+        await d.press("ctrl+y")
+        assert d.area.text == "one" and not edit.stands
+        await drawn(d)

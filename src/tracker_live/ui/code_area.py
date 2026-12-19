@@ -122,8 +122,9 @@ class Replacement(Edit):
     stands = False
 
     def do(self, text_area: TextArea, record_selection: bool = True) -> EditResult:
-        self.stands = True
-        return super().do(text_area, record_selection)
+        result = super().do(text_area, record_selection)
+        self.stands = True  # only now: after a fault it may not be in the text
+        return result
 
     def undo(self, text_area: TextArea) -> EditResult:
         self.stands = False
@@ -197,19 +198,56 @@ class CodeArea(TextArea):
         return self.clamp_visitable((min(row, self.wrapped_document.height - 1), column))
 
     def undo(self) -> None:
-        super().undo()
-        with guarded(asked=True):
-            self._rebuild_rows()
+        self._go_through_history(super().undo)
 
     def redo(self) -> None:
-        super().redo()
+        self._go_through_history(super().redo)
+
+    def _go_through_history(self, step: Callable[[], None]) -> None:
+        whole = False
         with guarded(asked=True):
+            step()
+            whole = True
             self._rebuild_rows()
+        if not whole:
+            self._mend(None)
 
     def _rebuild_rows(self) -> None:
         self.wrapped_document.wrap(self.wrap_width, self.indent_width)
         self.scroll_cursor_visible()
         self.refresh()
+
+    # -- after a fault ----------------------------------------------------
+
+    def edit(self, edit: Edit) -> EditResult:
+        """Every edit but undo and redo goes through here. Never raises: what was cut must reach the clipboard,
+        for example. After a fault the result says what was done of the edit.
+        """
+        with guarded(asked=True):
+            return super().edit(edit)
+        self._mend(edit._updated_selection)
+        return edit._edit_result or EditResult(self.cursor_location, "")
+
+    def _mend(self, selection: Selection | None) -> None:
+        """An edit ended in the middle. The text is the only thing to go by: all the rest must follow it.
+
+        The history goes: its steps may not fit the text. `selection`: where it was to be, if known.
+        """
+        with guarded():
+            self.history.clear()
+        with guarded():
+            self._build_highlight_map()
+        with guarded():  # drawing would raise if there were more or fewer rows than lines
+            self.wrapped_document.wrap(self.wrap_width, self.indent_width)
+            self._line_cache.clear()
+        with guarded():
+            self.selection = selection or self.selection  # this puts it into the text
+        with guarded():
+            self._refresh_size()
+            self.scroll_cursor_visible()
+            self.refresh()
+        with guarded():  # for the recovery file, the blocks and the header
+            self.post_message(self.Changed(self))
 
     # -- the document -----------------------------------------------------
 
