@@ -1068,6 +1068,137 @@ async def test_a_list_that_times_out_stops_neither_the_others_nor_the_next_fetch
     assert names(session) == {"1": "a", "2": "b"}
 
 
+ALL_LISTS = ["synths", "instruments", "patches", "functions"]
+
+
+def unanswered(fake, *names, times=1):
+    """These lists get no answer, the first `times` times. Returns all lists asked for, and a set of those waited for."""
+    asked, waiting = [], set()
+
+    async def answer(args, body):
+        name = args[0]
+        asked.append(name)
+        waiting.add(name)
+        await asyncio.sleep(0)
+        waiting.discard(name)
+        if name in names and asked.count(name) <= times:
+            return RequestTimeout("late")
+        return ok({"slot": 1, "name": f"of {name}"})
+
+    fake.handlers["list"] = answer
+    return asked, waiting
+
+
+@pytest.fixture
+def soon(monkeypatch):
+    monkeypatch.setattr("tracker_live.session.LIST_PAUSE", 0.01)
+
+
+@pytest.mark.parametrize("missing", [["patches"], ["synths"], ALL_LISTS])
+async def test_lists_without_an_answer_are_asked_for_again(fake, session, soon, missing):
+    asked, _ = unanswered(fake, *missing, times=2)
+    await session.sync()
+    session.changes.clear()
+    await settle(lambda: all(getattr(session.library, name) for name in ALL_LISTS))
+    assert session.changes
+    await asyncio.sleep(0.1)
+    assert sorted(asked) == sorted(ALL_LISTS + 2 * missing)
+    assert all(getattr(session.library, name)[0]["name"] == f"of {name}" for name in ALL_LISTS)
+
+
+async def test_a_list_that_is_refused_is_asked_for_again(fake, session, soon):
+    replies = [err(code="busy")]
+    fake.handlers["list"] = lambda args, body: replies.pop() if args[0] == "patches" and replies else ok({"name": "x"})
+    await session.sync()
+    await settle(lambda: session.library.patches)
+
+
+async def test_one_of_a_library_event_too(fake, session, soon):
+    await loaded(fake, session)
+    unanswered(fake, "functions")
+    session.on_event(event("library"))
+    await settle(lambda: session.library.functions)
+
+
+@pytest.mark.parametrize("busy", ["status", "hush", "eval", "synth event"])
+async def test_lists_are_asked_for_again_only_when_nothing_else_waits(fake, session, soon, busy):
+    asked, _ = unanswered(fake, *ALL_LISTS)
+    gate = asyncio.Event()
+
+    async def held_back(args, body):
+        await gate.wait()
+        return ok(cps=1)
+
+    session.synth_timeout = 5
+    if busy != "synth event":
+        fake.handlers[busy] = held_back
+    syncing = asyncio.create_task(session.sync())
+    await ticks()
+    other = {
+        "hush": 'hush', "eval": 'd1 $ s "a"', "synth event": 'synth 1 "a"', "status": None
+    }[busy]  # fmt: skip
+    doing = asyncio.create_task(session.eval_block(blocks_of(other)[0])) if other else syncing
+    await asyncio.sleep(0.1)
+    assert len(asked) == 4
+    gate.set()
+    if busy == "synth event":
+        session.on_event(synth_ok(1, "a"))
+    await doing
+    await settle(lambda: len(asked) == 8)
+    await syncing
+
+
+async def test_lists_are_asked_for_again_one_at_a_time_and_ever_more_seldom(fake, session, soon):
+    asked, running, most, timeouts = [], 0, 0, []
+    request = session._request
+
+    async def timed(command, *args, timeout=2.0, **kw):
+        nonlocal running, most
+        if command != "list":
+            return await request(command, *args, **kw)
+        asked.append(time.monotonic())
+        timeouts.append(timeout)
+        if len(asked) > 4:
+            running += 1
+            most = max(most, running)
+            await asyncio.sleep(0.005)
+            running -= 1
+        raise RequestTimeout("late")
+
+    session._request = timed
+    await session.sync()
+    await settle(lambda: len(asked) == 9)
+    assert most == 1
+    gaps = [b - a for a, b in zip(asked[4:], asked[5:])]
+    assert gaps == sorted(gaps) and gaps[-1] > 0.15  # 0.02, 0.04, 0.08, 0.16 s between them
+    assert set(timeouts[4:]) == {8.0}  # for a device that is only slow
+
+
+async def test_the_connection_ends_while_a_list_is_asked_for_again(fake, session, soon):
+    asked, _ = unanswered(fake, *ALL_LISTS, times=100)
+    await session.sync()
+    await settle(lambda: len(asked) > 5)
+    session.disconnected()
+    await ticks()
+    count = len(asked)
+    await asyncio.sleep(0.1)
+    assert len(asked) == count
+    asked, _ = unanswered(fake, "patches")
+    await session.sync()
+    await settle(lambda: session.library.patches)
+    await asyncio.sleep(0.05)
+    assert sorted(asked) == sorted([*ALL_LISTS, "patches"])
+
+
+async def test_lists_that_came_by_another_way_are_not_asked_for_again(fake, session, monkeypatch):
+    monkeypatch.setattr("tracker_live.session.LIST_PAUSE", 0.1)
+    asked, _ = unanswered(fake, *ALL_LISTS)
+    await session.sync()
+    session.on_event(event("library"))
+    await asyncio.sleep(0.3)
+    assert len(asked) == 8
+
+
 async def test_nothing_of_the_old_connection_counts_after_a_reconnect(fake, session):
     await loaded(fake, session, (1, "E", "a", 4))
     lists = Lists(fake)

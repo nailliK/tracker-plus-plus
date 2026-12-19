@@ -9,6 +9,7 @@ from statistics import median
 import pytest
 from desk import alone, until
 
+from tracker_live.session import Library
 from tracker_live.ui.code_area import FLASH_ERROR_STYLE, FLASH_OK_STYLE
 
 TWO = 'd1 $ s "bd_01 sn_01"'
@@ -325,3 +326,30 @@ async def test_a_long_first_mistake_leaves_room_for_the_count(desk):
         await d.press("ctrl+a")
         await until(lambda: d.app.status_text.endswith("… · 1 more problem"))
         assert len(d.app.status_text) <= 78
+
+
+# ---- a Tracker that does not answer at first ------------------------------------------------------
+
+
+async def test_names_are_offered_although_the_first_lists_got_no_answer(desk):
+    async with desk(text="", connected=False) as d:
+        pid, on_state = d.sim._process.pid, d.app.link._on_state
+
+        def freeze(state, fields):
+            if state == "connected":
+                os.kill(pid, signal.SIGSTOP)
+            on_state(state, fields)
+
+        d.app.link._on_state = freeze
+        if d.app.link._connection:  # it was faster
+            d.app.link._connection.lose("pulled out")
+        d.app.session.library = Library()
+        await until(lambda: "● tracker-sim" in d.app.header_text and d.app.link._connection)
+        d.app.link._on_state = on_state
+        await asyncio.sleep(2.4)
+        library = d.app.session.library
+        assert not (library.functions or library.patches or library.instruments)
+        os.kill(pid, signal.SIGCONT)
+        await until(lambda: library.functions and library.patches and library.instruments, 30)
+        await d.press(*"d1 ", "dollar_sign", *" fas")
+        await until(lambda: any("fastGap" in line for line in d.screen()))
