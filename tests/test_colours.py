@@ -131,8 +131,11 @@ async def test_what_must_be_told_apart_looks_different(tmp_path):
         assert shapes["cursor in a selection"] not in (shapes["chosen"], shapes["plain"])
 
 
+@pytest.mark.parametrize("no_color", [False, True])
 @pytest.mark.parametrize("selected", [False, True])
-async def test_the_cursor_is_seen_on_everything(tmp_path, selected):
+async def test_the_cursor_is_seen_on_everything(tmp_path, monkeypatch, selected, no_color):
+    if no_color:
+        monkeypatch.setenv("NO_COLOR", "1")
     async with alone(tmp_path, text="some words") as d:
         area = d.area
         area.cursor_blink = False
@@ -150,25 +153,36 @@ async def test_the_cursor_is_seen_on_everything(tmp_path, selected):
             mark()
             if area._flashes:
                 area._flash_timer.pause()
-            area.selection = Selection((0, 6), (0, 2)) if selected else Selection.cursor((0, 2))
-            await d.pilot.pause()
-            x, y = area.content_region.offset
-            cursor, around = cell(d, x + 2, y), {cell(d, x + 1, y), cell(d, x + 3, y)}
-            assert cursor not in around
+            for at in (0, 2, 9, 10):  # 10: behind the mark
+                area.selection = Selection((0, 6), (0, at)) if selected else Selection.cursor((0, at))
+                await d.pilot.pause()
+                x, y = area.content_region.offset
+                looks = [cell(d, x + at + i, y) for i in (0, 1, -1)[: 3 if at else 2]]
+                if no_color:
+                    looks = [shape for shape, _ in looks]
+                assert looks[0] not in looks[1:], (at, looks)
 
 
-async def test_the_popup_stands_out_and_its_chosen_row_too(tmp_path):
-    async with alone(tmp_path) as d:
-        give(d, library())
-        await d.press(*'d1 $ s "bd')
+CHOSEN = ("bold", "underline", "reverse")
+
+
+@pytest.mark.parametrize("size", [(80, 24), (40, 10)])
+@pytest.mark.parametrize("typed, count", [("bd_01", 1), ("bd", 2), ("b", 8)])
+async def test_the_popup_stands_out_and_its_chosen_row_too(tmp_path, size, typed, count):
+    """By its shape alone: every row is in reverse video, and the chosen one has a sign, bold and underline."""
+    names = ["bd_01x"] if count == 1 else [f"bd_{i:02}" for i in range(count)]
+    async with alone(tmp_path, size=size) as d:
+        give(d, library(*names))
+        await d.press(*f'd1 $ s "{typed}', *["down"] * (count - 1))
         await d.pilot.pause()
         r = region(d)
-        rows = [[cell(d, x, y) for x in range(r.x, r.right)] for y in range(r.y, r.bottom)]
-        chosen, other = rows
-        assert {shape for shape, _ in other} == {("reverse",)}
-        assert {shape for shape, _ in chosen[1:-1]} == {("bold",)}
-        assert all("reverse" in chosen[i][0] for i in (0, -1))  # also the only row has an edge
-        assert {colours for row in rows for _, colours in row} == {("default", "default")}
+        assert r.height >= min(count, 4) and r.right <= size[0]
+        texts = [d.screen()[y][r.x : r.right] for y in range(r.y, r.bottom)]
+        rows = [{cell(d, x, y) for x in range(r.x, r.right)} for y in range(r.y, r.bottom)]
+        default = "default", "default"
+        assert rows[:-1] == [{(("reverse",), default)}] * (len(rows) - 1) and rows[-1] == {(CHOSEN, default)}
+        assert [text[0] for text in texts] == [" "] * (len(rows) - 1) + ["›"]
+        assert all(text[1:4] == "bd_" for text in texts)  # in line
 
 
 async def test_the_chosen_row_of_the_browser(tmp_path):
@@ -179,7 +193,8 @@ async def test_the_chosen_row_of_the_browser(tmp_path):
         r = d.app.screen._names.region
         looks = [{cell(d, x, y) for x in range(r.x, r.right)} for y in range(r.y, r.y + 3)]
         default = "default", "default"
-        assert looks == [{((), default)}, {(("bold", "reverse"), default)}, {((), default)}]
+        assert looks == [{((), default)}, {(CHOSEN, default)}, {((), default)}]
+        assert [d.screen()[y][r.x : r.x + 4] for y in range(r.y, r.y + 3)] == [" bd_", "›bd_", " sn_"]
 
 
 async def test_the_cursor_of_a_prompt(tmp_path):

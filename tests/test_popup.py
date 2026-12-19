@@ -67,7 +67,7 @@ def popup(d):
 
 
 def names(d):
-    return [row.split()[0] for row in popup(d)]
+    return [row.lstrip("›").split()[0] for row in popup(d)]
 
 
 def chosen(d):
@@ -509,7 +509,7 @@ async def test_the_editors_own_work_per_key(tmp_path, opens):
 
 def listed(d):
     """The names in the browser, as drawn."""
-    return [line.split()[0] for line in d.screen()[3:-3] if line.strip()]
+    return [line.lstrip(" ›").split()[0] for line in d.screen()[3:-3] if line.strip()]
 
 
 async def browse(d):

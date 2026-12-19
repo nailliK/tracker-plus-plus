@@ -48,9 +48,9 @@ class Names(Widget, can_focus=False):
     """Names with their details, one of them chosen. Scrolls so that this one is seen."""
 
     ALLOW_SELECT = False
-    ROW_STYLE = Style()
-    CHOSEN_STYLE = Style(bold=True, reverse=True)
-    EDGE_STYLE = CHOSEN_STYLE  # of the blank at both ends of the chosen row
+    CHOSEN_SIGN = "›"  # in the first cell, which is blank in the others
+    CHOSEN_STYLE = Style(bold=True, underline=True, reverse=True)
+    ROW_STYLE = Style()  # of the others
 
     def __init__(self) -> None:
         super().__init__()
@@ -111,26 +111,19 @@ class Names(Widget, can_focus=False):
         detail_width = width - name_width - 4
         lines = Text(no_wrap=True, end="")
         for i, row in enumerate(self.rows[self._top : self._top + height], self._top):
-            line = Text(f" {_cell(row.text, name_width)}")
+            line = Text(f"{self.CHOSEN_SIGN if i == self._chosen else ' '}{_cell(row.text, name_width)}")
             if detail_width > 0:
                 line.append(f"  {_cell(row.detail, detail_width)}")
             line.append(" " * (width - line.cell_len))
-            if i == self._chosen:
-                line.stylize(self.EDGE_STYLE, 0, 1)
-                line.stylize(self.CHOSEN_STYLE, 1, len(line) - 1)
-                line.stylize(self.EDGE_STYLE, len(line) - 1)
-            else:
-                line.stylize(self.ROW_STYLE)
+            line.stylize(self.CHOSEN_STYLE if i == self._chosen else self.ROW_STYLE)
             lines.append_text(line).append("\n" if i + 1 < self._top + height else "")
         return lines
 
 
 class CompletionPopup(Names):
-    """In reverse video, as the code behind it has the same background. The chosen row is not, but for its ends."""
+    """All of it in reverse video, as the code behind it has the same background."""
 
     ROW_STYLE = Style(reverse=True)
-    CHOSEN_STYLE = Style(bold=True)
-    EDGE_STYLE = Style(bold=True, reverse=True)
     DEFAULT_CSS = """
     CompletionPopup { layer: popup; display: none; background: $background; color: $foreground; }
     """

@@ -45,6 +45,12 @@ FLASH_ERROR_STYLE = Style.parse("red on default reverse bold")
 SELECTION_STYLE = Style.parse("default on default reverse")
 CURSOR_STYLE = SELECTION_STYLE
 SELECTING_CURSOR_STYLE = Style.parse("default on default not reverse bold underline")
+# Without colours, the cursor must differ from the cells next to it by its shape. The first of these that does:
+CURSOR_STYLES = [
+    CURSOR_STYLE,
+    SELECTING_CURSOR_STYLE,
+    Style.parse("default on default not reverse not bold not underline"),
+]
 BRACKET_STYLE = Style.parse("underline")
 FLASH_SECONDS = 0.2
 
@@ -441,12 +447,32 @@ class CodeArea(TextArea):
     # -- markers ----------------------------------------------------------
 
     def render_line(self, y: int) -> Strip:
-        # At the edge of a selection, only another look shows where the cursor is.
-        self._theme.cursor_style = CURSOR_STYLE if self.selection.is_empty else SELECTING_CURSOR_STYLE
+        with guarded():
+            self._choose_cursor_style(y)
         strip = super().render_line(y)
         with guarded():
             return self._with_marker(strip, y)
         return strip
+
+    def _choose_cursor_style(self, y: int) -> None:
+        # At the edge of a selection, only another look shows where the cursor is.
+        styles = CURSOR_STYLES if self.selection.is_empty else CURSOR_STYLES[1:]
+        style = styles[0]
+        row, column = self.cursor_location
+        if self.app.no_color and self.scroll_offset.y + y == row:
+            line, console = self.get_line(row), self.app.console
+            start, end = sorted(self.selection)
+
+            def shape(at: int, cursor: Style = Style()) -> tuple[bool, ...]:
+                look = line.get_style_at_offset(console, at) if 0 <= at < len(line) else Style()
+                if start <= (row, at) < end:
+                    look += SELECTION_STYLE
+                look += cursor
+                return bool(look.reverse), bool(look.bold), bool(look.underline)
+
+            around = {shape(column - 1), shape(column + 1)}
+            style = next((s for s in styles if shape(column, s) not in around), style)
+        self._theme.cursor_style = style
 
     def _with_marker(self, strip: Strip, y: int) -> Strip:
         scroll_x, scroll_y = self.scroll_offset
