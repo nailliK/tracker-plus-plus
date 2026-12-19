@@ -95,6 +95,13 @@ def save(path: Path, text: str, style: Style, known: bytes | None, secure: Calla
         raise NotSaved(_reason(e)) from e
 
 
+def is_saved_as(text: str, style: Style, data: bytes | None) -> bool:
+    """Whether a file with `data` has this text as `save` would write it."""
+    with suppress(UnicodeEncodeError):
+        return _encoded(text, style) == data
+    return False
+
+
 _ended = False
 _unfinished: set[Path] = set()  # temporary files that are there now
 _jobs = 0  # saves that go on now

@@ -481,6 +481,38 @@ async def test_leaving_asks_about_unsaved_text(tmp_path, key):
     assert d.app.return_code == 0 and path.read_text() == "abc" and not d.recovery_files()
 
 
+@pytest.mark.parametrize(
+    "content, saved, then, asks",
+    [
+        (None, "abc", "abc\n", False),  # saved without a last line break, which the file got
+        (None, "abc\n", "abc", False),
+        (None, "abc", "abc\n\n", True),
+        (None, "abc\n\n", "abc\n", True),
+        (None, "\n", "", True),
+        ("abc", None, "abc\n", True),  # this file has none
+        ("a\r\nb\r\n", None, "a\nb", False),
+    ],
+)
+async def test_unsaved_is_what_saving_would_change(tmp_path, content, saved, then, asks):
+    path = tmp_path / "a.tidal"
+    if content is not None:
+        path.write_bytes(content.encode())
+    async with alone(tmp_path, path, text=saved) as d:
+        if saved is not None:
+            await d.press("ctrl+o")
+            await d.says("Saved a.tidal")
+        before = path.read_bytes()
+        d.write(then)
+        await d.pilot.pause()
+        assert ("*" in d.app.header_text) == asks
+        await d.press("ctrl+x")
+        if asks:
+            await d.asked("Save changes?")
+            await d.press("y")
+        await ended(d)
+        assert (path.read_bytes() != before) == asks
+
+
 async def test_saving_on_the_way_out(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     async with alone(tmp_path, text="abc") as d:

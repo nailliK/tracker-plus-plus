@@ -274,7 +274,7 @@ class TrackerLiveApp(CodeAreaApp):
 
     def _refresh_header(self) -> None:
         self._header.file_name = self.filing.name
-        self._header.unsaved = self._area.text != self.filing.saved or self.filing.torn
+        self._header.unsaved = self.filing.starred
         self._header.cps = self.session.cps
         self._header.refresh()
 

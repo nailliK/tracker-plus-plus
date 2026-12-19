@@ -74,6 +74,15 @@ class _Document:
         self.recovery = recovery
         self.keeper: Keeper
 
+    def is_unsaved(self, text: str) -> bool:
+        """Whether saving this would change the file."""
+        saved = self.saved or ""
+        if text == saved or self.saved is None:
+            return text != saved
+        # Saving ends the last line, which can be all that differs. Only then is the file itself compared.
+        same = text.removesuffix("\n") == saved.removesuffix("\n")
+        return not (same and files.is_saved_as(text, self.style, self.known))
+
     def standing(self) -> list[Claim]:
         """The recovered texts that this one has grown out of."""
         return [r.claim for r in self.recovered if r.edit.stands]
@@ -169,7 +178,12 @@ class Filing:
     @property
     def unsaved(self) -> bool:
         """Whether text would be lost. An empty new document has none."""
-        return self._app.document_text != (self.saved or "") or self.doc.writing or self.doc.torn
+        return self.doc.is_unsaved(self._app.document_text) or self.doc.writing or self.doc.torn
+
+    @property
+    def starred(self) -> bool:
+        """Whether the file isn't this text, also if there is no file yet."""
+        return self.saved is None or self.doc.is_unsaved(self._app.document_text) or self.torn
 
     @property
     def asks_name(self) -> bool:
