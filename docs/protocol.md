@@ -231,19 +231,32 @@ Names for `s` follow the shortening rules in section 8.
 - `lit on` / `lit off`: turn `lit` events on or off. Default after connecting
   is off.
 
-All reply `ok`. Muting an empty slot is allowed and is remembered.
+All reply `ok`. Muting an empty slot is allowed and is remembered. Which of
+these send `slot` events is set by the one rule in section 5. In short: each
+slot whose reported fields changed gets one event, so `hush` sends one for every
+slot that was queued or playing, `unmute` one for every slot that was muted, and
+`mute` or `silence` sends none if nothing changed. `jumpMod` and `jumpIn` change
+no slot's reported fields, so they send none.
+
+Example, with slot 4 playing hash `9c1f02aa` and slot 1 playing hash `f5841df5`:
 
 ```
 > 20 mute 4 on
 < @20 ok
+< @! slot slot=4 state=playing hash=9c1f02aa next=00000000 muted=1
 > 21 silence 4
 < @21 ok
 < @! slot slot=4 state=stopped hash=00000000 next=00000000 muted=1
-> 22 hush
+> 22 silence 4
 < @22 ok
-> 23 lit on
+> 23 hush
 < @23 ok
+< @! slot slot=1 state=stopped hash=00000000 next=00000000 muted=0
+> 24 lit on
+< @24 ok
 ```
+
+The second `silence 4` changes nothing, so it sends no event.
 
 ### 4.5 synth
 
@@ -268,7 +281,11 @@ section 8). `VOICES` 1 to `voices`, or 0.
 
 ### 4.6 status
 
-One `item` for every pattern slot that is not empty, then `ok`.
+One `item` for every pattern slot that is not empty, then `ok`. A slot is empty
+when it is `stopped` with both hashes `00000000` and `muted=0`. A muted slot is
+therefore listed even with nothing in it, so that a host that reconnects learns
+of the mute. After a device restart every slot is empty and unmuted, and
+`status` lists none.
 
 | Field | Meaning |
 |---|---|
@@ -322,9 +339,18 @@ a reply (the host handles both). A reader skips events with an unknown type.
 After a request that changes slot state, the reply comes first, then its
 events.
 
+**One rule for `slot` events.** The device sends exactly one `slot` event for
+each pattern slot whose reported status fields (`state`, `hash`, `next`,
+`muted`, `err`) changed, and none for a slot where nothing changed. This holds
+whatever the cause: `eval`, `silence`, `mute`, `unmute`, `hush`, a version
+starting at its cycle, or a failure while playing. Muting an empty slot changes
+its `muted` field, so it sends an event. `jumpMod` and `jumpIn` change none of
+these fields and send none; the versions they delay show up as ordinary changes
+when they start.
+
 | Type | Fields | When |
 |---|---|---|
-| `slot` | `slot`, `state`, `hash`, `next`, `muted`, optional `err`, `pos` | Any change of a pattern slot's state: new version started, stopped, queued, muted, or a failure while playing |
+| `slot` | `slot`, `state`, `hash`, `next`, `muted`, optional `err`, `pos` | Any change of a pattern slot's reported fields (rule above) |
 | `synth` | `slot`, `ok`, then `engine`, `patch`, `name`, `voices` if `ok=1`; `err` if `ok=0` | A patch load ended |
 | `library` | none | Instruments or synths changed: fetch the lists again |
 | `warn` | `code`, optional `slot`, `msg` | Something was dropped or ignored |
@@ -385,7 +411,53 @@ already shortened by the device. The rule, from Cycles' `sampleToken`: lower
 case, at most 15 characters, letters, digits, `-`, `_` and `.` are kept, anything
 else becomes `_`. `synth` bodies use the same shortening; two engines may have a
 patch with the same short name, and `engine/name` picks one. A pattern can also
-address a synth slot as `synN`.
+address a synth slot as `synN`, which always works.
+
+### 8.1 Sounds and controls
+
+How the device plays what `eval` accepts.
+
+**Names**
+- Any of `d1` to `dN` can play samples, synths or a mix.
+- If a name matches both an instrument and a patch, the instrument wins and the
+  device sends `warn code=name`. `synN` always selects the synth slot.
+- A patch name is tied to its synth slot when the block is evaluated. If another
+  patch is later loaded into that slot, the pattern keeps playing, now with the
+  new patch. The old name is unknown the next time the block is evaluated.
+
+**Controls on synths**
+- `gain`, `pan`, `room`, `delay` and `macro1` to `macro6` work. Macros take 0 to
+  1 and are six per synth.
+- They affect the whole synth, not single notes, so two patterns on one synth
+  share them and the latest value wins.
+- Other sound controls (`cutoff`, `crush` and so on) on a synth, and macros on a
+  sample, are ignored with `warn code=ignored`. The note still plays.
+- MIDI controls (`ccn`, `midichan` and so on) are not supported; `eval` rejects
+  them with `err code=check`.
+
+**Synth voices**
+- There is no fixed total across synths. Each synth slot has its own maximum
+  (its voice count), so a chord on one synth does not use up another's voices.
+  The most any slot can have is `voices` from `hello`.
+- A slot that reaches its maximum drops its own oldest note and sends
+  `warn code=voices`.
+- When the device runs short of processor time, it drops the oldest note of
+  whichever synth has the most sounding, and sends `warn code=load`. A
+  one-note bass is therefore the last to go. It MUST drop notes before the
+  hardware would silence all synths.
+- Loading a patch silences only that synth slot. Patterns keep running and are
+  heard again when the load finishes. If a load fails, the slot keeps its
+  previous patch if possible.
+
+**Sample tracks**
+- More patterns may want samples than there are sample tracks. A pattern keeps
+  using the same track where it can, borrows a free one otherwise, and as a
+  last resort takes the track with the oldest note and sends
+  `warn code=tracks`. `eval` is never refused for lack of tracks.
+
+**Restart**
+- After the device restarts, every slot is stopped and unmuted and every synth
+  slot is empty. Nothing is re-evaluated by the device.
 
 ## 9. Recovery from bad input
 
@@ -420,4 +492,5 @@ address a synth slot as `synN`.
 < @! lit now=2000 steps=1:f5841df5:8-12:2010:125
 > 4 hush
 < @4 ok
+< @! slot slot=1 state=stopped hash=00000000 next=00000000 muted=0
 ```

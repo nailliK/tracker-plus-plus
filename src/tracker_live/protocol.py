@@ -52,7 +52,11 @@ def _check_word(text: str, what: str) -> str:
 
 
 def encode_request(id: int, command: str, *args: object, body: bytes | None = None) -> bytes:
-    """Build one request. With a body, its byte length is appended as the last argument."""
+    """Build one request. With a body, its byte length is appended as the last argument.
+
+    The caller enforces the line and body limits (from `hello`) and passes a body
+    only for `eval` and `synth`.
+    """
     if isinstance(id, bool) or not isinstance(id, int) or not 1 <= id <= MAX_ID:
         raise ValueError(f"id must be 1..{MAX_ID}: {id!r}")
     words = [str(id), _check_word(command, "command")]
