@@ -398,7 +398,10 @@ class Session:
         for x in mine:
             last[_hash(x.body)] = x
         shown: dict[int, Marker] = {}
-        if slot.state != "stopped":
+        if slot.state == "stopped":
+            if slot.muted and mine:  # nothing plays, but whoever evaluates it later would hear nothing
+                shown[id(last.get(slot.hash) or last.get(slot.next) or mine[-1])] = "muted"
+        else:
             current = "muted" if slot.muted else None
             for h, kind in ((slot.hash, "playing"), (slot.next, "queued")):
                 if h and h in last and id(last[h]) not in shown:

@@ -113,6 +113,18 @@ def test_a_stopped_slot_and_other_blocks_have_no_marker(session):
     assert session.marker(c, [a, b, c]) is None  # nothing known of slot 3
 
 
+def test_a_muted_stopped_slot_shows_muted(session):
+    (a,) = blocks_of('d1 $ s "a"')
+    put(session, 1, state="stopped", muted=True)
+    assert session.marker(a, [a]) == "muted"
+    a, b = blocks_of('d1 $ s "a"\n\nd1 $ s "b"')
+    assert [session.marker(x, [a, b]) for x in (a, b)] == [None, "muted"]
+    put(session, 1, state="stopped", muted=True, hash=fnv1a(a.body))
+    assert [session.marker(x, [a, b]) for x in (a, b)] == ["muted", None]
+    put(session, 1, state="stopped", muted=True, error="no", error_hash=fnv1a(b.body))
+    assert [session.marker(x, [a, b]) for x in (a, b)] == [None, "error"]
+
+
 def test_two_blocks_of_a_slot(session):
     a, b = blocks_of('d1 $ s "a"\n\nd1 $ s "b"')
     put(session, 1, hash=fnv1a(a.body))
