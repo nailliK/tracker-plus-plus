@@ -26,7 +26,7 @@ class Finding:
 
     async def ask(self) -> None:
         self._from, self._note, self._searched = self._cursor(), "", False
-        text = await self._app.push_screen_wait(FindScreen(self._last, self._search))
+        text = await self._app.filing.ask(FindScreen(self._last, self._search))
         self._last = text or self._last
         if self._searched:
             self._area.move_cursor(self._area.cursor_location)  # nothing stays selected
@@ -52,8 +52,9 @@ class Finding:
             if again and what:
                 self._from -= 1
             self._area.move_cursor(place(self._from))
-        note = "Search wrapped" if wrapped else f"Not found: {what}" if what and not found else ""
+        missing = bool(what) and not found
+        note = "Search wrapped" if wrapped else f"Not found: {what}" if missing else ""
         if note or self._note:  # also in the message line, which is there when the prompt has gone
             self._app.show(note)
         self._note = note
-        return note
+        return "Not found" if missing else note  # the text is in the prompt already

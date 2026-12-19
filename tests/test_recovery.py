@@ -135,7 +135,8 @@ def test_nothing_is_written_after_the_end(tmp_path, editor):
     a = editor()
     a.write(None, "last")
     a.close()
-    a.write(None, "a thread that was late")
+    with pytest.raises(OSError):
+        a.write(None, "a thread that was late")
     a.remove()
     assert editor().find(None).text == "last"
 
@@ -148,23 +149,74 @@ class Text:
         return None if self.now is None else (None, self.now)
 
 
-async def test_the_keeper_writes_soon_and_not_too_often(tmp_path, editor):
-    text, r = Text(), editor()
-    times, write = [], r.write
-    r.write = lambda *args: (times.append(time.monotonic()), write(*args))
-    keeper = Keeper(r, text, pytest.fail)
-    begin = time.monotonic()
-    while time.monotonic() < begin + 2.5:
-        text.now = str(time.monotonic())
+def in_virtual_time(work):
+    """Run it on an event loop whose clock jumps to the next thing to do."""
+    loop, offset = asyncio.SelectorEventLoop(), 0.0
+    real_select, real_time = loop._selector.select, loop.time
+
+    def select(timeout):
+        nonlocal offset
+        offset += timeout or 0
+        return real_select(0)
+
+    loop._selector.select = select
+    loop.time = lambda: real_time() + offset
+    try:
+        loop.run_until_complete(work(loop.time))
+    finally:
+        loop.close()
+
+
+def test_the_keeper_writes_soon_and_not_too_often(tmp_path, editor, monkeypatch):
+    async def at_once(function, *args, name=""):
+        return function(*args)
+
+    async def work(clock):
+        text, r = Text(), editor()
+        times, write = [], r.write
+        r.write = lambda *args: (times.append(clock()), write(*args))
+        keeper = Keeper(r, text, pytest.fail)
+        begin = clock()
+        for n in range(250):
+            text.now = str(n)
+            keeper.changed()
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(1)
+        assert r.written == (None, "249")
+        assert times[0] - begin < 1 and len(times) >= 3
+        assert all(b - a > 0.99 for a, b in zip(times, times[1:]))
+        text.now = None
         keeper.changed()
-        await asyncio.sleep(0.01)
-    await until(lambda: r.written == (None, text.now))
-    assert times[0] - begin < 1
-    assert all(b - a > 0.99 for a, b in zip(times, times[1:]))
-    text.now = None
-    keeper.changed()
-    await until(lambda: files_in(tmp_path) == [])
-    keeper.close(keep=True)
+        await asyncio.sleep(1)
+        assert files_in(tmp_path) == []
+        keeper.close()
+
+    monkeypatch.setattr(recovery, "in_thread", at_once)
+    in_virtual_time(work)
+
+
+def test_what_a_kill_left_half_written_is_removed(tmp_path, editor):
+    a = editor()
+    a.write(None, "one")
+    folder = tmp_path / "state" / "recovery"
+    left, other = folder / "12x0123abcd-0123abcd.tmp", folder / "mine.tmp"
+    for do in (lambda: editor().find(None), lambda: editor().write(None, "two")):
+        left.write_text('{"path"')
+        other.write_text("mine")
+        do()
+        assert not left.exists() and other.exists()
+
+
+def test_an_older_text_that_comes_late_does_not_count(tmp_path, editor):
+    a = editor()
+    first, second, third = (a.next_order() for _ in range(3))
+    a.write(None, "second", second)
+    a.write(None, "first", first)
+    a.saved(first)
+    assert a.written == (None, "second")
+    a.saved(third)
+    a.write(None, "second", second)
+    assert a.written is None and files_in(tmp_path) == []
 
 
 async def test_the_keeper_says_once_that_it_cannot_write_and_goes_on_trying(tmp_path, editor, monkeypatch):
@@ -179,34 +231,34 @@ async def test_the_keeper_says_once_that_it_cannot_write_and_goes_on_trying(tmp_
     assert len(said) == 1
     (tmp_path / "state").unlink()
     await until(lambda: r.written == (None, "one"))
-    keeper.close(keep=True)
+    keeper.close()
 
 
-@pytest.mark.parametrize("keep", [True, False])
-async def test_the_end(tmp_path, editor, keep):
+@pytest.mark.parametrize("unsaved", [True, False])
+async def test_the_end(tmp_path, editor, unsaved):
     text, r = Text(), editor()
     keeper = Keeper(r, text, pytest.fail)
     text.now = "one"
     keeper.changed()
     await until(lambda: r.written)
-    text.now = "two"
-    keeper.close(keep)
-    keeper.close(not keep)  # only the first one counts
+    text.now = "two" if unsaved else None
+    keeper.close()
+    text.now = "three"
+    keeper.close()  # only the first one counts
     claim = editor().find(None)
-    assert (claim.text == "two") if keep else (claim is None and files_in(tmp_path) == [])
+    assert claim.text == "two" if unsaved else claim is None and files_in(tmp_path) == []
 
 
-async def test_what_was_taken_over_is_deleted_when_the_text_is_safe_again(tmp_path, editor):
-    a = editor()
-    a.write(None, "lost")
-    a.close()
-    text, r = Text(), editor()
-    keeper = Keeper(r, text, pytest.fail)
-    keeper.take_over(r.find(None))
-    assert len(files_in(tmp_path)) == 2
-    text.now = "lost"
-    keeper.changed()
-    await until(lambda: r.written)
-    await until(lambda: len(files_in(tmp_path)) == 2)
-    keeper.close(keep=True)
-    assert editor().find(None).text == "lost"
+def test_what_was_replaced_goes_along(tmp_path, editor):
+    outside = tmp_path / "state" / "x-1x00000000.json"
+    for n, replaces in enumerate(["", "0", "1"]):
+        a = editor()
+        names = [f.name for f in (tmp_path / "state" / "recovery").glob("*.json") if f"text {replaces}" in f.read_text()]
+        a.write(None, f"text {n}", replaces=(*(names if replaces else ()), "../x-1x00000000.json"))
+        a.close()
+    outside.write_text('{"path": null, "time": 1, "text": "mine"}')
+    b = editor()
+    claim = b.find(None)
+    assert claim.text == "text 2"
+    claim.delete()
+    assert files_in(tmp_path) == [] and outside.exists()

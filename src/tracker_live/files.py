@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import stat
+import threading
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -26,7 +27,11 @@ class NotOpened(Exception):
 
 
 class NotSaved(Exception):
-    """The message says why. The file is as it was."""
+    """The message says why. The file is as it was, unless `torn`: then it was cut off and nothing helped."""
+
+    def __init__(self, reason: str, torn: bool = False) -> None:
+        super().__init__(reason)
+        self.torn = torn
 
 
 class Conflict(Exception):
@@ -88,6 +93,29 @@ def save(path: Path, text: str, style: Style, known: bytes | None, secure: Calla
         raise NotSaved(_reason(e)) from e
 
 
+_ended = False
+_unfinished: set[Path] = set()  # temporary files that are there now
+_in_place = 0  # writes in place that go on now
+_state = threading.Condition()
+
+
+def finish(patience: float) -> None:
+    """The program ends: wait a moment for what is being written, then leave no temporary file behind."""
+    global _ended
+    with _state:
+        _state.wait_for(lambda: not _unfinished and not _in_place, patience)
+        _ended = True
+
+    def clear() -> None:
+        for file in list(_unfinished):
+            with suppress(OSError):
+                file.unlink()
+
+    clearing = threading.Thread(target=clear, daemon=True)  # the disk may hang
+    clearing.start()
+    clearing.join(patience)
+
+
 def same(a: Path | None, b: Path | None) -> bool:
     """Whether both name one file, which need not exist."""
     if a is None or b is None:
@@ -112,8 +140,23 @@ def replace_file(target: Path, temporary: Path, data: bytes, like: os.stat_resul
     It gets the permissions of `like`, or `mode` as the user's umask leaves it. `temporary` is locked
     until it has its new name: without a lock it is something that a kill has left.
     """
+    with _state:
+        if _ended:
+            raise OSError(errno.ECANCELED, "the editor has ended")
+        _unfinished.add(temporary)
+    try:
+        _replace_file(target, temporary, data, like, mode)
+    finally:
+        with _state:
+            _unfinished.discard(temporary)
+            _state.notify_all()
+
+
+def _replace_file(target: Path, temporary: Path, data: bytes, like: os.stat_result | None, mode: int) -> None:
     fd = _create_locked(temporary, 0o600 if like else mode)
     try:
+        if _ended:  # meanwhile
+            raise OSError(errno.ECANCELED, "the editor has ended")
         _fill(fd, data)
         if like:
             with suppress(OSError):  # only some users and file systems can
@@ -182,7 +225,7 @@ def _save(target: Path, data: bytes, known: bytes | None, secure: Callable[[], o
         replace_file(target, _temporary(target), data)
         return data
     now, temporary = target.stat(), _temporary(target)
-    if now.st_nlink == 1:
+    if now.st_nlink <= 1:  # some file systems say 0
         try:
             replace_file(target, temporary, data, like=now)
             return data
@@ -206,12 +249,16 @@ def _prefix(target: Path) -> str:
 
 def _remove_leftovers(target: Path) -> None:
     """Temporary files of this document that a kill has left. Those of a running editor are locked."""
-    ours = re.compile(re.escape(_prefix(target)) + r"[0-9a-f]{12}\.tmp")
+    remove_leftovers(target.parent, re.escape(_prefix(target)) + r"[0-9a-f]{12}\.tmp")
+
+
+def remove_leftovers(folder: Path, pattern: str) -> None:
+    """Remove the files whose whole name matches and that nobody has locked."""
     with suppress(OSError):
-        for name in os.listdir(target.parent):
-            if ours.fullmatch(name):
+        for name in os.listdir(folder):
+            if re.fullmatch(pattern, name):
                 with suppress(OSError):
-                    _remove_if_unlocked(target.parent / name)
+                    _remove_if_unlocked(folder / name)
 
 
 def _remove_if_unlocked(file: Path) -> None:
@@ -227,16 +274,25 @@ def _remove_if_unlocked(file: Path) -> None:
 
 
 def _write_in_place(target: Path, data: bytes, old: bytes) -> None:
+    global _in_place
     fd = os.open(target, os.O_WRONLY)
+    with _state:
+        _in_place += 1
     try:
         try:
             _fill(fd, data)
             flush(fd)
-        except OSError:
-            with suppress(OSError):
+        except OSError as e:
+            try:
                 _fill(fd, old)
+                flush(fd)
+            except OSError:
+                raise NotSaved(_reason(e), torn=True) from e
             raise
     finally:
+        with _state:
+            _in_place -= 1
+            _state.notify_all()
         os.close(fd)
 
 

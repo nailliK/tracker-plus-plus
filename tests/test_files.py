@@ -221,6 +221,22 @@ def test_writing_in_place_that_fails_puts_the_old_text_back(closed_folder, monke
     assert closed_folder.read_bytes() == b"old\n"
 
 
+def test_a_file_system_that_counts_no_links(old, monkeypatch):
+    class Stat:
+        st_nlink = 0
+
+        def __init__(self, real):
+            self._real = real
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+    real = files.Path.stat
+    monkeypatch.setattr(files.Path, "stat", lambda self, **kw: Stat(real(self, **kw)))
+    put(old, "new", known=b"old\n")  # not in place
+    assert old.read_bytes() == b"new\n"
+
+
 def test_hard_links_stay_together(old):
     """Written in place, so only when the text is safe somewhere else."""
     other, safe = old.parent / "other.tidal", []

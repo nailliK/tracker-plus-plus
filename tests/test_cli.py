@@ -335,7 +335,7 @@ def test_after_a_kill_the_text_is_offered(terminal, tmp_path):
     t.wait_for(RECOVER)
     t.type(b"y")
     t.wait_for("new")
-    wait_until(lambda: texts_kept(tmp_path) == ["new old"])
+    wait_until(lambda: texts_kept(tmp_path) == ["new old"] * 2)  # the one that was offered stays until a save
     t.type(b"\x0f")  # ^O
     t.wait_for("Saved set1.tidal")
     assert path.read_text() == "new old\n"
@@ -392,24 +392,30 @@ def test_invalid_bytes_on_the_keyboard_do_no_harm(terminal, tmp_path):
     assert texts_kept(tmp_path) == []
 
 
-def test_a_kill_at_any_moment_of_a_save_leaves_a_whole_text(tmp_path):
-    """The old or the new one, in the file itself."""
-    path = tmp_path / "a.tidal"
-    old, new = "old\n" * 20_000, "new!\n" * 30_000
-    code = (
-        "import sys\nfrom pathlib import Path\nfrom tracker_live import files\np = Path(sys.argv[1])\n"
-        "known = p.read_bytes()\nprint('go', flush=True)\n"
-        "while True:\n for t in (sys.argv[2] * 30_000, sys.argv[3] * 20_000):\n"
-        "  known = files.save(p, t, files.Style(), known, lambda: None)\n"
-    )
-    path.write_text(old)
-    seen = set()
-    for n in range(25):
-        process = subprocess.Popen([sys.executable, "-c", code, str(path), "new!\n", "old\n"], stdout=subprocess.PIPE)
-        process.stdout.readline()
-        time.sleep(0.003 * n)  # any moment will do
-        process.kill()
-        process.communicate()
-        seen.add(path.read_text())
-        assert seen <= {old, new}
-    assert seen == {old, new}
+SLOW = """
+import os, threading, time
+from tracker_live import files
+write, seen = os.write, []
+def slow(fd, data):
+    if threading.current_thread().name == "save" and data[:8] != b'{"path":':
+        write(fd, data[:1])
+        time.sleep(60)
+    return write(fd, data)
+os.write = slow
+"""
+
+
+@pytest.mark.parametrize("sig", SIGNALS)
+def test_a_signal_during_a_save_leaves_no_temporary_file(terminal, tmp_path, sig):
+    folder = tmp_path / "sets"
+    folder.mkdir()
+    path = folder / "set1.tidal"
+    path.write_text("old")
+    t = terminal("--port", "/dev/ptmx", str(path), code=SLOW + MAIN)
+    t.wait_for("set1.tidal")
+    t.type(b"x\x0f")
+    wait_until(lambda: len(list(folder.iterdir())) == 2)
+    t.process.send_signal(sig)
+    assert t.ended() == 128 + sig and t.is_clean()
+    assert list(folder.iterdir()) == [path] and path.read_text() == "old"
+    assert texts_kept(tmp_path) == ["xold"]

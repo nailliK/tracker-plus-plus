@@ -30,7 +30,7 @@ from tracker_live.message_line import Line, MessageLine
 from tracker_live.notices import SEPARATOR, Notices
 from tracker_live.protocol import PROTOCOL_VERSION, Message
 from tracker_live.session import NOT_CONNECTED, NOT_SENT, Outcome, Session
-from tracker_live.ui.code_area import CodeArea, CodeAreaApp
+from tracker_live.ui.code_area import CodeArea, CodeAreaApp, Replacement
 from tracker_live.ui.filing import Filing
 from tracker_live.ui.finding import Finding
 from tracker_live.ui.screens import HelpScreen, Over
@@ -123,8 +123,16 @@ class _Editor(CodeArea):
 
     def action_paste(self) -> None:
         with guarded(asked=True):
-            before, selection = self.text, tuple(map(self.location_to_offset, self.selection))
-            self.app.paste_from_clipboard(lambda text: self.paste_at(text, before, selection))
+            moment, before = self.app.filing.moment, self.text
+            selection = tuple(map(self.location_to_offset, self.selection))
+
+            def put(text: str) -> None:
+                if self.app.filing.moment == moment:
+                    self.paste_at(text, before, selection)
+                else:
+                    self.app.show("Not pasted: the clipboard came too late", error=True)
+
+            self.app.paste_from_clipboard(put)
 
 
 class TrackerLiveApp(CodeAreaApp):
@@ -258,7 +266,7 @@ class TrackerLiveApp(CodeAreaApp):
 
     def _refresh_header(self) -> None:
         self._header.file_name = self.filing.name
-        self._header.unsaved = self._area.text != self.filing.saved
+        self._header.unsaved = self._area.text != self.filing.saved or self.filing.torn
         self._header.cps = self.session.cps
         self._header.refresh()
 
@@ -554,7 +562,7 @@ class TrackerLiveApp(CodeAreaApp):
         self.filing.in_turn(self._finding.ask)
 
     def command_help(self) -> None:
-        self.filing.in_turn(lambda: self.push_screen_wait(HelpScreen()))
+        self.filing.in_turn(lambda: self.filing.ask(HelpScreen()))
 
     def command_exit(self) -> None:
         self.filing.leave()
@@ -565,15 +573,15 @@ class TrackerLiveApp(CodeAreaApp):
             self.filing.keep_text()
         self.exit(return_code=return_code)
 
-    def action_code_area_command(self, name: str) -> None:
-        """^K and ^X, whatever is on the screen. In the editor they wait for the keys before them."""
+    async def action_code_area_command(self, name: str) -> None:
+        """^K and ^X, whatever is on the screen. ^X waits for the keys before it, and in the editor ^K too."""
         with guarded(asked=True):
             if not isinstance(self.screen, Over):
                 self._area.action_command(name)
             elif name == "hush":
                 self.command_hush()
             else:
-                self.screen.action_cancel()
+                await self.screen.action_cancel()
 
     # ---- for `filing` and the clipboard --------------------------------------------------------
 
@@ -596,12 +604,13 @@ class TrackerLiveApp(CodeAreaApp):
             self.text_changed()
         self.document_renamed()
 
-    def replace_document(self, text: str) -> None:
+    def replace_document(self, text: str) -> Replacement:
         """Another text for this document; ^Z brings the old one back."""
-        self._area.replace_all(text)
+        replacement = self._area.replace_all(text)
         with guarded():
             self.text_changed()
         self.document_renamed()
+        return replacement
 
     @guarded()
     def document_renamed(self) -> None:

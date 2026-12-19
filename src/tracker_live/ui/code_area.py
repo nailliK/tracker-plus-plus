@@ -17,6 +17,7 @@ from textual import events
 from textual.app import App
 from textual.binding import Binding
 from textual.document._document import Document, EditResult, Location
+from textual.document._edit import Edit
 from textual.document._document_navigator import DocumentNavigator
 from textual.document._wrapped_document import WrappedDocument
 from textual.geometry import Size
@@ -80,6 +81,20 @@ class _Flash:
     end: int
     style: Style
     owner: object
+
+
+class Replacement(Edit):
+    """Knows whether it stands, or was undone."""
+
+    stands = False
+
+    def do(self, text_area: TextArea, record_selection: bool = True) -> EditResult:
+        self.stands = True
+        return super().do(text_area, record_selection)
+
+    def undo(self, text_area: TextArea) -> EditResult:
+        self.stands = False
+        return super().undo(text_area)
 
 
 class CodeArea(TextArea):
@@ -172,12 +187,14 @@ class CodeArea(TextArea):
         self.move_cursor((0, 0))
         self._rewrap_and_refresh_virtual_size()
 
-    def replace_all(self, text: str) -> None:
+    def replace_all(self, text: str) -> Replacement:
         """Put another text in place of the whole one, as one step for undo."""
+        edit = Replacement(text, (0, 0), self.document.end, False)
         self.history.checkpoint()
-        self.replace(text, (0, 0), self.document.end, maintain_selection_offset=False)
+        self.edit(edit)
         self.history.checkpoint()
         self.move_cursor((0, 0))
+        return edit
 
     # -- paste ------------------------------------------------------------
 
@@ -193,28 +210,38 @@ class CodeArea(TextArea):
 
     def paste(self, text: str) -> None:
         """Put the text in place of the selection, as one step for undo."""
+        self._paste_over(text, *self.selection)
+
+    def _paste_over(self, text: str, start: Location, end: Location) -> None:
         text = text.replace("\r\n", "\n").replace("\r", "\n")  # terminals send \r
-        if not text:
-            return
-        self.history.checkpoint()
-        result = self.replace(text, *self.selection, maintain_selection_offset=False)
-        self.history.checkpoint()
-        self.move_cursor(result.end_location)
+        if text:
+            self.history.checkpoint()
+            result = self.replace(text, start, end, maintain_selection_offset=False)
+            self.history.checkpoint()
+            self.move_cursor(result.end_location)
 
     def paste_at(self, text: str, before: str, selection: tuple[int, int]) -> None:
-        """`paste` as it would have been when the document was `before`, if that can still be told."""
-        start = min(selection)
-        if self.text == before or not self.text.startswith(before[:start]):
+        """`paste` as it would have been when the document was `before` and this was selected."""
+        now, here = self.text, tuple(map(self.location_to_offset, self.selection))
+        start, end = sorted(selection)
+        if now != before:
+            if now.startswith(before[:end]):
+                pass
+            elif now.startswith(before[:start]):
+                end = start  # something was typed there since, in place of the selection: it belongs behind
+            elif now.endswith(before[start:]):  # something above has changed
+                start, end = start + len(now) - len(before), end + len(now) - len(before)
+            else:
+                self.paste(text)
+                return
+        elif here == selection:
             self.paste(text)
             return
-        # Something was typed there meanwhile, in place of the selection: it belongs behind.
-        cursor = self.location_to_offset(self.cursor_location)
-        length = len(self.text)
-        self.move_cursor(self.offset_to_location(start))
-        self.paste(text)
-        if cursor >= start:
-            cursor += len(self.text) - length
-        self.move_cursor(self.offset_to_location(cursor))
+        self._paste_over(text, self.offset_to_location(start), self.offset_to_location(end))
+        cursor = here[1]
+        if cursor >= end:
+            cursor += len(self.text) - len(now)
+        self.move_cursor(self.offset_to_location(min(cursor, len(self.text))))
 
     # -- offsets ----------------------------------------------------------
 

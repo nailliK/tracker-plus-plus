@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
+from contextlib import suppress
+from itertools import takewhile
 
 from rich.cells import cell_len, set_cell_size
 from rich.style import Style
@@ -16,6 +19,8 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 
 from tracker_live.faults import guarded
+
+PATIENCE = 0.5  # seconds that closing waits for the keys before it
 
 KEY_STYLE = Style(bold=True, underline=True)
 
@@ -40,9 +45,26 @@ class Over(ModalScreen[str | None]):
 
     BINDINGS = [Binding("escape,ctrl+c", "cancel", show=False, priority=True)]
 
-    def action_cancel(self) -> None:
+    async def action_cancel(self) -> None:
         with guarded():
-            self.close(None)
+            await self._keys_done()
+        with guarded():
+            self.cancel()
+
+    async def _keys_done(self) -> None:
+        """Returns when the keys before this one have had their effect."""
+        line = self.focused
+        # What a key causes goes from the widget up to the screen, as messages.
+        way = [line, *takewhile(lambda n: n is not self, line.ancestors_with_self)] if line else []
+        with suppress(TimeoutError):
+            async with asyncio.timeout(PATIENCE):
+                for widget in [*way, self]:
+                    done = asyncio.Event()
+                    if widget.call_later(done.set):
+                        await done.wait()
+
+    def cancel(self) -> None:
+        self.close(None)
 
     def close(self, answer: str | None) -> None:
         if self.app.screen is self:  # not twice
@@ -63,7 +85,15 @@ class Bottom(Over):
 
 
 class _Line(Input):
-    """Pastes the first line of the system's clipboard."""
+    """Pastes the first line of the system's clipboard. Every key has its effect before the next one."""
+
+    async def _on_key(self, event: events.Key) -> None:
+        # Textual sends keys with a binding to the app first, behind those that have come meanwhile.
+        for binding in self._bindings.key_to_bindings.get(event.key, []):
+            event.stop()
+            event.prevent_default()
+            with guarded(asked=True):
+                await self.run_action(binding.action)
 
     def _on_paste(self, event: events.Paste) -> None:
         event.stop()
@@ -130,17 +160,20 @@ class FindScreen(PromptScreen):
     def _look(self) -> None:
         if self._line.value != self._searched:
             self._searched = self._line.value
-            self._note.update(self._search(self._searched, False))
+            self._find(False)
 
     def entered(self, text: str) -> None:
         self._searched = text
-        self._note.update(self._search(text, True))
+        self._find(True)
 
-    def action_cancel(self) -> None:
+    def _find(self, again: bool) -> None:
+        note = self._search(self._searched, again)
+        self._note.update(f" {note}" if note else "")
+
+    def cancel(self) -> None:
         with guarded():
             self._look()  # the last key may not have been searched for yet
-        with guarded():
-            self.close(self._line.value)
+        self.close(self._line.value)
 
 
 class HelpScreen(Over):

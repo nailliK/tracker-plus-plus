@@ -82,7 +82,7 @@ async def test_names_count_from_the_folder_of_the_open_file(tmp_path, monkeypatc
     async with alone(tmp_path, path, text="b") as d:
         for typed, folder in (("b.tidal", "sets"), ("~/c.tidal", "home"), ("../d.tidal", ".")):
             path.chmod(0o444)
-            d.app.filing.path = path
+            d.app.filing.doc.path = path
             await d.press("ctrl+o")
             await until(lambda: "a.tidal was not saved: Permission denied" in d.app.status_text)
             await d.press("ctrl+o")

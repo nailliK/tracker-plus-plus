@@ -17,12 +17,13 @@ from subprocess import DEVNULL, Popen
 
 from textual.drivers import linux_driver
 
-from tracker_live import simproc
+from tracker_live import files, simproc
 from tracker_live.link import find_tracker
 from tracker_live.simproc import SimError, SimProcess
 from tracker_live.ui.app import TrackerLiveApp
 
 STOP_TIMEOUT = 2.0  # seconds
+FILES_TIMEOUT = 1.0  # seconds that the end waits for a file that is being written
 STATE_DIR = Path.home() / ".local" / "state" / "tracker-live"
 
 
@@ -117,6 +118,7 @@ async def _run(args: argparse.Namespace) -> int:
             await app.run_async()
         finally:
             app.filing.keep_text()  # does nothing if the app got as far as that
+            files.finish(FILES_TIMEOUT)
         return 1 if app.return_code is None else app.return_code  # None: Textual gave up by itself
 
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):

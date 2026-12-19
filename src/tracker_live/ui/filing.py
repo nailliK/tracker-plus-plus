@@ -1,5 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Which file the document is, and everything that could lose its text: save, open, recover and leave."""
+"""Which file the document is, and everything that could lose its text: save, open, recover and leave.
+
+Whose text is where, and when a recovery file may go, is written down in recovery.py. Here:
+
+- Each open document is a `_Document`, with a recovery file of its own. Whatever comes late (a write, a read,
+  an answer) is applied to the document it was started for, or not at all.
+- A write goes on if whoever waits for it is cancelled. Until it has really ended, no other save and no
+  opening begins, and the document counts as unsaved. Typing and ^K don't wait for it, and ^X only a moment.
+- Recovered text that stands is decided on together with the document's. If it was undone, it is kept.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +16,7 @@ import asyncio
 import os
 from collections.abc import Callable, Coroutine
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -15,9 +25,11 @@ from rich.cells import cell_len, set_cell_size
 
 from tracker_live import files
 from tracker_live.background import in_thread
+from tracker_live.faults import guarded
 from tracker_live.files import Conflict, NotOpened, NotSaved, Opened, Style
 from tracker_live.recovery import Claim, Keeper, Recovery
-from tracker_live.ui.screens import Bottom, ChoiceScreen, PromptScreen
+from tracker_live.ui.code_area import Replacement
+from tracker_live.ui.screens import ChoiceScreen, Over, PromptScreen
 
 if TYPE_CHECKING:
     from tracker_live.ui.app import TrackerLiveApp
@@ -28,31 +40,74 @@ YES_NO_CANCEL = [*YES_NO, ("c", "Cancel")]
 PATIENCE = 2.0  # seconds that leaving waits for a save or a hush
 
 
+@dataclass(eq=False)
+class _Recovered:
+    claim: Claim
+    edit: Replacement  # that put it in the document
+
+
+class _Document:
+    """From opening to closing."""
+
+    def __init__(self, path: Path | None, opened: Opened | None, recovery: Recovery) -> None:
+        self.path = path  # None: it has no name yet
+        self.style = opened.style if opened else Style()
+        self.known = opened.data if opened else None  # what is in the file, as far as we know
+        self.saved = opened.text if opened and opened.data is not None else None  # its text; None: there is no file
+        self.offered_name: str | None = None  # saving failed: the next ^O asks for a name, beginning with this
+        self.writing = False
+        self.torn = False  # writing in place failed in the middle
+        self.recovered: list[_Recovered] = []
+        self.recovery = recovery
+        self.keeper: Keeper
+
+    def standing(self) -> list[Claim]:
+        """The recovered texts that this one has grown out of."""
+        return [r.claim for r in self.recovered if r.edit.stands]
+
+    def replaces(self) -> tuple[str, ...]:
+        return tuple(claim.file.name for claim in self.standing())
+
+    def close(self, refused: bool) -> None:
+        """Its text is saved, or `refused` with No. `keeper.stop` comes before. Can be called in a thread."""
+        if refused:
+            for claim in self.standing():
+                with suppress(OSError):
+                    claim.delete()
+        self.release()
+        self.recovery.close(keep=False)
+
+    def release(self) -> None:
+        for recovered in self.recovered:
+            recovered.claim.release()
+
+
 class Filing:
     """One question at a time: `_turn` is held by what asks, or works on a file.
 
-    The name, `saved` and the rest are set on the event loop only; files are read and written in threads.
+    A document's fields are set on the event loop only; files are read and written in threads.
     """
 
     def __init__(self, app: TrackerLiveApp, path: Path | None, state_dir: Path) -> None:
         self._app = app
-        self.path: Path | None = None  # None: the document has no name yet
-        self.saved: str | None = None  # the text as it is in the file; None: there is no file
-        self._style = Style()
-        self._known: bytes | None = None  # what is in the file, as far as we know
+        self._folder = state_dir / "recovery"
         self.text = ""  # at the start
         self.problem = ""  # at the start
         self.note = ""  # at the start
         self._asked_for = path
-        self._offered_name: str | None = None  # saving failed: the next ^O asks for a name, beginning with this
         self._turn = asyncio.Lock()
         self._writing: set[asyncio.Task[None]] = set()
+        self._written_name = ""
+        self._given_up: set[asyncio.Task[None]] = set()  # writes that nobody waits for
+        self._questions = 0  # asked so far
+        self._question: Over | None = None  # that is open
         self._leaving: Callable[[], object] | None = None  # cancels it
         self._leave_number = 0
         self._leaving_waits = False  # for a save or a hush, and not for an answer
+        self._leave_begins = False  # it waits for what was asked for before
         self._cannot_ask = False
-        self._recovery = Recovery(state_dir / "recovery")
-        self._keeper = Keeper(self._recovery, self._unsaved_text, self._no_recovery)
+        self._no_recovery_told = False
+        opened = None
         if path is not None:
             try:
                 opened = files.load(path)
@@ -60,10 +115,27 @@ class Filing:
                 # It stays without a name, so that saving can't overwrite what was not opened.
                 self.problem = f"{path.name} was not opened: {e}"
             else:
-                self._take(path, opened)
                 self.text, self.note = opened.text, self._about(path, opened)
+        self.doc = self._document(path if opened else None, opened)
 
     # ---- the document --------------------------------------------------------------------------
+
+    def _document(self, path: Path | None, opened: Opened | None) -> _Document:
+        doc = _Document(path, opened, Recovery(self._folder))
+        doc.keeper = Keeper(doc.recovery, lambda: self._unsaved_text(doc), self._no_recovery, doc.replaces)
+        return doc
+
+    @property
+    def path(self) -> Path | None:
+        return self.doc.path
+
+    @property
+    def saved(self) -> str | None:
+        return self.doc.saved
+
+    @property
+    def torn(self) -> bool:
+        return self.doc.torn
 
     @property
     def name(self) -> str:
@@ -72,22 +144,25 @@ class Filing:
     @property
     def unsaved(self) -> bool:
         """Whether text would be lost. An empty new document has none."""
-        return self._app.document_text != (self.saved or "")
+        return self._app.document_text != (self.saved or "") or self.doc.writing or self.doc.torn
+
+    @property
+    def moment(self) -> tuple[_Document, int]:
+        """Changes when another document is opened, or a question."""
+        return self.doc, self._questions
 
     def changed(self) -> None:
         """The text, its file or its name has changed."""
-        self._keeper.changed()
+        self.doc.keeper.changed()
 
-    def _unsaved_text(self) -> tuple[Path | None, str] | None:
-        return (self.path, self._app.document_text) if self.unsaved else None
+    def _unsaved_text(self, doc: _Document) -> tuple[Path | None, str] | None:
+        assert doc is self.doc, "the keeper of a closed document"
+        return (doc.path, self._app.document_text) if self.unsaved else None
 
     def _no_recovery(self, reason: str) -> None:
-        self._app.show(f"Unsaved text is not kept: can't write a recovery file: {reason}", error=True)
-
-    def _take(self, path: Path, opened: Opened) -> None:
-        self.path, self._style, self._known = path, opened.style, opened.data
-        self.saved = None if opened.data is None else opened.text
-        self._offered_name = None
+        if not self._no_recovery_told:
+            self._no_recovery_told = True
+            self._app.show(f"Unsaved text is not kept: can't write a recovery file: {reason}", error=True)
 
     @staticmethod
     def _about(path: Path, opened: Opened) -> str:
@@ -101,11 +176,26 @@ class Filing:
 
     # ---- asking --------------------------------------------------------------------------------
 
-    async def _ask(self, screen: Bottom) -> str | None:
-        return await self._app.push_screen_wait(screen)
+    async def ask(self, screen: Over) -> str | None:
+        """Every question, prompt and help goes through here."""
+        if self._leave_begins and self._leaving:  # ^X came behind the key that asks
+            self._leaving()
+            if not isinstance(screen, ChoiceScreen):
+                return None
+        self._questions += 1
+        before, self._question = self._question, screen
+        try:
+            return await self._app.push_screen_wait(screen)
+        finally:
+            self._question = before
+
+    async def _ask_name(self, label: str, initial: str = "") -> str | None:
+        typed = await self.ask(PromptScreen(label, initial))
+        return typed if typed and typed.strip() else None
 
     def in_turn(self, work: Callable[[], Coroutine[None, None, object]]) -> None:
         """Run this when nothing else asks or works on a file."""
+        self._tell_of_writing()
 
         async def run() -> None:
             async with self._turn:
@@ -115,59 +205,111 @@ class Filing:
 
     # ---- saving --------------------------------------------------------------------------------
 
+    def _tell_of_writing(self) -> None:
+        if self._writing:
+            self._app.show(f"Still writing {self._written_name}…")
+
+    async def _no_write_runs(self) -> None:
+        """A write that was given up may go on."""
+        while self._writing:
+            self._tell_of_writing()
+            await asyncio.wait(self._writing)
+            await asyncio.sleep(0)  # what it has to say comes first
+
     def save(self) -> None:
         self.in_turn(self._save)
 
     async def _save(self) -> bool:
         """Whether the text as it was is in the file now."""
-        path, typed = self.path, self._offered_name
+        await self._no_write_runs()
+        doc = self.doc
+        path, typed = doc.path, doc.offered_name
         if path is None or typed is not None:
-            typed = await self._ask(PromptScreen("Save as:", typed or ""))
+            typed = await self._ask_name("Save as:", typed or "")
             if not typed:
                 self._app.show("Not saved")
                 return False
             path = self._resolved(typed)
-        ours = await in_thread(files.same, path, self.path)
-        known = self._known if ours else None
+        ours = await in_thread(files.same, path, doc.path)
+        known = doc.known if ours else None
         again = typed if typed is not None else path.name
         while True:
-            task = asyncio.create_task(self._write(path, known))
+            await self._no_write_runs()
+            if self.doc is not doc:
+                self._app.show("Not saved")
+                return False
+            self._written_name = path.name
+            task = asyncio.create_task(self._write(doc, path, known, again))
             self._writing.add(task)
             task.add_done_callback(self._write_ended)
             try:
                 await asyncio.shield(task)
+            except asyncio.CancelledError:
+                self._given_up.add(task)
+                raise
             except Conflict as e:
                 why = "has changed on disk" if ours else "exists"
                 question = f"{_short(path.name)} {why}. Overwrite it?"
-                if await self._ask(ChoiceScreen(question, YES_NO_CANCEL)) != "y":
-                    self._offered_name = again
+                if await self.ask(ChoiceScreen(question, YES_NO_CANCEL)) != "y":
                     self._app.show("Not saved")
                     return False
                 known = e.data
             except NotSaved as e:
-                self._offered_name = again
                 self._app.show(f"{path.name} was not saved: {e}", error=True)
                 return False
             else:
                 self._app.show(f"Saved {path.name}")
                 return True
 
-    async def _write(self, path: Path, known: bytes | None) -> None:
+    async def _write(self, doc: _Document, path: Path, known: bytes | None, again: str) -> None:
         """Goes on if leaving is given up, so that the editor knows what is in the file."""
-        text, style = self._app.document_text, self._style
+        text, style, order = self._app.document_text, doc.style, doc.recovery.next_order()
+        standing, replaces = doc.standing(), doc.replaces()
 
-        def secure() -> None:
-            self._recovery.write(path, text)
+        def write() -> bytes:
+            try:
+                data = files.save(
+                    path, text, style, known, lambda: doc.recovery.hold(path, text, order, replaces)
+                )
+            except BaseException as e:
+                doc.recovery.failed(getattr(e, "torn", False))
+                raise
+            for decided in (lambda: doc.recovery.saved(order), *(claim.delete for claim in standing)):
+                with suppress(OSError):
+                    decided()
+            return data
 
-        data = await in_thread(files.save, path, text, style, known, secure, name="save")
-        self.path, self.saved, self._known, self._offered_name = path, text, data, None
-        self._app.document_renamed()
-        self._keeper.saved()
+        doc.writing = True
+        try:
+            data = await in_thread(write, name="save")
+        except (Conflict, NotSaved) as e:
+            doc.offered_name = again
+            doc.torn = doc.torn or getattr(e, "torn", False)
+            raise
+        else:
+            doc.path, doc.saved, doc.known, doc.offered_name, doc.torn = path, text, data, None, False
+        finally:
+            doc.writing = False
+            if doc is self.doc:
+                self._app.document_renamed()
+                doc.keeper.changed()
 
     def _write_ended(self, task: asyncio.Task[None]) -> None:
         self._writing.discard(task)
-        if not task.cancelled():
-            task.exception()  # if nobody waits for it any more
+        if task.cancelled():
+            return
+        error = task.exception()
+        if task not in self._given_up:
+            return
+        self._given_up.discard(task)
+        name = self._written_name
+        match error:
+            case None:
+                self._app.show(f"Saved {name}")
+            case Conflict():
+                self._app.show(f"{name} was not saved: there is something else in the file", error=True)
+            case _:
+                self._app.show(f"{name} was not saved: {error}", error=True)
 
     # ---- opening -------------------------------------------------------------------------------
 
@@ -175,19 +317,21 @@ class Filing:
         self.in_turn(self._open)
 
     async def _open(self) -> None:
-        if self.unsaved:
+        await self._no_write_runs()
+        doc, text = self.doc, self._app.document_text
+        while self.unsaved:
             choices = [("s", "Save"), ("d", "Don't save"), ("c", "Cancel")]
-            answer = await self._ask(ChoiceScreen("Save changes first?", choices))
-            if answer == "s":
-                if not await self._save():
-                    return
-            elif answer != "d":
+            text = self._app.document_text
+            answer = await self.ask(ChoiceScreen("Save changes first?", choices))
+            if answer == "d":
+                break
+            if answer != "s" or not await self._save():
                 return
-        text = self._app.document_text
-        typed = await self._ask(PromptScreen("Open:"))
+            text = self._app.document_text  # if it isn't what was saved, ask again
+        typed = await self._ask_name("Open:")
         if not typed:
             return
-        path = self._resolved(typed)
+        path, moment = self._resolved(typed), self.moment
         try:
             opened = await in_thread(files.load, path)
         except NotOpened as e:
@@ -196,51 +340,70 @@ class Filing:
         if self._app.document_text != text:
             self._app.show(f"{path.name} was not opened: the text has changed meanwhile", error=True)
             return
-        self._take(path, opened)
+        if self.moment != moment or self._writing:
+            self._app.show(f"{path.name} was not opened: something else was asked meanwhile", error=True)
+            return
+        refused = self.unsaved
+        doc.keeper.stop()
+        self.doc = new = self._document(path, opened)
         self._app.load_document(opened.text)
         about = "New file" if opened.data is None else "Opened"
         self._app.show(self._about(path, opened) or f"{about} {path.name}")
         self.changed()
-        claim = await in_thread(self._lost, path, opened.text)
-        if claim:
-            await self._offer(claim)
+        await in_thread(doc.close, refused)
+        lost = await in_thread(self._lost, new, path, opened.text)
+        if lost:
+            await self._offer(new, *lost)
 
     # ---- recovering ----------------------------------------------------------------------------
 
     def start(self) -> None:
         """Offer what an editor that has ended left of this document."""
-        claim = self._lost(self._asked_for, self.text)
-        if claim:
-            self.in_turn(lambda: self._offer(claim))
+        doc = self.doc
+        lost = self._lost(doc, self._asked_for, self.text)
+        if lost:
+            self.in_turn(lambda: self._offer(doc, *lost))
 
-    def _lost(self, path: Path | None, text: str) -> Claim | None:
+    @staticmethod
+    def _lost(doc: _Document, path: Path | None, text: str) -> tuple[Claim, bool] | None:
+        """The newest lost text, and whether the file is newer."""
         with suppress(OSError, ValueError):
-            while claim := self._recovery.find(path):
-                if claim.text.removesuffix("\n") != text.removesuffix("\n"):
-                    return claim
-                claim.delete()  # nothing was lost
+            while claim := doc.recovery.find(path):
+                if claim.text.removesuffix("\n") == text.removesuffix("\n"):
+                    claim.delete()  # nothing was lost
+                    continue
+                with suppress(OSError):
+                    return claim, path is not None and path.stat().st_mtime > claim.time
+                return claim, False
         return None
 
-    async def _offer(self, claim: Claim) -> None:
+    async def _offer(self, doc: _Document, claim: Claim, file_is_newer: bool) -> None:
         try:
-            when = datetime.fromtimestamp(claim.time)
-            day = "" if when.date() == datetime.now().date() else f"{when:%Y-%m-%d} "
-            name = _short(claim.path.name if claim.path else UNTITLED)
-            question = f"Recover unsaved text of {name} from {day}{when:%H:%M}?"
-            answer = await self._ask(ChoiceScreen(question, YES_NO))
+            question = self._offer_text(claim, file_is_newer)
+            answer = await self.ask(ChoiceScreen(question, YES_NO))
             if answer == "n":
                 await in_thread(claim.delete)
-            elif answer == "y":
-                if self.path is None:  # the file couldn't be read
-                    self.path = claim.path
-                self._app.replace_document(claim.text)
-                self._keeper.take_over(claim)
+            elif answer == "y" and doc is self.doc:
+                if doc.path is None:  # the file couldn't be read
+                    doc.path = claim.path
+                doc.recovered.append(_Recovered(claim, self._app.replace_document(claim.text)))
                 self.changed()
                 return
         except BaseException:
             claim.release()
             raise
         claim.release()
+
+    def _offer_text(self, claim: Claim, file_is_newer: bool) -> str:
+        when = datetime.fromtimestamp(claim.time)
+        day = "" if when.date() == datetime.now().date() else f"{when:%Y-%m-%d} "
+        end = f" from {day}{when:%H:%M}{' (the file is newer)' if file_is_newer else ''}?"
+        start = "Recover unsaved text of "
+        room = self._app.size.width - 2 - len(" Yes / No") - len(end)
+        if room - len(start) < 10:
+            start = "Recover text of "
+        name = claim.path.name if claim.path else UNTITLED
+        return start + _short(name, max(8, min(30, room - len(start)))) + end
 
     # ---- leaving -------------------------------------------------------------------------------
 
@@ -266,40 +429,48 @@ class Filing:
         finally:
             if self._leave_number == number:
                 self._leaving = None
+                self._leave_begins = False
 
     async def _leave(self) -> None:
-        self._leaving_waits = True
+        if self._question:  # ^X came right behind the key that opened it, and is for it
+            await self._question.action_cancel()
+            return
+        self._leaving_waits = self._leave_begins = True
         if self._writing:
             await asyncio.wait(self._writing, timeout=PATIENCE)
         has_turn = False
         if not self._writing:  # else it hangs, and has the turn
             with suppress(TimeoutError):
                 has_turn = await asyncio.wait_for(self._turn.acquire(), PATIENCE)
-        self._leaving_waits = False
+        self._leaving_waits = self._leave_begins = False
         try:
             if await self._may_leave():
-                self._keeper.close(keep=False)
+                refused = self.unsaved
+                self.doc.keeper.stop()
+                with guarded():
+                    self.doc.close(refused)
                 self._app.exit()
         finally:
             if has_turn:
                 self._turn.release()
 
     async def _may_leave(self) -> bool:
-        given_up: str | None = None
+        given_up: tuple[_Document, str] | None = None
         while True:
-            if self.unsaved and self._app.document_text != given_up:
-                answer = await self._ask(ChoiceScreen("Save changes?", YES_NO_CANCEL))
+            now = self.doc, self._app.document_text
+            if self.unsaved and now != given_up:
+                answer = await self.ask(ChoiceScreen("Save changes?", YES_NO_CANCEL))
                 if answer == "y":
                     self._leaving_waits = True
                     if not await self._save():
                         return False
                     self._leaving_waits = False
                 elif answer == "n":
-                    given_up = self._app.document_text
+                    given_up = now
                 else:
                     return False
             if self._app.music_plays():
-                answer = await self._ask(ChoiceScreen("Stop the music?", YES_NO_CANCEL))
+                answer = await self.ask(ChoiceScreen("Stop the music?", YES_NO_CANCEL))
                 if answer == "y":
                     self._leaving_waits = True
                     if not await self._app.stop_the_music(PATIENCE):
@@ -308,12 +479,13 @@ class Filing:
                 elif answer != "n":
                     return False
             # While it waited for the disk or the Tracker, something may have been typed.
-            if not self.unsaved or self._app.document_text == given_up:
+            if not self.unsaved or (self.doc, self._app.document_text) == given_up:
                 return True
 
     def keep_text(self) -> None:
         """The editor ends without having asked: write the last change to the recovery file."""
-        self._keeper.close(keep=True)
+        self.doc.keeper.close()
+        self.doc.release()
 
 
 def _short(name: str, width: int = 30) -> str:

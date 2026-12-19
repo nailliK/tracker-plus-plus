@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from desk import alone, until
+from textual import events
 
 from tracker_live.find import find
 
@@ -75,10 +76,60 @@ async def test_not_found(tmp_path):
         await d.press("ctrl+f")
         await d.asked("Find:")
         await d.press(*"two", "x")
-        assert d.app.status_text == "Not found: twox" and "Not found: twox" in d.bottom
+        assert d.app.status_text == "Not found: twox"
+        assert d.bottom.startswith("Find: twox ") and d.bottom.endswith(" Not found")
         await d.press("enter", "escape")
         await closed(d)
         assert d.area.cursor_location == (0, 2) and d.app.status_text == "Not found: twox"
+
+
+async def test_a_long_text_that_is_not_found_stays_in_sight(tmp_path):
+    text = "abcdefghij" * 4
+    async with alone(tmp_path, text="one two") as d:
+        await d.press("ctrl+f")
+        await d.asked("Find:")
+        await d.press(*text)
+        assert d.bottom.split() == ["Find:", text, "Not", "found"]
+        assert d.app.status_text == f"Not found: {text}"
+
+
+def burst(d, *keys):
+    """As a terminal sends them all at once."""
+    for key in keys:
+        d.app.post_message(events.Key(key, key if len(key) == 1 else None))
+
+
+@pytest.mark.parametrize("key", ["ctrl+x", "escape", "ctrl+c"])
+async def test_keys_that_come_at_once_stay_in_order(tmp_path, key):
+    async with alone(tmp_path, text="one two") as d:
+        d.area.move_cursor((0, 0))
+        await d.press("ctrl+f")
+        await d.asked("Find:")
+        burst(d, *"two", key, "X")
+        await until(lambda: d.area.text == "one Xtwo")
+        await closed(d)
+
+
+async def test_a_name_enter_and_exit_at_once(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    async with alone(tmp_path, text="one") as d:
+        await d.press("ctrl+o")
+        await d.asked("Save as:")
+        burst(d, *"a.tidal", "enter", "ctrl+x")
+        await until((tmp_path / "a.tidal").exists)
+
+
+@pytest.mark.parametrize("key", ["ctrl+g", "ctrl+f", "ctrl+o"])
+async def test_exit_right_behind_a_key_that_opens_something_only_closes_that(tmp_path, monkeypatch, key):
+    monkeypatch.setattr("tracker_live.ui.filing.PATIENCE", 0.1)
+    async with alone(tmp_path) as d:
+        burst(d, key, "ctrl+x")
+        await until(lambda: d.app.filing._questions or not d.app.is_running)
+        await until(lambda: not d.app.filing._turn.locked())
+        await d.pilot.pause(0.5)
+        assert d.app.is_running and len(d.app.screen_stack) == 1
+        await d.press("ctrl+x")
+        await until(lambda: not d.app.is_running)
 
 
 async def test_a_match_out_of_sight_is_scrolled_to(tmp_path):

@@ -83,6 +83,74 @@ async def test_typing_goes_on_while_pbpaste_is_slow(tmp_path, clipboard, monkeyp
         assert d.area.text == "one pastedxyztwo"
 
 
+@pytest.fixture
+def slow(tmp_path, monkeypatch):
+    """`pbpaste` waits until this is called."""
+    (tmp_path / "bin").mkdir()
+    program = tmp_path / "bin" / "pbpaste"
+    program.write_text(f"#!/bin/sh\nwhile [ ! -e {tmp_path}/go ]; do sleep 0.01; done\nprintf PASTED\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"), prepend=":")
+    yield (tmp_path / "go").touch
+    (tmp_path / "go").touch()
+
+
+async def test_a_slow_paste_does_not_land_in_another_document(tmp_path, slow):
+    for name in "ab":
+        (tmp_path / f"{name}.tidal").write_text(f"text {name}")
+    async with alone(tmp_path, tmp_path / "a.tidal") as d:
+        await d.press("ctrl+v", "ctrl+r")
+        await d.asked("Open:")
+        await d.press(*"b.tidal", "enter")
+        await shows(d, "text b")
+        slow()
+        await d.says("Not pasted: the clipboard came too late")
+        assert d.area.text == "text b"
+
+
+@pytest.mark.parametrize("key", ["ctrl+o", "ctrl+f", "ctrl+g", "ctrl+x"])
+@pytest.mark.parametrize("is_open", [True, False])
+async def test_a_slow_paste_after_a_question(tmp_path, slow, key, is_open):
+    async with alone(tmp_path, text="one") as d:
+        await d.press("ctrl+v", key)
+        await until(lambda: len(d.app.screen_stack) > 1)
+        if not is_open:
+            await d.press("escape")
+            await until(lambda: len(d.app.screen_stack) == 1)
+        slow()
+        await d.says("Not pasted: the clipboard came too late")
+        assert d.area.text == "one"
+
+
+@pytest.mark.parametrize(
+    "keys, text, then",
+    [
+        (["home"], "one PASTEDtwo\nthree", "xone PASTEDtwo\nthree"),
+        (["down"], "one PASTEDtwo\nthree", "one PASTEDtwo\nthreex"),
+        (["down", "y"], "one PASTEDtwo\nthreye", "one PASTEDtwo\nthreyex"),
+        (["home", "y"], "yone PASTEDtwo\nthree", "yxone PASTEDtwo\nthree"),
+    ],
+)
+async def test_a_slow_paste_goes_where_the_cursor_was(tmp_path, slow, keys, text, then):
+    async with alone(tmp_path, text="one two\nthree") as d:
+        d.area.move_cursor((0, 4))
+        await d.press("ctrl+v", *keys)
+        slow()
+        await shows(d, text)
+        if keys[0] == "down":
+            await d.press("end")
+        await d.press("x")
+        assert d.area.text == then
+
+
+async def test_a_slow_paste_replaces_what_was_selected(tmp_path, slow):
+    async with alone(tmp_path, text="one two") as d:
+        await d.press("shift+left", "shift+left", "shift+left", "ctrl+v", "home")
+        slow()
+        await shows(d, "one PASTED")
+        assert d.area.cursor_location == (0, 0)
+
+
 @pytest.mark.parametrize("how", ["missing", "failing"])
 async def test_without_pbcopy_the_editor_has_a_clipboard_of_its_own(tmp_path, monkeypatch, how):
     (tmp_path / "bin").mkdir()
