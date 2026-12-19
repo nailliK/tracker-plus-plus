@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Work that may take long, such as files, away from the event loop."""
+"""When work runs: what may take long, such as files, away from the event loop; and what may not wait, at once."""
 
 from __future__ import annotations
 
 import asyncio
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from contextlib import suppress
+
+
+def at_once[T](coroutine: Coroutine[None, None, T]) -> asyncio.Task[T]:
+    """Run this now, up to the first thing it waits for, and from there on as a task."""
+    return asyncio.Task(coroutine, loop=asyncio.get_running_loop(), eager_start=True)
 
 
 def at_most(seconds: float, function: Callable[[], object]) -> None:

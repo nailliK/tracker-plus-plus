@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from weakref import WeakSet
 
+from tracker_live.background import at_once
 from tracker_live.document import Block, split_blocks, synth_slot
 from tracker_live.faults import guarded
 from tracker_live.session import Outcome
@@ -93,12 +94,17 @@ class Evaluations:
     that changes and at each press, `answered` each outcome, and `all_finished` all of them, in the order of
     the text.
 
+    The order on the wire decides what plays after a hush. The task of a slot can be older than the hush and
+    take over what is evaluated after it, so the order of the tasks says nothing. So whoever hushes puts the
+    request in the link's queue and calls `drop_for_hush` without waiting in between. A block that is a hush is
+    sent within `submit`, and waits for nothing.
+
     An exception, also one of these functions, is logged, and the next evaluation goes on.
     """
 
     def __init__(
         self,
-        evaluate: Callable[[Block], Awaitable[Outcome]],
+        evaluate: Callable[[Block], Coroutine[None, None, Outcome]],
         finished: Callable[[Evaluation, Outcome], None],
         spawn: Callable[[Coroutine[None, None, None]], object],
         *,
@@ -153,6 +159,9 @@ class Evaluations:
         """Evaluate a block now, or as soon as the one before it in the same slot is answered."""
         evaluation = Evaluation(self.blocks[index], index, cursor)
         self._followed.add(evaluation)
+        if evaluation.block.kind == "hush":
+            self._spawn(self._finish_hush(evaluation, at_once(self._evaluate(evaluation.block))))
+            return
         key = _key(evaluation.block)
         for earlier in (self._all, self._next_all):
             if earlier:
@@ -210,6 +219,12 @@ class Evaluations:
         finally:
             del self._running[key]
             self._moved_on.set()
+
+    async def _finish_hush(self, evaluation: Evaluation, answer: Awaitable[Outcome]) -> None:
+        with guarded(asked=True):
+            outcome = await answer
+            if self._take(evaluation, outcome, later=()):
+                self._finished(evaluation, outcome)
 
     def _take(self, evaluation: Evaluation, outcome: Outcome, later: tuple[_All | None, ...]) -> bool:
         """Mark the block as rejected or not. False if the outcome doesn't matter: a newer one will come."""

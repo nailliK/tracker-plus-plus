@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import suppress
 from functools import partial
 from pathlib import Path
@@ -550,8 +550,8 @@ class TrackerLiveApp(CodeAreaApp):
         self._do(self.session.toggle_mute(block.slot))
 
     def command_hush(self) -> None:
-        self._do(self.session.hush())
-        with guarded(asked=True):  # before the request goes out, as that is a task of its own
+        self._do(self.session.hush())  # in the link's queue now, and so before all that is evaluated from here on
+        with guarded(asked=True):  # what was evaluated before it and isn't in the queue yet
             self._evaluations.drop_for_hush()
 
     @guarded(asked=True)
@@ -561,7 +561,7 @@ class TrackerLiveApp(CodeAreaApp):
         if self.evaluated != evaluated:
             self.command_hush()
 
-    def _do(self, action: Coroutine[None, None, Outcome]) -> None:
+    def _do(self, action: Awaitable[Outcome]) -> None:
         """Run something that doesn't wait behind evaluations, and show its outcome."""
 
         async def run() -> None:
@@ -645,7 +645,7 @@ class TrackerLiveApp(CodeAreaApp):
 
     async def stop_the_music(self, patience: float) -> bool:
         """Hush. If the Tracker doesn't confirm it in time, say so."""
-        hush = asyncio.create_task(self.session.hush())
+        hush = self.session.hush()
         with guarded(asked=True):
             self._evaluations.drop_for_hush()
         await asyncio.wait([hush], timeout=patience)

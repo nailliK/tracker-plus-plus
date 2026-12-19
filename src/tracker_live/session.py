@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Literal
 
+from tracker_live.background import at_once
 from tracker_live.document import Block, byte_to_char, fnv1a, last_patterns, parse_synth
 from tracker_live.lighting import LEAST_MS
 from tracker_live.link import LinkDown, Reply, RequestTimeout
@@ -651,12 +652,16 @@ class Session:
                 return True
         return False
 
-    async def hush(self) -> Outcome:
+    def hush(self) -> asyncio.Task[Outcome]:
+        """Stop everything. The request is in the link's queue when this returns: whatever is sent later, by a
+        task that was started before too, comes behind it.
+        """
+
         async def action() -> Outcome:
             reply = await self._request("hush")
             return Outcome(True, "hush ok") if reply.ok else _failure(reply)
 
-        return await self._guarded(action)
+        return at_once(self._guarded(action))
 
     async def toggle_mute(self, slot: int) -> Outcome:
         async def action() -> Outcome:

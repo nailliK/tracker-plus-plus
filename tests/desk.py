@@ -152,6 +152,31 @@ class Desk:
         self.app.session._request = counted
         return sent
 
+    def wire(self):
+        """A list that gets the command and the body of every request as it is written, but not for lists."""
+        written, port = [], self.app.link._connection._port
+        write = port.write
+
+        def noted(data):
+            line, _, body = data.partition(b"\n")
+            if (command := line.split()[1].decode()) != "list":
+                written.append((command, body.decode()))
+            return write(data)
+
+        port.write = noted
+        return written
+
+    async def settled(self):
+        """Wait until every evaluation and every request is answered."""
+        mine, link = self.app._evaluations, self.app.link
+
+        def busy():
+            return mine._running or mine._waiting or mine._all or (link._connection and link._connection._requests)
+
+        while busy():
+            await until(lambda: not busy())
+            await self.pilot.pause()
+
 
 @asynccontextmanager
 async def at_the_simulator(tmp_path, *args, path=None, text=None, cursor=None, size=(80, 24), connected=True):

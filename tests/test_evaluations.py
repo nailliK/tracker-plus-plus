@@ -105,6 +105,22 @@ async def test_hush_drops_patterns_that_wait_and_nothing_else():
     assert b.finished[0][0] == A  # it is the last one of its slot after all
 
 
+async def test_a_hush_block_is_sent_at_once_and_waits_for_no_other():
+    b = Bench(A, "hush")
+    await b.submit(0)
+    await b.answer(A)
+    for _ in range(2):  # the second one while the first is on its way
+        b.e.submit(0)
+        b.e.drop_for_hush()
+        b.e.submit(1)
+        b.e.submit(0)  # takes over the task of the one that was dropped
+    assert b.sent == [A, "hush", "hush"]
+    await b.turn()
+    assert b.sent == [A, "hush", "hush", A]
+    await b.answer("hush", BAD)
+    assert b.finished[-1] == ("hush", 1, BAD) and b.e.rejected == {1: (0, 2)}
+
+
 async def test_marks_move_with_their_block_and_go_when_it_is_edited():
     b = Bench(A, B)
     await b.submit(0)

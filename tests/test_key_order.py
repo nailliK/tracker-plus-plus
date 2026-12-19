@@ -153,6 +153,55 @@ async def test_nothing_that_was_evaluated_before_a_hush_plays_after_it(desk):
             await until(lambda: not d.app.session.plays())
 
 
+E, A, K = "ctrl+e", "ctrl+a", "ctrl+k"
+TWO = 'd1 $ s "bd_01*8"\n\nd2 $ s "sn_01*8"'
+SYNTH = 'synth 4 "acid"\n\n'
+
+
+@pytest.mark.parametrize("held", [False, True])
+@pytest.mark.parametrize(
+    "text, keys, plays",
+    [
+        (TWO, [E, K, E], {2}),
+        (TWO, [E, K, A], {1, 2}),
+        (TWO, [A, K, E], {2}),
+        (TWO, [A, K, A], {1, 2}),
+        (TWO, [E, K], set()),
+        (TWO, [A, K], set()),
+        (TWO, [E, E, K, E, E], {2}),
+        (TWO, [E, K, E, K, E], {2}),
+        (TWO, [A, A, K, K, A, A], {1, 2}),
+        (TWO, [A, K, E, K, A, K], set()),
+        (TWO, [E, "up", "up", E, K, E], {1}),
+        (TWO, [E, "up", "up", E, K, E, "down", "down", E], {1, 2}),
+        (TWO, [A, K, "up", "up", E], {1}),
+        (SYNTH + TWO, [A, K, A], {1, 2}),
+        (SYNTH + TWO, [A, K, E], {2}),
+        (SYNTH + TWO, [A, K, A, K, E], {2}),
+        (TWO + "\n\n" + SYNTH.strip(), [E, K, E, "up", "up", E], {2}),
+        (TWO + "\n\n" + SYNTH.strip(), [E, A, K, E, A], {1, 2}),
+        (TWO + "\n\nhush", ["up", "up", E, "down", "down", E, "up", "up", E], {2}),
+        (TWO + "\n\nhush", ["up", "up", E, "down", "down", E, E, "up", "up", E], {2}),
+        (TWO + "\n\nhush", [E, E, E, A], {1, 2}),
+        (TWO + "\n\nhush", [A, E], set()),
+    ],
+)
+async def test_what_was_evaluated_after_the_last_hush_plays_and_nothing_else(desk, text, keys, plays, held):
+    """On the wire, and on the Tracker."""
+    async with desk("--load-time", "200", text=text) as d:
+        for _ in range(3):  # at first, everything is stopped; then there is something to stop
+            wire = d.wire()
+            d.area.move_cursor(d.area.document.end)
+            burst(d, *(["ctrl+f", "escape"] if held else []), *keys)
+            await calm(d)
+            await d.settled()
+            last = max((i for i, (command, _) in enumerate(wire) if command == "hush"))
+            after = {int(body[1]) for command, body in wire[last:] if command == "eval"}
+            status = await d.app.link.request("status")
+            playing = {int(slot["slot"]) for slot in status.items if slot["state"] != "stopped"}
+            assert (after, playing) == (plays, plays), wire
+
+
 # ---- what a key opens --------------------------------------------------------------------------
 
 
