@@ -430,6 +430,15 @@ static void testFiles() {
     Error e3;
     EXPECT(!parseFile(gProg, bad2, (int)strlen(bad2), e3) && strstr(e3.msg, "d1..d16"),
            "d17 rejected: %s", e3.msg);
+    // numbers that are 1 and 16 again in 32 or 64 bits
+    for (const char* big : {"d4294967297 $ s \"bd\"\n", "d4294967312 $ s \"bd\"\n", "d18446744073709551617 $ s \"bd\"\n",
+                            "d161 $ s \"bd\"\n"}) {
+        Error x;
+        EXPECT(!parseFile(gProg, big, (int)strlen(big), x) && strstr(x.msg, "d1..d16"), "refused: %s", big);
+    }
+    const char* zeros = "d000000000000000000000000000016 $ s \"bd\"\n";
+    Error e4;
+    EXPECT(parseFile(gProg, zeros, (int)strlen(zeros), e4) && gProg.block[15], "leading zeros: %s", e4.msg);
 }
 
 static void testTypes() {

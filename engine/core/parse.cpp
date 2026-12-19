@@ -1016,7 +1016,7 @@ static bool parseStatement(Program& prog, const char* text, int a, int b, int co
                 n = -1;
                 break;
             }
-            n = n * 10 + (w[k] - '0');
+            if (n <= kSlots) n = n * 10 + (w[k] - '0');  // larger is no slot anyway, and could overflow
         }
         if (n < 1 || n > kSlots) {
             err.set(st, "only d1..d16 are supported");

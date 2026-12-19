@@ -23,8 +23,9 @@ def test_same_blocks_as_engine(path, built):
     assert ours == [tuple(map(int, line.split())) for line in out.splitlines()]
 
 
-# Not here: numbers just above a multiple of 2**32, which the engine's `int` wraps around into a slot.
 DIGITS = ["1", "16", "17", "0", "0001", "01", "00012", "00016", "0" * 40 + "7", "0" * 5000, "99999", "1" * 5000]
+# They are slots again if a number is cut to 32 or 64 bits.
+DIGITS += [str(2**bits + slot) for bits in (32, 64) for slot in (1, 16)]
 
 
 async def test_same_slots_as_engine(built, tmp_path):
