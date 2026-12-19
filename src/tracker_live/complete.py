@@ -17,7 +17,7 @@ _SEPARATORS = set(" \t[]<>(){}*!~,|@?%/:")
 _NUMBER_AFTER = set("*!@?%/:")
 _NUMBER = re.compile(r"(?:[0-9]+(?:\.[0-9]+)?)?")  # also empty
 _NAME = re.compile(r"[A-Za-z0-9_']*\Z")
-# `arp "upp"` gets an error that names the same ones.
+# As in the engine (kArpModes).
 ARP_MODES = (
     "up", "down", "updown", "downup", "up&down", "down&up", "converge", "diverge", "disconverge",
     "pinkyup", "pinkyupdown", "thumbup", "thumbupdown",

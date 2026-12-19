@@ -92,7 +92,7 @@ Every change to a vendored file is listed here.
   - `core/render.cpp`: writes them.
   - `core/check.h`, `core/check.cpp`: `ChordMod`, `parseChordMod`; modifiers are checked when evaluating. A chord in a
     range (`c'maj .. e`) is refused; it was read as 0.
-  - `core/engine.cpp`: `qChordPart`, `revoice`, `findChord`. `atomOrder` counts such a chord as one step.
+  - `core/engine.cpp`: `qChord`, `qChordPart`, `revoice`, `findChord`. `atomOrder` counts such a chord as one step.
 - All 134 chord names of Tidal 1.10 (upstream: 21). The names are from Tidal's documentation
   (https://tidalcycles.org/docs/reference/harmony_melody). It gives the notes of only a few chords, so
   Tidal's table was consulted for the others, and for `M7`, `M9`, `M11`, `M13` and the three names of the minor
@@ -104,8 +104,13 @@ Every change to a vendored file is listed here.
   - `core/parse.cpp`: `root'name` of more than 15 characters becomes an `MVoiced`. A word that ends with a quote is an
     error.
 - All of Tidal's arp modes (upstream: `up` and `down`), written from the notes they give.
-  - `core/engine.cpp`: `ArpMode`, `kArpModes`, `arpLength`, `arpNote`; `qArp` gets the mode's node, for errors.
+  - `core/engine.cpp`: `ArpMode`, `kArpModes`, `arpLength`, `arpNote`; `qArp` gets the mode's node, for errors (`noSuchMode`).
   - `core/parse.cpp`: `&` between two letters is part of a word (`up&down`).
-  - `core/tree.h`: an error's text has `kMaxMsg` (160) bytes instead of 96, for the names of the modes.
+  - `core/tree.h`: `kMaxMsg`, the size of an error's text (96 as before).
+- A query has an end: `core/engine.h` has `kMaxEvalSteps`, and `core/engine.cpp` counts (`step`) what `query`, `forCycles`
+  and `qPly` do. `"[~ ~]*1000000000"` or a chord with many patterned modifiers and no notes never ended, as no events
+  filled the arena.
+- `core/check.cpp`: a range between anything but two numbers or notes is refused (`0 .. ~`, `0 .. <3 5>`: the engine
+  divided by zero). An octave too large for an int is no longer read as another one (`c4294967301` was `c5`).
 - `tests/test_core.cpp`: calls `testLive`, `testVoices`, `testRuntime` and `testServer`.
 - Added, not upstream: `tests/test_live.cpp`, `tests/test_voices.cpp`, `tests/test_runtime.cpp`, `tests/blocks_main.cpp` (the `blocks` tool), `Makefile` at the repo root.

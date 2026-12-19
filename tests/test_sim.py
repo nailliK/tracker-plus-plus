@@ -8,6 +8,7 @@ import statistics
 import subprocess
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 import serial
@@ -349,7 +350,11 @@ def test_the_editor_and_the_tracker_know_the_same_arp_modes(sim):
     for mode in ARP_MODES:
         c.eval(f'd1 $ arp "{mode}" $ n "c\'maj" # s "syn1"')
     reply, _ = c.ask("eval", body=b'd1 $ arp "upp" $ n "0" # s "syn1"')
-    assert reply.fields["msg"] == "no such arp mode: " + " ".join(ARP_MODES)
+    message, _, named = reply.fields["msg"].partition(": try ")
+    assert message == "no arp mode 'upp'" and set(re.split(", | or ", named)) < set(ARP_MODES)
+    assert reply.fields["pos"] == "10:13"  # only the word
+    table = re.search(r"kArpModes\[\] = {([^}]+)}", (Path(__file__).parent.parent / "engine/core/engine.cpp").read_text())[1]
+    assert tuple(re.findall(r'"([^"]+)"', table)) == ARP_MODES
 
 
 # ---- loading ---------------------------------------------------------------------------------------

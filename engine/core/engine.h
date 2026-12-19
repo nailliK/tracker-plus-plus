@@ -112,6 +112,9 @@ constexpr int kEventArena = TC_ENGINE_ARENA;
 constexpr int kCtlPool = TC_ENGINE_CTL_POOL;
 constexpr int kParamStack = 256;  // parameter values of nested patterned arguments
 constexpr int kMaxEvalDepth = 64;
+// Patterns asked for events in one query, and cycles and pieces looked through for one, each time counted. Work that
+// makes no events has no other end, as it fills no arena. The golden data and the tests need 1546 at most.
+constexpr int kMaxEvalSteps = 50000;
 
 // Query expression `expr` of a checked program over `arc`. Returns the
 // number of events written to `out` (at most `cap`), or -1 with `err` set

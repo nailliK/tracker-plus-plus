@@ -77,7 +77,8 @@ bool parseNoteName(const char* s, int len, int& v) {
     if (i < len) {
         oct = 0;
         int st = i;
-        while (i < len && s[i] >= '0' && s[i] <= '9') oct = oct * 10 + (s[i++] - '0');
+        for (; i < len && s[i] >= '0' && s[i] <= '9'; i++)
+            if (oct <= 10) oct = oct * 10 + (s[i] - '0');  // larger ones are refused below
         if (i == st || i != len || oct > 10) return false;
     }
     v = x + (oct - 5) * 12;
@@ -435,7 +436,12 @@ struct Checker {
                     fail(idx, "'..' needs numbers or notes");
                     return false;
                 }
-                return mini(first, b, depth + 1) && mini(p.at(first).next, b, depth + 1);
+                for (uint16_t c = first; c; c = p.at(c).next) {
+                    if (!mini(c, b, depth + 1)) return false;
+                    const Kind k = p.at(c).kind;
+                    if (k != Kind::MNum && k != Kind::MNote) return fail(c, "'..' needs a number or a note on each side"), false;
+                }
+                return true;
             }
             default: return fail(idx, "unexpected node in mini-notation"), false;
         }

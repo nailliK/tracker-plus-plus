@@ -443,12 +443,15 @@ struct MiniParser {
                 ws();
                 if (!last || !isMiniAtom(prog.at(last).kind)) {
                     const bool chord = last && prog.at(last).kind == Kind::MVoiced;
+                    if (chord) i = lastStart;
                     fail(chord ? "a chord can't be in a range" : "'..' needs a value on each side");
                     return 0;
                 }
+                const int hiStart = i;
                 uint16_t hi = term();
                 if (!ok()) return 0;
-                if (peek() == '\'') {
+                if (peek() == '\'' || prog.at(hi).kind == Kind::MVoiced) {
+                    i = hiStart;
                     fail("a chord can't be in a range");
                     return 0;
                 }

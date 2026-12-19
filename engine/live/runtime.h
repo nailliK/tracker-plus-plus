@@ -83,7 +83,7 @@ public:
     virtual void lit(int slot, uint32_t hash, tc::SrcRange r, uint32_t atMs, uint32_t durMs) = 0;
 };
 
-// About 1 MB (1,016,656 bytes on a 64-bit host; see the assert below): too big for a device's fast
+// About 1 MB (1,005,392 bytes on a 64-bit host; see the assert below): too big for a device's fast
 // memory. Most of it is read on the main loop only, but tick() works in sched_ and pool_ (12 KB)
 // in every audio block, and those should be in fast memory; the entries and lit steps it reads once
 // per note may be slow. They are members here, so a device that places the whole object in slow

@@ -1124,8 +1124,13 @@ void testChordModifiers() {
         {"n \"c''4\"", "! mini-notation: a chord name belongs after ' @ ''4\""},
         {"n \"c'maj'1'1'1'1'1'1'1'1'1\"", "! mini-notation: a chord has at most 8 modifiers @ 1\""},
         {"n \"c!2'maj\"", "! mini-notation: a chord's root can't have ! or @ @ 'maj\""},
-        {"n \"c .. e'maj'2\"", "! mini-notation: a chord can't be in a range @ 'maj'2\""},
-        {"n \"c'maj'2 .. e\"", "! mini-notation: a chord can't be in a range @ e\""},
+        {"n \"c .. e'maj'2\"", "! mini-notation: a chord can't be in a range @ e'maj'2\""},
+        {"n \"c'maj'2 .. e\"", "! mini-notation: a chord can't be in a range @ c'maj'2 .. e\""},
+        {"n \"0 c'maj'2 .. e\"", "! mini-notation: a chord can't be in a range @ c'maj'2 .. e\""},
+        {"n \"0 <c e>'maj .. 4\"", "! mini-notation: a chord can't be in a range @ <c e>'maj .. 4\""},
+        {"n \"0 . 2 .. e'minor7sharp5\"", "! a chord can't be in a range @ e'minor7sharp5"},
+        {"n \"0 .. es4'minor7sharp5\"", "! mini-notation: a chord can't be in a range @ es4'minor7sharp5\""},
+        {"n \"0 .. 'maj\"", "! mini-notation: a chord can't be in a range @ 'maj\""},
         {"n \"c'maj .. e\"", "! a chord can't be in a range @ c'maj"},
         {"s \"c'maj'2\"", "! a chord is not allowed in a String pattern @ c'maj'2"},
     };
@@ -1241,10 +1246,10 @@ void testArpModes() {
             const std::string got = notesOf(code);
             LEXPECT(got == m[k], "%s: [%s], want [%s]", code.c_str(), got.c_str(), m[k]);
         }
-    static const char kKnown[] = "! no such arp mode: up down updown downup up&down down&up converge diverge disconverge pinkyup "
-                                 "pinkyupdown thumbup thumbupdown @ ";
-    static const std::string unknown = std::string(kKnown) + "\"upp\"", later = std::string(kKnown) + "\"<up upp>\"";
-    static const NotesCase cases[] = {
+    const std::string of = ": try up, down, updown, converge or pinkyup @ ", unknown = "! no arp mode 'upp'" + of + "upp";
+    const std::string three = "! no arp mode '3'" + of + "3", longest = "no arp mode '15_letters_long'" + of;
+    LEXPECT(longest.size() - 3 <= 80, "the error about a mode has %zu letters", longest.size() - 3);
+    const NotesCase cases[] = {
         // the how-to's; each chord has half a cycle
         {"arp \"<pinkyup down thumbup up>\" $ n \"c'maj e'min\"",
          "0|7|4|7|4|11|7|11|7|4|0|11|7|4|0|4|0|7|4|7|4|11|0|4|7|4|7|11", 4},
@@ -1256,11 +1261,62 @@ void testArpModes() {
         {"arp \"pinkyupdown\" $ n \"3 [0,4]\"", "0|4"},
         {"arp \"thumbup\" $ n \"3 [0,4]\"", "0|4"},
         {"arp \"upp\" $ n \"c'maj\"", unknown.c_str()},
-        {"arp \"<up upp>\" $ n \"c'maj\"", later.c_str(), 2},
+        {"arp \"<up upp>\" $ n \"c'maj\"", unknown.c_str(), 2},
+        {"arp \"up [down upp]*2 up\" $ n \"c'maj\"", unknown.c_str()},
+        {"arp (slow 2 \"up upp\") $ n \"c'maj\"", unknown.c_str(), 2},
+        {"arp \"3\" $ n \"c'maj\"", three.c_str()},
         {"arp \"up\" $ n \"0*300\"", "! arp: more than 256 notes at once @ ?"},
         {"arp \"up&\" $ n \"c'maj\"", "! mini-notation: unexpected character @ &\" $ n \"c'maj\""},
     };
     expectNotesOf(cases);
+}
+
+// Values that a range can't count between, and octaves that no int can hold.
+void testRangesAndOctaves() {
+    static const NotesCase cases[] = {
+        {"n \"0 .. 3\"", "0|1|2|3"},
+        {"n \"-1 .. c\"", "-1|0"},
+        {"n \"2.5 .. 4\"", "2|3|4"},
+        {"n \"0 .. ~\"", "! '..' needs a number or a note on each side @ ~"},
+        {"n \"~ .. 3\"", "! '..' needs a number or a note on each side @ ~"},
+        {"n \"0 .. <3 5>\"", "! '..' needs a number or a note on each side @ <3 5>"},
+        {"n \"0 .. [3 5]\"", "! '..' needs a number or a note on each side @ [3 5]"},
+        {"n \"1 .. {3 5}%2\"", "! '..' needs a number or a note on each side @ {3 5}%2"},
+        {"gain \"0 .. ~\"", "! '..' needs a number or a note on each side @ ~"},
+        {"n \"0 .. x\"", "! 'x' is not a note name @ x"},
+        {"n \"c10 c0\"", "60|-60"},
+        {"n \"c11\"", "! 'c11' is not a note name @ c11"},
+        {"n \"c2147483647\"", "! 'c2147483647' is not a note name @ c2147483647"},
+        {"n \"c4294967301\"", "! 'c4294967301' is not a note name @ c4294967301"},  // 5, in 32 bits
+        {"n \"c99999999999999\"", "! 'c99999999999999' is not a note name @ c99999999999999"},
+        {"n \"c000000005\"", "0"},
+        {"n \"c4294967301'maj'4\"", "! 'c4294967301' is not a note name @ c4294967301"},
+    };
+    expectNotesOf(cases);
+}
+
+// Patterns that make no events, but would take hours, end with silence or an error.
+void testWorkWithoutEvents() {
+    const std::string twenty = "'[i,i,i,i,i,i,i,i,i,i,i,i,i,i,i,i,i,i,i,i]";
+    std::string seven;
+    for (int i = 0; i < 7; i++) seven += twenty;
+    const std::string tooMuch = "! the pattern takes too much work @ ?";
+    const std::string codes[][2] = {
+        {"n \"c'maj'0" + seven + "\"", ""},
+        {"n \"c'maj'<0 0>" + seven + "\"", ""},
+        {"n \"[c'maj'0" + seven + ", 4]\"", "4"},
+        {"n \"c'maj" + seven + "'<~>\"", tooMuch},
+        {"n \"c'maj" + seven + "'<~ 4>\"", tooMuch},
+        {"n \"[~ ~]*1000000000\"", tooMuch},
+        {"s \"<~ ~>*1000000000\"", tooMuch},
+        {"fast 1000000000 $ rev $ s \"~\"", tooMuch},
+        {"loopAt 1000000000 $ s \"a\"", tooMuch},
+        {"chew \"1000000000\" \"0\" $ s \"a\"", tooMuch},
+    };
+    for (const auto& c : codes) {
+        const std::string got = notesOf(c[0]);
+        LEXPECT(got == c[1], "%.60s: [%s], want [%s]", c[0].c_str(), got.c_str(), c[1].c_str());
+    }
 }
 
 // What the parser makes of them, with its text, and that a sounding note names the whole chord.
@@ -1908,6 +1964,8 @@ void testLive(int& pass, int& fail) {
     testChordNames();
     testChordNodes();
     testArpModes();
+    testRangesAndOctaves();
+    testWorkWithoutEvents();
     testLargePool();
     LEXPECT(gVoice.wrongBegin == 0, "%d notes mapped with another version's begin()", gVoice.wrongBegin);
     testSynthNames();

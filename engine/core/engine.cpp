@@ -603,6 +603,15 @@ static void atomWalk(const Program& p, uint16_t n, uint16_t* out, int cap, int& 
     }
 }
 
+// The first word among `n`, its siblings and all below them that has this string; 0 if there is none.
+static uint16_t findWord(const Program& p, uint16_t n, uint32_t str) {
+    for (; n; n = p.at(n).next) {
+        if (p.at(n).kind == Kind::MWord && p.at(n).a == str) return n;
+        if (const uint16_t below = findWord(p, p.at(n).first, str)) return below;
+    }
+    return 0;
+}
+
 int atomOrder(const Program& p, uint16_t root, uint16_t* out, int cap) {
     if (!root) return 0;
     int cnt = 0;
@@ -661,6 +670,7 @@ private:
     const Program& P;
     Error& err;
     int depth = 0;
+    int steps = 0;
 
     bool bad() const { return err.failed; }
     void fail(const char* msg, uint16_t node = 0) {
@@ -668,6 +678,10 @@ private:
             err.set(-1, "%s", msg);
             err.node = node;
         }
+    }
+    bool step() {  // false if it is one too many, or there is an error
+        if (++steps > kMaxEvalSteps) fail("the pattern takes too much work");
+        return !bad();
     }
     Ev* push() {
         if (top >= gArenaCap) {
@@ -710,7 +724,7 @@ private:
             f(a, qfloor(a.s));
             return;
         }
-        for (int64_t c = qfloor(a.s); qint(c) < a.e && !bad(); c++) {
+        for (int64_t c = qfloor(a.s); qint(c) < a.e && step(); c++) {
             Arc sub{qmax(a.s, qint(c)), qmin(a.e, qint(c + 1))};
             if (sub.s < sub.e) f(sub, c);
         }
@@ -827,6 +841,7 @@ private:
         err.set(-1, "no chord is named '%s'", name);
         err.node = at;
     }
+    __attribute__((noinline)) void qChord(uint16_t n, Arc a);
     void revoice(ChordNotes& c, const ChordMod& mod);
     __attribute__((noinline)) void qChordPart(uint16_t part, int index, const ChordNotes& notes, Arc whole, Arc a);
     void qEuclid(const Pat& x, int64_t k, int64_t n, int64_t r, bool inv, Arc a);
@@ -871,6 +886,7 @@ private:
     __attribute__((noinline)) void qSelect(Fn fn, const Pat& sel, uint16_t list, const Pat* x, Arc a);
     __attribute__((noinline)) void qEchoWith(const Pat& x, int64_t count, Q t, uint16_t f, Arc a);
     __attribute__((noinline)) void qPlyWith(const Pat& x, int64_t count, uint16_t f, Arc a);
+    __attribute__((noinline)) void noSuchMode(uint16_t name, uint16_t at);
     void arpeggiate(int m, ArpMode mode);
     __attribute__((noinline)) void qRolled(const Pat& x, Q t, Arc a);
     __attribute__((noinline)) void qToScale(uint16_t list, const Pat& idx, int64_t octave, Arc a);
@@ -900,6 +916,10 @@ void Eval::query(const Pat& p, Arc a) {
     if (bad()) return;
     if (++depth > kMaxEvalDepth) {
         fail("pattern nested too deeply");
+        depth--;
+        return;
+    }
+    if (!step()) {
         depth--;
         return;
     }
@@ -1274,6 +1294,7 @@ void Eval::revoice(ChordNotes& c, const ChordMod& mod) {
 // what those before made of it in `whole`. A note lasts as long as all the parts it comes from.
 void Eval::qChordPart(uint16_t part, int index, const ChordNotes& notes, Arc whole, Arc a) {
     TC_NOTE_SP();
+    if (index > 1 && !notes.n) return;  // no modifier brings notes back
     if (!part) {
         for (int i = 0; i < notes.n; i++) {
             Ev* e = push();
@@ -1312,6 +1333,15 @@ void Eval::qChordPart(uint16_t part, int index, const ChordNotes& notes, Arc who
         qChordPart(P.at(part).next, index + 1, c, w, sub);
     }
     drop(m, end);
+}
+
+// Not in qNode, which would have the notes in its frame at every level.
+void Eval::qChord(uint16_t n, Arc a) {
+    const int m = top;
+    ChordNotes none;
+    none.n = 0;
+    qChordPart(P.at(n).first, 0, none, a, a);
+    TC_TAG_SRC(m, n);
 }
 
 void Eval::qEuclid(const Pat& x, int64_t k, int64_t n, int64_t r, bool inv, Arc a) {
@@ -1432,14 +1462,7 @@ void Eval::qNode(uint16_t n, Arc a) {
             TC_TAG_SRC(m0, n);
             return;
         }
-        case Kind::MVoiced: {
-            const int m0 = top;
-            ChordNotes none;
-            none.n = 0;
-            qChordPart(nd.first, 0, none, a, a);
-            TC_TAG_SRC(m0, n);
-            return;
-        }
+        case Kind::MVoiced: return qChord(n, a);
         case Kind::MRest:
         case Kind::MWord:
         case Kind::MNum:
@@ -1679,7 +1702,7 @@ void Eval::qPly(const Pat& x, Q n, bool chop, Arc a) {
         if (!gArena[i].hasWhole) continue;
         Arc w = gArena[i].whole;
         Q len = w.e - w.s;
-        for (int64_t k = 0; qint(k) < n && !bad(); k++) {
+        for (int64_t k = 0; qint(k) < n && step(); k++) {
             Arc piece{w.s + len * (qint(k) / n), w.s + len * (qint(k + 1) / n)}, part;
             if (!subArc(gArena[i].part, piece, part)) continue;
             if (part.s == part.e && part.s == piece.e) continue;
@@ -1761,6 +1784,14 @@ static int arpNote(ArpMode mode, int n, int j) {
     return 0;
 }
 
+// `at`: the mode's node. The word in it is marked, or all of it if the name isn't written there.
+void Eval::noSuchMode(uint16_t name, uint16_t at) {
+    if (bad()) return;
+    err.set(-1, "no arp mode '%s': try up, down, updown, converge or pinkyup", valStr(P, name));
+    const uint16_t word = at ? findWord(P, P.at(at).first, name) : 0;
+    err.node = word ? word : at;
+}
+
 // arp: notes sharing a whole (a chord) are spread across it in turn. `at`: the mode's node.
 void Eval::qArp(const Pat& x, const Val& mode, uint16_t at, Arc a) {
     if (mode.t != VT::Str) return fail("arp mode must be a name", at);
@@ -1769,12 +1800,7 @@ void Eval::qArp(const Pat& x, const Val& mode, uint16_t at, Arc a) {
     constexpr int kModes = sizeof kArpModes / sizeof kArpModes[0];
     for (int i = 0; i < kModes; i++)
         if (!strcmp(name, kArpModes[i])) found = i;
-    if (found < 0) {
-        char msg[sizeof err.msg];
-        int len = snprintf(msg, sizeof msg, "no such arp mode:");
-        for (const char* known : kArpModes) len += snprintf(msg + len, sizeof msg - (size_t)len, " %s", known);
-        return fail(msg, at);
-    }
+    if (found < 0) return noSuchMode(mode.str, at);
     const int m = top;
     query(x, a);
     arpeggiate(m, (ArpMode)found);
