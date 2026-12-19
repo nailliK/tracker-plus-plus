@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from collections.abc import Callable, Coroutine
 from functools import partial
 from pathlib import Path
@@ -11,21 +13,29 @@ from rich.cells import cell_len, set_cell_size
 from rich.text import Text
 from textual import events
 from textual.app import ComposeResult, RenderResult
+from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import Static, TextArea
 
-from tracker_live.document import Block, block_at
+from tracker_live.document import Block, block_at, parse_synth
 from tracker_live.evaluations import Evaluation, Evaluations
-from tracker_live.link import Link, LinkState
-from tracker_live.notices import Notices
+from tracker_live.lighting import Lighting
+from tracker_live.link import Link, LinkDown, LinkState, RequestTimeout
+from tracker_live.notices import SEPARATOR, Notices
 from tracker_live.protocol import PROTOCOL_VERSION, Message
-from tracker_live.session import Outcome, Session
+from tracker_live.session import NOT_CONNECTED, NOT_SENT, Outcome, Session
 from tracker_live.ui.code_area import CodeArea, CodeAreaApp
 
 KEYS = " ^E Eval  ^A All  ^T Mute  ^K Hush  ^O Save  ^X Exit  ^G Help"
 UNTITLED = "untitled.tidal"
 SEARCHING = "○ Looking for a Tracker…"
 UNSAVED = "Unsaved text: press ^X again to leave without saving"
+NOTHING_HERE = "Nothing to evaluate here"
+EVALUATING_ALL = "Evaluating all…"
+
+LIT_INTERVAL = 1 / 30  # seconds between two pictures while something is lit
+
+_log = logging.getLogger(__name__)
 
 MARKERS = {
     "playing": ("▶ playing", "#00af5f"),
@@ -37,7 +47,6 @@ MARKERS = {
 
 # Commands that have no `command_` method yet.
 NOT_YET = {
-    "eval_all": "^A (evaluate all)",
     "save": "^O (save)",
     "open": "^R (open)",
     "find": "^F (find)",
@@ -48,6 +57,10 @@ NOT_YET = {
 
 def _no() -> bool:
     return False
+
+
+def _count(n: int, thing: str) -> str:
+    return f"{n} {thing}" if n == 1 else f"{n} {thing}s"
 
 
 class _Header(Widget):
@@ -149,9 +162,19 @@ class TrackerLiveApp(CodeAreaApp):
 
         self.link = Link(find_port, self._on_event, self._on_link_state)
         self.session = Session(self.link.request, self._on_session_change)
-        self._evaluations = Evaluations(self.session.eval_block, self._evaluated, self._spawn)
+        self._evaluations = Evaluations(
+            self._evaluate,
+            self._evaluated,
+            self._spawn,
+            evaluate_all=self.session.eval_all,
+            answered=self._answered_of_all,
+            progress=self._show_progress,
+            all_finished=self._all_evaluated,
+        )
         self._evaluations.set_text(self._area.text)
-        self._flashing: Evaluation | None = None
+        self._progress_text = ""  # the last thing said of an "evaluate all" that is under way
+        self._lighting = Lighting()
+        self._lit_timer: Timer | None = None  # only while something is lit
         self._refresh_due = False
         self._notices = Notices(self._show, lambda: self._error_stands(), lambda: self._message.content_size.width)
         self._error_stands: Callable[[], bool] = _no  # the message line shows an error that is still marked
@@ -200,7 +223,7 @@ class TrackerLiveApp(CodeAreaApp):
         self._header.refresh()
 
     def _refresh_marks(self) -> None:
-        """Markers, errors and the flash, at the places where their blocks are now."""
+        """Markers, errors, flashes and lit words, at the places where their blocks are now."""
         blocks = self._evaluations.blocks
         playing = self.session.markers(blocks)
         markers, errors = {}, []
@@ -216,13 +239,34 @@ class TrackerLiveApp(CodeAreaApp):
                 errors.append(_visible(b, span))
         self._area.set_markers(markers)
         self._area.set_errors(errors)
-        if self._flashing:
-            if self._flashing.index is None:
-                self._area.move_flash(0, 0)
-            else:
-                b = blocks[self._flashing.index]
-                self._area.move_flash(b.start, b.end)
+        self._area.move_flashes(self._place_of)
+        self._lighting.keep(lambda i: self.session.sounds(blocks[i].slot))
+        self._draw_lit()
         self._notices.check()
+
+    def _place_of(self, evaluation: Evaluation) -> tuple[int, int]:
+        if evaluation.index is None:
+            return 0, 0
+        block = self._evaluations.blocks[evaluation.index]
+        return block.start, block.end
+
+    def _light(self, message: Message, came: float) -> None:
+        """Light the steps of a `lit` event, from the next picture on."""
+        self.text_changed()
+        blocks = self._evaluations.blocks
+        self._lighting.add(self.session.lit_spans(message, blocks), blocks, came)
+        if self._lighting and self._lit_timer is None:
+            self._lit_timer = self.set_interval(LIT_INTERVAL, self._next_picture)
+
+    def _next_picture(self) -> None:
+        self.text_changed()
+        self._draw_lit()
+        if not self._lighting and self._lit_timer:
+            self._lit_timer.stop()
+            self._lit_timer = None
+
+    def _draw_lit(self) -> None:
+        self._area.set_lit(self._lighting.spans(self._evaluations.blocks, time.monotonic()))
 
     def text_changed(self) -> None:
         """Take in the text as it is now. Does nothing if it is the same.
@@ -233,7 +277,7 @@ class TrackerLiveApp(CodeAreaApp):
         if self._area.text == self._evaluations.text:
             return
         self.stay()
-        self._evaluations.set_text(self._area.text)
+        self._lighting.follow(self._evaluations.set_text(self._area.text))
         self._refresh_marks()
         self._refresh_header()
 
@@ -241,7 +285,9 @@ class TrackerLiveApp(CodeAreaApp):
 
     def _on_event(self, message: Message) -> None:
         self.session.on_event(message)
-        if message.name != "lit":
+        if message.name == "lit":
+            self.call_later(self._light, message, time.monotonic())
+        else:
             self.call_later(self._notices.on_event, message)
 
     def _play_error_is_marked(self, number: int) -> bool:
@@ -251,6 +297,7 @@ class TrackerLiveApp(CodeAreaApp):
     def _on_link_state(self, state: LinkState, fields: dict[str, str]) -> None:
         if state == "connected":
             self._header.connection = f"● {fields.get('device', 'Tracker')}"
+            self.run_worker(self._ask_for_lit(), group="sync", exclusive=False)
             self.run_worker(self.session.sync(fields), group="sync", exclusive=False)
         elif state == "version_mismatch":
             self._header.connection = (
@@ -261,6 +308,17 @@ class TrackerLiveApp(CodeAreaApp):
             self.session.disconnected()
             self.call_later(self._notices.clear)
         self._on_session_change()
+
+    async def _ask_for_lit(self) -> None:
+        """`lit` events are off after every connect."""
+        for _ in range(3):
+            try:
+                await self.link.request("lit", "on")
+                return
+            except LinkDown:
+                return
+            except RequestTimeout as e:  # asking twice does no harm
+                _log.info("lit on: %s", e)
 
     def _on_session_change(self) -> None:
         # Events can come in bursts, and typing must not wait for them: one refresh for all.
@@ -301,11 +359,19 @@ class TrackerLiveApp(CodeAreaApp):
     def command_eval(self) -> None:
         block = self._block_under_cursor()
         if block is None:
-            self._show("Nothing to evaluate here")
+            self._show(NOTHING_HERE)
             return
         if block.kind == "hush":
-            self._evaluations.drop_waiting_patterns()
+            self._evaluations.drop_for_hush()
         self._evaluations.submit(self._evaluations.blocks.index(block), self._place_after(block))
+
+    async def _evaluate(self, block: Block) -> Outcome:
+        if block.kind == "synth":
+            try:
+                self._show(f"synth {parse_synth(block.body).slot}: loading…")
+            except ValueError:
+                pass  # the outcome says so
+        return await self.session.eval_block(block)
 
     def _evaluated(self, evaluation: Evaluation, outcome: Outcome) -> None:
         self._show(
@@ -313,14 +379,68 @@ class TrackerLiveApp(CodeAreaApp):
             error=not outcome.ok,
             marked=lambda: evaluation.index in self._evaluations.rejected,
         )
-        self.text_changed()
-        if evaluation.index is not None and not outcome.unanswered:
-            block = self._evaluations.blocks[evaluation.index]
-            self._flashing = evaluation
-            self._area.flash(block.start, block.end, outcome.ok)
-            if outcome.span and self._cursor_is_still_at(evaluation, block):
-                self._area.move_cursor(self._area.offset_to_location(block.start + outcome.span[0]))
+        self._flash_block(evaluation, outcome)
         self._refresh_marks()
+        if evaluation.index is not None and outcome.span:
+            block = self._evaluations.blocks[evaluation.index]
+            if self._cursor_is_still_at(evaluation, block):
+                self._area.move_cursor(self._area.offset_to_location(block.start + outcome.span[0]))
+
+    def _flash_block(self, evaluation: Evaluation, outcome: Outcome) -> None:
+        """Show on the block that it was accepted or rejected."""
+        self.text_changed()
+        if evaluation.index is not None and not outcome.unanswered and not outcome.unchanged:
+            self._area.flash(*self._place_of(evaluation), outcome.ok, evaluation)
+
+    def _answered_of_all(self, evaluation: Evaluation, outcome: Outcome) -> None:
+        self._flash_block(evaluation, outcome)
+        self._on_session_change()  # one refresh of the marks for all that come together
+
+    def command_eval_all(self) -> None:
+        self._progress_text = ""
+        if not self._evaluations.submit_all():
+            self._show(NOTHING_HERE)
+
+    def _show_progress(self, on_their_way: list[Block]) -> None:
+        text = EVALUATING_ALL
+        for block in on_their_way:
+            if block.kind == "synth":
+                line = parse_synth(block.body)
+                text = f"Loading synth {line.slot}: {line.name}…"
+                break
+        if text != self._progress_text:  # or it would replace other messages again and again
+            self._progress_text = text
+            self._show(text)
+
+    def _all_evaluated(self, results: list[tuple[Evaluation, Outcome]]) -> None:
+        failed = [(evaluation, outcome) for evaluation, outcome in results if not outcome.ok]
+        if not failed:
+            done = [e.block.kind for e, outcome in results if not outcome.unchanged]
+            patterns, synths = done.count("pattern"), done.count("synth")
+            parts = [_count(patterns, "pattern")] if patterns else []
+            parts += [f"{_count(synths, 'synth')} loaded"] if synths else []
+            self._show(f"All: {', '.join(parts)}" if parts else "All ok")
+            return
+        problems = [outcome.message for _, outcome in failed if outcome.message != NOT_SENT]
+        if NOT_CONNECTED in problems:
+            self._show(NOT_CONNECTED, error=True)
+            return
+        self._show(
+            self._first_of(problems),
+            error=True,
+            marked=lambda: any(evaluation.index in self._evaluations.rejected for evaluation, _ in failed),
+        )
+
+    def _first_of(self, problems: list[str]) -> str:
+        """The first one and how many more there are, which must not be cut off."""
+        first = " ".join(problems[0].split())
+        if len(problems) == 1:
+            return first
+        more = f"{SEPARATOR}{_count(len(problems) - 1, 'more problem')}"
+        room = self._message.content_size.width - cell_len(more)
+        if 0 < room < cell_len(first):
+            first = set_cell_size(first, room - 1).rstrip() + "…"
+        return first + more
 
     def _cursor_is_still_at(self, evaluation: Evaluation, block: Block) -> bool:
         """In the block, or where it was at the evaluation: that can be a blank line below the block."""
@@ -342,7 +462,7 @@ class TrackerLiveApp(CodeAreaApp):
         self._do(self.session.toggle_mute(block.slot))
 
     def command_hush(self) -> None:
-        self._evaluations.drop_waiting_patterns()
+        self._evaluations.drop_for_hush()
         self._do(self.session.hush())
 
     def _do(self, action: Coroutine[None, None, Outcome]) -> None:

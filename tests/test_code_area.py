@@ -7,7 +7,14 @@ from textual import events
 from textual.app import ComposeResult
 from textual.widgets.text_area import Selection
 
-from tracker_live.ui.code_area import CodeArea, CodeAreaApp
+from tracker_live.ui.code_area import (
+    ERROR_STYLE,
+    FLASH_ERROR_STYLE,
+    FLASH_OK_STYLE,
+    LIT_STYLE,
+    CodeArea,
+    CodeAreaApp,
+)
 
 TEXT = 'd1 $ s "kick*4"\nabc'
 
@@ -61,6 +68,67 @@ async def test_lit_range_spanning_lines_lights_both_rows():
         await pilot.pause()
         lit = cells(area, 1)
         assert [i for i, (a, b) in enumerate(zip(before, lit)) if a != b] == [0, 1]
+
+
+async def test_a_lit_word_is_under_an_error_and_the_selection():
+    app = Host()
+    async with app.run_test(size=(60, 10)):
+        area = app.query_one(CodeArea)
+        area.move_cursor((1, 0))
+        plain = cells(area, 0)[10][1]
+        area.set_lit([(8, 12)])
+        area.set_errors([(9, 10)])
+        area.selection = Selection((0, 11), (0, 13))
+        colours = [colour for _, colour in cells(area, 0)[8:13]]
+        assert colours[:3] == [LIT_STYLE.bgcolor, ERROR_STYLE.bgcolor, LIT_STYLE.bgcolor]
+        assert colours[3] == colours[4] not in (LIT_STYLE.bgcolor, plain)
+
+
+async def test_lighting_draws_only_the_lines_that_changed():
+    app = Host("\n".join(f"line {i}" for i in range(40)))
+    async with app.run_test(size=(60, 10)) as pilot:
+        area = app.query_one(CodeArea)
+        area.cursor_blink = False
+        area.scroll_to(y=20, animate=False)
+        await pilot.pause()
+        drawn, render_line = [], area.render_line
+        area.render_line = lambda y: (drawn.append(y), render_line(y))[1]
+
+        async def light(*rows):
+            drawn.clear()
+            area.set_lit([(area.location_to_offset((r, 0)), area.location_to_offset((r, 4))) for r in rows])
+            await pilot.pause()
+            return sorted(set(drawn))
+
+        def on_screen():
+            strips = app.screen._compositor.render_strips(app.size)
+            return [y for y, strip in enumerate(strips) if any(s.style and s.style.bgcolor == LIT_STYLE.bgcolor for s in strip)]
+
+        top = area.content_region.y
+        assert await light(22, 25) == [2, 5] and on_screen() == [top + 2, top + 5]
+        assert await light(22, 25) == []
+        assert await light(22, 26) == [5, 6] and on_screen() == [top + 2, top + 6]
+        assert await light(3, 22) == [6] and on_screen() == [top + 2]  # row 3 is out of sight
+        assert await light() == [2] and on_screen() == []
+
+
+async def test_several_flashes_move_and_end_by_themselves():
+    app = Host()
+    async with app.run_test(size=(60, 10)) as pilot:
+        area = app.query_one(CodeArea)
+        area.move_cursor((0, 10))
+        area.flash(0, 2, True, "one")
+        area._flash_timer.pause()
+        area.flash(15, 18, False, "two")
+        assert cells(area, 0)[0][1] == FLASH_OK_STYLE.bgcolor
+        assert cells(area, 1)[0][1] == FLASH_ERROR_STYLE.bgcolor
+        area.move_flashes(lambda owner: {"one": (3, 4), "two": (15, 18)}[owner])
+        assert [cells(area, 0)[i][1] == FLASH_OK_STYLE.bgcolor for i in (0, 3)] == [False, True]
+        deadline = time.monotonic() + 10
+        while cells(area, 1)[0][1] == FLASH_ERROR_STYLE.bgcolor:
+            assert time.monotonic() < deadline
+            await pilot.pause(0.01)
+        assert cells(area, 0)[3][1] == FLASH_OK_STYLE.bgcolor
 
 
 async def test_error_and_flash_style_then_flash_expires():

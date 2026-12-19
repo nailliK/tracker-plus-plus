@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 from bisect import bisect_right
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import partial
 from itertools import accumulate
 
 from rich.cells import cell_len
@@ -28,6 +31,14 @@ UNDO_STEPS = 10_000
 
 # Gap kept between the code and a row marker.
 MARKER_GAP = 2
+
+
+@dataclass(eq=False)
+class _Flash:
+    start: int
+    end: int
+    style: Style
+    owner: object
 
 
 class CodeArea(TextArea):
@@ -67,10 +78,10 @@ class CodeArea(TextArea):
         # The cursor-line style covers the whole row and is applied after
         # get_line, so it would paint over lit words on the cursor's row.
         self.highlight_cursor_line = False
-        self._lit: list[tuple[int, int]] = []
+        self._lit: dict[int, list[tuple[int, int]]] = {}  # columns, by row
         self._errors: list[tuple[int, int]] = []
-        self._flash: tuple[int, int, bool] | None = None
-        self._flash_timer: Timer | None = None
+        self._flashes: list[_Flash] = []
+        self._flash_timer: Timer | None = None  # the newest one's
         self._markers: dict[int, tuple[str, str]] = {}
 
     # -- commands ---------------------------------------------------------
@@ -135,32 +146,45 @@ class CodeArea(TextArea):
     # -- highlighting -----------------------------------------------------
 
     def set_lit(self, ranges: list[tuple[int, int]]) -> None:
-        """Light up the given (start, end) character ranges."""
-        self._lit = list(ranges)
-        self._restyle()
+        """Light up the given (start, end) character ranges. Draws only the lines that change."""
+        lit: dict[int, list[tuple[int, int]]] = {}
+        for start, end in sorted(ranges):
+            row, column = self.offset_to_location(start)
+            while start < end and row < self.document.line_count:
+                length = len(self.document.get_line(row))
+                columns = column, min(column + end - start, length)
+                if columns[0] < columns[1]:
+                    lit.setdefault(row, []).append(columns)
+                start += length + 1 - column
+                row, column = row + 1, 0
+        before, self._lit = self._lit, lit
+        changed = [row for row in before.keys() | lit.keys() if before.get(row) != lit.get(row)]
+        if changed:
+            self._line_cache.clear()  # see _restyle
+            for row in changed:
+                self.refresh_line(row)
 
     def set_errors(self, ranges: list[tuple[int, int]]) -> None:
         """Mark the given (start, end) character ranges as errors."""
         self._errors = list(ranges)
         self._restyle()
 
-    def flash(self, start: int, end: int, ok: bool) -> None:
-        """Briefly flash a range green (ok) or red."""
-        if self._flash_timer is not None:
-            self._flash_timer.stop()
-        self._flash = (start, end, ok)
-        self._flash_timer = self.set_timer(FLASH_SECONDS, self._end_flash)
+    def flash(self, start: int, end: int, ok: bool, owner: object = None) -> None:
+        """Briefly flash a range green (ok) or red. `owner` is for `move_flashes`."""
+        flash = _Flash(start, end, FLASH_OK_STYLE if ok else FLASH_ERROR_STYLE, owner)
+        self._flashes.append(flash)
+        self._flash_timer = self.set_timer(FLASH_SECONDS, partial(self._end_flash, flash))
         self._restyle()
 
-    def move_flash(self, start: int, end: int) -> None:
-        """After an edit: where the flashing range is now. Does nothing once the flash is over."""
-        if self._flash is not None:
-            self._flash = (start, end, self._flash[2])
+    def move_flashes(self, place: Callable[[object], tuple[int, int]]) -> None:
+        """After an edit: `place(owner)` is where a flashing range is now."""
+        for flash in self._flashes:
+            flash.start, flash.end = place(flash.owner)
+        if self._flashes:
             self._restyle()
 
-    def _end_flash(self) -> None:
-        self._flash = None
-        self._flash_timer = None
+    def _end_flash(self, flash: _Flash) -> None:
+        self._flashes.remove(flash)
         self._restyle()
 
     def set_markers(self, markers: dict[int, tuple[str, str]]) -> None:
@@ -178,13 +202,10 @@ class CodeArea(TextArea):
         line = super().get_line(line_index)
         start = self._line_starts()[line_index]
         end = start + len(line.plain)
-        styled: list[tuple[tuple[int, int], Style]] = [
-            (r, LIT_STYLE) for r in self._lit
-        ]
-        styled += [(r, ERROR_STYLE) for r in self._errors]
-        if self._flash is not None:
-            f_start, f_end, ok = self._flash
-            styled.append(((f_start, f_end), FLASH_OK_STYLE if ok else FLASH_ERROR_STYLE))
+        for columns in self._lit.get(line_index, []):
+            line.stylize(LIT_STYLE, *columns)
+        styled = [(r, ERROR_STYLE) for r in self._errors]
+        styled += [((f.start, f.end), f.style) for f in self._flashes]
         for (r_start, r_end), style in styled:
             lo, hi = max(r_start, start), min(r_end, end)
             if lo < hi:

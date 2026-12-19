@@ -5,6 +5,7 @@ import asyncio
 
 import pytest
 
+from tracker_live.document import last_patterns
 from tracker_live.evaluations import Evaluations
 from tracker_live.session import Outcome
 
@@ -20,10 +21,17 @@ class Bench:
         self.finished: list[tuple[str, int | None, Outcome]] = []
         self.pending: dict[str, asyncio.Future] = {}
         self.tasks: list[asyncio.Task] = []
+        self.answered: list[tuple[str, int | None, Outcome]] = []  # of `submit_all`
+        self.on_way: list[list[str]] = []
+        self.all: list[list[tuple[str, Outcome]]] = []
         self.e = Evaluations(
             self.evaluate,
             lambda ev, outcome: self.finished.append((ev.block.body, ev.index, outcome)),
             lambda coroutine: self.tasks.append(asyncio.create_task(coroutine)),
+            evaluate_all=self.evaluate_all,
+            answered=lambda ev, outcome: self.answered.append((ev.block.body, ev.index, outcome)),
+            progress=lambda blocks: self.on_way.append([b.body for b in blocks]),
+            all_finished=lambda results: self.all.append([(ev.block.body, o) for ev, o in results]),
         )
         self.write(*blocks)
 
@@ -34,6 +42,21 @@ class Bench:
         self.sent.append(block.body)
         future = self.pending[block.body] = asyncio.get_running_loop().create_future()
         return await future
+
+    async def evaluate_all(self, blocks, may_send, report):
+        """As `Session.eval_all`: synths, all at once, then patterns. The last block of a slot counts."""
+
+        async def send(b):
+            if may_send(b):
+                report(b, await self.evaluate(b))
+
+        await asyncio.gather(*(send(b) for b in blocks if b.kind == "synth"))
+        for b in last_patterns(blocks):
+            await send(b)
+
+    async def press_all(self):
+        assert self.e.submit_all()
+        await self.turn()
 
     async def submit(self, index):
         self.e.submit(index)
@@ -75,7 +98,7 @@ async def test_hush_drops_patterns_that_wait_and_nothing_else():
     b = Bench(A, 'synth 1 "a"')
     for i in (0, 0, 1, 1):
         await b.submit(i)
-    b.e.drop_waiting_patterns()
+    b.e.drop_for_hush()
     await b.answer(A)
     await b.answer('synth 1 "a"')
     assert b.sent == [A, 'synth 1 "a"', 'synth 1 "a"']
@@ -191,3 +214,171 @@ async def test_a_slot_is_free_again_after_an_exception():
         await b.tasks[0]
     await b.submit(0)
     assert b.sent == [A, A]
+
+
+# ---- all of it ---------------------------------------------------------------------------------
+
+OK = Outcome(True, "ok")
+SYNTH = 'synth 1 "a"'
+
+
+async def test_all_waits_for_what_is_on_its_way_and_replaces_what_waits():
+    b = Bench(A, B)
+    await b.submit(0)
+    b.write(A + "2", B)
+    await b.submit(0)
+    b.write(A + "3", B)
+    await b.press_all()
+    b.write("typed since")
+    assert b.sent == [A]
+    await b.answer(A, BAD)
+    assert b.sent == [A, A + "3"] and b.finished == []  # the older one is not worth a word any more
+    await b.answer(A + "3")
+    await b.answer(B)
+    assert b.sent == [A, A + "3", B]
+    assert b.all == [[(A + "3", OK), (B, OK)]] and b.e._all is None
+
+
+async def test_all_leaves_a_waiting_block_alone_that_it_does_not_replace():
+    b = Bench(C, A)
+    await b.submit(0)
+    await b.submit(0)
+    b.write(A)  # the text has no d3 any more
+    await b.press_all()
+    await b.answer(C)
+    assert b.sent == [C, C]
+    await b.answer(C)
+    assert b.sent == [C, C, A] and [body for body, _, _ in b.finished] == [C]
+
+
+async def test_a_newer_block_wins_if_all_has_not_sent_its_slot_yet():
+    b = Bench(SYNTH, A, B)
+    await b.press_all()
+    b.write(SYNTH, A + "2", B)
+    await b.submit(1)
+    assert b.sent == [SYNTH, A + "2"]  # at once
+    await b.answer(A + "2", BAD)
+    await b.answer(SYNTH)
+    assert b.sent == [SYNTH, A + "2", B]
+    await b.answer(B)
+    assert b.all == [[(SYNTH, OK), (B, OK)]] and b.e.rejected == {1: (0, 2)}
+
+
+async def test_a_newer_block_wins_if_all_has_sent_its_slot_already():
+    b = Bench(A, B)
+    await b.press_all()
+    b.write(A + "2", B)
+    await b.submit(0)
+    assert b.sent == [A]
+    await b.answer(A, BAD)
+    assert b.sent == [A, A + "2", B] or b.sent == [A, B, A + "2"]
+    await b.answer(A + "2")
+    await b.answer(B)
+    assert b.finished == [(A + "2", 0, OK)] and b.all == [[(B, OK)]] and b.e.rejected == {}
+
+
+async def test_pressed_again_only_the_newest_text_waits():
+    b = Bench(A, B)
+    await b.press_all()
+    for n in "234":
+        b.write(A + n, B)
+        await b.press_all()
+    assert b.sent == [A]
+    await b.answer(A, BAD)
+    await b.answer(B)
+    assert b.sent == [A, B, A + "4"] and b.all == [] and b.answered == []  # the second one tells it all
+    await b.answer(A + "4")
+    await b.answer(B)
+    assert b.sent == [A, B, A + "4", B] and b.all == [[(A + "4", OK), (B, OK)]]
+
+
+async def test_a_block_evaluated_after_the_second_press_wins_over_both():
+    b = Bench(SYNTH, A)
+    await b.press_all()
+    await b.press_all()
+    b.write(SYNTH, A + "2")
+    await b.submit(1)
+    await b.answer(A + "2")
+    await b.answer(SYNTH)
+    await b.answer(SYNTH)
+    assert b.sent == [SYNTH, A + "2", SYNTH] and b.e._all is None
+
+
+async def test_hush_cancels_all_that_is_not_sent():
+    b = Bench(SYNTH, A)
+    await b.press_all()
+    await b.press_all()
+    b.e.drop_for_hush()
+    await b.answer(SYNTH)
+    assert b.sent == [SYNTH] and b.all == [] and b.e._all is None
+    assert b.on_way == [[], [SYNTH]]  # and nothing is shown over the hush's own message
+    await b.submit(1)
+    assert b.sent == [SYNTH, A]
+    b.e.drop_for_hush()
+    await b.press_all()  # waits for that one
+    b.e.drop_for_hush()
+    await b.answer(A)
+    assert b.sent == [SYNTH, A] and b.all == [] and b.e._all is None
+
+
+async def test_after_a_hush_a_load_that_fails_is_still_told():
+    b = Bench(SYNTH, A)
+    await b.press_all()
+    b.e.drop_for_hush()
+    await b.answer(SYNTH, BAD)
+    assert b.all == [[(SYNTH, BAD)]] and b.e.rejected == {0: (0, 2)}
+
+
+async def test_the_marks_of_all_follow_the_text():
+    b = Bench(A, B)
+    await b.press_all()
+    b.write(C, A, B)
+    await b.answer(A, BAD)
+    b.write(C, A, B + "x")
+    await b.answer(B, BAD)
+    assert b.answered == [(A, 1, BAD), (B, None, BAD)] and b.e.rejected == {1: (0, 2)}
+
+
+async def test_a_synth_that_is_right_already_loses_its_mark():
+    b = Bench(SYNTH)
+    await b.submit(0)
+    await b.answer(SYNTH, BAD)
+
+    async def nothing_to_do(blocks, may_send, report):
+        report(blocks[0], Outcome(True, "ok", unchanged=True))
+
+    b.e._evaluate_all = nothing_to_do
+    await b.press_all()
+    assert b.e.rejected == {} and b.sent == [SYNTH]
+
+
+async def test_what_all_shows_while_it_goes_on():
+    two = 'synth 2 "b"'
+    b = Bench(SYNTH, two, A)
+    await b.press_all()
+    assert b.on_way == [[], [SYNTH], [SYNTH, two]]
+    await b.answer(SYNTH)
+    assert b.on_way[-1] == [two]
+    await b.answer(two)
+    assert b.on_way[-1] == [A]
+
+
+async def test_there_must_be_something_to_play():
+    assert not Bench().e.submit_all()
+    assert not Bench("-- note", "hush").e.submit_all()
+
+
+async def test_slots_are_free_again_after_all_of_it_fails():
+    b = Bench(A)
+    await b.press_all()
+    b.pending.pop(A).set_exception(RuntimeError("bug"))
+    await b.turn()
+    with pytest.raises(RuntimeError):
+        await b.tasks[0]
+    await b.submit(0)
+    assert b.sent == [A, A] and b.e._all is None
+
+
+def test_set_text_says_where_the_blocks_went():
+    b = Bench(A, B, C)
+    assert b.e.set_text("\n\n".join([C, A + "x", B, C])) == {1: 2, 2: 3}

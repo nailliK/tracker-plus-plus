@@ -350,7 +350,7 @@ async def test_eval_synth_waits_for_the_event(fake, session):
 
     fake.handlers["synth"] = accept
     out = await session.eval_block(b)
-    assert out == Outcome(True, "synth 4 ok")
+    assert out == Outcome(True, "synth 4: glass_pad, 3 voices")
     assert fake.sent == [("synth", 4, 3, "glass_pad")]
     assert session.library.synths[0]["name"] == "glass_pad"
 
@@ -388,9 +388,9 @@ async def test_a_second_load_of_a_slot_that_is_busy(fake, session):
     fake.handlers["synth"] = lambda args, body: replies.pop(0)
     first = asyncio.create_task(session.eval_block(one))
     await settle(lambda: fake.sent)
-    assert await session.eval_block(two) == Outcome(False, "slot 2 is loading")
+    assert await session.eval_block(two) == Outcome(False, "synth 2: slot 2 is loading")
     session.on_event(event("synth", slot=2, ok=1, engine="FAT", patch="X", name="x", voices=4))
-    assert await first == Outcome(True, "synth 2 ok")
+    assert await first == Outcome(True, "synth 2: x, 4 voices")
 
 
 async def test_waits_for_different_slots_are_independent(fake, session):
@@ -399,7 +399,7 @@ async def test_waits_for_different_slots_are_independent(fake, session):
     second = asyncio.create_task(session.eval_block(two))
     await settle(lambda: len(fake.sent) == 2)
     session.on_event(event("synth", slot=2, ok=1, engine="E", patch="Y", name="y", voices=4))
-    assert await second == Outcome(True, "synth 2 ok")
+    assert await second == Outcome(True, "synth 2: y, 4 voices")
     assert not first.done()
     session.on_event(event("synth", slot=1, ok=1, engine="E", patch="X", name="x", voices=4))
     assert (await first).ok
@@ -594,7 +594,7 @@ async def test_one_event_ends_one_load_the_oldest(fake, session):
     second = asyncio.create_task(session.eval_block(y))
     await settle(lambda: len(fake.sent) == 2)
     session.on_event(event("synth", slot=2, ok=1, engine="E", patch="X", name="x", voices=4))
-    assert await first == Outcome(True, "synth 2 ok")
+    assert await first == Outcome(True, "synth 2: x, 4 voices")
     gate.set()
     await asyncio.sleep(0.02)
     assert not second.done()
@@ -615,7 +615,7 @@ async def test_a_late_event_of_an_earlier_load_is_not_credited(fake, session):
     await asyncio.sleep(0.02)
     assert not second.done()
     session.on_event(event("synth", slot=2, ok=1, engine="E", patch="Y", name="y", voices=4))
-    assert await second == Outcome(True, "synth 2 ok")
+    assert await second == Outcome(True, "synth 2: y, 4 voices")
 
 
 async def test_a_late_event_with_another_voice_count_is_not_credited(fake, session):
@@ -730,7 +730,20 @@ async def test_the_whole_wait_for_a_busy_slot_is_one_time_limit(fake, session):
 async def test_eval_block_reports_busy(fake, session):
     (b,) = blocks_of('synth 2 "x"')
     fake.handlers["synth"] = lambda args, body: err(code="busy", msg="slot 2 is loading")
-    assert await session.eval_block(b) == Outcome(False, "slot 2 is loading")
+    assert await session.eval_block(b) == Outcome(False, "synth 2: slot 2 is loading")
+    fake.handlers["synth"] = lambda args, body: err(code="busy", msg="synth 2 is still loading")
+    assert await session.eval_block(b) == Outcome(False, "synth 2 is still loading")
+
+
+async def test_one_voice_and_a_refused_patch(fake, session):
+    (b,) = blocks_of('synth 2 "x"')
+    fake.handlers["synth"] = lambda args, body: (
+        asyncio.get_running_loop().call_soon(session.on_event, event("synth", slot=2, ok=1, name="x", voices=1)),
+        ok(),
+    )[1]
+    assert (await session.eval_block(b)).message == "synth 2: x, 1 voice"
+    fake.handlers["synth"] = lambda args, body: err(code="check", msg="no patch 'x'")
+    assert (await session.eval_block(b)).message == "synth 2: no patch 'x'"
 
 
 async def test_after_a_restart_the_synths_are_loaded_again(fake, session):
@@ -800,6 +813,53 @@ async def test_eval_all_stops_at_a_timeout(fake, session):
     assert fake.commands() == ["eval", "status"]
     assert [o.ok for _, o in results] == [False, False, False]
     assert [o.message for _, o in results][1:] == ["Not sent: the Tracker did not answer"] * 2
+
+
+async def test_eval_all_ends_when_the_link_is_lost(fake, session):
+    blocks = blocks_of('synth 1 "x"\n\nd1 $ s "a"\n\nd2 $ s "b"')
+    fake.handlers["eval"] = lambda args, body: ok(slot=1)
+    await loaded(fake, session)
+    fake.sent.clear()
+    task = asyncio.create_task(session.eval_all(blocks))
+    await ticks()
+    session.disconnected()  # and the next connection is there already
+    assert [o.message for _, o in await asyncio.wait_for(task, 1)] == [DOWN] * 3
+    assert fake.commands() == ["synth"]
+
+
+async def test_eval_all_asks_before_each_request_and_reports_each_outcome_at_once(fake, session):
+    text = 'setcps 1\n\nsynth 1 "a"\n\nsynth 2 "x"\n\nd1 $ s "a"\n\nd2 $ s "b"\n\njumpMod $ s "c"\n\nnonsense'
+    blocks = blocks_of(text)
+    await loaded(fake, session, (1, "E", "a", 4))
+    fake.handlers["eval"] = lambda args, body: ok(cps=1) if "cps" in body else ok(slot=1)
+    fake.sent.clear()
+    reported, refused = [], {blocks[3].body}
+    task = asyncio.create_task(
+        session.eval_all(
+            blocks,
+            may_send=lambda b: b.body not in refused,
+            report=lambda b, o: reported.append((b.body, o.ok, o.unchanged)),
+        )
+    )
+    await ticks()
+    assert fake.commands() == ["eval", "synth"]
+    assert reported == [("nonsense", False, False), ("setcps 1", True, False), ('synth 1 "a"', True, True)]
+    refused.add(blocks[4].body)
+    session.on_event(synth_ok(2, "x"))
+    results = await asyncio.wait_for(task, 1)
+    assert [b.body for b, _ in results] == ["setcps 1", 'synth 2 "x"', 'jumpMod $ s "c"', "nonsense"]
+    assert fake.sent[2:] == [("eval", 'jumpMod $ s "c"')]  # no slot: the device says what is wrong
+
+
+async def test_a_load_that_waits_for_another_asks_again_before_it_is_sent(fake, session):
+    other = await other_load(fake, session)
+    allowed = [True]
+    task = asyncio.create_task(session.eval_all(blocks_of('synth 1 "a"'), may_send=lambda b: allowed[0]))
+    await ticks()
+    allowed[0] = False
+    session.on_event(synth_ok(1, "b"))
+    assert await asyncio.wait_for(task, 1) == [] and (await other).ok
+    assert fake.sent == []
 
 
 # ---- what the synths are, in every order of events and replies ---------------------------------
@@ -1060,7 +1120,7 @@ async def test_when_the_load_that_made_it_busy_fails_the_slot_is_asked_for(fake,
     assert fake.commands().count("synth") == (1 if kept else 2)
     if not kept:
         session.on_event(synth_ok(1, "a"))
-    assert [o.message for _, o in await asyncio.wait_for(task, 1)] == ["synth 1 ok"]
+    assert [o.message for _, o in await asyncio.wait_for(task, 1)] == ["synth 1: a, 4 voices"]
 
 
 async def other_load(fake, session, *replies):
@@ -1088,7 +1148,7 @@ async def test_eval_all_waits_for_our_other_load_and_loads_again(fake, session):
     await ticks()
     assert fake.sent == [("synth", 1, 0, "a")]
     session.on_event(synth_ok(1, "a"))
-    assert [o.message for _, o in await asyncio.wait_for(task, 1)] == ["synth 1 ok", "d1 ok"]
+    assert [o.message for _, o in await asyncio.wait_for(task, 1)] == ["synth 1: a, 4 voices", "d1 ok"]
     assert fake.commands() == ["synth", "eval"] and (await other).ok
 
 
@@ -1097,7 +1157,7 @@ async def test_eval_all_does_not_repeat_our_other_load_of_the_same_patch(fake, s
     task = asyncio.create_task(session.eval_all(blocks_of(BACK.replace('synth 1 "a"', 'synth 1 "b"'))))
     await ticks()
     session.on_event(synth_ok(1, "b"))
-    assert [o.message for _, o in await asyncio.wait_for(task, 1)] == ["synth 1 ok", "d1 ok"]
+    assert [o.message for _, o in await asyncio.wait_for(task, 1)] == ["synth 1: b, 4 voices", "d1 ok"]
     assert fake.commands() == ["eval"] and (await other).ok
 
 
@@ -1115,7 +1175,7 @@ async def test_eval_all_when_our_other_load_fails(fake, session, kept):
     if not kept:
         assert "eval" not in fake.commands()
         session.on_event(synth_ok(1, "a"))
-    assert [o.message for _, o in await asyncio.wait_for(task, 1)] == ["synth 1 ok", "d1 ok"]
+    assert [o.message for _, o in await asyncio.wait_for(task, 1)] == ["synth 1: a, 4 voices", "d1 ok"]
     assert (await other).message == "synth 1: no memory"
 
 
@@ -1401,6 +1461,40 @@ def test_lit_spans_of_identical_blocks_use_the_one_with_the_marker(session):
     assert spans == [(blocks[1].start + 7, blocks[1].start + 9, 50)]
 
 
+def test_lit_spans_of_short_steps_that_are_just_over(session):
+    blocks = blocks_of('d1 $ s "bd"')
+    h = fnv1a(blocks[0].body)
+    put(session, 1, hash=h)
+    m = lit(1000, LitStep(1, h, 7, 9, 930, 20), LitStep(1, h, 7, 9, 920, 20))  # 70 and 80 ms ago
+    assert session.lit_spans(m, blocks) == [(7, 9, 0)]
+
+
+@pytest.mark.parametrize("slot", [None, {"muted": True}, {"state": "stopped"}, {"state": "queued"}])
+def test_no_lit_spans_of_a_slot_that_does_not_sound(session, slot):
+    blocks = blocks_of('d1 $ s "bd"')
+    h = fnv1a(blocks[0].body)
+    if slot is not None:
+        put(session, 1, hash=h, **slot)
+    assert session.lit_spans(lit(0, LitStep(1, h, 7, 9, 0, 50)), blocks) == []
+
+
+def test_the_work_per_lit_event_does_not_grow_with_the_steps(session):
+    blocks = blocks_of("\n\n".join(f'd{i % 8 + 1} $ s "bd*{i}"' for i in range(1000)))
+    for n in range(1, 9):
+        put(session, n, hash=fnv1a(blocks[n - 1].body))
+
+    def fastest(steps):
+        m = lit(0, *(LitStep(i % 8 + 1, fnv1a(blocks[i % 8].body), 8, 10, 0, 50) for i in range(steps)))
+        times = []
+        for _ in range(20):
+            start = time.perf_counter()
+            assert len(session.lit_spans(m, blocks)) == steps
+            times.append(time.perf_counter() - start)
+        return min(times)
+
+    assert fastest(32) < 6 * fastest(1)  # going through all blocks for each step: about 32 times
+
+
 # ---- the real link ----------------------------------------------------------------------------
 
 
@@ -1438,7 +1532,7 @@ async def test_with_the_link_and_the_simulator(sim):
         text = 'setcps 1\n\nsynth 5 "' + patch + '"\n\nd1 $ s "' + session.library.instruments[0]["name"] + '*4"'
         blocks = blocks_of(text)
         results = await session.eval_all(blocks)
-        assert [o.message for _, o in results] == ["1 cps", "synth 5 ok", "d1 ok"]
+        assert [o.message for _, o in results] == ["1 cps", f"synth 5: {first['name']}, 4 voices", "d1 ok"]
         pattern = blocks[-1]
         await link.request("lit", "on")
         marker = await settle(lambda: session.marker(pattern, blocks) in ("queued", "playing") and session.marker(pattern, blocks), 5)
@@ -1492,7 +1586,13 @@ async def test_names_the_device_shortens_differently_load_and_stay_loaded(sim):
         text = 'synth 1 "Café Pad" 3\n\nsynth 2 "Warm.patch"\n\nsynth 3 "Ünïcode Löng Pätch"\n\nsynth 4 "fat/a/b"\n\nd1 $ s "syn1"'
         blocks = blocks_of(text)
         results = await session.eval_all(blocks)
-        assert [o.message for _, o in results] == ["synth 1 ok", "synth 2 ok", "synth 3 ok", "synth 4 ok", "d1 ok"]
+        assert [o.message for _, o in results] == [
+            "synth 1: caf___pad, 3 voices",
+            "synth 2: warm, 4 voices",
+            "synth 3: __n__code_l__ng, 4 voices",
+            "synth 4: a_b, 4 voices",
+            "d1 ok",
+        ]
         assert sent.count("synth") == 4
         sent.clear()
         await session.eval_all(blocks)  # all right already: nothing is loaded again

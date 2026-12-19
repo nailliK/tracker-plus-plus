@@ -16,12 +16,14 @@ from functools import lru_cache
 from typing import Literal
 
 from tracker_live.document import Block, byte_to_char, fnv1a, last_patterns, parse_synth
+from tracker_live.lighting import LEAST_MS
 from tracker_live.link import LinkDown, Reply, RequestTimeout
 from tracker_live.protocol import Message
 
 Marker = Literal["playing", "queued", "edited", "muted", "error"]
 
 NOT_CONNECTED = "Not connected to a Tracker"
+NOT_SENT = "Not sent: the Tracker did not answer"
 SYNTH_TIMEOUT = 10.0  # seconds to wait for a patch to load
 
 _log = logging.getLogger(__name__)
@@ -57,6 +59,8 @@ class Outcome:
     span: tuple[int, int] | None = None  # chars within block.body
     # Not ok because there was no answer, which says nothing about the block. (Not part of `==`.)
     unanswered: bool = field(default=False, compare=False)
+    # A synth that was right already, so that nothing was sent. (Nor is this.)
+    unchanged: bool = field(default=False, compare=False)
 
 
 @dataclass
@@ -135,6 +139,25 @@ def _failure(reply: Reply, body: str | None = None) -> Outcome:
     pos = _POS.match(f.get("pos", ""))
     span = _span(body, (int(pos[1]), int(pos[2]))) if pos and body is not None else None
     return Outcome(False, f.get("msg") or f.get("code") or "The Tracker refused it", span)
+
+
+def _loaded(slot: int, entry: dict[str, str]) -> str:
+    voices = entry.get("voices", "")
+    count = f", {voices} voice{'' if voices == '1' else 's'}" if voices else ""
+    return f"synth {slot}: {entry.get('name', 'loaded')}{count}"
+
+
+def _refused_load(slot: int, reply: Reply) -> Outcome:
+    message = _failure(reply).message
+    return Outcome(False, message if message.startswith(f"synth {slot} ") else f"synth {slot}: {message}")
+
+
+def _always(block: Block) -> bool:
+    return True
+
+
+def _nobody(block: Block, outcome: Outcome) -> None:
+    pass
 
 
 class Session:
@@ -371,7 +394,7 @@ class Session:
 
     # ---- what the editor asks for --------------------------------------------------------------
 
-    async def _attempt(self, action: Callable[[], Awaitable[Outcome]]) -> tuple[Outcome, bool]:
+    async def _attempt[T](self, action: Callable[[], Awaitable[T]]) -> tuple[T | Outcome, bool]:
         """The outcome of `action`, or why it failed, and whether the Tracker didn't answer in time."""
         try:
             return await action(), False
@@ -429,11 +452,23 @@ class Session:
             line = parse_synth(b.body)
         except ValueError as e:
             return Outcome(False, str(e))
-        return await self._load_synth(line.slot, line.name, line.voices)
+        outcome = await self._load_synth(line.slot, line.name, line.voices)
+        assert outcome is not None  # nothing keeps it from being sent
+        return outcome
 
-    async def _load_synth(self, slot: int, name: str, voices: int | None, patient: bool = False) -> Outcome:
+    async def _load_synth(
+        self,
+        slot: int,
+        name: str,
+        voices: int | None,
+        patient: bool = False,
+        may_send: Callable[[], bool] = lambda: True,
+    ) -> Outcome | None:
         """Load a patch and wait for the event. `patient`: if another load of the slot is under way, wait for
-        its end and load only if the slot then doesn't hold what is asked. All of it within `synth_timeout`."""
+        its end and load only if the slot then doesn't hold what is asked. All of it within `synth_timeout`.
+
+        `may_send` is asked right before each request. If it says no, there is no outcome.
+        """
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.synth_timeout
         epoch = self._epoch
@@ -454,9 +489,11 @@ class Session:
                 if self._loading(slot):
                     continue  # one more load began meanwhile
                 if epoch == self._epoch and self._has_synth(slot, name, voices):
-                    return Outcome(True, f"synth {slot} ok")
+                    return Outcome(True, _loaded(slot, self._synth(slot)))
             if epoch != self._epoch:
                 raise LinkDown(NOT_CONNECTED)
+            if not may_send():
+                return None
             # Register before asking: the event may come at once.
             load = _Load(loop.create_future(), loop.create_future(), name, voices)
             self._loads.setdefault(slot, []).append(load)
@@ -488,10 +525,10 @@ class Session:
                 self._maybe_loading.discard(slot)
                 self._synths_heard[slot] = False
             if reply.fields.get("code") != "busy" or epoch != self._epoch:
-                return _failure(reply)
+                return _refused_load(slot, reply)
             self._maybe_loading.add(slot)
             if not patient:
-                return _failure(reply)
+                return _refused_load(slot, reply)
             # Only an event from now on can be the end of the load that made the slot busy.
             seen: asyncio.Future[Message] = loop.create_future()
             self._observers.setdefault(slot, []).append(seen)
@@ -504,23 +541,44 @@ class Session:
                     self._observers[slot].remove(seen)
             waited = True
         if event.fields.get("ok") == "1":
-            return Outcome(True, f"synth {slot} ok")
+            return Outcome(True, _loaded(slot, event.fields))
         return Outcome(False, f"synth {slot}: {event.fields.get('err') or 'the load failed'}")
 
-    async def eval_all(self, blocks: list[Block]) -> list[tuple[Block, Outcome]]:
-        """Tempo, then synth loads (waited for), then the last block of each dN. Stops at a timeout."""
+    async def eval_all(
+        self,
+        blocks: list[Block],
+        may_send: Callable[[Block], bool] = _always,
+        report: Callable[[Block, Outcome], None] = _nobody,
+    ) -> list[tuple[Block, Outcome]]:
+        """Tempo, then synth loads (waited for), then the last block of each dN.
+
+        Stops when a reply doesn't come in time or the connection is lost. `may_send` is asked right before
+        each request; a block that it refuses is left out. `report` gets each outcome as soon as it is known,
+        and also those of the synths that were right already, which are not in the result.
+        """
         results: dict[int, Outcome] = {}
         index = {id(b): i for i, b in enumerate(blocks)}
         timed_out = False
+        stopped = ""  # why nothing more is sent
 
-        async def run(b: Block, action: Callable[[], Awaitable[Outcome]]) -> None:
-            nonlocal timed_out
-            results[index[id(b)]], late = await self._attempt(action)
-            timed_out = timed_out or late
+        def done(b: Block, outcome: Outcome) -> None:
+            results[index[id(b)]] = outcome
+            report(b, outcome)
+
+        async def run(b: Block, action: Callable[[], Awaitable[Outcome | None]]) -> None:
+            nonlocal timed_out, stopped
+            outcome, late = await self._attempt(action)
+            if outcome is None:
+                return
+            if outcome.message == NOT_CONNECTED:
+                stopped = NOT_CONNECTED
+            elif late:
+                timed_out, stopped = True, stopped or NOT_SENT
+            done(b, outcome)
 
         for b in blocks:
             if b.kind == "other":
-                results[index[id(b)]] = Outcome(False, "Not a statement the Tracker understands")
+                done(b, Outcome(False, "Not a statement the Tracker understands"))
         loads: dict[int, tuple[Block, str, int | None]] = {}
         for b in blocks:
             if b.kind != "synth":
@@ -528,42 +586,59 @@ class Session:
             try:
                 line = parse_synth(b.body)
             except ValueError as e:
-                results[index[id(b)]] = Outcome(False, str(e))
+                done(b, Outcome(False, str(e)))
                 continue
             loads[line.slot] = (b, line.name, line.voices)
         setcps = [b for b in blocks if b.kind == "setcps"][-1:]
-        patterns = last_patterns(blocks)
+        last = {id(b) for b in last_patterns(blocks)}
+        # Also those without a slot number: the device says what is wrong with them.
+        patterns = [b for b in blocks if b.kind == "pattern" and (b.slot is None or id(b) in last)]
 
-        if setcps:
-            await run(setcps[0], lambda: self._eval(setcps[0]))
-        if not timed_out:
+        for b in setcps:
+            if may_send(b):
+                await run(b, lambda: self._eval(b))
+        if not stopped:
+            epoch = self._epoch
             await self._learn_synths(slot for slot in loads if not self._loading(slot))
+            if epoch != self._epoch:
+                stopped = NOT_CONNECTED
         # Compared only now, so that events that came meanwhile count.
-        loads = {
-            slot: load
-            for slot, load in loads.items()
-            if self._loading(slot) or not self._has_synth(slot, load[1], load[2])
+        right = {
+            slot
+            for slot, (_, name, voices) in loads.items()
+            if not self._loading(slot) and self._has_synth(slot, name, voices)
         }
+        for slot in right:
+            report(loads.pop(slot)[0], Outcome(True, _loaded(slot, self._synth(slot)), unchanged=True))
         planned = [*setcps, *(b for b, _, _ in loads.values()), *patterns]
-        if not timed_out:
+        if not stopped:
             await asyncio.gather(
                 *(
-                    run(b, lambda s=slot, n=name, v=voices: self._load_synth(s, n, v, patient=True))
+                    run(
+                        b,
+                        lambda b=b, s=slot, n=name, v=voices: self._load_synth(
+                            s, n, v, patient=True, may_send=lambda: may_send(b)
+                        ),
+                    )
                     for slot, (b, name, voices) in loads.items()
                 )
             )
-        if not timed_out:
-            for b in patterns:
-                await run(b, lambda b=b: self._eval(b))
-                if timed_out:
-                    break
+        for b in patterns:
+            if stopped:
+                break
+            if may_send(b):
+                await run(b, lambda: self._eval(b))
         if timed_out:
             await self._look()
-        for b in planned:
-            results.setdefault(
-                index[id(b)], Outcome(False, "Not sent: the Tracker did not answer", unanswered=True)
-            )
+        if stopped:
+            for b in planned:
+                if index[id(b)] not in results:
+                    done(b, Outcome(False, stopped, unanswered=True))
         return [(blocks[i], results[i]) for i in sorted(results)]
+
+    def _synth(self, slot: int) -> dict[str, str]:
+        """What the library says the slot holds."""
+        return next((s for s in self.library.synths if s.get("slot") == str(slot)), {})
 
     def _has_synth(self, slot: int, name: str, voices: int | None) -> bool:
         """Whether the slot is known to hold this now. False also if what it holds is unknown."""
@@ -647,33 +722,46 @@ class Session:
             return None
         return _span(b.body, slot.error_pos)
 
+    def sounds(self, slot: int | None) -> bool:
+        """Whether a pattern slot plays and isn't muted."""
+        known = self.slots.get(slot) if slot is not None else None
+        return known is not None and known.state == "playing" and not known.muted
+
     def lit_spans(self, m: Message, blocks: list[Block]) -> list[tuple[int, int, int]]:
-        """(start, end, ms to stay lit) in the document, for the steps that are not over."""
+        """(start, end, ms to stay lit) in the document, for steps of slots that sound.
+
+        Steps that are over are left out, but not those that could be too short to be seen: they have 0 ms.
+        """
         try:
             now = int(m.fields["now"])
         except (KeyError, ValueError):
             return []
+        mine: dict[int, list[Block]] = {step.slot: [] for step in m.lit if self.sounds(step.slot)}
+        for b in blocks:
+            if b.kind == "pattern" and b.slot in mine:
+                mine[b.slot].append(b)
+        found: dict[tuple[int, int], Block | None] = {}
         spans = []
         for step in m.lit:
-            left = ((step.at + step.dur - now + 0x80000000) & 0xFFFFFFFF) - 0x80000000
-            if left <= 0:
+            if step.slot not in mine:
                 continue
-            b = self._block_of(step.slot, step.hash, blocks)
-            if b is None:
+            left = ((step.at + step.dur - now + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+            if left <= 0 and left + LEAST_MS - step.dur <= 0:
+                continue
+            version = (step.slot, step.hash)
+            if version not in found:
+                found[version] = self._block_of(step.slot, step.hash, mine[step.slot])
+            if (b := found[version]) is None:
                 continue
             a, z = byte_to_char(b.body, step.start), byte_to_char(b.body, step.end)
             if z > a:
-                spans.append((b.start + a, b.start + z, left))
+                spans.append((b.start + a, b.start + z, max(left, 0)))
         return spans
 
-    def _block_of(self, slot: int, h: int, blocks: list[Block]) -> Block | None:
-        mine = [x for x in blocks if x.kind == "pattern" and x.slot == slot and _hash(x.body) == h]
-        if not mine:
-            return None
-        known = self.slots.get(slot)
-        if known:
-            shown = self._shown(known, [x for x in blocks if x.kind == "pattern" and x.slot == slot])
-            for x in reversed(mine):
-                if id(x) in shown:
-                    return x
-        return mine[-1]
+    def _block_of(self, slot: int, h: int, mine: list[Block]) -> Block | None:
+        """The block of a slot that has this hash. Of several, the one with the marker."""
+        same = [x for x in mine if _hash(x.body) == h]
+        if len(same) > 1:
+            shown = self._shown(self.slots[slot], mine)
+            same = [x for x in same if id(x) in shown] or same
+        return same[-1] if same else None

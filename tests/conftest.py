@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import subprocess
+from functools import partial
 from pathlib import Path
 
 import pytest
+from desk import at_the_simulator
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -21,3 +23,10 @@ def built():
         return done[target]
 
     return build
+
+
+@pytest.fixture
+def desk(built, tmp_path):
+    """`async with desk(*simulator_options, text=...) as d`: the app, connected to a simulator of its own."""
+    built("tracker-sim")
+    return partial(at_the_simulator, tmp_path)
