@@ -238,7 +238,7 @@ All reply `ok`. Muting an empty slot is allowed and is remembered.
 < @20 ok
 > 21 silence 4
 < @21 ok
-< @! slot n=4 state=stopped hash=00000000 next=00000000 muted=1
+< @! slot slot=4 state=stopped hash=00000000 next=00000000 muted=1
 > 22 hush
 < @22 ok
 > 23 lit on
@@ -324,13 +324,13 @@ events.
 
 | Type | Fields | When |
 |---|---|---|
-| `slot` | `n`, `state`, `hash`, `next`, `muted`, optional `err`, `pos` | Any change of a pattern slot's state: new version started, stopped, queued, muted, or a failure while playing |
+| `slot` | `slot`, `state`, `hash`, `next`, `muted`, optional `err`, `pos` | Any change of a pattern slot's state: new version started, stopped, queued, muted, or a failure while playing |
 | `synth` | `slot`, `ok`, then `engine`, `patch`, `name`, `voices` if `ok=1`; `err` if `ok=0` | A patch load ended |
 | `library` | none | Instruments or synths changed: fetch the lists again |
 | `warn` | `code`, optional `slot`, `msg` | Something was dropped or ignored |
 | `lit` | `now`, `steps` | Steps sounded (section 7) |
 
-- `slot`: `n` is the pattern slot; the other fields are as in `status`. When a
+- `slot`: `slot` is the pattern slot; the other fields are as in `status`. When a
   pattern fails while playing, the device goes back to the last version that
   played well (without a gap) and sends this event with `err` (and `pos`, if
   known, in the body of the version that failed, identified by `hash`).
@@ -343,8 +343,8 @@ events.
 - `synth` failure example: `@! synth slot=4 ok=0 err="no patch 'x'"`.
 
 ```
-@! slot n=4 state=playing hash=9c1f02aa next=00000000 muted=0
-@! slot n=4 state=playing hash=58ea5612 next=00000000 muted=0 err="chord not found" pos=3:9
+@! slot slot=4 state=playing hash=9c1f02aa next=00000000 muted=0
+@! slot slot=4 state=playing hash=58ea5612 next=00000000 muted=0 err="chord not found" pos=3:9
 @! library
 @! warn code=voices slot=4 msg="dropped oldest note"
 ```
@@ -397,8 +397,11 @@ address a synth slot as `synN`.
   before it sends the next request.
 - A line whose id is missing or invalid cannot be answered: the device ignores
   it (discarding to the next LF) and the host will time out.
-- A line that is valid but for an unknown command gets `err code=unknown`; if it
-  had no body, nothing needs to be discarded.
+- A line that is valid but for an unknown command gets `err code=unknown`. The
+  device cannot know whether a body follows or how long it is, so it reads only
+  that line. Anything after the LF is read as new request lines (and, if it was
+  a body, will most likely draw further errors or be ignored). Nothing is
+  discarded.
 - The first byte of the device's output may be preceded by log lines; the host
   ignores them.
 
@@ -412,8 +415,8 @@ address a synth slot as `synN`.
 > 3 eval 13
 > d1 $ s "bd*4"
 < @3 ok slot=1 hash=f5841df5
-< @! slot n=1 state=queued hash=00000000 next=f5841df5 muted=0
-< @! slot n=1 state=playing hash=f5841df5 next=00000000 muted=0
+< @! slot slot=1 state=queued hash=00000000 next=f5841df5 muted=0
+< @! slot slot=1 state=playing hash=f5841df5 next=00000000 muted=0
 < @! lit now=2000 steps=1:f5841df5:8-12:2010:125
 > 4 hush
 < @4 ok

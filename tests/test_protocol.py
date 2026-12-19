@@ -60,7 +60,7 @@ def test_parse_invalid_utf8_is_replaced():
 
 
 def test_parse_event():
-    m = parse_line(b'@! slot n=4 state=playing hash=9c1f02aa err="boom"')
+    m = parse_line(b'@! slot slot=4 state=playing hash=9c1f02aa err="boom"')
     assert (m.kind, m.id, m.name) == ("event", None, "slot")
     assert m.fields["err"] == "boom"
     assert parse_line(b"@! library") == Message("event", None, "library", {})
