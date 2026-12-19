@@ -2,6 +2,8 @@
 
 Status: approved 2026-12-18. Updated while planning: a failing pattern now falls
 back without a gap, and long sessions are covered (both under Engine changes).
+Updated 2026-12-19 to match what was built: colours, completion, recovery, requests
+without a reply, chords and `arp`.
 
 Items marked **[decided]** were chosen by Killian. Items marked **[call]** were
 filled in by Claude and are open to correction.
@@ -166,7 +168,7 @@ In a file, Cycles' own firmware wouldn't understand this line **[call]**.
 | `^C` / `^V` / `^U` | Copy / paste / cut (the line if nothing is selected) |
 | `^O` / `^R` | Save / open |
 | `^G` | Help |
-| `^X` | Exit |
+| `^X` | Exit (`^Q` does the same) |
 
 The main keys were shown to Killian in mockups; the rest are **[call]**. `^A`,
 `^E` and `^K` differ from nano's meanings on purpose.
@@ -182,6 +184,9 @@ The main keys were shown to Killian in mockups; the rest are **[call]**. `^A`,
   right patch and voice count are skipped, so it doesn't cut them mid-set. `^E`
   on a `synth` line always reloads. If a load fails, the rest still goes ahead
   and the failure is shown **[call]**.
+- **Colours** are only the terminal's own: its default ones and its named ones, so
+  they follow its theme. With `NO_COLOR` the shapes (reverse, bold, underline) tell
+  things apart.
 - **Between blocks**, `^E` uses the block directly above the cursor **[call]**.
 - **Slot markers** at the right edge of a block's first line:
   `▶ playing`, `… queued` (accepted, starts at the next cycle), `● edited`
@@ -202,11 +207,17 @@ The main keys were shown to Killian in mockups; the rest are **[call]**. `^A`,
 - **Autocomplete** opens while typing:
   - inside `s "..."` / `sound "..."`: instruments and patches in synth slots;
   - inside `synth N "..."`: every patch on the card;
+  - behind a chord's quote (`c'`): chord names, with their notes;
+  - inside `arp "..."`: the modes;
   - elsewhere: Tidal functions and controls.
 
-  It never blocks typing, and Enter always inserts a new line **[call]**.
+  Only typing opens it. Up and Down choose, Tab inserts, Escape closes. It never
+  blocks typing, and Enter always inserts a new line **[call]**.
 - **Saving** writes to a temporary file and renames it. Unsaved text is also
-  kept in a recovery file, offered on the next start.
+  kept in a recovery file. If the editor ended without saving, the next one that
+  opens the same document asks whether to recover the text. Yes puts it in the
+  editor, where `^Z` brings the file's text back. No deletes it. Escape keeps it
+  for the next time.
 - **Exit** asks about unsaved changes. If something is playing it asks whether
   to stop the music or leave it playing **[call]**.
 
@@ -222,7 +233,7 @@ With no Tracker the editor still opens and keeps looking for one.
 
 ## The protocol
 
-`docs/protocol.md` will hold the full definition. This section fixes its shape.
+`docs/protocol.md` holds the full definition. This section fixes its shape.
 
 It extends the line-based console in Polyend's Tracker CE firmware: USB CDC
 serial, and every device line meant for the host starts with `@`. Any other
@@ -235,7 +246,7 @@ in bytes, followed by exactly that many bytes:
 > 17 eval 34\n
 > d4 $ n "<0 3 7 10>" # s "glasspad"
 < @17 ok slot=4 hash=9c1f02aa
-< @18 err pos=12 unknown function 'fats'
+< @18 err code=check pos=5:9 msg="unknown function 'fats'"
 ```
 
 **Events** are sent without being asked, as `@! <type> ...`.
@@ -294,7 +305,8 @@ d5 $ n "0*8" # s "syn2" # macro1 (range 0.2 0.8 sine)
 - Names follow Cycles' `sampleToken`: lower case, at most 15 characters, letters,
   digits, `-`, `_` and `.` kept, anything else becomes `_`.
 - If a name matches both an instrument and a patch, the instrument wins and the
-  editor shows a warning. `synN` always works **[call]**.
+  editor shows a warning. `synN` always works **[call]**. Without a patch loaded
+  there it is silent, and the editor says to evaluate its `synth` line.
 - `synth N "name"` uses the same shortened name. If two engines have a patch
   with that name, `"engine/name"` picks one **[call]**.
 - A patch name is tied to its synth slot when the block is evaluated. If another
@@ -372,6 +384,11 @@ Small additions to the vendored engine, written so the firmware can reuse them:
 6. **Long sessions.** The engine keeps every distinct name and chord it has seen,
    up to 256, and then refuses new ones. It must reuse the space of names no
    longer playing.
+7. **Chords and `arp` as in Tidal.** All its chord names, the modifiers
+   (`c'maj'4`, `'i`, `'o`, `'d1`, also patterned: `c'<maj min>'<4 5>`) and all
+   `arp` modes. Cycles has 21 names, no modifiers, and the modes `up` and `down`.
+   Worked out from Tidal's documentation and source.
+8. **No endless work.** A query that takes too many steps ends with an error.
 
 Cycles' existing tests for the parts we vendor must keep passing, except those
 that test the MIDI split, which are changed to match and listed in
@@ -386,7 +403,7 @@ that test the MIDI split, which are changed to match and listed in
 | Cable unplugged | Status shows disconnected. Editing continues. The editor retries every second. |
 | Reconnected | Runs `hello`, the lists and `status`, then matches slots by hash. Nothing is re-evaluated automatically. |
 | Tracker restarted | Slots show as stopped. `^A` brings the set back. |
-| No reply within 2 s | The request is reported as failed, not retried. `status` is fetched to find out what happened. |
+| No reply within 2 s | The request is reported as failed, not retried. `status` is fetched to find out what happened. Only `status` and the lists, which change nothing, are asked for again: one at a time, with pauses. Until the `status` is known, the line of slots says that they are unknown. |
 | Patch load fails | The slot keeps its previous patch if possible. The error is shown. |
 | Editor crashes | Text is in the recovery file. The Tracker keeps playing. |
 
@@ -403,7 +420,10 @@ doesn't apply to them.
   truncated input.
 - **Screen tests** with Textual's test driver for each key and each row of the
   table above.
-- **Engine tests:** Cycles' own, plus new ones for the six changes.
+- **Engine tests:** Cycles' own, plus new ones for the changes above.
+- **End to end:** a test for each point below, one for every example in the README,
+  and a soak test (`tests/soak.py`) that does everything at random and checks the
+  text, the slots, the notes and the memory.
 
 ### Done means
 

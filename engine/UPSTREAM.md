@@ -81,8 +81,8 @@ Every change to a vendored file is listed here.
   - `tests/test_scheduler.cpp`: the test mapper makes `s "synth"` a synth note. `testPlayback`, `testIdleUpdates`,
     `testNoteStartCap`, `testMono` and `testHushAndErrors` use it in d9 to d12, where those slots were MIDI.
 - Chord modifiers (`c'maj'4`, `'i`, `'o`, `'d1`), chords with a patterned part or root (`c'<maj min>'<4 5>`), with a
-  number as the root (`0'maj`) and without one (`'maj`). Upstream refused them when the pattern was queried. Written
-  from Tidal's documentation and observed behaviour.
+  number as the root (`0'maj`) and without one (`'maj`). Upstream refused them when the pattern was queried. Worked out
+  from Tidal's documentation and source (tidal-core 1.10.1, `Chords.hs` and `ParseBP.hs`, and its tests).
   - `core/tree.h`, `core/tree.cpp`: node kind `MVoiced` with the parts as children, flag `kNoRoot`, limits
     `kMaxChordNotes` and `kMaxChordMods`. `MChord` stays for plain `root'name`. `core/scheduler.h`: a `static_assert`
     on the first limit.
@@ -103,7 +103,8 @@ Every change to a vendored file is listed here.
   - `core/tree.h`: `kMaxStringLen` is 17 (was 15), for the longest name. Other words keep their limit, `kMaxWordLen`.
   - `core/parse.cpp`: `root'name` of more than 15 characters becomes an `MVoiced`. A word that ends with a quote is an
     error.
-- All of Tidal's arp modes (upstream: `up` and `down`), written from the notes they give.
+- All of Tidal's arp modes (upstream: `up` and `down`). The documentation names them, and their notes
+  were worked out from Tidal's source (tidal-core 1.10.1, `UI.hs`).
   - `core/engine.cpp`: `ArpMode`, `kArpModes`, `arpLength`, `arpNote`; `qArp` gets the mode's node, for errors (`noSuchMode`).
   - `core/parse.cpp`: `&` between two letters is part of a word (`up&down`).
   - `core/tree.h`: `kMaxMsg`, the size of an error's text (96 as before).
