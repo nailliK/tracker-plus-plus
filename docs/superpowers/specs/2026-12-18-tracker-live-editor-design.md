@@ -231,7 +231,7 @@ in bytes, followed by exactly that many bytes:
 
 | Request | Purpose |
 |---|---|
-| `hello <protocol version>` | Device, firmware, protocol version, limits (patterns, sample tracks, synth slots, synth voices, largest body) |
+| `hello <protocol version>` | Device, firmware, protocol version, limits (patterns, sample tracks, synth slots, most voices per synth, largest body) |
 | `list instruments` | Index, kind, slice count, `s` name |
 | `list synths` | Each synth slot: engine, patch, `s` name, voices |
 | `list patches` | Every patch on the card, with engine |
@@ -299,12 +299,15 @@ d5 $ n "0*8" # s "syn2" # macro1 (range 0.2 0.8 sine)
   sample, are ignored with a `warn`. The note still plays **[call]**.
 
 **Synth voices**
-- Each synth slot has its own reserved number of voices, as in Tracker CE, and
-  they must add up to no more than the device's total **[call]**. A busy synth
-  can never take another's notes.
-- A slot that runs out drops its own oldest note and sends a `warn`.
-- A load asking for more voices than are free is an error that says how many are
-  left. A slot that has no voices yet gets one unless a number is given.
+- There is no fixed total across synths **[decided]**. Tracker CE's total of 8 is
+  a software setting; the real limit is processor time.
+- Each synth slot has its own maximum, so a chord on one synth doesn't use up
+  another's voices. Today's engine format allows at most 8 per synth. Without a
+  number, a new slot gets 4, or the engine's maximum if that is lower **[call]**.
+- A slot that reaches its maximum drops its own oldest note and sends a `warn`.
+- When the device runs short of processor time, it drops the oldest note of
+  whichever synth has the most sounding, and sends a `warn`. A one-note bass is
+  therefore the last to go **[call]**.
 - Loading a patch silences only that synth slot. Patterns keep running and are
   heard again when the load finishes.
 
@@ -323,8 +326,10 @@ rejects should also be rejected by the hardware. It opens a virtual serial port
 and prints its path. It makes no sound.
 
 - **Project:** reads a text file listing instruments, patches, and the numbers
-  of sample tracks, synth slots and voices. The default has 8 sample tracks, 8
-  synth slots and 8 voices, to keep the editor honest about not assuming three.
+  of sample tracks and synth slots. The default has 8 of each, to keep the
+  editor honest about not assuming three. It can't measure the Tracker's
+  processor, so a setting says how many synth notes it can sound at once before
+  it drops some (default 24, a placeholder and not a prediction).
 - **Note log:** `--notes` prints each note as it would play: time, slot, sound,
   pitch and settings. This is how pattern behaviour is checked without sound.
 - **Trouble on demand:** options for slow replies, dropped connections, slow or
@@ -404,6 +409,11 @@ doesn't apply to them.
   Terminal.app, iTerm2 and Ghostty early.
 - **Keeping the last working version** uses engine memory. Cycles' program holds
   4096 nodes for everything; it may need to grow.
+- **How many synth notes the Tracker+ can really play is unknown** and depends on
+  the engines. For the firmware design: CE gives all synths about 2.1 ms of each
+  2.9 ms audio block, and silences every synth for about 93 ms when they exceed
+  it. That breaks our anti-goal, so the firmware must drop notes before reaching
+  that point. Older custom engines may use processor time even when silent.
 - **The real firmware may not keep up** with everything here, especially `lit`.
   That's why it can be turned off and dropped.
 
