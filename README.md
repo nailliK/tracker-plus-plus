@@ -204,7 +204,7 @@ themselves. Linux may work but is untested. Windows is not supported.
 ```sh
 make sim                        # the simulated Tracker; see build/tracker-sim --help
 make test-engine                # tests of the pattern engine
-uv run pytest                   # tests of everything else, about 16 minutes
+uv run pytest                   # tests of everything else, about 20 minutes
 uv run python tests/soak.py     # random use for 10 minutes, with checks
 ```
 
