@@ -163,6 +163,43 @@ async def test_the_cursor_is_seen_on_everything(tmp_path, monkeypatch, selected,
                 assert looks[0] not in looks[1:], (at, looks)
 
 
+@pytest.mark.parametrize("text, at", [("(ab)", 0), ("(ab)", 3), ("()ab", 0), ("ab()", 3), ("ab(x)", 2), ("(x)ab", 2)])
+@pytest.mark.parametrize("mark", [None, "lit", "error", "ok", "bad"])
+@pytest.mark.parametrize("marked", [(0, 1), (1, 2), (2, 3), (3, 4), (0, 2), (1, 3), (2, 4), (0, 5)])
+async def test_the_cursor_on_a_bracket_without_colours(tmp_path, monkeypatch, text, at, mark, marked):
+    monkeypatch.setenv("NO_COLOR", "1")
+    async with alone(tmp_path, text=text) as d:
+        area = d.area
+        area.cursor_blink = False
+        area.move_cursor((0, at))
+        await d.pilot.pause()
+        if mark == "lit":
+            area.set_lit([marked])
+        elif mark == "error":
+            area.set_errors([marked])
+        elif mark:
+            area.flash(*marked, mark == "ok")
+            area._flash_timer.pause()
+        await d.pilot.pause()
+        x, y = area.content_region.offset
+        looks = [cell(d, x + at + i, y)[0] for i in (0, 1, -1)[: 3 if at else 2]]
+        assert looks[0] not in looks[1:], looks
+
+
+async def test_drawing_does_not_look_up_the_cursor_for_every_row(tmp_path, monkeypatch):
+    async with alone(tmp_path, text="a\n" * 50) as d:
+        area, read = d.area, []
+        getter = type(area).cursor_location.fget
+        for no_color in (False, True):
+            monkeypatch.setattr(d.app, "no_color", no_color)
+            with monkeypatch.context() as m:
+                m.setattr(type(area), "cursor_location", property(lambda self: read.append(1) or getter(self)))
+                read.clear()
+                for y in range(19):
+                    area._choose_cursor_style(y)
+            assert len(read) <= 1
+
+
 CHOSEN = ("bold", "underline", "reverse")
 
 

@@ -458,21 +458,29 @@ class CodeArea(TextArea):
         # At the edge of a selection, only another look shows where the cursor is.
         styles = CURSOR_STYLES if self.selection.is_empty else CURSOR_STYLES[1:]
         style = styles[0]
-        row, column = self.cursor_location
-        if self.app.no_color and self.scroll_offset.y + y == row:
+        # `cursor_location` is slow in a long text, and this runs for every row that is drawn.
+        if self.app.no_color and self.scroll_offset.y + y == self.selection.end[0]:
+            row, column = self.cursor_location
             line, console = self.get_line(row), self.app.console
             start, end = sorted(self.selection)
+            brackets = {(row, column), self.matching_bracket_location} if self._shows_brackets() else set()
 
             def shape(at: int, cursor: Style = Style()) -> tuple[bool, ...]:
                 look = line.get_style_at_offset(console, at) if 0 <= at < len(line) else Style()
                 if start <= (row, at) < end:
                     look += SELECTION_STYLE
+                if (row, at) in brackets:
+                    look += BRACKET_STYLE
                 look += cursor
                 return bool(look.reverse), bool(look.bold), bool(look.underline)
 
             around = {shape(column - 1), shape(column + 1)}
             style = next((s for s in styles if shape(column, s) not in around), style)
         self._theme.cursor_style = style
+
+    def _shows_brackets(self) -> bool:
+        """Whether TextArea marks the bracket at the cursor and its partner."""
+        return self.match_cursor_bracket and self.matching_bracket_location is not None and self.selection.is_empty
 
     def _with_marker(self, strip: Strip, y: int) -> Strip:
         scroll_x, scroll_y = self.scroll_offset
