@@ -46,6 +46,10 @@ Every change to a vendored file is listed here.
   `errorVersion`. `evaluate` reclaims strings and retries when the live program is full. The switch moved
   from `update` into `startNext`; the query, the halving rule and the onset test moved out of
   `queryWindow` into helpers that `trial` shares.
+- `core/scheduler.h`: a `static_assert` that `kLitSrc` equals `kMaxSrc`. Comments: string ids in `Mapper`, the size
+  of the `Scheduler` object, what a full live program does to a slot.
+- `core/tree.h`: comments only, on `copyTree`, `setRanges` (a copied Program shares the table), `stringCount` and the
+  size of the node pool.
 - `tests/test_scheduler.cpp`: `testLit` reads the new `LitRecord` (no check of `offset`, which is gone).
 - `tests/test_core.cpp`: calls `testLive`.
 - Added, not upstream: `tests/test_live.cpp`, `tests/blocks_main.cpp` (the `blocks` tool), `Makefile` at the repo root.

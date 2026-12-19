@@ -262,19 +262,25 @@ void testCheckError() {
 
 // ---- lit records ----------------------------------------------------------------
 
+uint32_t hashText(const char* s) {
+    uint32_t h = 2166136261u;
+    for (; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
+    return h;
+}
+
 struct LiveMapper : Mapper {
     uint32_t dur = 0;
     int calls = 0;  // of any kind
     bool map(const Program& p, int, const Event& e, float, float, Entry& out) override {
         calls++;
         out.dur = dur;
-        uint32_t h = 2166136261u;  // what plays: `n` in note, a hash of `s` in modVal
+        uint32_t h = 0;  // what plays: `n` in note, a hash of `s` in modVal
         for (int i = 0; e.isMap && i < e.nctl; i++) {
             const Ctl& c = e.ctl[i];
             if (c.tag != 's') {
                 if (!strcmp(controlDef(c.key).name, "n")) out.note = (uint8_t)((int)c.f + 60);
             } else if (c.str < kEngineStr) {
-                for (const char* s = p.str(c.str); *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
+                h = hashText(p.str(c.str));
             }
         }
         out.modVal[0] = (uint16_t)h;
@@ -574,6 +580,18 @@ void testLateFailure() {
     LEXPECT(le && le->node < editOf.size() && textOf(gEdit, editOf[le->node], kLate) == "c'mni7",
             "the error's node isn't the chord's copy");
     LEXPECT(!gS.error(1), "the other slot has an error");
+
+    // a failure in the middle of a cycle, and an old pattern with no step there
+    const char* const seven = "d1 $ s \"a*7\"";
+    const std::vector<Played> rest = alone(seven, 0, Q{0, 1}, Q{23, 2}, Q{14, 1});
+    reset(false);
+    if (!evaluate(seven, 0, 1)) return;
+    runTo(Q{11, 2});
+    if (!evaluate(kLateMid, 0, 2)) return;
+    runTo(Q{14, 1});
+    const std::vector<Played> first = notesIn(0, Q{11, 1}, Q{23, 2});
+    LEXPECT(first.size() == 1 && first[0].version == 2, "%zu notes before the failure at 11 1/2, want 1", first.size());
+    expectNotes(notesIn(0, Q{23, 2}, Q{14, 1}), rest, 1, "back to the old pattern in the middle of a cycle");
 }
 
 // The old pattern goes on in its own cycles, not from where it came back.
@@ -639,6 +657,33 @@ void testFailureWhileQueued() {
     LEXPECT(c.size() == 8 && c[0].version == 3, "the queued version plays %zu notes, want 8", c.size());
     expectNotes(notesIn(0, Q{17, 1}, Q{19, 1}), part(Q{17, 1}, Q{19, 1}), 1, "back again");
     LEXPECT(gS.errorVersion(0) == 3 && gLive.liveNodes() == nodes, "%d nodes, want %d", gLive.liveNodes(), nodes);
+}
+
+// A stall begins right after a failure and lasts past the next switch: the restored fallback never queued
+// a window, but it played before and still backs the version that takes over.
+void testStallBeforeFallbackQueues() {
+    const std::vector<Played> steady = alone(kSteady, 0, Q{0, 1}, Q{17, 1}, Q{19, 1});
+    reset(false);
+    if (!evaluate(kSteady, 0, 1)) return;
+    runTo(Q{11, 2});
+    if (!evaluate(kLate, 0, 2)) return;
+    runTo(Q{21, 2});
+    if (!evaluate(("jumpIn 1 2 " + std::string(kLate).substr(3)).c_str(), 0, 3)) return;  // at 13, fails at 17
+    static uint32_t now;
+    now = 0;
+    while (!gS.error(0) && gS.horizon(0) < Q{12, 1}) {
+        gS.update([] { return now++; }, 2);  // the clock moves with each look: one query per call
+        if (!gS.error(0)) gS.tick(gVoice);
+    }
+    LEXPECT(gS.errorVersion(0) == 2 && gS.versions(0).playingVersion == 1 && gS.horizon(0) == (Q{11, 1}),
+            "the fallback should be back with nothing queued");
+    const uint32_t end = (uint32_t)(gS.sampleAt(Q{27, 2}) / kBlockSamples);
+    while (gS.block() < end) gS.tick(gVoice);
+    runTo(Q{19, 1});
+    LEXPECT(notesIn(0, Q{11, 1}, Q{27, 2}).empty(), "notes during the stall");
+    const std::vector<Played> c = notesIn(0, Q{14, 1}, Q{17, 1});
+    LEXPECT(c.size() == 6 && c[0].version == 3 && gS.errorVersion(0) == 3, "version 3 plays %zu notes, want 6", c.size());
+    expectNotes(notesIn(0, Q{17, 1}, Q{19, 1}), steady, 1, "back to the fallback of before the stall");
 }
 
 void testSilenceAndHush() {
@@ -870,7 +915,7 @@ void testLongSession() {
     LEXPECT(gVoice.notes.size() == 1, "slot 1 plays %zu notes", gVoice.notes.size());
     if (gVoice.notes.empty()) return;
     const uint32_t name = gVoice.notes[0].name;
-    int nodes = 0, evaluated = 0, bad = 0, silent = 0;
+    int nodes = 0, evaluated = 0, bad = 0, silent = 0, wrong = 0;
     for (int i = 0; i < 2000; i++) {
         const std::string id = std::to_string(i);
         const std::string t = "d1 $ s \"n" + id + "x " + id + "y\" # n \"" + std::string(1, (char)('a' + i % 7)) +
@@ -887,7 +932,12 @@ void testLongSession() {
         for (size_t k = from; k < gVoice.notes.size(); k++) {
             const Played& p = gVoice.notes[k];
             if (p.slot == 1) kept++, bad += p.name != name || p.version != 7;
-            else fresh += p.version == i % 7;
+            else {
+                const bool isNew = p.version == i % 7;
+                const std::string of = std::to_string(isNew ? i : i - 1);
+                fresh += isNew;
+                wrong += p.name != hashText(("n" + of + "x").c_str()) && p.name != hashText((of + "y").c_str());
+            }
         }
         bad += kept < 1;
         silent += fresh < 1;
@@ -895,6 +945,7 @@ void testLongSession() {
     }
     LEXPECT(evaluated == 2000, "%d of 2000 evaluations", evaluated);
     LEXPECT(bad == 0, "slot 1's note changed or went missing %d times", bad);
+    LEXPECT(wrong == 0, "%d notes of slot 0 have another text's sound", wrong);
     LEXPECT(silent == 0, "%d new patterns didn't play within a cycle", silent);
     LEXPECT(abs(gLive.liveNodes() - nodes) <= 600, "%d nodes after 2000 evaluations, %d after ten", gLive.liveNodes(), nodes);
 }
@@ -940,6 +991,7 @@ void testLive(int& pass, int& fail) {
     testFallbackTrigger();
     testFallbackFailsToo();
     testFailureWhileQueued();
+    testStallBeforeFallbackQueues();
     testSilenceAndHush();
     testReplacedBeforeSwitch();
     testReclaimStrings();

@@ -203,6 +203,9 @@ public:
     // `err.node` is a node of `edit` (the whole expression if the error has no
     // place). Changes nothing that plays. Main loop only, like evaluate():
     // it uses the query output buffer. Costs about 4 cycles of queries.
+    // It doesn't call the mapper, so it counts onsets before mapping: more
+    // than kRingSize (128) in the smallest window are too many, even if most
+    // have unknown sounds and the pattern could play.
     bool trial(const Program& edit, int slot, Error& err);
     // After silence (or evaluating an empty block) and hush nothing from
     // before comes back, whatever fails later.
