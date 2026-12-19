@@ -96,8 +96,8 @@ def config(mt: Path) -> None:
           "Project Settings -> PNEM QoL -> Transpose is the project's setting")
 
     state = m.sym("_ZN4mods7pnemqol4mute5stateE")
-    check(DTCM[0] <= state.addr < DTCM[1] and state.size == 16,
-          "the mute state is in DTCM, 16 bytes", f"{state.addr:#x} {state.size}")
+    check(DTCM[0] <= state.addr < DTCM[1] and state.size == 60,
+          "the mute state is in DTCM, 60 bytes (12 synth parts)", f"{state.addr:#x} {state.size}")
     ramp = first(m, "_ZN4mods7pnemqol4mute4ramp")
     check(ITCM[0] <= ramp < ITCM[1], "the fade is in ITCM", f"{ramp:#x}")
 
