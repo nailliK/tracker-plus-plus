@@ -270,6 +270,29 @@ void testSlots() {
     SEXPECT(linesOf(got).size() == 1, "[%s]", got.c_str());
 }
 
+// A pattern that fails late with nothing to go back to: a host that connects afterwards sees why.
+void testFailedSlot() {
+    const std::string t = "d1 $ n \"<0 0 0 0 0 0 c'mni7>\" # s \"bd_01\"";  // passes a trial at cycles 0 to 2 mod 7
+    const size_t at = t.find("c'mni7");
+    const std::string item = "@2 item slot=1 state=stopped hash=00000000 next=00000000 muted=0 err=\"";
+    const std::string place = " errhash=" + hashOf(t) + " pos=" + std::to_string(at) + ":" + std::to_string(at + 6) + "\n";
+    for (const char* clear : {"3 silence 1\n", "3 hush\n"}) {
+        start();
+        ask("1 hello 1\n");
+        SEXPECT(has(ask(body("1 eval", t)), "@1 ok slot=1"), "accepted");
+        for (int i = 0; i < 14000 && !gR.status(0).err[0]; i += 100) run(100);
+        run(500);
+        gS.connected();
+        const std::string got = ask("2 status\n");
+        SEXPECT(linesOf(got).size() == 2 && got.rfind(item, 0) == 0 && has(got, place), "[%s]", got.c_str());
+        ask(clear);
+        run(2500);
+        drain();
+        const std::string after = ask("4 status\n");
+        SEXPECT(linesOf(after).size() == 1 && after.rfind("@4 ok ", 0) == 0, "after %s[%s]", clear, after.c_str());
+    }
+}
+
 void testSynth() {
     start();
     expectReply(body("30 synth 4 0", "acid"), "@30 ok\n");
@@ -680,6 +703,7 @@ void testServer(int& pass, int& fail) {
     testLists();
     testEval();
     testSlots();
+    testFailedSlot();
     testSynth();
     testBadRequests();
     testPieces();

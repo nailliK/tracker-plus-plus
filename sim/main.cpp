@@ -30,8 +30,8 @@ namespace {
 constexpr char kUsage[] =
     "usage: tracker-sim [options]\n"
     "\n"
-    "Prints `port <path>` once it is ready (and again after --drop-after). Ends when its standard\n"
-    "input is closed, and at SIGINT or SIGTERM.\n"
+    "Prints `port <path>` once it is ready (and again after --drop-after). Ends at SIGINT or\n"
+    "SIGTERM. Ignores its standard input, except with --exit-with-stdin.\n"
     "\n"
     "  --project FILE       instruments, patches, tracks (default: built in, sim/default.project)\n"
     "  --link PATH          also make PATH a symbolic link to the port; replaces a link, nothing else\n"
@@ -43,12 +43,14 @@ constexpr char kUsage[] =
     "  --load-time MS       how long a patch takes to load (default 300)\n"
     "  --fail-load NAME     loading this patch (or engine/patch) fails\n"
     "  --noise              log lines between the messages\n"
-    "  --proto N            speak version N of the protocol only\n";
+    "  --proto N            speak version N of the protocol only\n"
+    "  --exit-with-stdin    end when standard input is closed: for a program that starts the simulator\n"
+    "                       and holds a pipe to it, so that it goes away with that program\n";
 
 struct Options {
     std::string project, link, notes, failLoad;
     int replyDelayMs = 0, dropAfterS = -1, loadMs = 300, proto = 1;
-    bool noise = false;
+    bool noise = false, exitWithStdin = false;
 };
 
 volatile sig_atomic_t gStop = 0;
@@ -197,9 +199,10 @@ private:
     };
     static constexpr size_t kMostInput = 8192;
 
-    // Up to 1 ms, less if something comes in. False when standard input has ended.
+    // Up to 1 ms, less if something comes in. False when standard input has ended,
+    // with --exit-with-stdin.
     bool wait() {
-        pollfd p[2] = {{STDIN_FILENO, POLLIN, 0}, {port_.fd(), POLLIN, 0}};
+        pollfd p[2] = {{options_.exitWithStdin ? STDIN_FILENO : -1, POLLIN, 0}, {port_.fd(), POLLIN, 0}};
         // a port nobody has open is always ready, and one that isn't read may stay so
         if (::poll(p, present_ && inputSize_ < kMostInput ? 2 : 1, 1) <= 0 || !p[0].revents) return true;
         char ignored[256];
@@ -312,14 +315,14 @@ private:
 // ---- the command line -------------------------------------------------------------------------------
 
 bool parseOptions(int argc, char** argv, Options& o, std::string& error) {
-    enum { kProject = 1, kLink, kNotes, kReplyDelay, kDropAfter, kLoadTime, kFailLoad, kNoise, kProto, kHelp };
+    enum { kProject = 1, kLink, kNotes, kReplyDelay, kDropAfter, kLoadTime, kFailLoad, kNoise, kProto, kExitWithStdin, kHelp };
     static const option kOptions[] = {
         {"project", required_argument, nullptr, kProject},        {"link", required_argument, nullptr, kLink},
         {"notes", required_argument, nullptr, kNotes},            {"reply-delay", required_argument, nullptr, kReplyDelay},
         {"drop-after", required_argument, nullptr, kDropAfter},   {"load-time", required_argument, nullptr, kLoadTime},
         {"fail-load", required_argument, nullptr, kFailLoad},     {"noise", no_argument, nullptr, kNoise},
-        {"proto", required_argument, nullptr, kProto},            {"help", no_argument, nullptr, kHelp},
-        {nullptr, 0, nullptr, 0},
+        {"proto", required_argument, nullptr, kProto},            {"exit-with-stdin", no_argument, nullptr, kExitWithStdin},
+        {"help", no_argument, nullptr, kHelp},                    {nullptr, 0, nullptr, 0},
     };
     int which = 0;
     const auto number = [&](int& out) {
@@ -344,6 +347,7 @@ bool parseOptions(int argc, char** argv, Options& o, std::string& error) {
             case kFailLoad: o.failLoad = optarg; break;
             case kNoise: o.noise = true; break;
             case kProto: if (!number(o.proto)) return false; break;
+            case kExitWithStdin: o.exitWithStdin = true; break;
             case kHelp: printf("%s", kUsage); exit(0);
             default: error = "see tracker-sim --help"; return false;  // getopt said what is wrong
         }

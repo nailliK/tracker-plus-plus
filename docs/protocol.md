@@ -302,9 +302,10 @@ section 8). `VOICES` 1 to `voices`, or 0.
 ### 4.6 status
 
 One `item` for every pattern slot that is not empty, then `ok`. A slot is empty
-when it is `stopped` with both hashes `00000000` and `muted=0`. A muted slot is
-therefore listed even with nothing in it, so that a host that reconnects learns
-of the mute. After a device restart every slot is empty and unmuted, and
+when it is `stopped` with both hashes `00000000`, `muted=0` and no `err`. A muted
+slot, or one whose pattern failed with nothing to go back to, is therefore
+listed even with nothing in it, so that a host that reconnects learns of the
+mute or the error. After a device restart every slot is empty and unmuted, and
 `status` lists none.
 
 | Field | Meaning |

@@ -116,14 +116,16 @@ class Sim:
 
 @pytest.fixture
 def sim(built, tmp_path):
-    """sim(*args) starts a simulator. All of them are stopped at the end."""
+    """sim(*args) starts a simulator. All of them are stopped at the end, or go away with this process."""
     binary = built("tracker-sim")
     started: list[Sim] = []
 
-    def start(*args) -> Sim:
+    def start(*args, stdin=subprocess.PIPE, exit_with_stdin=True) -> Sim:
+        if exit_with_stdin:
+            args = ("--exit-with-stdin", *args)
         notes = tmp_path / f"notes{len(started)}"
         process = subprocess.Popen(
-            [binary, "--notes", notes, *map(str, args)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+            [binary, "--notes", notes, *map(str, args)], stdin=stdin, stdout=subprocess.PIPE, text=True
         )
         started.append(Sim(process, "", notes))
         line = process.stdout.readline()
@@ -138,7 +140,8 @@ def sim(built, tmp_path):
         if s.process.poll() is None:
             s.process.kill()
         s.process.wait()
-        s.process.stdin.close()
+        if s.process.stdin:
+            s.process.stdin.close()
         s.process.stdout.close()
 
 
@@ -402,8 +405,19 @@ def test_clean_end(sim, tmp_path, how):
         s.process.stdin.close()
     else:
         s.process.send_signal(how)
-    assert s.process.wait(2) == 0
+    assert s.process.wait(1) == 0
     assert not os.path.lexists(link)
+
+
+def test_stdin_is_ignored(sim):
+    closed = sim(exit_with_stdin=False)
+    nothing = sim(stdin=subprocess.DEVNULL, exit_with_stdin=False)
+    closed.process.stdin.close()
+    time.sleep(1)
+    for s in (closed, nothing):
+        assert s.process.poll() is None and s.connect().ask("status")[0].kind == "ok"
+        s.process.terminate()
+        assert s.process.wait(1) == 0
 
 
 def test_wrong_options(built):

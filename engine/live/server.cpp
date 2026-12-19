@@ -39,7 +39,7 @@ int characterSize(const uint8_t* s) {
     return size;
 }
 
-bool isEmpty(const SlotStatus& s) { return s.state == SlotStatus::Stopped && !s.hash && !s.next && !s.muted; }
+bool isEmpty(const SlotStatus& s) { return s.state == SlotStatus::Stopped && !s.hash && !s.next && !s.muted && !s.err[0]; }
 
 }  // namespace
 
