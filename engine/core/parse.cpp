@@ -97,6 +97,14 @@ struct MiniParser {
         return false;
     }
 
+    // All digits from here on. A number above `max` comes out as some number above it, and can't overflow.
+    int64_t digits(int max) {
+        int64_t v = 0;
+        for (; isdigit((unsigned char)peek()); i++)
+            if (v <= max) v = v * 10 + (s[i] - '0');
+        return v;
+    }
+
     // number atom: [-]digits[.digits]
     uint16_t number() {
         int st = i;
@@ -135,8 +143,13 @@ struct MiniParser {
         prog.at(n).a = (uint32_t)id;
         if (peek() == ':' && isdigit((unsigned char)peek(1))) {
             i++;
-            int v = 0;
-            while (isdigit((unsigned char)peek())) v = v * 10 + (s[i++] - '0');
+            const int ds = i;
+            const int64_t v = digits(INT32_MAX);
+            if (v > INT32_MAX) {
+                i = ds;
+                fail("bad sample number");
+                return 0;
+            }
             prog.at(n).b = (uint32_t)v + 1;
         }
         mark(n, st, i);
@@ -266,8 +279,7 @@ struct MiniParser {
                 t = m;
             } else if (c == '!' && isdigit((unsigned char)peek(1))) {
                 i++;
-                int v = 0;
-                while (isdigit((unsigned char)peek())) v = v * 10 + (s[i++] - '0');
+                const int64_t v = digits(kMaxSeqSteps);
                 if (v < 1 || v > kMaxSeqSteps) {
                     fail("bad replicate count");
                     return 0;

@@ -34,6 +34,9 @@ Every change to a vendored file is listed here.
   `core/parse.h`: the comment on `base` mentions ranges.
 - `core/parse.cpp`: the number of `dN` no longer overflows (`d4294967297` was `d1`). `tests/test_core.cpp`: checks
   for it in `testFiles`.
+- `core/parse.cpp`: sample numbers (`bd:3`) above 2147483647 are refused, and replicate counts (`bd!3`) no longer
+  overflow (`bd:4294967297` was `bd:1`, `bd!4294967297` was `bd!1`). Both use the new `digits`.
+  `tests/test_core.cpp`: checks for them in `testParseErrors`.
 - `core/scheduler.h`, `core/scheduler.cpp`: four lit steps per entry (`kLitSrc` was 2). `LitRecord`,
   still 16 bytes, has the duration in blocks, slot and step count in one byte, a `version`, and no
   `offset`. `evaluate` takes an optional `version`, kept per slot for the playing and the pending

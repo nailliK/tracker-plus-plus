@@ -271,6 +271,13 @@ static void testParseErrors() {
     typeCheck("within 0.5 rev $ s \"a b\"", "");
     parseFails("s \"averyveryverylongsamplename\"", "too long");
     parseFails("n 0.1234567891", "out of range");
+    // the same as 1 or as a small number in 32 or 64 bits, and the first ones that are too large
+    for (const char* big : {"4294967297", "4294967296", "4294967295", "2147483648", "18446744073709551617"}) {
+        parseFails((std::string("s \"bd:") + big + "\"").c_str(), "bad sample number");
+        parseFails((std::string("s \"bd!") + big + "\"").c_str(), "bad replicate count");
+    }
+    roundTrip("s \"bd:2147483647\"");
+    roundTrip("s \"bd:0 bd:12\"");
 }
 
 static void testSplitBlocks() {
