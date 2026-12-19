@@ -1,6 +1,7 @@
 # tracker-live: editor, protocol and simulated Tracker
 
-Status: draft, waiting for approval.
+Status: approved 2026-12-18. Updated while planning: a failing pattern now falls
+back without a gap, and long sessions are covered (both under Engine changes).
 
 Items marked **[decided]** were chosen by Killian. Items marked **[call]** were
 filled in by Claude and are open to correction.
@@ -92,7 +93,8 @@ tracker-live/
     session.py              slot state, library, what was evaluated
     complete.py             autocomplete candidates
     ui/                     Textual app and widgets
-  engine/                   Cycles' tidal/core, vendored, plus our changes
+  engine/                   Cycles' tidal/core, vendored, plus our changes and the
+                            portable parts the firmware will share
   sim/                      tracker-sim
   tests/
 ```
@@ -349,13 +351,18 @@ Small additions to the vendored engine, written so the firmware can reuse them:
    - before replying `ok`, query a short stretch of the new pattern and reject
      it if that fails, at a position if one is known;
    - keep the last version that played successfully. If the new one fails later,
-     return to it at the next cycle and send a `slot` event with the error.
+     carry on with the old one from that point, without a gap, and send a `slot`
+     event with the error. Notes are prepared about 250 ms ahead, which leaves
+     time to switch.
 3. **Samples or synths in every pattern.** Remove the split where `d1`-`d8` are
    samples and `d9`-`d16` are MIDI, add a synth instrument kind, and assign
    sample tracks as described above.
 4. **Macro controls.** `macro1` to `macro6`.
 5. **Synth polyphony.** Synth notes follow the slot's voice count, not the limit
    of three voices per sample track.
+6. **Long sessions.** The engine keeps every distinct name and chord it has seen,
+   up to 256, and then refuses new ones. It must reuse the space of names no
+   longer playing.
 
 Cycles' existing tests for the parts we vendor must keep passing, except those
 that test the MIDI split, which are changed to match and listed in
@@ -387,7 +394,7 @@ doesn't apply to them.
   truncated input.
 - **Screen tests** with Textual's test driver for each key and each row of the
   table above.
-- **Engine tests:** Cycles' own, plus new ones for the five changes.
+- **Engine tests:** Cycles' own, plus new ones for the six changes.
 
 ### Done means
 
