@@ -80,7 +80,7 @@ id      = 1..2147483647 (decimal)
 |---|---|
 | `hello 1` | `ok` with limits (4.1) |
 | `list instruments` / `synths` / `patches` / `functions` | `item` lines, then `ok` |
-| `eval LEN` + body | `ok slot=N hash=H` or `ok cps=C` or `ok` |
+| `eval LEN` + body | `ok slot=N hash=H` (a pattern) or `ok cps=C` (`setcps`) |
 | `silence N` | `ok` |
 | `mute N on`, `mute N off`, `unmute` | `ok` |
 | `hush` | `ok` |
@@ -196,16 +196,20 @@ Names for `s` follow the shortening rules in section 8.
 
 ### 4.3 eval
 
-`eval LEN`, body = one statement: a `dN` pattern, `jumpMod`, `jumpIn` or
-`setcps`. Anything else is `err code=syntax`.
+`eval LEN`, body = one statement: a pattern (`dN $ ...`, `jumpMod N k $ ...` or
+`jumpIn N k $ ...`) or `setcps`. Anything else is `err code=syntax`.
 
-- `dN` accepted: `ok slot=N hash=H`. H is the FNV-1a 32-bit hash (offset
-  2166136261, prime 16777619, over the body bytes, as given, no trailing
-  changes) written as 8 hex digits. The new version starts at the next cycle
-  (or as `jumpMod`/`jumpIn` says); until then the old one plays. The slot
-  becomes `queued` if it was stopped, or keeps `playing` with `next=H`.
+- A pattern accepted: `ok slot=N hash=H`. `dN`, `jumpMod` and `jumpIn` all
+  install a pattern in slot N and differ only in when it starts:
+  - `dN $ ...`: at the next cycle;
+  - `jumpMod N k $ ...`: at the next cycle that is a multiple of k;
+  - `jumpIn N k $ ...`: k cycles after the next cycle boundary.
+
+  H is the FNV-1a 32-bit hash (offset 2166136261, prime 16777619) over the whole
+  body bytes as given, including the `jumpMod N k $` part, written as 8 hex
+  digits. Until the start, the old version keeps playing and the slot reports
+  `next=H`: it becomes `queued` if it was stopped, or stays `playing`.
 - `setcps` accepted: `ok cps=C` with the tempo now in force, in cycles per second.
-- `jumpMod` and `jumpIn` accepted: plain `ok`.
 - Rejected: `err` with `pos=A:B` when the place is known. The device keeps
   what was playing. A pattern that is accepted but later fails to sound is
   covered in section 5 (`slot` event).
@@ -220,6 +224,9 @@ Names for `s` follow the shortening rules in section 8.
 > 19 eval 11
 > setcps 0.55
 < @19 ok cps=0.55
+> 25 eval 22
+> jumpMod 1 4 $ s "bd*4"
+< @25 ok slot=1 hash=176949a3
 ```
 
 ### 4.4 silence, mute, unmute, hush, lit
@@ -235,8 +242,8 @@ All reply `ok`. Muting an empty slot is allowed and is remembered. Which of
 these send `slot` events is set by the one rule in section 5. In short: each
 slot whose reported fields changed gets one event, so `hush` sends one for every
 slot that was queued or playing, `unmute` one for every slot that was muted, and
-`mute` or `silence` sends none if nothing changed. `jumpMod` and `jumpIn` change
-no slot's reported fields, so they send none.
+`mute` or `silence` sends none if nothing changed. `jumpMod` and `jumpIn` are
+patterns like `dN` and send events the same way.
 
 Example, with slot 4 playing hash `9c1f02aa` and slot 1 playing hash `f5841df5`:
 
@@ -344,9 +351,9 @@ each pattern slot whose reported status fields (`state`, `hash`, `next`,
 `muted`, `err`) changed, and none for a slot where nothing changed. This holds
 whatever the cause: `eval`, `silence`, `mute`, `unmute`, `hush`, a version
 starting at its cycle, or a failure while playing. Muting an empty slot changes
-its `muted` field, so it sends an event. `jumpMod` and `jumpIn` change none of
-these fields and send none; the versions they delay show up as ordinary changes
-when they start.
+its `muted` field, so it sends an event. `jumpMod` and `jumpIn` install
+patterns like `dN`, so they send events the same way (`next` set now, `hash`
+changing when the version starts).
 
 | Type | Fields | When |
 |---|---|---|
