@@ -9,6 +9,7 @@ import signal
 import subprocess
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -688,7 +689,8 @@ async def test_port_of_a_sim_that_just_died(built):
         pid = sim._process.pid
         assert os.path.lexists(sim.port)
         os.kill(pid, signal.SIGKILL)
-        os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+        with suppress(ChildProcessError):  # asyncio's own thread may have been faster
+            os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
         assert not os.path.lexists(sim.port)
 
 
