@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import errno
 import fcntl
+import hashlib
 import os
+import re
 import secrets
 import stat
 from collections.abc import Callable
@@ -76,7 +78,7 @@ def save(path: Path, text: str, style: Style, known: bytes | None, secure: Calla
     """Write the text, with a newline at its end, and return what is in the file now.
 
     `known` is what the file had when it was last read or written; anything else in it raises `Conflict`.
-    `secure` must put the text somewhere else on the disk. It is called if the file can only be written in place.
+    `secure` must put the text somewhere else on the disk. It is called if the file must be written in place.
     """
     try:
         return _save(Path(os.path.realpath(path)), _encoded(text, style), known, secure)
@@ -107,31 +109,47 @@ def flush(fd: int) -> None:
 def replace_file(target: Path, temporary: Path, data: bytes, like: os.stat_result | None = None, mode: int = 0o666) -> None:
     """Write `temporary` and give it the name of `target`. If that fails, nothing has changed.
 
-    It gets the permissions of `like`, or `mode` as the user's umask leaves it.
+    It gets the permissions of `like`, or `mode` as the user's umask leaves it. `temporary` is locked
+    until it has its new name: without a lock it is something that a kill has left.
     """
-    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if like else mode)
+    fd = _create_locked(temporary, 0o600 if like else mode)
     try:
-        try:
-            _fill(fd, data)
-            if like:
-                with suppress(OSError):  # only some users and file systems can
-                    os.fchown(fd, like.st_uid, like.st_gid)
-                with suppress(OSError):
-                    os.fchmod(fd, stat.S_IMODE(like.st_mode))
-            flush(fd)
-        finally:
-            os.close(fd)
+        _fill(fd, data)
+        if like:
+            with suppress(OSError):  # only some users and file systems can
+                os.fchown(fd, like.st_uid, like.st_gid)
+            with suppress(OSError):
+                os.fchmod(fd, stat.S_IMODE(like.st_mode))
+        flush(fd)
         os.replace(temporary, target)
     except BaseException:
         with suppress(OSError):
             os.unlink(temporary)
         raise
+    finally:
+        os.close(fd)
     with suppress(OSError):  # the new name, too
         folder = os.open(target.parent, os.O_RDONLY)
         try:
             os.fsync(folder)
         finally:
             os.close(folder)
+
+
+def _create_locked(file: Path, mode: int) -> int:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_EXLOCK"):  # both at once
+        try:
+            return os.open(file, flags | os.O_EXLOCK, mode)
+        except OSError as e:
+            if e.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP):
+                raise
+            with suppress(FileNotFoundError):  # some systems make it before they notice
+                os.unlink(file)
+    fd = os.open(file, flags, mode)
+    with suppress(OSError):  # a file system without locks: there nothing is ever taken for a leftover
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    return fd
 
 
 def _encoded(text: str, style: Style) -> bytes:
@@ -159,22 +177,53 @@ def _save(target: Path, data: bytes, known: bytes | None, secure: Callable[[], o
         raise Conflict(current)
     if not target.parent.is_dir():
         raise ValueError(f"there is no folder {target.parent}")
+    _remove_leftovers(target)
     if current is None:
         replace_file(target, _temporary(target), data)
         return data
-    temporary = _temporary(target)
-    try:
-        replace_file(target, temporary, data, like=target.stat())
-    except PermissionError as e:
-        if e.filename != str(temporary) or e.filename2:  # it could be made, and something else went wrong
-            raise
-        secure()
-        _write_in_place(target, data, current)
+    now, temporary = target.stat(), _temporary(target)
+    if now.st_nlink == 1:
+        try:
+            replace_file(target, temporary, data, like=now)
+            return data
+        except PermissionError as e:
+            if e.filename != str(temporary) or e.filename2:  # it could be made, and something else went wrong
+                raise
+    # The folder allows no other file, or the file has several names, which would part.
+    secure()
+    _write_in_place(target, data, current)
     return data
 
 
 def _temporary(target: Path) -> Path:
-    return target.parent / f".tracker-live-{secrets.token_hex(6)}.tmp"
+    return target.parent / f"{_prefix(target)}{secrets.token_hex(6)}.tmp"
+
+
+def _prefix(target: Path) -> str:
+    """Of the temporary files of this document, and no other in the folder."""
+    return f".tracker-live-{hashlib.sha256(os.fsencode(target.name)).hexdigest()[:16]}-"
+
+
+def _remove_leftovers(target: Path) -> None:
+    """Temporary files of this document that a kill has left. Those of a running editor are locked."""
+    ours = re.compile(re.escape(_prefix(target)) + r"[0-9a-f]{12}\.tmp")
+    with suppress(OSError):
+        for name in os.listdir(target.parent):
+            if ours.fullmatch(name):
+                with suppress(OSError):
+                    _remove_if_unlocked(target.parent / name)
+
+
+def _remove_if_unlocked(file: Path) -> None:
+    if not stat.S_ISREG(file.lstat().st_mode):
+        return
+    fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if an editor has it
+        if os.path.samestat(os.fstat(fd), file.lstat()):
+            file.unlink()
+    finally:
+        os.close(fd)
 
 
 def _write_in_place(target: Path, data: bytes, old: bytes) -> None:

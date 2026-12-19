@@ -4,6 +4,8 @@
 import errno
 import os
 import stat
+import subprocess
+import sys
 
 import pytest
 
@@ -217,3 +219,85 @@ def test_writing_in_place_that_fails_puts_the_old_text_back(closed_folder, monke
         put(closed_folder, "something new", known=b"old\n", secure=lambda: None)
     monkeypatch.undo()
     assert closed_folder.read_bytes() == b"old\n"
+
+
+def test_hard_links_stay_together(old):
+    """Written in place, so only when the text is safe somewhere else."""
+    other, safe = old.parent / "other.tidal", []
+    os.link(old, other)
+
+    def secure():
+        assert old.read_bytes() == b"old\n"
+        safe.append(1)
+
+    put(old, "new", known=b"old\n", secure=secure)
+    assert other.read_bytes() == old.read_bytes() == b"new\n" and safe == [1]
+    assert os.path.samefile(old, other)
+
+    def full():
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with pytest.raises(NotSaved, match="No space"):
+        put(old, "newer", known=b"new\n", secure=full)
+    assert other.read_bytes() == old.read_bytes() == b"new\n"
+
+
+# ---- what a kill leaves ------------------------------------------------------------------------
+
+KILLED = """
+import os, signal, sys
+from pathlib import Path
+from tracker_live import files
+files.flush = lambda fd: os.kill(os.getpid(), signal.SIGKILL)
+files.save(Path(sys.argv[1]), "half", files.Style(), None, lambda: None)
+"""
+
+
+def killed_while_saving(path):
+    """The temporary file that is left."""
+    before = set(path.parent.iterdir())
+    subprocess.run([sys.executable, "-c", KILLED, str(path)])
+    (left,) = set(path.parent.iterdir()) - before
+    return left
+
+
+def test_the_next_save_removes_what_a_kill_left(tmp_path):
+    path = tmp_path / "a.tidal"
+    killed_while_saving(path)
+    killed_while_saving(path)
+    of_others = {killed_while_saving(tmp_path / name) for name in ("b.tidal", "A.tidal")}
+    put(path, "new")
+    assert set(tmp_path.iterdir()) == {path, *of_others}
+
+
+def test_nothing_else_is_removed(tmp_path):
+    path = tmp_path / "a.tidal"
+    name = killed_while_saving(path).name
+    key, number = name.removesuffix(".tmp").rsplit("-", 1)
+    kept = [f"{key}-{number}.tmp.bak", f"{key}-{number}x.tmp", f"{key}-.tmp", f"x{name}", ".tracker-live-mine.tmp"]
+    for other in kept:
+        (tmp_path / other).write_text("mine")
+    (tmp_path / f"{key}-{'0' * len(number)}.tmp").mkdir()
+    (tmp_path / f"{key}-{'1' * len(number)}.tmp").symlink_to("a.tidal")
+    os.mkfifo(tmp_path / f"{key}-{'2' * len(number)}.tmp")
+    before = {p.name for p in tmp_path.iterdir()} - {name}
+    put(path, "new")
+    assert {p.name for p in tmp_path.iterdir()} == before | {"a.tidal"}
+
+
+def test_the_temporary_file_of_a_running_editor_is_left_alone(old, monkeypatch):
+    """Also in the moment before it gets its name."""
+    for name in ("flush", "replace"):
+        holder = files if name == "flush" else files.os
+        right, done = getattr(holder, name), []
+
+        def meanwhile(*args, holder=holder, name=name, right=right, done=done):
+            if not done:
+                done.append(1)
+                put(old, "theirs", known=old.read_bytes())  # another editor
+            return right(*args)
+
+        with monkeypatch.context() as m:
+            m.setattr(holder, name, meanwhile)
+            put(old, "ours", known=old.read_bytes())
+        assert old.read_bytes() == b"ours\n" and only(old)

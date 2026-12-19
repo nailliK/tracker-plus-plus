@@ -104,7 +104,9 @@ class Filing:
     async def _ask(self, screen: Bottom) -> str | None:
         return await self._app.push_screen_wait(screen)
 
-    def _in_turn(self, work: Callable[[], Coroutine[None, None, object]]) -> None:
+    def in_turn(self, work: Callable[[], Coroutine[None, None, object]]) -> None:
+        """Run this when nothing else asks or works on a file."""
+
         async def run() -> None:
             async with self._turn:
                 await work()
@@ -114,7 +116,7 @@ class Filing:
     # ---- saving --------------------------------------------------------------------------------
 
     def save(self) -> None:
-        self._in_turn(self._save)
+        self.in_turn(self._save)
 
     async def _save(self) -> bool:
         """Whether the text as it was is in the file now."""
@@ -170,7 +172,7 @@ class Filing:
     # ---- opening -------------------------------------------------------------------------------
 
     def open(self) -> None:
-        self._in_turn(self._open)
+        self.in_turn(self._open)
 
     async def _open(self) -> None:
         if self.unsaved:
@@ -209,7 +211,7 @@ class Filing:
         """Offer what an editor that has ended left of this document."""
         claim = self._lost(self._asked_for, self.text)
         if claim:
-            self._in_turn(lambda: self._offer(claim))
+            self.in_turn(lambda: self._offer(claim))
 
     def _lost(self, path: Path | None, text: str) -> Claim | None:
         with suppress(OSError, ValueError):

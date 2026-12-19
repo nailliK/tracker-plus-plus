@@ -572,10 +572,8 @@ async def test_a_file_that_cannot_be_read_is_not_opened(tmp_path):
 
 async def test_keys_that_come_later_say_so(tmp_path):
     async with alone(tmp_path, text="abc") as d:
-        for letter in "fgp":
-            d.app._show("")
-            await d.press(f"ctrl+{letter}")
-            assert f"^{letter.upper()}" in d.app.status_text and "yet" in d.app.status_text
+        await d.press("ctrl+p")
+        assert "^P" in d.app.status_text and "yet" in d.app.status_text
         assert d.area.text == "abc"
 
 

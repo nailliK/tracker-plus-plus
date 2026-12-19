@@ -614,7 +614,7 @@ async def test_a_queued_pattern_counts_as_music_and_a_lost_tracker_does_not(desk
 
 async def test_hush_works_in_every_prompt_and_leaves_it_open(desk, tmp_path):
     async with desk(text=GOOD) as d:
-        for open_it in ("ctrl+o", "ctrl+x"):
+        for open_it in ("ctrl+o", "ctrl+x", "ctrl+f", "ctrl+g"):
             await playing(d)
             sent = d.count_requests()
             await d.press(open_it)

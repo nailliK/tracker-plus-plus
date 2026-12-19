@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Questions and prompts on one line at the bottom, over the message line. The code stays in sight."""
+"""Questions and prompts on one line at the bottom, over the message line, and the help over everything."""
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 from rich.cells import cell_len, set_cell_size
 from rich.style import Style
@@ -9,7 +11,7 @@ from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal
+from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 
@@ -17,18 +19,25 @@ from tracker_live.faults import guarded
 
 KEY_STYLE = Style(bold=True, underline=True)
 
+HELP = [
+    ("^E", "Evaluate the block under the cursor"),
+    ("^A", "Evaluate all: the tempo, the synths, then the last block of each dN"),
+    ("^T", "Mute / unmute the slot under the cursor"),
+    ("^K", "Hush: stop everything now, no confirmation"),
+    ("Tab", "Accept a completion, otherwise insert two spaces"),
+    ("^P", "Browse instruments and patches; Enter inserts the name"),
+    ("^F", "Find; Enter goes to the next match"),
+    ("^Z ^Y", "Undo / redo"),
+    ("^C ^V ^U", "Copy / paste / cut (the line if nothing is selected)"),
+    ("^O ^R", "Save / open"),
+    ("^G", "Help"),
+    ("^X", "Exit (^Q does the same)"),
+]
 
-class Bottom(ModalScreen[str | None]):
-    """Closes with None on Escape and ^C, and on ^X, which the app hands on."""
 
-    DEFAULT_CSS = """
-    Bottom { background: transparent; }
-    Bottom > .line { dock: bottom; height: 1; margin-bottom: 1; padding: 0 1; background: $background; }
-    Bottom Static { width: auto; height: 1; text-wrap: nowrap; }
-    Bottom Input, Bottom Input:focus {
-        width: 1fr; height: 1; border: none; padding: 0; background: $background; background-tint: transparent;
-    }
-    """
+class Over(ModalScreen[str | None]):
+    """Over the editor. Closes on Escape and ^C, and on ^X, which the app hands on."""
+
     BINDINGS = [Binding("escape,ctrl+c", "cancel", show=False, priority=True)]
 
     def action_cancel(self) -> None:
@@ -38,6 +47,19 @@ class Bottom(ModalScreen[str | None]):
     def close(self, answer: str | None) -> None:
         if self.app.screen is self:  # not twice
             self.dismiss(answer)
+
+
+class Bottom(Over):
+    """One line, where the messages are."""
+
+    DEFAULT_CSS = """
+    Bottom { background: transparent; }
+    Bottom > .line { dock: bottom; height: 1; margin-bottom: 1; padding: 0 1; background: $background; }
+    Bottom Static { width: auto; height: 1; text-wrap: nowrap; }
+    Bottom Input, Bottom Input:focus {
+        width: 1fr; height: 1; border: none; padding: 0; background: $background; background-tint: transparent;
+    }
+    """
 
 
 class _Line(Input):
@@ -75,7 +97,69 @@ class PromptScreen(Bottom):
     @guarded()
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
-        self.close(event.value)
+        self.entered(event.value)
+
+    def entered(self, text: str) -> None:
+        self.close(text)
+
+
+class FindScreen(PromptScreen):
+    """Calls `search(text, again)` as the text changes, and with `again` on Enter. It returns a short note.
+
+    Closes with the text, however it is closed. `last` is offered: typing replaces it.
+    """
+
+    def __init__(self, last: str, search: Callable[[str, bool], str]) -> None:
+        super().__init__("Find:", last)
+        self._search = search
+        self._searched = last
+        self._line = _Line(last, select_on_focus=True, compact=True)
+        self._note = Static("", markup=False)
+
+    def compose(self) -> ComposeResult:
+        with Horizontal(classes="line"):
+            yield Static(f"{self._label} ", markup=False)
+            yield self._line
+            yield self._note
+
+    @guarded()
+    def on_input_changed(self, event: Input.Changed) -> None:
+        event.stop()
+        self._look()
+
+    def _look(self) -> None:
+        if self._line.value != self._searched:
+            self._searched = self._line.value
+            self._note.update(self._search(self._searched, False))
+
+    def entered(self, text: str) -> None:
+        self._searched = text
+        self._note.update(self._search(text, True))
+
+    def action_cancel(self) -> None:
+        with guarded():
+            self._look()  # the last key may not have been searched for yet
+        with guarded():
+            self.close(self._line.value)
+
+
+class HelpScreen(Over):
+    """Every key."""
+
+    DEFAULT_CSS = """
+    HelpScreen { background: $background; }
+    HelpScreen Static { height: auto; padding: 0 1; }
+    HelpScreen VerticalScroll {
+        height: 1fr; border-top: solid $foreground 40%; border-bottom: solid $foreground 40%;
+    }
+    """
+    BINDINGS = [Binding("ctrl+g", "cancel", show=False, priority=True)]
+
+    def compose(self) -> ComposeResult:
+        yield Static("Keys (^E is Ctrl and E)", markup=False)
+        with VerticalScroll():
+            yield Static("\n".join(f"{keys:<10}{action}" for keys, action in HELP), markup=False)
+        yield Static("↑ ↓ Scroll   Esc, ^G or ^X Close   ^K Hush", markup=False)
 
 
 class ChoiceScreen(Bottom):

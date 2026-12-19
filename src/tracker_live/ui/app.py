@@ -32,7 +32,8 @@ from tracker_live.protocol import PROTOCOL_VERSION, Message
 from tracker_live.session import NOT_CONNECTED, NOT_SENT, Outcome, Session
 from tracker_live.ui.code_area import CodeArea, CodeAreaApp
 from tracker_live.ui.filing import Filing
-from tracker_live.ui.screens import Bottom
+from tracker_live.ui.finding import Finding
+from tracker_live.ui.screens import HelpScreen, Over
 
 KEYS = " ^E Eval  ^A All  ^T Mute  ^K Hush  ^O Save  ^X Exit  ^G Help"
 SEARCHING = "○ Looking for a Tracker…"
@@ -53,8 +54,6 @@ MARKERS = {
 
 # Commands that have no `command_` method yet.
 NOT_YET = {
-    "find": "^F (find)",
-    "help": "^G (help)",
     "browse": "^P (browse)",
 }
 
@@ -161,6 +160,7 @@ class TrackerLiveApp(CodeAreaApp):
 
         self._header = _Header()
         self._area = _Editor(self.filing.text)
+        self._finding = Finding(self, self._area)
         self._message = Static("", id="message", markup=False)
 
         self.link = Link(find_port, self._on_event, self._on_link_state)
@@ -550,6 +550,12 @@ class TrackerLiveApp(CodeAreaApp):
     def command_open(self) -> None:
         self.filing.open()
 
+    def command_find(self) -> None:
+        self.filing.in_turn(self._finding.ask)
+
+    def command_help(self) -> None:
+        self.filing.in_turn(lambda: self.push_screen_wait(HelpScreen()))
+
     def command_exit(self) -> None:
         self.filing.leave()
 
@@ -562,7 +568,7 @@ class TrackerLiveApp(CodeAreaApp):
     def action_code_area_command(self, name: str) -> None:
         """^K and ^X, whatever is on the screen. In the editor they wait for the keys before them."""
         with guarded(asked=True):
-            if not isinstance(self.screen, Bottom):
+            if not isinstance(self.screen, Over):
                 self._area.action_command(name)
             elif name == "hush":
                 self.command_hush()
