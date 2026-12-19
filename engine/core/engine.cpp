@@ -1248,9 +1248,8 @@ void Eval::qChordPart(uint16_t part, int index, const ChordNotes& notes, Arc who
             const Q root = c.v[0];
             for (c.n = 0; c.n < ch->n; c.n++) c.v[c.n] = root + qint(ch->v[c.n]);
         } else {
-            ChordMod mod;
-            char why[96];
-            if (v.t != VT::Str || !parseChordMod(valStr(P, v.str), mod, why, sizeof why)) return fail("bad chord modifier", at);
+            ChordMod mod;  // checked already, so nobody asks why not
+            if (v.t != VT::Str || !parseChordMod(valStr(P, v.str), mod, nullptr, 0)) return fail("bad chord modifier", at);
             revoice(c, mod);
         }
         qChordPart(P.at(part).next, index + 1, c, w, sub);

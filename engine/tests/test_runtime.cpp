@@ -112,6 +112,7 @@ struct Warned {
     std::string code;
     int slot;
     std::string msg;
+    int synth;
 };
 
 uint32_t gZero = 0;  // when cycle 0 would have started
@@ -152,9 +153,9 @@ struct Rec : tl::VoiceSink, tl::RuntimeEvents {
         gFromTick += gInTick;
         synths.push_back(std::to_string(slot) + (ok ? " ok" : " failed ") + (err ? err : ""));
     }
-    void warn(const char* code, int slot, const char* msg) override {
+    void warn(const char* code, int slot, const char* msg, int synth) override {
         gFromTick += gInTick;
-        warns.push_back({now(), code, slot, msg});
+        warns.push_back({now(), code, slot, msg, synth});
     }
     void lit(int slot, uint32_t hash, SrcRange r, uint32_t at, uint32_t dur) override {
         gFromTick += gInTick;
@@ -526,7 +527,7 @@ void testLoadWhilePlaying() {
     REXPECT(gRec.warns.empty(), "no warnings: %s", gRec.warns.empty() ? "" : gRec.warns[0].msg.c_str());
     good("d4 $ n \"[0,1]\" # s \"syn4\"");  // one voice now
     run(1500);
-    REXPECT(gRec.warned("voices", 3, "oldest") > 0, "it has the voices it was loaded with");
+    REXPECT(gRec.warned("voices", 3, "synth 4 ran out of voices (1), so older notes were cut off") > 0, "it has the voices it was loaded with");
 
     // a failed load: the host put the old patch back
     from = gRec.notes.size();
@@ -543,6 +544,27 @@ void testLoadWhilePlaying() {
     from = gRec.notes.size();
     run(1000);
     REXPECT(starts(3, from) == 0 && starts(0, from) > 0 && codeOf(load(3, 0, "acid")) == "started", "an empty slot stays silent");
+}
+
+// syn4 without a patch: said once a second, with the synth's number, until a load has started.
+void testNoPatch() {
+    startOneHz();
+    good("d1 $ n \"0*4\" # s \"syn4\"");
+    good("d2 $ s \"syn99\"");  // no such synth
+    run(3000);
+    const char* const want = "synth 4 has no patch loaded: evaluate synth 4 \"\xe2\x80\xa6\"";
+    REXPECT(gRec.warned("nopatch", 0, want) >= 2 && gRec.notes.empty(), "%zu warnings, the first: %s", gRec.warns.size(),
+            gRec.warns.empty() ? "" : gRec.warns[0].msg.c_str());
+    for (const Warned& w : gRec.warns) REXPECT(w.synth == (w.code == "nopatch" ? 3 : -1), "%s: synth %d", w.msg.c_str(), w.synth);
+    REXPECT(gRec.warned("name", 1, "no instrument or synth named 'syn99'") > 0 && !gRec.warned("nopatch", 1, ""), "syn99");
+    good("d2 $ s \"~\"");
+    run(2000);
+    load(3, 0, "acid");
+    gRec.warns.clear();
+    run(2000);
+    finishLoad();
+    run(1500);
+    REXPECT(gRec.warns.empty() && starts(3, 0) >= 4, "%zu warnings after the load began, %d notes", gRec.warns.size(), starts(3, 0));
 }
 
 void testNamesWhileLoading() {
@@ -666,7 +688,7 @@ void testWarnings() {
     REXPECT(gRec.warned("name", 0, "'nope'") && gRec.warned("name", 0, "'nada'"), "every unknown name is reported");
     REXPECT(gRec.warned("ignored", 1, "cutoff") && gRec.warned("ignored", 2, "macro1"), "controls without effect");
     REXPECT(gRec.warned("ignored", 5, "s"), "a note without a sound");
-    REXPECT(gRec.warned("voices", 1, "oldest") && !gRec.warned("voices", 3, ""), "voices: the synth slot");
+    REXPECT(gRec.warned("voices", 1, "synth 2 ran out of voices (2), so older notes were cut off") && !gRec.warned("voices", 3, ""), "voices: the synth slot");
     REXPECT(gRec.drops.find('v') != std::string::npos, "the sink hears of it too");
     std::map<std::string, uint32_t> last;
     int soon = 0, again = 0;
@@ -867,6 +889,7 @@ void testRuntime(int& pass, int& fail) {
     testFailureWithoutFallback();
     testLoadChecks();
     testLoadWhilePlaying();
+    testNoPatch();
     testNamesWhileLoading();
     testBindings();
     testLongClash();

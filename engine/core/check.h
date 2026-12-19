@@ -30,7 +30,7 @@ bool checkProgram(Program& p, Error& err);
 // Note-name helpers ("c", "cs5", "ef3"; c = c5 = 0)
 bool parseNoteName(const char* s, int len, int& semitone);
 // A chord modifier without its quote: "4" (Notes), "i", "ii", "i2" (Invert, n times), "o" (Open, n
-// times), "d1" (Drop). False with the reason in `why` if it is none.
+// times), "d1" (Drop). False with the reason in `why` (may be null if cap is 0) if it is none.
 struct ChordMod {
     enum Kind : uint8_t { Notes, Invert, Open, Drop } kind;
     int n;

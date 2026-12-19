@@ -505,11 +505,13 @@ void testEvents() {
     gS.slotChanged(3, s);
     s.errPos = SrcRange{-1, -1};
     gS.slotChanged(3, s);
-    gS.warn("voices", 3, "dropped oldest note");
+    gS.warn("voices", 3, "synth 4 ran out of voices (6), so older notes were cut off");
+    gS.warn("nopatch", 0, "synth 4 has no patch loaded", 3);
     const std::string got = drain();
     SEXPECT(got == "@! slot slot=4 state=playing hash=9c1f02aa next=00000000 muted=0 err=\"chord not found\" errhash=58ea5612 pos=3:9\n"
                    "@! slot slot=4 state=playing hash=9c1f02aa next=00000000 muted=0 err=\"chord not found\" errhash=58ea5612\n"
-                   "@! warn code=voices slot=4 msg=\"dropped oldest note\"\n",
+                   "@! warn code=voices slot=4 msg=\"synth 4 ran out of voices (6), so older notes were cut off\"\n"
+                   "@! warn code=nopatch slot=1 synth=4 msg=\"synth 4 has no patch loaded\"\n",
             "[%s]", got.c_str());
 }
 

@@ -385,7 +385,7 @@ changing when the version starts).
 | `slot` | `slot`, `state`, `hash`, `next`, `muted`, optional `err`, `errhash`, `pos` | Any change of a pattern slot's reported fields (rule above) |
 | `synth` | `slot`, `ok`, then `engine`, `patch`, `name`, `voices` if `ok=1`; `err` if `ok=0` | A patch load ended |
 | `library` | none | Instruments or synths changed: fetch the lists again |
-| `warn` | `code`, optional `slot`, `msg` | Something was dropped or ignored |
+| `warn` | `code`, optional `slot`, optional `synth`, `msg` | Something was dropped or ignored |
 | `lit` | `now`, `steps` | Steps sounded (section 7) |
 
 - `slot`: `slot` is the pattern slot; the other fields are as in `status`. When a
@@ -393,19 +393,22 @@ changing when the version starts).
   played well (without a gap) and sends this event with `err` and `errhash`, the
   hash of the version that failed. `pos`, if known, is a range in that version's
   body. `hash` is, as always, the version playing now: the one it went back to.
-- `warn` codes: `name` (name clash or unknown sound name), `ignored` (a control
-  or note ignored), `tracks` (no free sample track, one was taken over),
-  `voices` (a synth dropped a note), `load` (processor time ran short and notes
+- `warn` codes: `name` (name clash or unknown sound name), `nopatch` (`synN` is a
+  synth slot without a patch, so the note was skipped; `synth` is its number),
+  `ignored` (a control or note ignored), `tracks` (no free sample track, one was
+  taken over), `voices` (a synth dropped a note), `load` (processor time ran short and notes
   were dropped). `slot`, if present, is the pattern slot (or the synth slot for
   `voices`). A `warn` with the same code, slot and message is sent at most once
-  a second.
+  a second. `nopatch` is not sent any more once a patch is loaded or loading
+  there, so the host can take it off the screen at the `synth` event with `ok=1`.
 - `synth` failure example: `@! synth slot=4 ok=0 err="no patch 'x'"`.
 
 ```
 @! slot slot=4 state=playing hash=9c1f02aa next=00000000 muted=0
 @! slot slot=4 state=playing hash=9c1f02aa next=00000000 muted=0 err="chord not found" errhash=58ea5612 pos=3:9
 @! library
-@! warn code=voices slot=4 msg="dropped oldest note"
+@! warn code=voices slot=4 msg="synth 4 ran out of voices (6), so older notes were cut off"
+@! warn code=nopatch slot=1 synth=4 msg="synth 4 has no patch loaded: evaluate synth 4 \"…\""
 ```
 
 ## 6. Priority and loss

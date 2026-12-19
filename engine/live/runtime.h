@@ -76,8 +76,9 @@ class RuntimeEvents {
 public:
     virtual void slotChanged(int slot, const SlotStatus&) = 0;
     virtual void synthChanged(int slot, bool ok, const char* err) = 0;
-    // `code`: protocol section 5. `slot`: the pattern slot; for "voices" the synth slot.
-    virtual void warn(const char* code, int slot, const char* msg) = 0;
+    // `code`: protocol section 5. `slot`: the pattern slot; for "voices" the synth slot. `synth`: for "nopatch",
+    // the synth slot without one; else -1.
+    virtual void warn(const char* code, int slot, const char* msg, int synth) = 0;
     // One step that sounded. A sample that plays to its end has no known length: kPlayOutMs.
     virtual void lit(int slot, uint32_t hash, tc::SrcRange r, uint32_t atMs, uint32_t durMs) = 0;
 };
@@ -166,6 +167,7 @@ private:
     struct Warning {
         const char* code;       // nullptr = free
         int slot;
+        int synth;              // without a patch; -1 = it isn't about that
         bool pending;           // else sent at sentMs, and kept for a second
         uint32_t sentMs;
         char msg[96];
@@ -236,7 +238,7 @@ private:
 
     // delivery
     void reportSlots();
-    void note(const char* code, int slot, const char* fmt, ...) __attribute__((format(printf, 4, 5)));
+    Warning* note(const char* code, int slot, const char* fmt, ...) __attribute__((format(printf, 4, 5)));
     void reportWarnings();
     void reportLit();
 

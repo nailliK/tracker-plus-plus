@@ -535,10 +535,11 @@ void Server::synthChanged(int slot, bool loaded, const char* err) {
     if (loaded && (missedSynths_ || missedLibrary_ || !pushLibrary())) missedLibrary_ = true;
 }
 
-void Server::warn(const char* code, int slot, const char* msg) {
+void Server::warn(const char* code, int slot, const char* msg, int synth) {
     line_.start();
     line_.add("@! warn code=%s", code);
     if (slot >= 0) line_.add(" slot=%d", slot + 1);
+    if (synth >= 0) line_.add(" synth=%d", synth + 1);
     line_.text("msg", msg);
     pushEvent();
 }

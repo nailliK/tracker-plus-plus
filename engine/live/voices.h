@@ -40,6 +40,7 @@ public:
     void init(int tracks, int synths, VoiceSink* sink);
     // Voices of a synth slot, 1..kMaxPerTarget. The oldest notes above it are stopped (not reported).
     void setSynthVoices(int synth, int voices);
+    int synthVoices(int synth) const { return synth >= 0 && synth < kMaxSynths ? voices_[synth] : 0; }
     // Synth notes sounding at once over all synths; the device's load limit. 0 = none. Notes above
     // a new limit stop at once, as when a note starts (reported, 'l').
     void setSynthBudget(int notes);

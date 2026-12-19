@@ -230,6 +230,24 @@ async def test_a_chord_is_lit_with_its_modifiers(desk):
         await until(lambda: d.lit(2) == chord + "syn1")
 
 
+async def test_a_synth_without_a_patch(desk):
+    """The user's first try: the pattern was evaluated, but not the line above it that loads the patch."""
+    missing = 'synth 4 has no patch loaded: evaluate synth 4 "…"'
+    async with desk("--load-time", "300", text='synth 4 "fat/glass_pad" 6\n\nd1 $ n "c\'maj" # s "syn4"', cursor=(2, 0)) as d:
+        await d.press("ctrl+e")
+        await d.says(missing)
+        await d.app.link.request("synth", 4, 6, body=b"fat/glass_pad")  # not with a key, which has an answer itself
+        await until(lambda: d.app.status_text == "")
+        await d.goes_on(1)
+        assert d.app.status_text == ""
+
+
+async def test_too_few_voices(desk):
+    async with desk(text='setcps 2\n\nd1 $ n "c\'maj\'5*4" # s "syn1"', cursor=(0, 0)) as d:
+        await d.press("ctrl+a")
+        await until(lambda: "synth 1 ran out of voices (4), so older notes were cut off" in d.app.status_text)
+
+
 async def test_a_warning_shows_until_the_next_outcome(desk):
     async with desk(text='d1 $ s "nosuch"') as d:
         await d.press("ctrl+e")

@@ -14,13 +14,15 @@ READING_TIME = 2.0  # seconds on the line until a warning counts as seen
 SEPARATOR = " · "
 
 type _Place = tuple[str, str | None]  # ("pattern" or "synth", slot), or ("", None) without a slot
-type _Warning = tuple[str, _Place, str]  # code, place, message
+type _Warning = tuple[str, _Place, str, str | None]  # code, place, message, the synth that has no patch
 
 _ANYWHERE: _Place = ("", None)
 
 
 class Notices:
     """The device repeats a warning as long as its cause goes on. Each is shown until it was seen once.
+
+    One about a synth without a patch goes when the patch is loaded, as the notes start then.
 
     It can be shown again when what its slot was last given plays or is loaded (any slot's, if it names
     none), and after `clear`. Warnings that come together, or soon after each other, share the line. One
@@ -61,6 +63,7 @@ class Notices:
                 self._evaluated(place)
         elif m.name == "synth" and f.get("ok") == "1":
             self._evaluated(("synth", f.get("slot")))
+            self._has_a_patch(f.get("slot"))
 
     def check(self) -> None:
         """To be called when an error's mark may have gone."""
@@ -86,7 +89,7 @@ class Notices:
         code, slot = f.get("code", ""), f.get("slot")
         kind = "synth" if code == "voices" else "pattern"
         place = _ANYWHERE if slot is None else (kind, slot)
-        warning = (code, place, " ".join(f["msg"].split()))
+        warning = (code, place, " ".join(f["msg"].split()), f.get("synth"))
         if warning in self._on_line or warning in self._held:
             return
         if warning in self._shown and (self._shown[warning] or place in self._starting):
@@ -99,9 +102,21 @@ class Notices:
 
     def _present(self, warnings: list[_Warning]) -> None:
         now, before = self._clock(), self._on_line
-        text, room_for = _fit([message for _, _, message in warnings], self._width())
+        text, room_for = _fit([message for _, _, message, _ in warnings], self._width())
         self._show(text)  # calls `superseded`
         self._on_line = {w: before.get(w, now) for w in warnings[:room_for]}
+
+    def _has_a_patch(self, synth: str | None) -> None:
+        def stays(warning: _Warning) -> bool:
+            return synth is None or warning[3] != synth
+
+        self._held = [w for w in self._held if stays(w)]
+        rest = [w for w in self._on_line if stays(w)]
+        if rest and len(rest) < len(self._on_line):
+            self._present(rest)
+        elif len(rest) < len(self._on_line):
+            self._show("")
+        self._shown = {w: seen for w, seen in self._shown.items() if stays(w)}
 
     def _evaluated(self, place: _Place) -> None:
         self._shown = {w: seen for w, seen in self._shown.items() if w[1] not in (place, _ANYWHERE)}

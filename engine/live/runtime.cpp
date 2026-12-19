@@ -523,7 +523,15 @@ bool Runtime::Mapper::map(const tc::Program& p, int slot, const tc::Event& e, fl
     const uint32_t unknown = w.unknownName, noSound = w.noSound, mods = w.droppedMods, filters = w.filterClash,
                    ignored = w.ignored, clash = w.clash;
     const bool plays = tc::TrackerMapper::map(p, slot, e, samplesPerCycle, lenSamples, out);
-    if (w.unknownName != unknown) r->note("name", slot, "no instrument or synth named '%s'", w.lastUnknown);
+    if (w.unknownName != unknown) {
+        const int n = tc::synthNumber(w.lastUnknown);
+        if (n && n <= r->synths()) {
+            Warning* place = r->note("nopatch", slot, "synth %d has no patch loaded: evaluate synth %d \"\u2026\"", n, n);
+            if (place) place->synth = n - 1;
+        } else {
+            r->note("name", slot, "no instrument or synth named '%s'", w.lastUnknown);
+        }
+    }
     if (w.clash != clash) r->note("name", slot, "'%s' is an instrument and a synth: playing the instrument", w.lastClash);
     if (w.ignored != ignored) r->note("ignored", slot, "'%s' does nothing on this sound", w.lastIgnored);
     if (w.noSound != noSound) r->note("ignored", slot, "a note without a sound: add s");
@@ -532,8 +540,8 @@ bool Runtime::Mapper::map(const tc::Program& p, int slot, const tc::Event& e, fl
     return plays;
 }
 
-// Queues a warning, unless it waits already or was sent less than a second ago.
-void Runtime::note(const char* code, int slot, const char* fmt, ...) {
+// Queues a warning, unless it waits already or was sent less than a second ago: then nullptr.
+Runtime::Warning* Runtime::note(const char* code, int slot, const char* fmt, ...) {
     char msg[sizeof warn_[0].msg];
     va_list ap;
     va_start(ap, fmt);
@@ -544,14 +552,16 @@ void Runtime::note(const char* code, int slot, const char* fmt, ...) {
         if (!w.code) {
             if (!place) place = &w;
         } else if (w.slot == slot && !strcmp(w.code, code) && !strcmp(w.msg, msg)) {
-            return;
+            return nullptr;
         }
     }
-    if (!place) return;  // over kWarnings different ones in a second
+    if (!place) return nullptr;  // over kWarnings different ones in a second
     place->code = code;
     place->slot = slot;
+    place->synth = -1;
     place->pending = true;
     memcpy(place->msg, msg, sizeof msg);
+    return place;
 }
 
 void Runtime::reportWarnings() {
@@ -566,14 +576,15 @@ void Runtime::reportWarnings() {
         if (w.code && !w.pending && now - w.sentMs >= kWarnEveryMs) w.code = nullptr;
     for (int i = 0; i < 32 && (tracks | voices | load) >> i; i++) {
         if (tracks >> i & 1) note("tracks", i, "no free sample track: another pattern took its track");
-        if (voices >> i & 1) note("voices", i, "dropped oldest note");
+        if (voices >> i & 1) note("voices", i, "synth %d ran out of voices (%d), so older notes were cut off", i + 1, pool_.synthVoices(i));
         if (load >> i & 1) note("load", i, "too many synth notes: dropped oldest note");
     }
     for (Warning& w : warn_) {
         if (!w.code || !w.pending) continue;
         w.pending = false;
         w.sentMs = now;
-        events_->warn(w.code, w.slot, w.msg);
+        if (w.synth >= 0 && names_.synthName(w.synth)) continue;  // it has got one since
+        events_->warn(w.code, w.slot, w.msg, w.synth);
     }
 }
 

@@ -177,6 +177,53 @@ def test_the_slot_of_a_voices_warning_is_a_synth(line):
     assert line.text == "dropped"
 
 
+def no_patch(line, slot=1, synth=4):
+    line.event("warn", code="nopatch", msg=f"synth {synth} has no patch loaded", slot=slot, synth=synth)
+
+
+def test_a_missing_patch_is_no_longer_missing_when_it_is_loaded(line):
+    no_patch(line)
+    line.event("synth", slot=4, ok=0, err="no")
+    line.event("synth", slot=3, ok=1)
+    assert line.text == "synth 4 has no patch loaded"
+    line.event("synth", slot=4, ok=1)
+    assert line.text == ""
+    no_patch(line)  # gone again, and not seen since
+    assert line.text == "synth 4 has no patch loaded"
+
+
+def test_the_other_warnings_stay_when_a_patch_is_loaded(line):
+    line.warn("a", slot=2)
+    no_patch(line)
+    no_patch(line, synth=5)
+    line.event("synth", slot=4, ok=1)
+    assert line.text == "a · synth 5 has no patch loaded"
+
+
+def test_nothing_else_goes_when_a_patch_is_loaded(line):
+    no_patch(line)
+    line.other("d1 ok")
+    line.event("synth", slot=4, ok=1)
+    assert line.text == "d1 ok"
+    line.other("bad", error=True)
+    no_patch(line, synth=5)
+    line.event("synth", slot=5, ok=1)
+    line.error = False
+    line.notices.check()
+    assert line.text == "bad"
+
+
+def test_a_missing_patch_is_shown_again_when_its_pattern_is_evaluated(line):
+    no_patch(line)
+    line.read()
+    line.other()
+    no_patch(line)
+    assert line.text == "other"
+    line.slot("queued", next=1)
+    no_patch(line)
+    assert line.text == "synth 4 has no patch loaded"
+
+
 def test_without_a_slot_any_evaluation_counts(line):
     seen(line, "slow", slot=None, code="load")
     line.warn("slow", slot=None, code="load")

@@ -44,7 +44,7 @@ public:
 
     void slotChanged(int slot, const SlotStatus& s) override;
     void synthChanged(int slot, bool loaded, const char* err) override;
-    void warn(const char* code, int slot, const char* msg) override;
+    void warn(const char* code, int slot, const char* msg, int synth = -1) override;
     void lit(int slot, uint32_t hash, tc::SrcRange r, uint32_t atMs, uint32_t durMs) override;
 
 private:
