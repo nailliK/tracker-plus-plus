@@ -12,6 +12,7 @@ from textual.document._edit import Edit
 from textual.document._wrapped_document import WrappedDocument
 from textual.widgets import TextArea
 
+from tracker_live import recovery
 from tracker_live.faults import LOGGER, FaultLog, guarded
 from tracker_live.session import Session
 from tracker_live.ui.app import TrackerLiveApp
@@ -313,12 +314,20 @@ LINES = 'd1 $ s "bd_01*8"\n\nd2 $ s "sn_01"\nlast one'
         (["home", "ctrl+v"], "CL\nIPlast one", "CL\nIPxlast one"),
     ],
 )
-async def test_in_an_edit(tmp_path, broken, clipboard, where, keys, text, then):
+async def test_in_an_edit(tmp_path, broken, clipboard, monkeypatch, where, keys, text, then):
     """The text, the rows, the cursor and the recovery file go together, whatever was done of the edit."""
     clipboard.write_text("CL\nIP")
+    monkeypatch.setattr(recovery, "DELAY", 0.01)
+    monkeypatch.setattr(recovery, "INTERVAL", 0.02)
+
+    def kept():
+        return [json.loads(f.read_text())["text"] for f in d.recovery_files()]
+
     async with alone(tmp_path, text=LINES) as d:
         await d.press("z", "backspace", *keys[:-1])
         cut = "last one" if keys == ["ctrl+u"] else None
+        # A write that is still to come would have the new text too: only a message about the edit may cause one.
+        await until(lambda: kept() == [LINES] and d.app.filing.doc.keeper._task.done())
         broken(*where)
         await d.press(keys[-1])
         await until(lambda: d.area.text.endswith(text) and "Something went wrong" in d.app.status_text)
@@ -328,7 +337,7 @@ async def test_in_an_edit(tmp_path, broken, clipboard, where, keys, text, then):
         await drawn(d)
         await d.press("ctrl+z")
         assert d.area.text == whole
-        await until(lambda: [json.loads(f.read_text())["text"] for f in d.recovery_files()] == [whole])
+        await until(lambda: kept() == [whole])
         await d.press("x")
         assert d.area.text == whole.removesuffix(text) + then
         await drawn(d)
