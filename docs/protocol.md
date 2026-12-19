@@ -1,0 +1,420 @@
+# tracker-live protocol, version 1
+
+This document is normative. The editor (Python) and the device (the simulator
+`tracker-sim` first, the Tracker+ firmware later) are written from it
+separately. Where this text and either implementation disagree, this text wins.
+
+The words MUST, SHOULD and MAY are used in their usual sense.
+
+## 1. Transport
+
+- USB CDC serial, 8 bits, no framing beyond the lines below. The baud rate is
+  irrelevant for USB and is not specified.
+- The real device has the USB ID `16D0:1118` or `16D0:1119`.
+- The host sends requests; the device sends replies and events. Everything is
+  UTF-8 text lines ending in LF (byte 0x0A). A reader MUST also accept CRLF and
+  strip the CR. Writers send LF only.
+- Request bodies are the one exception: they are raw bytes, exactly as many as
+  the request announced (section 3).
+- Every line the device sends for the host starts with `@`. Any other line
+  (boot messages, log output) is log output: the host ignores it. A line that
+  starts with `@` but does not follow section 4 is also ignored. The host never
+  fails because of a line it cannot parse.
+- Limits: a line (including its LF) is at most **1024 bytes**. A body is at most
+  **4096 bytes**; `hello` reports the device's actual body limit, which the host
+  uses afterwards. The device MUST shorten `msg` text so replies fit in a line.
+
+## 2. Values and escapes
+
+A line is a series of tokens separated by single spaces (SP, 0x20). A reader
+SHOULD tolerate repeated spaces.
+
+```
+field  = key "=" value
+key    = 1*( ALPHA / DIGIT / "_" )
+value  = token / quoted
+token  = 1*(any byte except SP, LF, CR, '"')      ; senders use it for numbers, hashes, keywords
+quoted = '"' *(char / escape) '"'
+escape = "\"" / "\\" / "\n" / "\x" 2HEXDIG        ; hex digits of either case
+```
+
+- Free text (names, messages, signatures) is always sent quoted. An empty value
+  is sent as `""`; a reader also accepts `key=`.
+- Senders escape `"` as `\"`, backslash as `\\`, LF as `\n`, and every other
+  byte below 0x20 and byte 0x7F as `\xNN` (lower-case hex). Bytes 0x80 and above
+  are sent as they are (raw UTF-8).
+- Readers accept both raw UTF-8 and `\xNN` for any byte in quotes. To read a
+  quoted value: replace the escapes by their bytes, then decode the whole value
+  as UTF-8, replacing invalid sequences with U+FFFD. So `\xc3\xa9` is one
+  character, `é`.
+- A quoted value that is not closed, an unknown escape (`\q`), a `\x` without
+  two hex digits, or text directly after the closing quote makes the whole line
+  unparseable.
+- A key appears once per line. If it repeats, readers keep the last.
+- Names and text are UTF-8. **Positions and lengths are in bytes**, never
+  characters.
+- Numbers are decimal ASCII, without sign or leading `+`, unless said to be hex.
+  Hashes are exactly 8 lower-case hex digits. A reader accepts either case.
+
+## 3. Requests
+
+```
+request = id SP command *(SP arg) LF [body]
+id      = 1..2147483647 (decimal)
+```
+
+- The host picks the `id`. It SHOULD NOT reuse an id while an earlier request
+  with that id is unanswered. The device echoes it in every reply to the request.
+- Arguments contain no spaces and are not quoted. Only `eval` and `synth` have
+  a body. For them the **last argument is the body length in bytes** (0 to the
+  body limit), and exactly that many raw bytes follow the LF. The body is a
+  Tidal statement, or for `synth` a patch name; it is UTF-8 and may contain LF.
+  The body is not escaped. No LF follows the body, the next request starts at
+  the next byte.
+- The device handles requests one at a time, in order, and replies to each. It
+  MUST reply to every request that has a valid id.
+
+### Commands
+
+| Request | Reply |
+|---|---|
+| `hello 1` | `ok` with limits (4.1) |
+| `list instruments` / `synths` / `patches` / `functions` | `item` lines, then `ok` |
+| `eval LEN` + body | `ok slot=N hash=H` or `ok cps=C` or `ok` |
+| `silence N` | `ok` |
+| `mute N on`, `mute N off`, `unmute` | `ok` |
+| `hush` | `ok` |
+| `synth N VOICES LEN` + body | `ok`, then later a `synth` event |
+| `status` | `item` per non-empty slot, then `ok cps=.. load=.. now=..` |
+| `lit on`, `lit off` | `ok` |
+
+`N` for patterns is a pattern slot, 1 to `patterns` (`d1` is slot 1). For
+`synth` it is a synth slot, 1 to `synths`. `silence` and `mute` take pattern
+slots.
+
+## 4. Replies
+
+```
+reply = "@" id SP ("ok" / "item" / "err") *(SP field) LF
+```
+
+- Every request gets exactly one final reply: `ok` or `err`. `item` lines come
+  before the `ok` and belong to the same request (lists, `status`). A request
+  that fails after sending items ends with `err` instead of `ok`.
+- Replies are never dropped. If the device is busy it delays events, not replies.
+- If the device has not replied within 2 seconds, the host reports the request as
+  failed and does not retry it. (`synth` replies at once; its load result is an
+  event, so the 2 s limit does not cover loading.)
+
+### 4.1 hello
+
+Request: `hello VERSION`, VERSION being the host's protocol version (this
+document: 1).
+
+Reply fields:
+
+| Field | Meaning |
+|---|---|
+| `proto` | The device's protocol version |
+| `device` | Quoted. Product name |
+| `firmware` | Quoted. Firmware or simulator version |
+| `patterns` | Number of pattern slots (`d1` to `dN`) |
+| `tracks` | Number of sample tracks |
+| `synths` | Number of synth slots |
+| `voices` | Most voices any one synth slot can have |
+| `body` | Largest body in bytes this device accepts |
+
+If the device does not speak the host's version it replies
+`err code=version proto=N msg="..."`; the host then does not send anything but
+`hello`. Nothing in the host or device may assume a count: use these fields.
+
+```
+> 1 hello 1
+< @1 ok proto=1 device="Polyend Tracker+" firmware="0.3.1" patterns=16 tracks=8 synths=8 voices=8 body=4096
+> 2 hello 2
+< @2 err code=version proto=1 msg="protocol 1 only"
+```
+
+### 4.2 list
+
+All four reply with one `item` per entry, then `ok`. The order is the device's
+order. An empty list is just `ok`.
+
+`list instruments`: samples and instruments in the project.
+
+| Field | Meaning |
+|---|---|
+| `i` | Instrument index, from 0 |
+| `kind` | `oneshot`, `loop`, `slice`, `granular` or `wavetable` |
+| `slices` | Number of slices, 0 if none |
+| `name` | Quoted. The `s` name used in patterns |
+
+`list synths`: synth slots with a patch loaded (empty slots are not listed).
+
+| Field | Meaning |
+|---|---|
+| `slot` | Synth slot, from 1 |
+| `engine` | Quoted. Engine name |
+| `patch` | Quoted. Patch's own name |
+| `name` | Quoted. The `s` name used in patterns |
+| `voices` | Voices the slot has now |
+
+`list patches`: every patch on the card.
+
+| Field | Meaning |
+|---|---|
+| `engine`, `patch`, `name` | As above |
+| `voices` | Most voices this engine allows for the patch |
+
+`list functions`: Tidal functions and controls the device understands.
+
+| Field | Meaning |
+|---|---|
+| `name` | Quoted. Name as written in code |
+| `kind` | `fn` (function), `ctl` (control, such as `gain`) or `op` (operator, name without parentheses) |
+| `sig` | Quoted. Haskell-style type signature |
+
+```
+> 4 list instruments
+< @4 item i=0 kind=oneshot slices=0 name="bd_01"
+< @4 item i=1 kind=slice slices=8 name="amen"
+< @4 ok
+> 5 list synths
+< @5 item slot=1 engine="FAT" patch="Glass Pad" name="glass_pad" voices=4
+< @5 ok
+> 6 list patches
+< @6 item engine="FAT" patch="Glass Pad" name="glass_pad" voices=8
+< @6 ok
+> 7 list functions
+< @7 item name="fast" kind=fn sig="Pat Time -> Pat a -> Pat a"
+< @7 item name="gain" kind=ctl sig="Pat Double -> ControlPattern"
+< @7 item name="#" kind=op sig="ControlPattern -> ControlPattern -> ControlPattern"
+< @7 ok
+```
+
+Names for `s` follow the shortening rules in section 8.
+
+### 4.3 eval
+
+`eval LEN`, body = one statement: a `dN` pattern, `jumpMod`, `jumpIn` or
+`setcps`. Anything else is `err code=syntax`.
+
+- `dN` accepted: `ok slot=N hash=H`. H is the FNV-1a 32-bit hash (offset
+  2166136261, prime 16777619, over the body bytes, as given, no trailing
+  changes) written as 8 hex digits. The new version starts at the next cycle
+  (or as `jumpMod`/`jumpIn` says); until then the old one plays. The slot
+  becomes `queued` if it was stopped, or keeps `playing` with `next=H`.
+- `setcps` accepted: `ok cps=C` with the tempo now in force, in cycles per second.
+- `jumpMod` and `jumpIn` accepted: plain `ok`.
+- Rejected: `err` with `pos=A:B` when the place is known. The device keeps
+  what was playing. A pattern that is accepted but later fails to sound is
+  covered in section 5 (`slot` event).
+
+```
+> 17 eval 10
+> d1 $ s "a"
+< @17 ok slot=1 hash=58ea5612
+> 18 eval 9
+> d1 $ fats
+< @18 err code=check pos=5:9 msg="unknown function 'fats'"
+> 19 eval 11
+> setcps 0.55
+< @19 ok cps=0.55
+```
+
+### 4.4 silence, mute, unmute, hush, lit
+
+- `silence N`: stop pattern slot N. It becomes `stopped`, hash `00000000`.
+- `mute N on` / `mute N off`: silence or restore slot N's sound while it keeps
+  its place in time. `unmute` clears mute on all slots.
+- `hush`: stop every slot now. Mute flags are kept.
+- `lit on` / `lit off`: turn `lit` events on or off. Default after connecting
+  is off.
+
+All reply `ok`. Muting an empty slot is allowed and is remembered.
+
+```
+> 20 mute 4 on
+< @20 ok
+> 21 silence 4
+< @21 ok
+< @! slot n=4 state=stopped hash=00000000 next=00000000 muted=1
+> 22 hush
+< @22 ok
+> 23 lit on
+< @23 ok
+```
+
+### 4.5 synth
+
+`synth N VOICES LEN`, body = a patch name (shortened name, or `engine/name`,
+section 8). `VOICES` 1 to `voices`, or 0.
+
+- 0 keeps the slot's current voice count; for a slot that has none yet it gives
+  4, or the engine's maximum if lower.
+- The device replies `ok` at once if the request is valid and the load is
+  started, then sends a `synth` event when the load finishes or fails.
+- While loading, only that slot is silent. Patterns keep running.
+- Errors at once: `range` (bad slot or voices), `check` (unknown patch, or a
+  name that two engines share without `engine/`), `busy` (this slot is already
+  loading). The slot keeps its previous patch whenever possible.
+
+```
+> 30 synth 4 0 9
+> glass_pad
+< @30 ok
+< @! synth slot=4 ok=1 engine="FAT" patch="Glass Pad" name="glass_pad" voices=4
+```
+
+### 4.6 status
+
+One `item` for every pattern slot that is not empty, then `ok`.
+
+| Field | Meaning |
+|---|---|
+| `slot` | Pattern slot |
+| `state` | `stopped`, `queued` or `playing` |
+| `hash` | Hash of the version playing now, `00000000` for none |
+| `next` | Hash of the version waiting to start, `00000000` for none |
+| `muted` | `0` or `1` |
+| `err` | Optional, quoted. Last error while playing |
+
+The final `ok` carries: `cps` (tempo), `load` (processor load, whole percent,
+0 to 100) and `now` (device clock, ms, see section 7).
+
+```
+> 40 status
+< @40 item slot=4 state=playing hash=9c1f02aa next=00000000 muted=0
+< @40 ok cps=0.55 load=12 now=1042
+```
+
+### 4.7 Errors
+
+```
+@id err code=CODE [pos=A:B] msg="text"
+```
+
+`msg` is for people. `pos=A:B` is a byte range in the request body, half-open:
+A is the first byte, B is one past the last (so `A <= B <= length`).
+
+| Code | Meaning |
+|---|---|
+| `syntax` | The body could not be parsed |
+| `check` | Parsed, but rejected: unknown name, wrong type, unsupported control (such as MIDI) |
+| `play` | Parsed and checked, but failed when trial-played before acceptance |
+| `range` | A number is out of range or is not a number: slot, voices, length |
+| `busy` | The device cannot take it now |
+| `version` | Protocol version not supported (the reply carries `proto`) |
+| `timeout` | A request body did not arrive in time |
+| `toolong` | A line or body is over its limit |
+| `unknown` | Unknown command or list name, unknown keyword, or the wrong number of arguments |
+
+An error never stops what is playing.
+
+## 5. Events
+
+```
+event = "@!" SP type *(SP field) LF
+```
+
+Events carry no id and can come at any time, including between `item` lines of
+a reply (the host handles both). A reader skips events with an unknown type.
+After a request that changes slot state, the reply comes first, then its
+events.
+
+| Type | Fields | When |
+|---|---|---|
+| `slot` | `n`, `state`, `hash`, `next`, `muted`, optional `err`, `pos` | Any change of a pattern slot's state: new version started, stopped, queued, muted, or a failure while playing |
+| `synth` | `slot`, `ok`, then `engine`, `patch`, `name`, `voices` if `ok=1`; `err` if `ok=0` | A patch load ended |
+| `library` | none | Instruments or synths changed: fetch the lists again |
+| `warn` | `code`, optional `slot`, `msg` | Something was dropped or ignored |
+| `lit` | `now`, `steps` | Steps sounded (section 7) |
+
+- `slot`: `n` is the pattern slot; the other fields are as in `status`. When a
+  pattern fails while playing, the device goes back to the last version that
+  played well (without a gap) and sends this event with `err` (and `pos`, if
+  known, in the body of the version that failed, identified by `hash`).
+- `warn` codes: `name` (name clash or unknown sound name), `ignored` (a control
+  or note ignored), `tracks` (no free sample track, one was taken over),
+  `voices` (a synth dropped a note), `load` (processor time ran short and notes
+  were dropped). `slot`, if present, is the pattern slot (or the synth slot for
+  `voices`). A `warn` with the same code, slot and message is sent at most once
+  a second.
+- `synth` failure example: `@! synth slot=4 ok=0 err="no patch 'x'"`.
+
+```
+@! slot n=4 state=playing hash=9c1f02aa next=00000000 muted=0
+@! slot n=4 state=playing hash=58ea5612 next=00000000 muted=0 err="chord not found" pos=3:9
+@! library
+@! warn code=voices slot=4 msg="dropped oldest note"
+```
+
+## 6. Priority and loss
+
+Replies come first and are never dropped. `lit` events MAY be dropped under
+load, and at most 20 `lit` events are sent per second. `slot`, `synth`,
+`library` and `warn` events SHOULD be delivered.
+
+## 7. Lit steps and the clock
+
+```
+@! lit now=MS steps=SLOT:HASH:START-END:AT:DUR[,...]
+```
+
+- `now`: device time (ms) when the event was sent.
+- Each step: `SLOT` pattern slot (decimal); `HASH` the version of the body that
+  produced the step (8 hex digits); `START-END` its byte range in that body
+  (half-open); `AT` when it starts and `DUR` how long it sounds, both in ms.
+- A step with the same `AT` as `now` is sounding now; the host times it from
+  `AT - now`, not from when the line arrived.
+- Several steps per note are allowed (up to four ranges per note), separated by
+  commas, with no spaces. The line must fit the line limit.
+- The device clock is in milliseconds and **wraps at 2^32**. Subtract with
+  wrap-around: `(AT - now) mod 2^32`, read as signed. Its zero is arbitrary and
+  is not related to the host's clock.
+- `status` reports the same clock in `now`.
+
+```
+@! lit now=1000 steps=4:9c1f02aa:10-12:990:125,1:00000001:0-3:995:60
+```
+
+## 8. Names in patterns
+
+The sound names the editor shows and completes (`name` in the lists) are
+already shortened by the device. The rule, from Cycles' `sampleToken`: lower
+case, at most 15 characters, letters, digits, `-`, `_` and `.` are kept, anything
+else becomes `_`. `synth` bodies use the same shortening; two engines may have a
+patch with the same short name, and `engine/name` picks one. A pattern can also
+address a synth slot as `synN`.
+
+## 9. Recovery from bad input
+
+- Input is read in order. A body or line over its limit gets `err code=toolong`;
+  a bad length argument gets `err code=range`; a body that stops for 1 s before
+  all its bytes arrive gets `err code=timeout`. After any of these the device
+  **discards all input until the line has been quiet for 250 ms**, then reads
+  requests again. The host MUST wait for 250 ms of silence after such a reply
+  before it sends the next request.
+- A line whose id is missing or invalid cannot be answered: the device ignores
+  it (discarding to the next LF) and the host will time out.
+- A line that is valid but for an unknown command gets `err code=unknown`; if it
+  had no body, nothing needs to be discarded.
+- The first byte of the device's output may be preceded by log lines; the host
+  ignores them.
+
+## 10. Example session
+
+```
+> 1 hello 1
+< @1 ok proto=1 device="tracker-sim" firmware="0.1" patterns=16 tracks=8 synths=8 voices=8 body=4096
+> 2 lit on
+< @2 ok
+> 3 eval 13
+> d1 $ s "bd*4"
+< @3 ok slot=1 hash=f5841df5
+< @! slot n=1 state=queued hash=00000000 next=f5841df5 muted=0
+< @! slot n=1 state=playing hash=f5841df5 next=00000000 muted=0
+< @! lit now=2000 steps=1:f5841df5:8-12:2010:125
+> 4 hush
+< @4 ok
+```
