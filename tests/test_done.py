@@ -219,13 +219,14 @@ def test_7_the_reply_comes_quickly(built, terminal, tmp_path):  # noqa: F811
     t.wait_for("All: 16 patterns")
     took = []
     for n in [*range(1, 17)] * 4:
-        t.type(f"\x1b[<0;3;{n + 2}M\x1b[<0;3;{n + 2}m".encode())  # a click on its line
+        t.type(f"\x1b[<0;60;{n + 2}M\x1b[<0;60;{n + 2}m".encode())  # a click on its line, behind the text
         pause = time.monotonic() + 0.1
         while time.monotonic() < pause:
             t.read(0.001)
         since, start = len(t.output), time.monotonic()
         t.type(b"\x05")
-        t.wait_for(f"d{n} ok", since, quiet=0.0005)
+        # The green flash, as a warning that the voices ran out may take the place of the message at once.
+        t.wait_for(f"\x1b[7;32;49md{n} $", since, quiet=0.0005)
         took.append((time.monotonic() - start) * 1000)
     print(f"\n^E to the answer on the screen: median {median(took):.0f} ms, most {max(took):.0f} ms, of {len(took)}")
     assert median(took) < 50, took
