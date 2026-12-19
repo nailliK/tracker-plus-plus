@@ -47,6 +47,10 @@ escape = "\"" / "\\" / "\n" / "\x" 2HEXDIG        ; hex digits of either case
   quoted value: replace the escapes by their bytes, then decode the whole value
   as UTF-8, replacing invalid sequences with U+FFFD. So `\xc3\xa9` is one
   character, `é`.
+- The host MUST NOT hand control characters from a value on to a terminal. The
+  editor replaces every character that can't be drawn when it reads the line: a
+  tab or a line break by a space, others by `?`, `·` or U+FFFD, so that the length
+  in bytes stays the same. Names by section 8 contain none, so they never change.
 - A quoted value that is not closed, an unknown escape (`\q`), a `\x` without
   two hex digits, or text directly after the closing quote makes the whole line
   unparseable.

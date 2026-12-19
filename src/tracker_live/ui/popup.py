@@ -33,14 +33,8 @@ POPUP_ROWS = 8
 POPUP_WIDTH = 60
 
 
-def _plain(text: str) -> str:
-    """As it can be drawn. It comes from the Tracker, and could have anything in it."""
-    return text if text.isprintable() else "".join(c if c.isprintable() else "·" for c in text)
-
-
 def _cell(text: str, width: int) -> str:
     """Exactly this wide."""
-    text = _plain(text)
     return set_cell_size(text, width) if cell_len(text) <= width else set_cell_size(text, width - 1) + "…"
 
 
@@ -88,7 +82,7 @@ class Names(Widget, can_focus=False):
 
     def _set(self, rows: list[Candidate], chosen: int) -> None:
         self.rows, self._chosen = rows, chosen
-        self._name_width = max((cell_len(_plain(row.text)) for row in rows), default=0)
+        self._name_width = max((cell_len(row.text) for row in rows), default=0)
         self.refresh()
 
     def move(self, by: int, around: bool = True) -> None:
@@ -141,7 +135,7 @@ class CompletionPopup(Names):
         height = min(wanted, rooms[self._above])
         if height <= 0 or view.width < 3:
             return False
-        natural = self._name_width + 4 + max(cell_len(_plain(row.detail)) for row in self.rows)
+        natural = self._name_width + 4 + max(cell_len(row.detail) for row in self.rows)
         width = min(natural, POPUP_WIDTH, view.width)
         x = max(view.x, min(word - 1, view.right - width))
         self.styles.offset = x, cursor.y - height if self._above else cursor.y + 1

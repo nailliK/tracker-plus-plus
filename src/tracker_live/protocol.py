@@ -40,8 +40,23 @@ class Message:
     kind: Literal["ok", "item", "err", "event"]
     id: int | None  # None for events
     name: str  # event type, else ""
-    fields: dict[str, str]
+    fields: dict[str, str]  # the values can be drawn as they are: see `_printable`
     lit: tuple[LitStep, ...] = ()
+
+
+def _printable(text: str) -> str:
+    """The text without anything that a terminal could take for a command, or that can't be drawn.
+
+    Every value that the device sends goes through here, and nowhere else. What replaces a character has as many
+    bytes in UTF-8, so that the names made from it byte by byte (`patch_token`) are still those of the device.
+    """
+    return text if text.isprintable() else "".join(c if c.isprintable() else _stand_in(c) for c in text)
+
+
+def _stand_in(c: str) -> str:
+    if c in "\t\n\v\f\r":
+        return " "
+    return ("?", "·", "\N{REPLACEMENT CHARACTER}", "··")[len(c.encode()) - 1]
 
 
 def _check_word(text: str, what: str) -> str:
@@ -74,7 +89,7 @@ def _unquote(data: bytes, i: int) -> tuple[str, int] | None:
     while i < n:
         c = data[i]
         if c == 0x22:  # closing quote
-            return out.decode("utf-8", errors="replace"), i + 1
+            return _printable(out.decode("utf-8", errors="replace")), i + 1
         if c != 0x5C:  # backslash
             out.append(c)
             i += 1
@@ -120,7 +135,7 @@ def _parse_fields(data: bytes, i: int) -> dict[str, str] | None:
             raw = data[i:end]
             if b'"' in raw:
                 return None
-            fields[key] = raw.decode("utf-8", errors="replace")
+            fields[key] = _printable(raw.decode("utf-8", errors="replace"))
             i = end
     return fields
 

@@ -14,6 +14,7 @@ from rich.cells import cell_len
 from textual import events
 
 from tracker_live.recovery import Recovery
+from tracker_live.protocol import parse_line
 from tracker_live.session import Library
 
 PATCHES = [
@@ -301,12 +302,13 @@ async def test_it_moves_with_the_window_and_closes_when_the_word_is_out_of_sight
 
 async def test_names_are_plain_text(d):
     odd = ["b[red]x[/]", "b]]", "b鼓鼓鼓", "b\x1b[2Jx\ty\nz\u202e"]
-    give(d, library(*odd))
+    lines = [b'@1 item name="' + name.replace("\n", "\\n").encode() + b'"' for name in odd]
+    give(d, library(*(parse_line(line).fields["name"] for line in lines)))  # which makes them fit to be drawn
     await d.press(*'d1 $ s "b')
     rows = popup(d)
     assert len(rows) == 4 and len({cell_len(row) for row in rows}) == 1
     assert len({cell_len(row[: row.index("instrument")]) for row in rows}) == 1
-    assert "b[red]x[/]" in rows[0] and "b鼓鼓鼓" in rows[2] and "b·[2Jx·y·z·" in rows[3]
+    assert "b[red]x[/]" in rows[0] and "b鼓鼓鼓" in rows[2] and "b?[2Jx y z\ufffd" in rows[3]
 
 
 async def test_the_library_changes_while_it_is_open(d):

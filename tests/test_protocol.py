@@ -4,6 +4,7 @@ import random
 import pytest
 
 from tracker_live.protocol import PROTOCOL_VERSION, LitStep, Message, encode_request, parse_line
+from tracker_live.session import patch_token
 
 
 def test_version():
@@ -51,7 +52,29 @@ def test_parse_quoted_fields():
 
 def test_parse_quoted_raw_utf8_and_newline_escape():
     m = parse_line('@1 ok name="é ü" msg="a\\nb" e=""'.encode())
-    assert m.fields == {"name": "é ü", "msg": "a\nb", "e": ""}
+    assert m.fields == {"name": "é ü", "msg": "a b", "e": ""}
+
+
+ODD = ["\x1b]0;T\x07", "\x9b2J", "a\rb\tc\nd", "\x7f", "\u202ex\u2028", "\U000e0001", "é 鼓 ▶", "no\x85"]
+
+
+@pytest.mark.parametrize("raw", [True, False])
+@pytest.mark.parametrize("text", ODD)
+def test_every_value_can_be_drawn_and_keeps_its_length(text, raw):
+    """The length in bytes, as the Tracker's names are made byte by byte."""
+    data = text.encode()
+    if not raw or b"\n" in data:
+        data = b"".join(b"\\x%02x" % c for c in data)
+    for line in (b'@1 item engine="%s"', b'@! slot err="%s"', b'@1 err msg="%s"'):
+        (value,) = parse_line(line % data).fields.values()
+        assert value.isprintable() and len(value.encode()) == len(text.encode())
+        assert patch_token(value) == patch_token(text)
+        if text.isprintable():
+            assert value == text
+
+
+def test_a_value_without_quotes_can_be_drawn_too():
+    assert parse_line(b"@1 ok device=a\x1b[2Jb").fields == {"device": "a?[2Jb"}
 
 
 def test_parse_invalid_utf8_is_replaced():
