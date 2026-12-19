@@ -448,11 +448,22 @@ only writes will find its writes blocked). When it has no room for an event:
 ## 8. Names in patterns
 
 The sound names the editor shows and completes (`name` in the lists) are
-already shortened by the device. The rule, from Cycles' `sampleToken`: lower
-case, at most 15 characters, letters, digits, `-`, `_` and `.` are kept, anything
-else becomes `_`. `synth` bodies use the same shortening; two engines may have a
-patch with the same short name, and `engine/name` picks one. A pattern can also
-address a synth slot as `synN`, which always works.
+already shortened by the device. The rule works on UTF-8 bytes, not characters:
+
+- A patch name loses a `.patch` ending, in any case, unless the name is only
+  `.patch`. (A sample name loses its extension, the part after the last `.`.)
+- Only ASCII letters are lowered. Letters, digits, `-`, `_` and `.` are kept;
+  every other byte becomes `_`, so `é` (two bytes) becomes two underscores:
+  `Café Pad` is `caf___pad`.
+- At most 15 bytes are kept, counted after the ending was dropped, so a
+  multi-byte character can be cut in the middle (each byte is one `_`).
+
+`synth` bodies use the same shortening for the patch and the engine. Two
+engines may have a patch with the same short name; `engine/name` picks one. It
+splits at the first `/`, so `fat/a/b` is engine `fat`, patch `a/b` (shortened
+`a_b`). A pattern can also address a synth slot as `synN`, which always works.
+(The reference is `patchToken` in engine/core/mapping.cpp; tests/test_agreement.py
+checks the editor's copy against it.)
 
 ### 8.1 Sounds and controls
 

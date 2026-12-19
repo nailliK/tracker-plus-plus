@@ -9,12 +9,13 @@ from dataclasses import dataclass
 from typing import Literal
 
 from tracker_live.document import starts_statement
-from tracker_live.session import Library, short_name
+from tracker_live.session import Library, patch_token
 
 # In mini-notation these end a word; `.` does too, when it stands alone.
 _SEPARATORS = set(" \t[]<>(){}*!~,|@?%/:")
 # ... and these take a number, which is not a name.
 _NUMBER_AFTER = set("*!@?%/:")
+_NUMBER = re.compile(r"(?:[0-9]+(?:\.[0-9]+)?)?")  # also empty
 _NAME = re.compile(r"[A-Za-z0-9_']*\Z")
 
 
@@ -117,7 +118,7 @@ def _sound(inside: str, offset: int) -> Context | None:
         i -= 1
     if i > 0 and (inside[i - 1] in _NUMBER_AFTER or _lone_dot(inside, i - 1)):
         return None
-    if (inside[i:] == "" or inside[i:].isdigit()) and _numbers_group(inside):
+    if _NUMBER.fullmatch(inside[i:]) and _numbers_group(inside):
         return None  # inside kick*<2 3>: numbers, not names
     return Context("sound", inside[i:], offset - (len(inside) - i))
 
@@ -126,9 +127,9 @@ def _numbers_group(inside: str) -> bool:
     """Whether the cursor is in a group that follows a number operator, as in `kick*<2 3`."""
     openers: list[int] = []
     for i, c in enumerate(inside):
-        if c in "<[":
+        if c in "<[{":
             openers.append(i)
-        elif c in ">]" and openers:
+        elif c in ">]}" and openers:
             openers.pop()
     return any(i > 0 and inside[i - 1] in _NUMBER_AFTER for i in openers)
 
@@ -152,7 +153,7 @@ def candidates(ctx: Context, lib: Library, limit: int = 50) -> list[Candidate]:
             name = p.get("name", "")
             if not name:
                 continue
-            text = f"{short_name(p.get('engine', ''))}/{name}" if counts[name] > 1 else name
+            text = f"{patch_token(p.get('engine', ''))}/{name}" if counts[name] > 1 else name
             found.append((text, f"{p.get('engine', '')} · {p.get('patch', '')}"))
     else:
         found = [(f["name"], f.get("sig", "")) for f in lib.functions if f.get("kind") != "op" and "name" in f]

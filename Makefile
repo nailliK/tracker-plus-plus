@@ -2,6 +2,7 @@
 # tracker-live: engine tests and tools. Output goes to build/.
 #   make test-engine   build and run the engine tests (from inside engine/)
 #   make blocks        build build/blocks FILE (prints "start end" bytes per block)
+#   make token         build build/token FILE (prints patchToken for each line)
 #   make sim           build build/tracker-sim, the simulated Tracker (also: make tracker-sim)
 #
 # To add a tool: copy the `blocks` phony target and the $(BUILD)/blocks link rule for its main
@@ -32,7 +33,7 @@ TEST_OBJ := $(TEST_SRC:%.cpp=$(BUILD)/%.o)
 SIM_SRC  := $(wildcard sim/*.cpp)
 SIM_OBJ  := $(SIM_SRC:%.cpp=$(BUILD)/%.o)
 
-.PHONY: all test-engine blocks sim tracker-sim clean
+.PHONY: all test-engine blocks token sim tracker-sim clean
 all: test-engine
 
 # Tests open golden/... relatively, so they run from inside engine/.
@@ -41,12 +42,17 @@ test-engine: $(BUILD)/engine_tests
 
 blocks: $(BUILD)/blocks
 
+token: $(BUILD)/token
+
 sim tracker-sim: $(BUILD)/tracker-sim
 
 $(BUILD)/engine_tests: $(CORE_OBJ) $(LIVE_OBJ) $(TEST_OBJ)
 	$(CXX) $(BASEFLAGS) $(CXXFLAGS) -o $@ $^
 
 $(BUILD)/blocks: $(CORE_OBJ) $(BUILD)/engine/tests/blocks_main.o
+	$(CXX) $(BASEFLAGS) $(CXXFLAGS) -o $@ $^
+
+$(BUILD)/token: $(CORE_OBJ) $(BUILD)/engine/tests/token_main.o
 	$(CXX) $(BASEFLAGS) $(CXXFLAGS) -o $@ $^
 
 $(BUILD)/tracker-sim: $(CORE_OBJ) $(LIVE_OBJ) $(SIM_OBJ)
@@ -66,4 +72,4 @@ $(BUILD)/%.o: %.cpp
 clean:
 	rm -rf $(BUILD)
 
--include $(CORE_OBJ:.o=.d) $(LIVE_OBJ:.o=.d) $(TEST_OBJ:.o=.d) $(SIM_OBJ:.o=.d) $(BUILD)/engine/tests/blocks_main.d
+-include $(CORE_OBJ:.o=.d) $(LIVE_OBJ:.o=.d) $(TEST_OBJ:.o=.d) $(SIM_OBJ:.o=.d) $(BUILD)/engine/tests/blocks_main.d $(BUILD)/engine/tests/token_main.d

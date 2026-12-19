@@ -58,6 +58,8 @@ def test_context(text, kind, prefix):
         "d1 $ gain-- fo|",
         "d1 $ gain-- foo|",
         'd1 $ s "kick*<2 |"',
+        'd1 $ s "kick*{2 3|"',
+        'd1 $ s "kick*<2 2.5|"',
         "d1 $ |",
         'd1 $ s "kick*<2 3|"',
         'd1 $ s "kick*[2 3|"',

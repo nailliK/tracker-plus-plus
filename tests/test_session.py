@@ -583,6 +583,19 @@ async def test_a_late_event_of_an_earlier_load_is_not_credited(fake, session):
     assert await second == Outcome(True, "synth 2 ok")
 
 
+async def test_a_late_event_with_another_voice_count_is_not_credited(fake, session):
+    (b,) = blocks_of('synth 2 "x" 3')
+    fake.handlers["synth"] = lambda args, body: ok()
+    task = asyncio.create_task(session.eval_block(b))
+    await settle(lambda: fake.sent)
+    await asyncio.sleep(0.01)
+    session.on_event(event("synth", slot=2, ok=1, engine="E", patch="X", name="x", voices=4))
+    await asyncio.sleep(0.02)
+    assert not task.done()
+    session.on_event(event("synth", slot=2, ok=1, engine="E", patch="X", name="x", voices=3))
+    assert (await task).ok
+
+
 async def test_an_engine_in_the_line_must_match_the_event(fake, session):
     (b,) = blocks_of('synth 2 "fat/bass"')
     fake.handlers["synth"] = lambda args, body: ok()
@@ -790,8 +803,11 @@ def test_lit_spans_of_identical_blocks_use_the_one_with_the_marker(session):
 
 
 @pytest.fixture
-def sim(built, tmp_path):
+def sim(built, tmp_path, request):
     command = [built("tracker-sim"), "--exit-with-stdin", "--link", tmp_path / "sim"]
+    if project := request.node.get_closest_marker("project"):
+        (tmp_path / "p.project").write_text(project.args[0])
+        command += ["--project", tmp_path / "p.project"]
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     assert process.stdout.readline().startswith("port ")
     yield str(tmp_path / "sim")
@@ -837,5 +853,47 @@ async def test_with_the_link_and_the_simulator(sim):
         await settle(lambda: seen, 5)
         start, end, ms = seen[0]
         assert pattern.start <= start < end <= pattern.end and ms > 0
+    finally:
+        await link.stop()
+
+
+PROJECT = """tracks 8
+synthslots 8
+budget 24
+instrument oneshot "kick.wav"
+patch FAT 8 "Glass Pad"
+patch VAP 6 "Glass Pad"
+patch FAT 4 "Café Pad"
+patch FAT 4 "Warm.patch"
+patch FAT 4 "Ünïcode Löng Pätch"
+patch FAT 4 "a/b"
+"""
+
+
+@pytest.mark.project(PROJECT)
+async def test_names_the_device_shortens_differently_load_and_stay_loaded(sim):
+    states = []
+    holder = {}
+    link = Link(lambda: sim, lambda m: holder["session"].on_event(m), lambda state, fields: states.append((state, fields)))
+    session = holder["session"] = Session(link.request, lambda: None, synth_timeout=5)
+    sent = []
+
+    async def request(command, *args, **kw):
+        sent.append(command)
+        return await link.request(command, *args, **kw)
+
+    session._request = request
+    await link.start()
+    try:
+        hello = await settle(lambda: states and states[-1][0] == "connected" and states[-1][1], 5)
+        await session.sync(hello)
+        text = 'synth 1 "Café Pad" 3\n\nsynth 2 "Warm.patch"\n\nsynth 3 "Ünïcode Löng Pätch"\n\nsynth 4 "fat/a/b"\n\nd1 $ s "syn1"'
+        blocks = blocks_of(text)
+        results = await session.eval_all(blocks)
+        assert [o.message for _, o in results] == ["synth 1 ok", "synth 2 ok", "synth 3 ok", "synth 4 ok", "d1 ok"]
+        assert sent.count("synth") == 4
+        sent.clear()
+        await session.eval_all(blocks)  # all right already: nothing is loaded again
+        assert "synth" not in sent
     finally:
         await link.stop()

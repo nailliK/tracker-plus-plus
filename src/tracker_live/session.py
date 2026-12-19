@@ -26,7 +26,6 @@ SYNTH_TIMEOUT = 10.0  # seconds to wait for a patch to load
 
 _log = logging.getLogger(__name__)
 _POS = re.compile(r"([0-9]+):([0-9]+)\Z")
-_NOT_SHORT = re.compile(r"[^a-z0-9_.-]")
 
 
 @dataclass(eq=False)
@@ -35,6 +34,7 @@ class _Load:
 
     future: asyncio.Future[Message]
     name: str  # as the line gave it: `name` or `engine/name`
+    voices: int | None  # as the line gave it
     armed: bool = False  # set when the reply says ok: an event before that is an older load's
 
 
@@ -64,9 +64,17 @@ class Library:
     functions: list[dict] = field(default_factory=list)
 
 
-def short_name(name: str) -> str:
-    """The device's shortening of a sound name (protocol section 8)."""
-    return _NOT_SHORT.sub("_", name.lower())[:15]
+def patch_token(name: str) -> str:
+    """The device's name for a patch or engine, as `patchToken` makes it (engine/core/mapping.cpp).
+
+    It works on UTF-8 bytes: a `.patch` ending (any case, unless that is the whole name) is dropped, ASCII
+    letters are lowered, every byte that is not a letter, digit, `-`, `_` or `.` becomes `_`, and only the
+    first 15 bytes are kept. Like C, it stops at a NUL.
+    """
+    raw = name.encode().split(b"\0")[0]
+    if len(raw) > 6 and raw[-6:].lower() == b".patch":
+        raw = raw[:-6]
+    return bytes(c if c in b"abcdefghijklmnopqrstuvwxyz0123456789-_." else 95 for c in raw.lower()[:15]).decode()
 
 
 @lru_cache(maxsize=4096)
@@ -76,10 +84,16 @@ def _hash(body: str) -> int:
 
 def _same_patch(name: str, entry: dict[str, str]) -> bool:
     """Whether a synth line's `name` or `engine/name` is the patch of this list entry or event."""
-    engine, _, patch = name.rpartition("/")
-    if entry.get("name") != short_name(patch):
+    # As the device does (engine/live/runtime.cpp): split at the first `/`, then shorten both.
+    engine, slash, patch = name.partition("/") if "/" in name else ("", "", name)
+    if entry.get("name") != patch_token(patch):
         return False
-    return not engine or short_name(entry.get("engine", "")) == short_name(engine)
+    return not slash or patch_token(entry.get("engine", "")) == patch_token(engine)
+
+
+def _answers(load: _Load, event: dict[str, str]) -> bool:
+    """Whether a success event is for this load: the patch it asked for, and its voice count if it gave one."""
+    return _same_patch(load.name, event) and (load.voices is None or event.get("voices") == str(load.voices))
 
 
 def _hex(fields: dict[str, str], key: str) -> int:
@@ -220,7 +234,7 @@ class Session:
         # has no name, so a late one can't be told apart: it goes to the oldest load.
         waiting = self._loads.get(number, [])
         for i, load in enumerate(waiting):
-            if load.armed and (m.fields.get("ok") != "1" or _same_patch(load.name, m.fields)):
+            if load.armed and (m.fields.get("ok") != "1" or _answers(load, m.fields)):
                 del waiting[i]
                 if not load.future.done():
                     load.future.set_result(m)
@@ -358,7 +372,7 @@ class Session:
         too_late = Outcome(False, f"synth {slot}: no answer from the Tracker after {self.synth_timeout:g} s")
         while True:
             # Register before asking: the event may come at once.
-            load = _Load(loop.create_future(), name)
+            load = _Load(loop.create_future(), name, voices)
             seen: asyncio.Future[Message] = loop.create_future()
             self._loads.setdefault(slot, []).append(load)
             self._observers.setdefault(slot, []).append(seen)
