@@ -1,4 +1,5 @@
 #include <UsbImpl.h>
+#include "UsbDebugLog.h"
 
 extern "C" void USB_Init();
 extern "C" void USB_Task();
@@ -12,6 +13,7 @@ void UsbImpl::init()
 
 void UsbImpl::reset(void)
 {
+    UsbDebugLog_Printf("USB_IMPL reset requested\n");
     g_UsbState.isResetRequested = true;
 }
 
@@ -32,6 +34,7 @@ void UsbImpl::update(void)
 
 void UsbImpl::setClassState(Usb::ClassType type, bool enable)
 {
+    UsbDebugLog_Printf("USB_IMPL setClassState type=%d enable=%d\n", (int)type, enable ? 1 : 0);
     switch (type)
     {
         case Usb::ClassType::kMidi:
@@ -85,4 +88,27 @@ extern "C" usb_device_composite_struct_t g_composite;
 bool UsbImpl::isAttached()
 {
     return g_composite.attach;
+}
+
+void UsbImpl::setForceFullSpeed(bool enable)
+{
+    UsbDebugLog_Printf("USB_IMPL setForceFullSpeed enable=%d\n", enable ? 1 : 0);
+    g_UsbState.forceFullSpeed = enable;
+}
+
+bool UsbImpl::getForceFullSpeed() const
+{
+    return g_UsbState.forceFullSpeed;
+}
+
+void UsbImpl::setAudioOutChannels(uint8_t channels)
+{
+    uint8_t clamped = (channels == 2U) ? 2U : AUDIO_IN_FORMAT_CHANNELS;
+    UsbDebugLog_Printf("USB_IMPL setAudioOutChannels ch=%u\n", (unsigned)clamped);
+    g_UsbState.audioOutChannels = clamped;
+}
+
+uint8_t UsbImpl::getAudioOutChannels() const
+{
+    return g_UsbState.audioOutChannels;
 }

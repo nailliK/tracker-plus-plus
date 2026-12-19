@@ -442,6 +442,9 @@ static void usb_setup(void)
 		} else if (setup.wIndex == AUDIO_INTERFACE+2) {
 #endif
 			usb_audio_receive_setting = setup.wValue;
+			if (usb_audio_receive_setting > 0) {
+				usb_audio_reset_rx();
+			}
 		} else {
 			endpoint0_stall();
 			return;
@@ -485,6 +488,8 @@ static void usb_setup(void)
 	  	}
 		break;
 
+	  case 0x0122: // SET_CUR (endpoint, e.g. sampling frequency)
+		return;
 	  case 0x81A2: // GET_CUR (wValue=0, wIndex=interface, wLength=len)
 		if (setup.wLength >= 3) {
 			reply_buffer[0] = 44100 & 255;
@@ -680,7 +685,7 @@ static void usb_control(uint32_t stat)
 		}
 #endif
 #ifdef AUDIO_INTERFACE
-		if (usb_audio_set_feature(&setup, buf)) {
+		if (setup.wRequestAndType == 0x0122 || usb_audio_set_feature(&setup, buf)) {
 			endpoint0_transmit(NULL, 0);
 		}
 #endif

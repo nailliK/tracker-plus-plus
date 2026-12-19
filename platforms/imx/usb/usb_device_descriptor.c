@@ -19,6 +19,7 @@
 #include "usb_device_descriptor.h"
 
 extern usb_composite_state_t g_UsbState;
+extern usb_device_composite_struct_t g_composite;
 
 /*******************************************************************************
  * Variables
@@ -1735,12 +1736,62 @@ usb_status_t USB_DeviceGetDeviceQualifierDescriptor(
  *
  * @return A USB error code or kStatus_USB_Success.
  */
+static void USB_UpdateAudioDescriptorsForState(uint8_t speed)
+{
+    uint8_t recChannels = (g_UsbState.audioOutChannels == 2U) ? 2U : AUDIO_IN_FORMAT_CHANNELS;
+    uint8_t chanCfg0 = (recChannels == 2U) ? 0x03U : 0x00U;
+    uint16_t recMaxPkt;
+    uint16_t playMaxPkt;
+    uint16_t fbMaxPkt;
+
+    if (USB_SPEED_FULL == speed)
+    {
+        recMaxPkt = (recChannels == 2U) ? 192U : 1023U;
+        playMaxPkt = 192U;
+        fbMaxPkt = FS_ISO_FEEDBACK_ENDP_PACKET_SIZE;
+    }
+    else
+    {
+        recMaxPkt = (recChannels == 2U) ? 64U : HS_ISO_IN_ENDP_PACKET_SIZE;
+        playMaxPkt = HS_ISO_OUT_ENDP_PACKET_SIZE;
+        fbMaxPkt = HS_ISO_FEEDBACK_ENDP_PACKET_SIZE;
+    }
+
+    g_UsbAudioInterfaceDescriptor.input_terminal0.bNrChannels = recChannels;
+    g_UsbAudioInterfaceDescriptor.input_terminal0.bmChannelConfig[0] = chanCfg0;
+    g_UsbAudioInterfaceDescriptor.cs_as_iface0.bNrChannels = recChannels;
+    g_UsbAudioInterfaceDescriptor.cs_as_iface0.bmChannelConfig[0] = chanCfg0;
+    USB_SHORT_TO_LITTLE_ENDIAN_ADDRESS(recMaxPkt,
+                                       g_UsbAudioInterfaceDescriptor.as_ep0.wMaxPacketSize);
+    USB_SHORT_TO_LITTLE_ENDIAN_ADDRESS(playMaxPkt,
+                                       g_UsbAudioInterfaceDescriptor.as_ep1.wMaxPacketSize);
+    USB_SHORT_TO_LITTLE_ENDIAN_ADDRESS(fbMaxPkt,
+                                       g_UsbAudioInterfaceDescriptor.as_fdb_ep.wMaxPacketSize);
+
+    g_UsbAudioInInterfaceDescriptor.input_terminal.bNrChannels = recChannels;
+    g_UsbAudioInInterfaceDescriptor.input_terminal.bmChannelConfig[0] = chanCfg0;
+    g_UsbAudioInInterfaceDescriptor.cs_as_iface.bNrChannels = recChannels;
+    g_UsbAudioInInterfaceDescriptor.cs_as_iface.bmChannelConfig[0] = chanCfg0;
+    USB_SHORT_TO_LITTLE_ENDIAN_ADDRESS(recMaxPkt,
+                                       g_UsbAudioInInterfaceDescriptor.as_ep.wMaxPacketSize);
+
+    USB_SHORT_TO_LITTLE_ENDIAN_ADDRESS(playMaxPkt,
+                                       g_UsbAudioOutInterfaceDescriptor.as_ep.wMaxPacketSize);
+    USB_SHORT_TO_LITTLE_ENDIAN_ADDRESS(fbMaxPkt,
+                                       g_UsbAudioOutInterfaceDescriptor.as_fdb_ep.wMaxPacketSize);
+
+    g_UsbDeviceAudioRecorderEndpoints[0].maxPacketSize = recMaxPkt;
+    g_UsbDeviceAudioPlayerEndpoints[0].maxPacketSize = playMaxPkt;
+    g_UsbDeviceAudioPlayerEndpoints[1].maxPacketSize = fbMaxPkt;
+}
+
 usb_status_t USB_DeviceGetConfigurationDescriptor(
   usb_device_handle handle,
   usb_device_get_configuration_descriptor_struct_t* configurationDescriptor)
 {
     if (USB_COMPOSITE_CONFIGURE_INDEX > configurationDescriptor->configuration)
     {
+        USB_UpdateAudioDescriptorsForState(g_composite.speed);
         uint16_t wTotalLength = USB_DESCRIPTOR_LENGTH_CONFIGURE;
         uint8_t* descriptor = (uint8_t*)&g_UsbDeviceConfigurationDescriptor;
         uint8_t interfaceNum = 0;
@@ -2130,6 +2181,8 @@ usb_status_t USB_DeviceSetSpeed(usb_device_handle handle, uint8_t speed)
         USB_SHORT_TO_LITTLE_ENDIAN_ADDRESS(FS_MSC_DISK_BULK_OUT_PACKET_SIZE,
                                            g_UsbStorageInterfaceDescriptor.ep1.wMaxPacketSize);
     }
+
+    USB_UpdateAudioDescriptorsForState(speed);
 
     for (int i = 0; i < USB_MIDI_ENDPOINT_COUNT; i++)
     {

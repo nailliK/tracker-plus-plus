@@ -65,6 +65,8 @@ typedef struct _usb_composite_state
     bool isStorageEnabled;
     bool isSerialEnabled;
     bool isResetRequested;
+    bool forceFullSpeed;
+    uint8_t audioOutChannels;
 } usb_composite_state_t;
 
 /*******************************************************************************

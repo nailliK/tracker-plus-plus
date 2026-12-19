@@ -72,7 +72,10 @@ Pattern info
 Choose how notes are displayed in Pattern View: Original (C4, C#4) or Traditional (C-4, C#4).
 
 [usbAudio]
-Enables audio over USB. For best results connect the device directly to your computer USB port (USB hubs are not supported) before launching your DAW and set it up as an aggregate audio device. Find more details in our user manual at polyend.com
+Enables audio over USB. Choose between 2-channel stereo or 28-channel multitrack output (Tracker+ / Mini). Use 2-channel stereo when connecting in Full-Speed mode or to portable USB hosts.
+
+[usbSpeed]
+Selects USB bus speed (High-Speed 480 Mbps or Full-Speed 12 Mbps). Use High-Speed for computers or iPads and 28-channel USB audio; use Full-Speed for better compatibility with embedded/portable USB hosts with MIDI or 2-channel stereo audio.
 
 [padsPrev]
 On the Pattern editor screen, the grid pads can highlight the note in the active line. Choose between highlighting only the active track's notes, or the entire pattern's active line. 

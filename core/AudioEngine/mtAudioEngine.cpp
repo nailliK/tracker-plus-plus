@@ -818,7 +818,12 @@ void audioEngine::performanceModeEndAll()
 
 void audioEngine::refreshOutputSourceOutsideTheRecorder()
 {
+#ifdef PLATFORM_IMX
+    bool isUsbOutputAndInput =
+      (mtConfig.common.usbAudioMode == 4) || (mtConfig.common.usbAudioMode == 5);
+#else
     bool isUsbOutputAndInput = mtConfig.common.usbAudioMode == 3;
+#endif
 
     // to handle  usb feedback loop
     if (isUsbOutputAndInput && usb->isAttached() && usbAudio != nullptr && usbAudio->isInputActive())

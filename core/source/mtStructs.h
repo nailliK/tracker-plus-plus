@@ -1215,6 +1215,8 @@ struct strMtConfig
 
         uint8_t usbAudioMode = 0;
 
+        uint8_t usbSpeedMode = 0;
+
     } common;
 
     // /\ dodawac nowe wartosci do podstruktur powyżej na końcach każdej ze struktur

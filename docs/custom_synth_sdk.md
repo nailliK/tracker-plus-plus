@@ -22,7 +22,7 @@ The **Polyend Community Edition Synth Plugin SDK** ([`synth-plugin-sdk/`](../syn
 
 ## 1. Architecture Overview (`PsynLoader` & `/System/Synths/*.psyn`)
 
-All synthesizer engines in `tracker-ce` (built-in factory engines `ACD`, `FAT`, `VAP`, `WTFM`, `PERC`, `DIRT`, the open-source reference engine `CHIP`, as well as any third-party community engine) are distributed and loaded dynamically as standalone **`.psyn`** plugins on the SD card:
+All synthesizer engines in `tracker-ce` (built-in factory engines `ACD`, `FAT`, `VAP`, `WTFM`, `PERC`, `DIRT`, `PHZ`, the open-source reference engines `CHIP` and `OXIDE`, as well as any third-party community engine) are distributed and loaded dynamically as standalone **`.psyn`** plugins on the SD card:
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐

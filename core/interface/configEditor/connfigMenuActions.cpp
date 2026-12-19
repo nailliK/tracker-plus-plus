@@ -206,6 +206,38 @@ void usbAudioChange()
             usb->setClassState(Usb::ClassType::kAudioIn, true);
             usb->setClassState(Usb::ClassType::kAudioOut, false);
             break;
+#ifdef PLATFORM_IMX
+        case 2:
+            usb->setAudioOutChannels(2);
+            usb->setClassState(Usb::ClassType::kAudioIn, false);
+            usb->setClassState(Usb::ClassType::kAudioOut, true);
+            break;
+        case 3:
+            if (mtConfig.common.usbSpeedMode == 1)
+            {
+                mtConfig.common.usbSpeedMode = 0;
+                usb->setForceFullSpeed(false);
+            }
+            usb->setAudioOutChannels(28);
+            usb->setClassState(Usb::ClassType::kAudioIn, false);
+            usb->setClassState(Usb::ClassType::kAudioOut, true);
+            break;
+        case 4:
+            usb->setAudioOutChannels(2);
+            usb->setClassState(Usb::ClassType::kAudioIn, true);
+            usb->setClassState(Usb::ClassType::kAudioOut, true);
+            break;
+        case 5:
+            if (mtConfig.common.usbSpeedMode == 1)
+            {
+                mtConfig.common.usbSpeedMode = 0;
+                usb->setForceFullSpeed(false);
+            }
+            usb->setAudioOutChannels(28);
+            usb->setClassState(Usb::ClassType::kAudioIn, true);
+            usb->setClassState(Usb::ClassType::kAudioOut, true);
+            break;
+#else
         case 2:
             usb->setClassState(Usb::ClassType::kAudioIn, false);
             usb->setClassState(Usb::ClassType::kAudioOut, true);
@@ -214,6 +246,7 @@ void usbAudioChange()
             usb->setClassState(Usb::ClassType::kAudioIn, true);
             usb->setClassState(Usb::ClassType::kAudioOut, true);
             break;
+#endif
         default:
             usb->setClassState(Usb::ClassType::kAudioIn, false);
             usb->setClassState(Usb::ClassType::kAudioOut, false);
@@ -222,6 +255,29 @@ void usbAudioChange()
     engine.refreshOutputSourceOutsideTheRecorder();
     usb->reset();
 }
+
+#ifdef PLATFORM_IMX
+void usbSpeedChange()
+{
+    Usb* usb = mtInterface.getPlatform()->getUsb();
+    const bool fullSpeed = (mtConfig.common.usbSpeedMode == 1);
+    if (fullSpeed)
+    {
+        if (mtConfig.common.usbAudioMode == 3)
+        {
+            mtConfig.common.usbAudioMode = 2;
+            usb->setAudioOutChannels(2);
+        }
+        else if (mtConfig.common.usbAudioMode == 5)
+        {
+            mtConfig.common.usbAudioMode = 4;
+            usb->setAudioOutChannels(2);
+        }
+    }
+    usb->setForceFullSpeed(fullSpeed);
+    usb->reset();
+}
+#endif
 
 void checkFuncitonKey(int key)
 {

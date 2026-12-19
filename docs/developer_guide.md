@@ -238,6 +238,34 @@ arm-none-eabi-addr2line -f -C -e platforms/imx/build-MINI/TrackerMini.axf 0x6008
 * The report needs the serial port, so it needs develop mode (`/.develop`). Without `ENABLE_DEV_CONSOLE` the fault handlers are the stock ones.
 * A semihosting breakpoint (`BKPT 0xAB`) is still stepped over, as the stock hard fault handler does.
 
+### USB Protocol & Hardware Debug Logging (`USB_DEBUG_LOG`)
+
+When diagnosing USB host interoperability issues (such as connecting Tracker+ or Tracker Mini to embedded/portable USB hosts like the OP-1 Field, OP-XY, or iPad), the USB port is occupied by the host under test and enabling the CDC serial console would alter the composite USB descriptor. For these cases, [`platforms/imx/source/UsbDebugLog.h`](../platforms/imx/source/UsbDebugLog.h) and [`platforms/imx/source/UsbDebugLog.cpp`](../platforms/imx/source/UsbDebugLog.cpp) provide a compile-time gated SD-card logger (`-DUSB_DEBUG_LOG`) that compiles to zero overhead in standard builds.
+
+#### Building a USB Debug Firmware
+
+Use the dedicated isolated Makefile targets (they compile into separate `build-*-usbdebug` directories so they never mix objects with normal builds):
+
+```bash
+make mini-usb-debug   # -> build/TrackerMini_CE_<ver>_usbdebug.ptf
+make plus-usb-debug   # -> build/TrackerPlus_CE_<ver>_usbdebug.ptf
+```
+
+Optional diagnostic `CUSTOM_DEFINES` flags supported by the IMX USB stack:
+* `-DUSB_DEBUG_LOG`: Enables the `16 KB` ISR-safe RAM ring buffer and `/usb_debug.log` SD-card flusher.
+* `-DUSB_PHY_NOMINAL`: Uses NXP's nominal USB HS PHY calibration (`D_CAL=0x0C`, `TXCAL45DP=0x06`, `TXCAL45DM=0x06`) instead of the board's default `0x00 / 0x0F / 0x0F` drive/termination settings in [`platforms/imx/usb/composite.c`](../platforms/imx/usb/composite.c).
+* `-DUSB_FORCE_FULL_SPEED`: Forces `PORTSC1.PFSC = 1` unconditionally regardless of **Config > USB > Speed**.
+
+#### What `/usb_debug.log` Captures
+
+Logs are buffered in a `16 KB` interrupt-safe ring buffer in `EXTERNAL_RAM` and appended to `/usb_debug.log` on the SD card root from the main loop (every `500 ms` or `>= 4 KB` pending, automatically paused while USB Storage mode is active, async SD streaming is busy, or no SD card is inserted):
+
+* **Session banner (`CFG:` / `STATE:`)**: Firmware build ID, UAC version, `bMaxPower`, `selfPower`, active USB Audio output channels (`2` or `28`), endpoint packet sizes, PHY calibration, and `forceFS` state.
+* **Hardware register transitions (`HW[...]`)**: Polled `USB1->PORTSC1`, `OTGSC`, `USBCMD`, and `USBSTS` changes (VBUS valid `BSV`, connect `CCS`, port reset `PR`, suspend `SUSP`, negotiated speed `FS`/`HS`, and D+/D- line state `LS`) — useful even when a host never sends a single packet.
+* **Battery / charging transitions (`BATT[...]`, Tracker Mini)**: Charging state, SOC %, and battery voltage whenever USB state or charging flips (helps spot VBUS sag or host overcurrent trips).
+* **USB bus & enumeration events (`EVT ...`, `SETUP ...`, `SETUP_OUT_DATA ...`)**: `Attach`, `Detach`, `BusReset` (with negotiated speed), `GetCfgDesc` summary (`wTotalLength`, `bNumInterfaces`, `bmAttributes`, `bMaxPower`, interface map), `SetConfig`, `SetInterface`, and **every** Chapter 9 control-pipe `SETUP` packet with `OK` vs `STALL` result and OUT data-stage hex payload.
+* **Audio & MIDI telemetry (`UAC ...`, `MIDI RX ...`, `STATS ...`)**: All UAC2 clock/sample-rate requests (and any unhandled UAC events), `RecSetInterface`/`PlaySetInterface`, first 16 raw USB MIDI RX packets, and periodic 2-second EHCI ISR (`uri`/`pci`/`ui`/`uei`/`setup`), ISO TX/RX/feedback/underrun/reset, and MIDI packet counters.
+
 ---
 
 ## 7. Global File Browser (`GlobalFileBrowser`)

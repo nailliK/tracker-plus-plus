@@ -15,6 +15,9 @@
 #include "usb_device_dci.h"
 
 #include "usb_device_ehci.h"
+#include "composite.h"
+#include "UsbDebugLog.h"
+extern usb_composite_state_t g_UsbState;
 #if (defined(USB_DEVICE_CONFIG_LOW_POWER_MODE) && (USB_DEVICE_CONFIG_LOW_POWER_MODE > 0U))
 #include "usb_phy.h"
 #endif
@@ -1816,6 +1819,18 @@ usb_status_t USB_DeviceEhciControl(usb_device_controller_handle ehciHandle,
     switch (type)
     {
         case kUSB_DeviceControlRun:
+#ifdef USB_FORCE_FULL_SPEED
+            ehciState->registerBase->PORTSC1 |= USBHS_PORTSC1_PFSC_MASK;
+#else
+            if (g_UsbState.forceFullSpeed)
+            {
+                ehciState->registerBase->PORTSC1 |= USBHS_PORTSC1_PFSC_MASK;
+            }
+            else
+            {
+                ehciState->registerBase->PORTSC1 &= ~USBHS_PORTSC1_PFSC_MASK;
+            }
+#endif
             ehciState->registerBase->USBCMD |= USBHS_USBCMD_RS_MASK;
             error = kStatus_USB_Success;
             break;
@@ -2215,6 +2230,21 @@ void USB_DeviceEhciIsrFunction(void* deviceHandle)
     status &= ehciState->registerBase->USBINTR;
 
     ehciState->registerBase->USBSTS = status;
+
+#ifdef USB_DEBUG_LOG
+    if (0U != (status & USBHS_USBSTS_UEI_MASK))
+        g_usbDebugStats.ehciUeiCount++;
+    if (0U != (status & USBHS_USBSTS_URI_MASK))
+        g_usbDebugStats.ehciUriCount++;
+    if (0U != (status & USBHS_USBSTS_UI_MASK))
+    {
+        g_usbDebugStats.ehciUiCount++;
+        if (0U != ehciState->registerBase->EPSETUPSR)
+            g_usbDebugStats.ehciSetupBitCount++;
+    }
+    if (0U != (status & USBHS_USBSTS_PCI_MASK))
+        g_usbDebugStats.ehciPciCount++;
+#endif
 
 #if defined(USB_DEVICE_CONFIG_ERROR_HANDLING) && (USB_DEVICE_CONFIG_ERROR_HANDLING > 0U)
     if (0U != (status & USBHS_USBSTS_UEI_MASK))

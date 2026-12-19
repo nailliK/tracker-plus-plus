@@ -13,7 +13,7 @@ constexpr const char* kFallbackSystemRootRel = ".system";
 constexpr const char* kLegacyConfigFilePath = "/trackerConfig";
 
 // Bump only when /System/ SD content gets breaking or notable additions (YYYYMMDD).
-constexpr uint32_t kExpectedSdContentVersion = 20261202;
+constexpr uint32_t kExpectedSdContentVersion = 20261215;
 
 // Resolves and caches the active system root ("/System" or "/.system").
 // Priority: /System -> /.system -> create /System.

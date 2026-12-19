@@ -8,6 +8,7 @@ synthesizer plugin binaries located in `synth/prebuilt/`:
   - DIRT.psyn
   - FAT.psyn
   - PERC.psyn
+  - PHZ.psyn
   - VAP.psyn
   - WTFM.psyn
 

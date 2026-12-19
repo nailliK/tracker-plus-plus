@@ -26,6 +26,7 @@
 #include "board.h"
 #include "clock_config.h"
 #include "composite.h"
+#include "UsbDebugLog.h"
 #include "fsl_debug_console.h"
 #include "fsl_device_registers.h"
 #include "pin_mux.h"
@@ -121,7 +122,10 @@ usb_composite_state_t g_UsbState = { .isMidiEnabled = true,
                                      .isAudioInEnabled = true,
                                      .isAudioOutEnabled = true,
                                      .isStorageEnabled = false,
-                                     .isSerialEnabled = false };
+                                     .isSerialEnabled = false,
+                                     .isResetRequested = false,
+                                     .forceFullSpeed = false,
+                                     .audioOutChannels = AUDIO_IN_FORMAT_CHANNELS };
 
 /*******************************************************************************
  * Code
@@ -151,9 +155,15 @@ void USB_OTG2_IRQHandler(void)
 void USB_DeviceClockInit(void)
 {
     usb_phy_config_struct_t phyConfig = {
+#ifdef USB_PHY_NOMINAL
+        BOARD_USB_PHY_D_CAL,
+        BOARD_USB_PHY_TXCAL45DP,
+        BOARD_USB_PHY_TXCAL45DM,
+#else
         BOARD_USB_PHY_D_CAL_MAX,
         BOARD_USB_PHY_TXCAL45DP_MIN,
         BOARD_USB_PHY_TXCAL45DM_MIN,
+#endif
     };
 
     if (CONTROLLER_ID == kUSB_ControllerEhci0)
@@ -199,6 +209,12 @@ void USB_DeviceTaskFn(void* deviceHandle)
 
 void USB_DeviceReset()
 {
+    UsbDebugLog_Printf("USB_DeviceReset midi=%d audioOut28=%d audioIn2=%d msc=%d cdc=%d\n",
+                       g_UsbState.isMidiEnabled ? 1 : 0,
+                       g_UsbState.isAudioInEnabled ? 1 : 0,
+                       g_UsbState.isAudioOutEnabled ? 1 : 0,
+                       g_UsbState.isStorageEnabled ? 1 : 0,
+                       g_UsbState.isSerialEnabled ? 1 : 0);
     USB_DeviceStop(g_composite.deviceHandle);
     g_composite.attach = 0;
     g_composite.currentConfiguration = 0U;
@@ -248,12 +264,22 @@ usb_status_t USB_DeviceCallback(usb_device_handle handle, uint32_t event, void* 
             {
                 USB_DeviceSetSpeed(handle, g_composite.speed);
             }
+            UsbDebugLog_Printf("EVT BusReset speed=%u(%s) PORTSC1=0x%08lX OTGSC=0x%08lX\n",
+                               (unsigned)g_composite.speed,
+                               (g_composite.speed == USB_SPEED_HIGH)
+                                 ? "HS"
+                                 : (g_composite.speed == USB_SPEED_FULL) ? "FS" : "LS",
+                               (unsigned long)USB1->PORTSC1,
+                               (unsigned long)USB1->OTGSC);
 #endif
         }
         break;
 #if (defined(USB_DEVICE_CONFIG_DETACH_ENABLE) && (USB_DEVICE_CONFIG_DETACH_ENABLE > 0U))
         case kUSB_DeviceEventDetach:
         {
+            UsbDebugLog_Printf("EVT Detach PORTSC1=0x%08lX OTGSC=0x%08lX\n",
+                               (unsigned long)USB1->PORTSC1,
+                               (unsigned long)USB1->OTGSC);
             g_composite.attach = 0;
             g_composite.currentConfiguration = 0U;
             g_composite.mscDisk.stop = 0U;
@@ -303,6 +329,14 @@ usb_status_t USB_DeviceCallback(usb_device_handle handle, uint32_t event, void* 
             {
                 /* no action, return kStatus_USB_InvalidRequest */
             }
+            UsbDebugLog_Printf("EVT SetConfig cfg=%u -> err=%d (midi=%d audioOut28=%d audioIn2=%d msc=%d cdc=%d)\n",
+                               (unsigned)(*temp8),
+                               (int)error,
+                               g_UsbState.isMidiEnabled ? 1 : 0,
+                               g_UsbState.isAudioInEnabled ? 1 : 0,
+                               g_UsbState.isAudioOutEnabled ? 1 : 0,
+                               g_UsbState.isStorageEnabled ? 1 : 0,
+                               g_UsbState.isSerialEnabled ? 1 : 0);
             break;
         case kUSB_DeviceEventSetInterface:
             if (g_composite.attach)
@@ -372,6 +406,20 @@ usb_status_t USB_DeviceCallback(usb_device_handle handle, uint32_t event, void* 
                 {
                     /* no action, return kStatus_USB_InvalidRequest */
                 }
+                UsbDebugLog_Printf("EVT SetInterface iface=%u alt=%u -> err=%d (rec=%u/%u play=%u/%u midi=%u)\n",
+                                   (unsigned)interface,
+                                   (unsigned)alternateSetting,
+                                   (int)error,
+                                   (unsigned)g_UsbDeviceAudioRecorderInterfaces[0].interfaceNumber,
+                                   (unsigned)g_UsbDeviceAudioRecorderInterfaces[1].interfaceNumber,
+                                   (unsigned)g_UsbDeviceAudioPlayerInterfaces[0].interfaceNumber,
+                                   (unsigned)g_UsbDeviceAudioPlayerInterfaces[1].interfaceNumber,
+                                   (unsigned)g_MidiInterfaces[0].interfaceNumber);
+            }
+            else
+            {
+                UsbDebugLog_Printf("EVT SetInterface while detached! raw=0x%04X\n",
+                                   (unsigned)(*temp16));
             }
             break;
         case kUSB_DeviceEventGetConfiguration:
@@ -403,8 +451,28 @@ usb_status_t USB_DeviceCallback(usb_device_handle handle, uint32_t event, void* 
         case kUSB_DeviceEventGetConfigurationDescriptor:
             if (param)
             {
-                error = USB_DeviceGetConfigurationDescriptor(
-                  handle, (usb_device_get_configuration_descriptor_struct_t*)param);
+                usb_device_get_configuration_descriptor_struct_t* cfgDesc =
+                  (usb_device_get_configuration_descriptor_struct_t*)param;
+                error = USB_DeviceGetConfigurationDescriptor(handle, cfgDesc);
+                if (error == kStatus_USB_Success && cfgDesc->buffer != NULL && cfgDesc->length >= 9U)
+                {
+                    UsbDebugLog_Printf(
+                      "EVT GetCfgDesc cfg=%u len=%lu nIf=%u bmAttr=0x%02X maxPwr=%umA "
+                      "(midi=%u rec=%u/%u play=%u/%u msc=%u cdc=%u/%u)\n",
+                      (unsigned)cfgDesc->configuration,
+                      (unsigned long)cfgDesc->length,
+                      (unsigned)cfgDesc->buffer[4],
+                      (unsigned)cfgDesc->buffer[7],
+                      (unsigned)(cfgDesc->buffer[8] * 2U),
+                      (unsigned)g_MidiInterfaces[0].interfaceNumber,
+                      (unsigned)g_UsbDeviceAudioRecorderInterfaces[0].interfaceNumber,
+                      (unsigned)g_UsbDeviceAudioRecorderInterfaces[1].interfaceNumber,
+                      (unsigned)g_UsbDeviceAudioPlayerInterfaces[0].interfaceNumber,
+                      (unsigned)g_UsbDeviceAudioPlayerInterfaces[1].interfaceNumber,
+                      (unsigned)g_mscDiskInterfaces[0].interfaceNumber,
+                      (unsigned)g_cdcVcomInterfaces[0].interfaceNumber,
+                      (unsigned)g_cdcVcomInterfaces[1].interfaceNumber);
+                }
             }
             break;
 #if (defined(USB_DEVICE_CONFIG_CV_TEST) && (USB_DEVICE_CONFIG_CV_TEST > 0U))
@@ -424,7 +492,30 @@ usb_status_t USB_DeviceCallback(usb_device_handle handle, uint32_t event, void* 
                   handle, (usb_device_get_string_descriptor_struct_t*)param);
             }
             break;
+#ifdef USB_DEBUG_LOG
+        case kUSB_DeviceEventAttach:
+            UsbDebugLog_Printf("EVT Attach PORTSC1=0x%08lX OTGSC=0x%08lX\n",
+                               (unsigned long)USB1->PORTSC1,
+                               (unsigned long)USB1->OTGSC);
+            break;
+        case kUSB_DeviceEventSuspend:
+            UsbDebugLog_Printf("EVT Suspend PORTSC1=0x%08lX OTGSC=0x%08lX\n",
+                               (unsigned long)USB1->PORTSC1,
+                               (unsigned long)USB1->OTGSC);
+            break;
+        case kUSB_DeviceEventResume:
+            UsbDebugLog_Printf("EVT Resume PORTSC1=0x%08lX OTGSC=0x%08lX\n",
+                               (unsigned long)USB1->PORTSC1,
+                               (unsigned long)USB1->OTGSC);
+            break;
+        case kUSB_DeviceEventError:
+            UsbDebugLog_Printf("EVT Error PORTSC1=0x%08lX USBSTS=0x%08lX\n",
+                               (unsigned long)USB1->PORTSC1,
+                               (unsigned long)USB1->USBSTS);
+            break;
+#endif
         default:
+            UsbDebugLog_Printf("EVT Unhandled event=%lu\n", (unsigned long)event);
             break;
     }
 

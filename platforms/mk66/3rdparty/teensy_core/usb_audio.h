@@ -26,6 +26,7 @@ extern uint8_t usb_audio_transmit_setting;
 // Tracker AudioEngine bridge API
 void usb_audio_reset_buffers(void);
 void usb_audio_reset_tx(void);
+void usb_audio_reset_rx(void);
 const void *usb_audio_pull_rx_block(uint32_t *dst_interleaved, unsigned int frames);
 void usb_audio_push_tx_block(const int16_t *left, const int16_t *right, unsigned int frames);
 uint8_t usb_audio_is_tx_active(void);

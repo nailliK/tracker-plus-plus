@@ -14,6 +14,7 @@
 #include "fsl_device_registers.h"
 
 #include "composite.h"
+#include "UsbDebugLog.h"
 
 #include "usb_midi.h"
 
@@ -62,8 +63,11 @@ usb_status_t USB_DeviceMidiCallback(class_handle_t handle, uint32_t event, void*
     {
         case kUSB_DeviceMidiEventSendResponse:
         {
-            if (epCbParam->length > 0)
+            if (epCbParam->length > 0 && epCbParam->length != 0xFFFFFFFFU)
             {
+#ifdef USB_DEBUG_LOG
+                g_usbDebugStats.midiTxPackets++;
+#endif
                 sendBufSize[currentSendBuf] = 0;
                 currentSendBuf = currentSendBuf >= SEND_BUFF_COUNT - 1 ? 0 : currentSendBuf + 1;
             }
@@ -101,6 +105,16 @@ usb_status_t USB_DeviceMidiCallback(class_handle_t handle, uint32_t event, void*
             }
 
             s_recvSize = epCbParam->length;
+#ifdef USB_DEBUG_LOG
+            g_usbDebugStats.midiRxPackets++;
+            if (g_usbDebugStats.midiLoggedCount < 16U && s_recvSize >= 4U)
+            {
+                g_usbDebugStats.midiLoggedCount++;
+                UsbDebugLog_Printf("MIDI RX len=%lu pkt0=0x%08lX\n",
+                                   (unsigned long)s_recvSize,
+                                   (unsigned long)((uint32_t*)s_currRecvBuf)[0]);
+            }
+#endif
 
             uint32_t frame, channel, type1, type2, command;
             uint32_t index = 0;

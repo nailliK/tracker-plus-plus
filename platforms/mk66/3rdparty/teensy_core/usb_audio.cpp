@@ -25,8 +25,14 @@ static volatile uint32_t tx_write_idx = 0;
 static volatile uint32_t tx_read_idx = 0;
 static volatile uint8_t tx_primed = 0;
 
-// Nominal 44.1176 kHz in 10.14 fixed point: (44.117647 * 16384) << 8
-static uint32_t feedback_accumulator = (722823U << 8);
+// Nominal 44.1176 kHz in 10.14 fixed point: 44.117647 * 16384 = 722823
+#define USB_AUDIO_FB_NOMINAL  722823U
+#define USB_AUDIO_FB_MIN      712704U         // 43.50 frames/ms
+#define USB_AUDIO_FB_MAX      734003U         // 44.80 frames/ms (strictly < 45 frames)
+#define USB_AUDIO_FB_ACC_MIN  (719200U << 8)  // 43.90 frames/ms
+#define USB_AUDIO_FB_ACC_MAX  (726450U << 8)  // 44.34 frames/ms
+
+static uint32_t feedback_accumulator = (USB_AUDIO_FB_NOMINAL << 8);
 static int16_t feature_mute = 0;
 static int16_t feature_volume = FEATURE_MAX_VOLUME / 2;
 
@@ -37,17 +43,20 @@ void usb_audio_reset_tx(void)
 	tx_primed = 0;
 }
 
-void usb_audio_reset_buffers(void)
+void usb_audio_reset_rx(void)
 {
-	__disable_irq();
 	rx_write_idx = 0;
 	rx_read_idx = 0;
 	rx_primed = 0;
-	tx_write_idx = 0;
-	tx_read_idx = 0;
-	tx_primed = 0;
-	feedback_accumulator = (722823U << 8);
-	usb_audio_sync_feedback = feedback_accumulator >> 8;
+	feedback_accumulator = (USB_AUDIO_FB_NOMINAL << 8);
+	usb_audio_sync_feedback = USB_AUDIO_FB_NOMINAL;
+}
+
+void usb_audio_reset_buffers(void)
+{
+	__disable_irq();
+	usb_audio_reset_rx();
+	usb_audio_reset_tx();
 	__enable_irq();
 }
 
@@ -87,9 +96,7 @@ const void *usb_audio_pull_rx_block(uint32_t *dst_interleaved, unsigned int fram
 {
 	if (!usb_audio_is_rx_active()) {
 		if (rx_primed || rx_write_idx != rx_read_idx) {
-			rx_write_idx = 0;
-			rx_read_idx = 0;
-			rx_primed = 0;
+			usb_audio_reset_rx();
 		}
 		return NULL;
 	}
@@ -98,23 +105,29 @@ const void *usb_audio_pull_rx_block(uint32_t *dst_interleaved, unsigned int fram
 	uint32_t r = rx_read_idx;
 	const uint32_t avail = w - r;
 
-	// Update 10.14 async feedback based on target fill (~256 frames)
-	const int32_t err = 256 - (int32_t)avail;
-	feedback_accumulator += err / 2;
-	int32_t fb = (int32_t)(feedback_accumulator >> 8) + err * 64;
-	if (fb < 700000) fb = 700000;
-	if (fb > 745000) fb = 745000;
-	usb_audio_sync_feedback = (uint32_t)fb;
-
 	if (!rx_primed) {
+		usb_audio_sync_feedback = USB_AUDIO_FB_NOMINAL;
 		if (avail < 256) {
 			return NULL;
 		}
 		rx_primed = 1;
 	}
 
+	// Update 10.14 async feedback based on target fill (~256 frames)
+	const int32_t err = 256 - (int32_t)avail;
+	int32_t acc = (int32_t)feedback_accumulator + (err / 2);
+	if (acc < (int32_t)USB_AUDIO_FB_ACC_MIN) acc = (int32_t)USB_AUDIO_FB_ACC_MIN;
+	if (acc > (int32_t)USB_AUDIO_FB_ACC_MAX) acc = (int32_t)USB_AUDIO_FB_ACC_MAX;
+	feedback_accumulator = (uint32_t)acc;
+
+	int32_t fb = (acc >> 8) + err * 8;
+	if (fb < (int32_t)USB_AUDIO_FB_MIN) fb = (int32_t)USB_AUDIO_FB_MIN;
+	if (fb > (int32_t)USB_AUDIO_FB_MAX) fb = (int32_t)USB_AUDIO_FB_MAX;
+	usb_audio_sync_feedback = (uint32_t)fb;
+
 	if (avail < frames) {
 		rx_primed = 0;
+		usb_audio_sync_feedback = USB_AUDIO_FB_NOMINAL;
 		return NULL;
 	}
 

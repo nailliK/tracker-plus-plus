@@ -24,7 +24,7 @@ endif
 # Build environment setup
 .DEFAULT_GOAL := build
 
-BUILD_DIR	:= build-$(PRODUCT)
+BUILD_DIR	?= build-$(PRODUCT)
 OBJ_DIR 	:= $(BUILD_DIR)/obj/
 RM 			:= rm -rf
 

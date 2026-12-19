@@ -13,6 +13,7 @@
 #include "usb_device_ch9.h"
 #include "usb_device_class.h"
 #include "usb_device_dci.h"
+#include "UsbDebugLog.h"
 #if ((defined(USB_DEVICE_CONFIG_NUM)) && (USB_DEVICE_CONFIG_NUM > 0U))
 /*******************************************************************************
  * Definitions
@@ -1211,6 +1212,14 @@ static usb_status_t USB_DeviceControlCallback(
                         length = deviceSetup->wLength;
                     }
                     status = USB_DeviceRecvRequest(handle, USB_CONTROL_ENDPOINT, buffer, length);
+                    UsbDebugLog_LogSetup(deviceSetup->bmRequestType,
+                                         deviceSetup->bRequest,
+                                         deviceSetup->wValue,
+                                         deviceSetup->wIndex,
+                                         deviceSetup->wLength,
+                                         state,
+                                         (uint32_t)status,
+                                         length);
                     return status;
                 }
                 else
@@ -1262,6 +1271,14 @@ static usb_status_t USB_DeviceControlCallback(
         {
             status = kStatus_USB_InvalidRequest;
         }
+        UsbDebugLog_LogSetup(deviceSetup->bmRequestType,
+                             deviceSetup->bRequest,
+                             deviceSetup->wValue,
+                             deviceSetup->wIndex,
+                             deviceSetup->wLength,
+                             state,
+                             (uint32_t)status,
+                             length);
         /* Send the response to the host. */
         status = USB_DeviceControlCallbackFeedback(
           handle, deviceSetup, status, kUSB_DeviceControlPipeSetupStage, &buffer, &length);
@@ -1316,6 +1333,13 @@ static usb_status_t USB_DeviceControlCallback(
         {
             /*no action*/
         }
+        UsbDebugLog_LogSetupOutData(deviceSetup->bmRequestType,
+                                    deviceSetup->bRequest,
+                                    deviceSetup->wValue,
+                                    deviceSetup->wIndex,
+                                    message->buffer,
+                                    message->length,
+                                    (uint32_t)status);
         /* Send the response to the host. */
         status = USB_DeviceControlCallbackFeedback(
           handle, deviceSetup, status, kUSB_DeviceControlPipeDataStage, &buffer, &length);

@@ -4,6 +4,73 @@ All notable changes to the **Polyend Tracker Community Edition (CE)** firmware a
 
 ---
 
+## [1.1.1] - 2026-12-15
+
+### Fixed
+
+* **USB Audio Input on iPadOS / macOS (Original Tracker)**: Fixed an issue where incoming USB audio could stay silent on iPads and other Apple devices (e.g. when routing audio from AUM into the Tracker).
+
+---
+
+## [1.1.0] - 2026-12-15
+
+> **⚠️ Important -> Unified `/System/` SD Card Layout:**
+> Firmware-managed assets (`Effects`, `Envelopes`, `Fonts`, `Snapshots`, `Synths/{Patches,Samples,*.psyn}`, `Text`, `Themes`, `info.txt`, `version.txt`, and IMX `trackerConfig`) are now consolidated under `/System/` (or `/.system/` if you prefer to hide it). Please copy the `System/` folder from the release SD Card Content archive to the root of your microSD card. The firmware will warn on boot if SD content is missing or outdated.
+
+### Added
+
+1. **Loadable `.psyn` Synth Plugin SDK, `PHZ` & `OXIDE` Synth Engines (Tracker+ & Tracker Mini)**
+   * **SD-Card Synth Plugins (`/System/Synths/*.psyn`)**: All synthesizer engines now load dynamically from the SD card without recompiling firmware, with hot-reload after USB Storage sessions, sample-based engine support (`SampleSlot` & shared `4 MB` `SamplePool`), and a 100% open-source firmware link (zero proprietary `.a` libraries).
+   * **Added `PHZ` (Phase Distortion Synth)**: Added the factory `PHZ` engine alongside 44 factory patches.
+   * **Added `OXIDE` (Open-Source Sample-Slot Synth)**: New stereo tape/lo-fi reference engine with `SampleSlot` playback, Wow & Flutter, Sallen-Key filter, and Tape Dust/Bitcrush, complete with factory patches and samples.
+   * See [`docs/custom_synth_sdk.md`](docs/custom_synth_sdk.md) and [`synth-plugin-sdk/README.md`](synth-plugin-sdk/README.md).
+
+2. **One-Click Synth Patch Randomizer (Tracker+ & Tracker Mini)**
+   * Hold **`[Shift]`** in the Synth Patch Editor to swap **`Init Patch`** to **`Randomize Patch`**, powered by curated engine-owned randomizers across all bundled synths. See [`docs/custom_synth_sdk.md`](docs/custom_synth_sdk.md).
+
+3. **Unified File Browser & Dual-Pane File Manager with File Viewer (All 3 Devices)**
+   * **Unified File Browser**: Replaced legacy single-folder pickers with a folder-navigating browser across Project `Open`/`Save As`, `.mod`/`.it` Import, `Save .pti`, Synth Patch & Sample Slot loading, and Sample Editor Effects/Presets. See [`docs/global_file_browser.md`](docs/global_file_browser.md).
+   * **Dual-Pane File Manager (`File → File Manager`)**: Copy, move, rename, and delete files/folders with progress bar, cancellation, collision prompts, system-folder protection, metadata-aware Project & `.pti` renaming, and configurable confirmations (`Config → General → File Manager`).
+   * **Built-In Image & Text Viewer**: Open any `.jpg`/`.jpeg` or textfiles (including ANSI and ASCII files) directly from File Manager with sibling navigation. See [`docs/info_viewer.md`](docs/info_viewer.md).
+
+1. **Sample Editor: New Effects, On-Demand Loader, Presets & SDK Upgrades (All 3 Devices)**
+   * **5 New `.ptfx` Effects/Generators**: **`Transient Shaper`**, **`Haas Effect`** (stereo widener), **`Sample Cross-Mod`**, **`Convolution Reverb`** (loads `.wav` IRs up to ~550 ms), and **`Speech Gen`** (retro formant speech synthesizer with on-screen text input).
+   * **On-Demand Loader, Presets & Auto-Stereo**: Removed the 128-plugin startup limit via **`Load Effect...`** (supporting subfolders), added effect preset save/load/reset via **`More`**, and automatic mono-to-stereo conversion for stereo effects.
+   * **`.ptfx` SDK Upgrades**: Added file picker (`PTFX_PARAM_FILE` / `PTFX_PARAM_SAVE_FILE`), on-screen text (`PTFX_PARAM_TEXT`), dynamic generator length, secondary `.wav` decoding, and SD file I/O helpers. See [`docs/modular_effects_system.md`](docs/modular_effects_system.md).
+
+5. **Stereo Samples, USB Storage Mode & Stereo USB Audio on Original Tracker (Original Tracker + All 3 Devices)**
+   * **Stereo Samples**: Original Tracker can now load, preview, record, edit, and stream stereo samples; mono samples now use a single voice channel across all 3 devices to save CPU.
+   * **USB Storage & 2-in / 2-out USB Audio (Original Tracker)**: Mount the SD card over USB and stream 44.1 kHz / 16-bit stereo USB audio (`Off`, `Input`, `Output`, `In/Out`).
+   > [!NOTE]
+   > Heavy use of stereo samples, SD streaming or USB audio on Original Tracker (180 MHz / 16 MB RAM) can push the hardware to its limits; use at your own discretion.
+
+6. **Per-Sample SD Streaming Controls & "Add to Empty Slot" (All 3 Devices)**
+   * Newly imported samples now default to **RAM** (`Mem: RAM`), with a **`Mem: RAM` / `Auto` / `[S]`** import selector, per-instrument **`Mode: RAM` / `[S]`** toggle, **`Import Stream`** in the crop screen, and **`Shift + Add`** to import directly into the first empty slot.
+
+7. **Workflow & Sequencer Additions (All 3 Devices)**
+   * **Project Max Tracks (`4` / `8` / `12` / `16`)**: Per-project track count in `Config → Project Settings → Max tracks` (non-destructively hiding/silencing unused tracks across Pattern, Song, Perform, Mixer, and Exports).
+   * **38 New Chord Inversions**: Expanded the `Chord` (`f`) Step FX from 30 to **68 voicings**.
+   * **MIDI Program Change Pattern Switching**: Queue or switch Patterns `1–128` via incoming MIDI Program Change (`Config → MIDI → Program Change in` / `ch.`).
+   * **Standalone `.pti` Export**: Added **`Save .pti`** on the Instrument Effects screen.
+   * **Clearer `[m | V]` View & Volume Lane `!OFF`**: Empty slots now show dimmed `m--`/`V--`, and `!OFF` resets track volume to the Instrument Parameters default directly from the Volume lane.
+   * **Sample Recorder Source Cleanup**: Direct Mono/Stereo Line In, USB (Mono Merge/Stereo), Radio, and Mic choices (removed redundant `Line in channel` config option).
+   * **Note Display Style**: Added `Config → General → Note display` (`Original` `C4` vs `Traditional` `C-4`).
+   * **SD-Offloaded Text, Hints & `"New"` Font**: Moved random-name wordlists, Config/FX hints, `info.txt`, and the `"New"` font to `/System/` (customizable on SD, reclaiming `~47 KB` Flash).
+   * **USB Serial Dev Console & Fault Reporting (Tracker+ & Tracker Mini)**: Opt-in `ENABLE_DEV_CONSOLE` automation commands and fault call-chain output. See [`docs/developer_guide.md`](docs/developer_guide.md).
+
+### Changed & Fixed
+
+* **Faster UI Rendering (~3×–4×) & Lower Display CPU Overhead (All 3 Devices)**: Rebuilt display composition with dirty-region updates and hardware DMA transfers on IMX (~5×–10× lower display CPU on Tracker+/Mini, ~3×–5× on Original Tracker), plus instant recovery after screenshots.
+* **Major Real-Time Audio & Synth CPU Reduction (All 3 Devices)**: Average ~36% lower Audio CPU on Original Tracker and ~30% lower on Tracker+/Mini via automatic voice/track/Master-FX sleep, per-patch `Voice Sleep` & `.psyn` `tickIdle()`, faster DSP math, and a **~1.5×–3.3×** active-voice speedup across all factory `.psyn` engines (`ACD`, `FAT`, `VAP`, `WTFM`, `PERC`, `DIRT`, `PHZ`) and `CHIP`. See [`docs/memory_map.md`](docs/memory_map.md).
+* **Tighter Audio Output Latency & Engine Fixes (All 3 Devices)**: Removed ~2.9 ms of output latency by reordering `AudioOutput`, fixed Delay/Reverb echo bleed after stop and boot-time Delay/Reverb defaults, added smooth Delay crossfading and saturation, fixed short-loop/granular noise bursts and long-sample grain clamping, fixed out-of-bounds pitch/wavetable/delay lookups, fixed `Tune` modulation, and eliminated audio-ISR heap allocations during `.wav` preview.
+* **Safer Synth Loading & Hot-Reload (Tracker+ & Tracker Mini)**: Debounced jog-wheel synth model switching, parked the audio ISR during `.psyn` swaps, and hardened `.psyn` loading & hot-reload stability.
+* **USB Storage, USB Audio & MIDI Hardening (Tracker+ & Tracker Mini)**: Fixed swapped USB Audio `Input`/`Output` modes and single-direction USB Audio/MIDI enumeration, lowered reported USB current to `100 mA` for portable hosts (e.g. OP-1 Field), hardened IMX USB audio streaming, and made USB Storage safely pause/refresh playback and SD streaming.
+* **Sequencer, Pattern, Song & Performance Fixes (All 3 Devices)**: Fixed `!OFF` after `V`/`RV`/`R` FX, Performance Mode exit freezes and pattern-edit resets, FX slot swapping & MIDI CC row editing, Synth FX MIDI CC in Performance Mode, 255-slot Song end/delete freezes, Song block copy/paste (<32 steps), `Shift + Insert` jump to Song Slot 1, auto-save / external `MIDI Start` overlap, Pattern cursor/Fill/Roll edge cases, and Beat-Slice pad lights during Live Recording.
+* **Sample Loader, Editor, Recorder & FM Radio Fixes (All 3 Devices)**: Replaced 100-item virtual folders with a flat **8,192-entry** Sample Loader, fixed parentheses in folder names and `Delete unused` edge cases, fixed Sample Editor undo stereo/mono restoration, slice marker jumbling, low-quality preview pitch, and `Analog Kick Gen` decay click, and hardened FM Radio scanning and Sample Recorder interruption recovery.
+* **File Safety & Power-Loss Recovery (All 3 Devices)**: Zero-length pattern files after power loss now load as empty patterns instead of wiping `Workspace`; hardened project, pattern, `.pti`, and `.wav` loaders against corrupt/out-of-range files; fixed `Save As` / `Export` error handling and standby/USB Storage screen return behavior.
+
+---
+
 ## [1.0.0] - Initial Community Edition Release
 
 > **⚠️ Important :: Project Compatibility Notice:**

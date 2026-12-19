@@ -129,11 +129,23 @@ void TrackerImpl::init(Platform* platform)
     newFileManager.setCrcCalculator(platform->getCrcCalculator());
 
     initConfig(platform);
+#ifdef PLATFORM_IMX
+    if (mtConfig.common.usbSpeedMode != 0)
+    {
+        platform->getUsb()->setForceFullSpeed(true);
+    }
+#endif
     if (mtConfig.common.usbAudioMode != 0)
     {
         extern void usbAudioChange();
         usbAudioChange();
     }
+#ifdef PLATFORM_IMX
+    else if (mtConfig.common.usbSpeedMode != 0)
+    {
+        platform->getUsb()->reset();
+    }
+#endif
     // UI init at the end
 #ifdef FEATURE_SYNTH
     mtInterface.begin(platform, &synth);

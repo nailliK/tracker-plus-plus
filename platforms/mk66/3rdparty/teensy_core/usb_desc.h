@@ -405,7 +405,7 @@ let me know?  http://forum.pjrc.com/forums/4-Suggestions-amp-Bug-Reports
 #define AUDIO_TX_ENDPOINT       8
 #define AUDIO_TX_SIZE           180
 #define AUDIO_RX_ENDPOINT       9
-#define AUDIO_RX_SIZE           180
+#define AUDIO_RX_SIZE           192
 #define AUDIO_SYNC_ENDPOINT     10
 
 #define MSC_INTERFACE           0 // MSC (used in Storage mode, shares EP1/EP2 with RawHID)

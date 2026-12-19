@@ -37,5 +37,8 @@ void setFunctionKey8();
 void resetConfigShowPopup();
 void usbStorageEnter();
 void usbAudioChange();
+#ifdef PLATFORM_IMX
+void usbSpeedChange();
+#endif
 
 #endif /* INTERFACE_CONFIGEDITOR_CONFIGMENUACTIONS_H_ */
