@@ -95,7 +95,7 @@ class Evaluations:
     the text.
 
     The order on the wire decides what plays after a hush. The task of a slot can be older than the hush and
-    take over what is evaluated after it, so the order of the tasks says nothing. So whoever hushes puts the
+    take over what is evaluated after it, and the order of the tasks says nothing. So whoever hushes puts the
     request in the link's queue and calls `drop_for_hush` without waiting in between. A block that is a hush is
     sent within `submit`, and waits for nothing.
 

@@ -2,7 +2,7 @@
 """Keys take effect in the order they were pressed, however fast they come.
 
 Textual gives a key to the focused widget, and runs the action of a key with a binding only when the widget has
-handed it back to the app. Two things go wrong if keys come faster than that:
+handed it back to the app. Three things go wrong if keys come faster than that:
 
 - Characters overtake Backspace, the arrows and other keys with a binding. So our widgets run their own
   bindings themselves: see bindings.py.
