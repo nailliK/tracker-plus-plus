@@ -264,7 +264,7 @@ Rules:
 - **Hashes** are 32-bit FNV-1a of the exact body sent. They let the editor match
   a playing slot with its text after reconnecting.
 - **Bad input** gets an `err` and never stops playback. A bad length or a
-  timeout mid-body discards input until the line has been quiet for 250 ms.
+  timeout mid-body discards input until the line has been quiet for 200 ms.
 - **Priority:** replies come first. `lit` events may be dropped under load,
   replies may not.
 - **`lit` is batched**, at most 20 messages a second. Each carries the device
