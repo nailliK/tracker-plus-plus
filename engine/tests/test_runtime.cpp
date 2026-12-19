@@ -588,6 +588,67 @@ void testBindings() {
     REXPECT(starts(0, from) == 1 && gRec.warned("name", 0, "glass_pad") > 0, "evaluated again, the old name is unknown");
 }
 
+// The whole warning, with the longest name there can be.
+void testLongClash() {
+    start();
+    gHost.files.push_back("abcdefghijklmno.wav");
+    gHost.patches.push_back({"FAT", "abcdefghijklmno", 8});
+    gHost.put(0, 3, 4);
+    startHost();
+    good("d1 $ s \"abcdefghijklmno\"");
+    runTo(2000);
+    REXPECT(gRec.warned("name", 0, "'abcdefghijklmno' is an instrument and a synth: playing the instrument") == 1, "[%s]",
+            gRec.warns.empty() ? "" : gRec.warns[0].msg.c_str());
+}
+
+// Fills the live program until eval says busy. `refused`: make the evaluation that is refused too.
+// Returns how many were accepted before it.
+int fillProgram(bool refused, int accepted) {
+    startOneHz();
+    good("d1 $ s \"kick*8\"");
+    runTo(2500);
+    std::string rests = "\"kick";
+    for (int i = 0; i < 8; i++) {
+        rests += " [~";
+        for (int k = 0; k < 55; k++) rests += " ~";
+        rests += "]";
+    }
+    rests += "\"";
+    for (int i = 0; i < 200; i++) {
+        if (i == accepted && !refused) return i;
+        const int slot = i % kSlots;
+        if (i && slot == 0) run(1500);  // they play: the next texts are kept beside them
+        const std::string t = "d" + std::to_string(slot + 1) + " $ s " + rests + " -- " + std::to_string(i);
+        const tl::SlotStatus before = gR.status(slot);
+        const tl::EvalResult r = eval(t);
+        if (r.ok) continue;
+        const tl::SlotStatus after = gR.status(slot);
+        REXPECT(!strcmp(r.code, "busy") && r.msg[0] && r.pos.start == -1, "%s: %s", r.code, r.msg);
+        REXPECT(before.state != tl::SlotStatus::Stopped && after.state == before.state && after.hash == before.hash &&
+                    after.next == before.next && !after.err[0],
+                "the slot is as it was");
+        return i;
+    }
+    REXPECT(false, "never busy");
+    return -1;
+}
+
+void testBusy() {
+    const int accepted = fillProgram(true, -1);
+    runTo(6000);
+    const std::vector<Played> notes = gRec.notes;
+    const std::vector<Changed> slots = gRec.slots;
+    REXPECT(accepted >= kSlots && notes.size() > 40, "%d accepted, %zu notes", accepted, notes.size());
+    fillProgram(false, accepted);
+    runTo(6000);
+    bool same = slots.size() == gRec.slots.size();
+    for (size_t i = 0; same && i < slots.size(); i++)
+        same = slots[i].ms == gRec.slots[i].ms && slots[i].slot == gRec.slots[i].slot && slots[i].s.hash == gRec.slots[i].s.hash &&
+               slots[i].s.next == gRec.slots[i].s.next;
+    REXPECT(notes == gRec.notes && same, "notes and events are those without the refused text");
+    good("d1 $ s \"snare\"");  // there is room again once the old texts are gone
+}
+
 // ---- warnings -----------------------------------------------------------------------------
 
 void testWarnings() {
@@ -808,6 +869,8 @@ void testRuntime(int& pass, int& fail) {
     testLoadWhilePlaying();
     testNamesWhileLoading();
     testBindings();
+    testLongClash();
+    testBusy();
     testWarnings();
     testPlayersAgree();
     testFinished();

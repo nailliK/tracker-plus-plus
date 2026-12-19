@@ -82,8 +82,11 @@ public:
     virtual void lit(int slot, uint32_t hash, tc::SrcRange r, uint32_t atMs, uint32_t durMs) = 0;
 };
 
-// About 1 MB (1,002,320 bytes on a 64-bit host; see the assert below), most of it read on the main loop only: place it in slow
-// memory on a device, with placement new once that memory is up, then call init().
+// About 1 MB (1,004,368 bytes on a 64-bit host; see the assert below): too big for a device's fast
+// memory. Most of it is read on the main loop only, but tick() works in sched_ and pool_ (12 KB)
+// in every audio block, and those should be in fast memory; the entries and lit steps it reads once
+// per note may be slow. They are members here, so a device that places the whole object in slow
+// memory (placement new once that memory is up, then init()) pays for it in tick().
 class Runtime {
 public:
     static constexpr int kMaxBody = 4096;        // bytes eval() accepts
@@ -165,7 +168,7 @@ private:
         int slot;
         bool pending;           // else sent at sentMs, and kept for a second
         uint32_t sentMs;
-        char msg[64];
+        char msg[96];
     };
 
     // The host as the mapper sees it: a synth that is loading has its new name already.
