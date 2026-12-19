@@ -117,8 +117,9 @@ def name_end(text: str, offset: int, kind: str) -> int:
     rest = text[offset:] if line_end < 0 else text[offset:line_end]
     if kind == "function":
         return offset + _NAME_REST.match(rest).end()  # type: ignore[union-attr]
-    if kind == "patch" and '"' in rest:
-        return offset + rest.index('"')
+    name, quote, _ = rest.partition('"')
+    if kind == "patch" and quote and "--" not in name:  # else the quote is, or may be, in a comment
+        return offset + len(name)
     ends = set(' \t"') if kind == "patch" else _SEPARATORS | {'"'}
     return offset + next((i for i, c in enumerate(rest) if c in ends), len(rest))
 

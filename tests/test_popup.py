@@ -329,6 +329,61 @@ async def test_the_library_changes_while_it_is_open(d):
     assert d.area.text.endswith('# s "be  ')
 
 
+async def test_a_choice_stays_when_only_its_detail_changes(d):
+    await d.press(*'d1 $ s "syn')
+    d.app.session.library.synths = [{"slot": str(n), "engine": "FAT", "name": f"p{n}"} for n in (1, 2, 3)]
+    d.app._on_session_change()
+    await until(lambda: len(names(d)) == 3)
+    await d.press("down")  # from syn2
+    assert chosen(d) == "syn3"
+    d.app.session.library.synths = [
+        *d.app.session.library.synths[:2], {"slot": "3", "engine": "ACD", "name": "acid"},
+    ]
+    d.app._on_session_change()
+    await until(lambda: "ACD" in popup(d)[2])
+    assert chosen(d) == "syn3"
+    await d.press("tab")
+    assert d.area.text == 'd1 $ s "syn3'
+
+
+async def test_a_choice_survives_a_load_by_the_tracker(desk):
+    async with desk(text='synth 3 "acid"\n\n', cursor=(0, 0)) as d:
+        d.area.move_cursor((2, 0))
+        await d.press(*'d1 $ s "syn', "down", "down")
+        assert chosen(d) == "syn3" and "VAP" in popup(d)[2]
+        d.app.spawn(d.app.session.eval_block(d.app._evaluations.blocks[0]))
+        await until(lambda: "ACD" in popup(d)[2])
+        await d.press("tab")
+        assert d.area.text.endswith('d1 $ s "syn3')
+
+
+@pytest.mark.parametrize("told", [True, False])
+@pytest.mark.parametrize("now", [("bell", "bongo"), ("kick",), ("b",)])
+async def test_tab_right_behind_a_change_never_inserts_a_name_not_seen(d, told, now):
+    await d.press(*'d1 $ s "b', "down")
+    assert chosen(d) == "bd_02"
+    if told:
+        give(d, library(*now))
+        await until(lambda: "bd_02" not in names(d))
+    else:
+        d.app.session.library.instruments = library(*now).instruments
+        d.app._on_session_change()  # drawn later than the key comes
+    burst(d, "tab")
+    await d.pilot.pause()
+    assert d.area.text == 'd1 $ s "b'
+    await d.press("tab")  # has been seen now
+    assert d.area.text == 'd1 $ s "' + ("bell" if len(now) == 2 else "b  ")
+
+
+@pytest.mark.parametrize("keys,typed", [(["ctrl+w"], "bd"), (["ctrl+z"], "b"), (["backspace"] * 2, "bd")])
+async def test_escape_does_not_silence_another_word_at_the_same_place(d, keys, typed):
+    d.write('d1 $ s "')
+    await d.press(*typed, "escape")
+    assert not popup(d)
+    await d.press(*keys, "s")
+    assert names(d)[0] == "sn_01"
+
+
 @pytest.mark.faults("no candidates today")
 async def test_a_fault_does_not_stop_typing(d, monkeypatch):
     await d.press(*'d1 $ s "b')
@@ -542,9 +597,38 @@ async def test_the_library_changes_while_browsing(d):
     await d.press("enter")
     give(d, library())
     await until(lambda: listed(d) == ["bd_01", "bd_02"])
+    await d.press("enter")  # it was not there before
+    assert len(d.app.screen_stack) == 2
     await d.press("enter")
     await closed(d)
     assert d.area.text == "bd_01"
+
+
+async def test_enter_right_behind_a_change_never_inserts_a_name_not_seen(d):
+    await browse(d)
+    await d.press("b", "down")
+    give(d, library("bell", "bongo"))
+    burst(d, "enter")
+    await until(lambda: listed(d) == ["bell", "bongo"])
+    await d.pilot.pause()
+    assert len(d.app.screen_stack) == 2 and d.area.text == ""
+    await d.press("down", "enter")
+    await closed(d)
+    assert d.area.text == "bongo"
+
+
+async def test_two_rows_with_one_name(d):
+    await browse(d)
+    await d.press(*"glass", "down")
+    other = {**PATCHES[1], "patch": "GLASS PAD"}
+    for patches in ([PATCHES[0], PATCHES[1], PATCHES[2]], [PATCHES[0], other], [PATCHES[0]]):
+        give(d, library(patches=patches))
+        await d.pilot.pause()
+        here = d.app.screen._names
+        assert here.chosen.text == "glass_pad" and (len(patches) < 3 or "VAP" in here.chosen.detail)
+    await d.press("enter")
+    await closed(d)
+    assert d.area.text == "glass_pad"
 
 
 async def test_nothing_goes_into_a_text_that_has_changed(d):

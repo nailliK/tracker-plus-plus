@@ -30,10 +30,11 @@ from tracker_live.message_line import Line, MessageLine
 from tracker_live.notices import SEPARATOR, Notices
 from tracker_live.protocol import PROTOCOL_VERSION, Message
 from tracker_live.session import NOT_CONNECTED, NOT_SENT, Outcome, Session
+from tracker_live.ui.browser import Browsing
 from tracker_live.ui.code_area import CodeArea, CodeAreaApp, Replacement
 from tracker_live.ui.filing import Filing
 from tracker_live.ui.finding import Finding
-from tracker_live.ui.popup import Browsing, CompletingArea
+from tracker_live.ui.popup import CompletingArea
 from tracker_live.ui.screens import HelpScreen, Over
 
 KEYS = " ^E Eval  ^A All  ^T Mute  ^K Hush  ^O Save  ^X Exit  ^G Help"

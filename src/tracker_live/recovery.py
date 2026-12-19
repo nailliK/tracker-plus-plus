@@ -167,6 +167,7 @@ class Recovery:
             if self._closed:
                 raise OSError(errno.ECANCELED, "the document is closed")
             if self.written == (self.held or path, text) and self._is_there(text):
+                self._order = max(order, self._order)
                 return
             if order < self._order or (order == self._order and not self.written):
                 raise Outdated(errno.ECANCELED, "a newer text came first")

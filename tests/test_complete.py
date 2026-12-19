@@ -84,6 +84,9 @@ def test_no_completion_here(text):
         ("d1 $ fa|\nst", "\nst"),
         ('synth 4 "fa|t/glass pad" 3', '" 3'),
         ('synth 4 "fa|t/glass 3', " 3"),
+        ('synth 4 "gl| 3 -- my "best" pad', ' 3 -- my "best" pad'),
+        ('synth 4 "gl|ass pad" 3 -- my "best" pad', '" 3 -- my "best" pad'),
+        ('synth 4 "gl|a--b" 3', '" 3'),
     ],
 )
 def test_the_name_goes_on_behind_the_cursor(text, rest):

@@ -56,8 +56,12 @@ def _number(digits: str) -> int | None:
     return int(digits) if len(digits) <= 9 else None
 
 
-@lru_cache(maxsize=4096)  # after a key press all blocks but one are the same
 def _classify(body: str) -> tuple[str, int | None]:
+    # After a key press all blocks but one are the same. Every version of a long one would fill the memory.
+    return _classify_short(body) if len(body) <= 200 else _classify_any(body)
+
+
+def _classify_any(body: str) -> tuple[str, int | None]:
     m = _WORD.match(body.lstrip(_SPACE))
     word = m.group() if m else ""
     rest = body.lstrip(_SPACE)[len(word):]
@@ -73,6 +77,9 @@ def _classify(body: str) -> tuple[str, int | None]:
     if re.fullmatch(r"d[0-9]+", word):
         return "pattern", _number(word[1:])
     return "other", None
+
+
+_classify_short = lru_cache(maxsize=4096)(_classify_any)
 
 
 def split_blocks(text: str) -> list[Block]:

@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import tracemalloc
+
 import pytest
 
 from tracker_live.document import (
@@ -132,3 +134,13 @@ def test_parse_synth_is_ascii_only_and_single_line():
     ):
         with pytest.raises(ValueError, match='synth 4 "name"'):
             parse_synth(bad)
+
+
+def test_versions_of_a_long_block_take_no_memory():
+    tracemalloc.start()
+    try:
+        for i in range(500):
+            split_blocks('d1 $ s "' + "bd " * 7000 + f'{i}"')
+        assert tracemalloc.get_traced_memory()[0] < 1_000_000
+    finally:
+        tracemalloc.stop()

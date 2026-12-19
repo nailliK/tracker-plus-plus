@@ -237,6 +237,15 @@ def test_an_older_text_is_not_ensured(tmp_path, editor):
     assert a.written == (None, "fourth")
 
 
+def test_a_text_that_is_there_already_counts_as_the_newest(tmp_path, editor):
+    a = editor()
+    first, second, third = (a.next_order() for _ in range(3))
+    a.write(None, "A", first)
+    a.ensure(None, "A", third)
+    a.write(None, "B", second)
+    assert a.written == (None, "A")
+
+
 async def test_the_keeper_says_once_that_it_cannot_write_and_goes_on_trying(tmp_path, editor, monkeypatch):
     text, r, said = Text(), editor(), []
     monkeypatch.setattr(recovery, "RETRY", 0.01)

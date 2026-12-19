@@ -1,41 +1,32 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The names of the library: in a popup while one is typed, and all of them in the browser.
+"""The names of the library in a popup, while one is typed.
 
 The popup has no focus and gets no keys. `CompletingArea`, the editor, has both, and does all that the popup
 needs at once, within the key press: the next key, such as Tab, can already be waiting.
 
-The library can change at any time. Both show the new one then, and insert only a name that was on the screen.
+The library can change at any time. Then the new names are shown, and the choice stays on its name. If that has
+gone, the next Tab only says that this was seen: it may have been pressed for the old name.
 """
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import replace
-from typing import TYPE_CHECKING
 
 from rich.cells import cell_len, set_cell_size
 from rich.text import Text
 from textual import events
-from textual.app import ComposeResult, RenderResult
-from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.app import RenderResult
 from textual.document._document import EditResult, Location
 from textual.document._edit import Edit
 from textual.geometry import Offset, Region
 from textual.widget import Widget
-from textual.widgets import Input, Static
 from textual.widgets.text_area import Selection
 
-from tracker_live.complete import Candidate, Context, candidates, context_at, name_end, on_synth_line
+from tracker_live.complete import Candidate, Context, candidates, context_at, name_end
 from tracker_live.faults import guarded
 from tracker_live.session import Library
 from tracker_live.ui.code_area import CodeArea
-from tracker_live.ui.screens import Over, PromptLine
-
-if TYPE_CHECKING:
-    from tracker_live.ui.app import TrackerLiveApp
 
 POPUP_ROWS = 8
 POPUP_WIDTH = 60
@@ -52,19 +43,20 @@ def _cell(text: str, width: int) -> str:
     return set_cell_size(text, width) if cell_len(text) <= width else set_cell_size(text, width - 1) + "…"
 
 
-class _Names(Widget, can_focus=False):
+class Names(Widget, can_focus=False):
     """Names with their details, one of them chosen. Scrolls so that this one is seen."""
 
     ALLOW_SELECT = False
     COMPONENT_CLASSES = {"names--chosen", "names--detail"}
     DEFAULT_CSS = """
-    _Names > .names--chosen { background: $primary; color: $text; text-style: bold; }
-    _Names > .names--detail { color: $text-muted; }
+    Names > .names--chosen { background: $primary; color: $text; text-style: bold; }
+    Names > .names--detail { color: $text-muted; }
     """
 
     def __init__(self) -> None:
         super().__init__()
         self.rows: list[Candidate] = []
+        self.lost = False  # the chosen name went away, and nobody has shown yet to have seen that
         self._chosen = 0
         self._top = 0
         self._name_width = 0
@@ -73,10 +65,30 @@ class _Names(Widget, can_focus=False):
     def chosen(self) -> Candidate | None:
         return self.rows[self._chosen] if self.rows else None
 
-    def fill(self, rows: list[Candidate], chosen: Candidate | None = None) -> None:
-        """Show these, with `chosen` chosen if it is still there, else the first."""
-        self.rows = rows
-        self._chosen = rows.index(chosen) if chosen in rows else 0
+    def fill(self, rows: list[Candidate]) -> None:
+        """Show what was asked for, with the first one chosen."""
+        self.lost = False
+        self._set(rows, 0)
+
+    def update_rows(self, rows: list[Candidate]) -> None:
+        """Show what the library has now, with the same name chosen."""
+        before = self.chosen
+        place = rows.index(before) if before in rows else None
+        if place is None and before:  # its detail can be another one
+            place = next((i for i, row in enumerate(rows) if row.text == before.text), None)
+        if place is None:
+            self.lost = True
+        self._set(rows, place or 0)
+
+    def take(self) -> Candidate | None:
+        """The chosen one, to be inserted. None if it is `lost`, but only once."""
+        if self.lost:
+            self.lost = False
+            return None
+        return self.chosen
+
+    def _set(self, rows: list[Candidate], chosen: int) -> None:
+        self.rows, self._chosen = rows, chosen
         self._name_width = max((cell_len(_plain(row.text)) for row in rows), default=0)
         self.refresh()
 
@@ -111,7 +123,7 @@ class _Names(Widget, can_focus=False):
         return lines
 
 
-class CompletionPopup(_Names):
+class CompletionPopup(Names):
     DEFAULT_CSS = """
     CompletionPopup { layer: popup; display: none; background: $panel; color: $foreground; }
     """
@@ -152,7 +164,7 @@ class CompletingArea(CodeArea):
     def __init__(self, text: str, library: Callable[[], Library]) -> None:
         self.popup = CompletionPopup()
         self._library = library
-        self._known: _Lists = ()  # what the popup's names are from
+        self._known: Lists = ()  # what the popup's names are from
         self._word: Context | None = None  # the popup is open for this one
         self._start: Location = (0, 0)  # where it begins
         self._escaped: Location | None = None  # where the word begins for which it was closed with Escape
@@ -181,6 +193,9 @@ class CompletingArea(CodeArea):
                     self._escaped = self._start
                     self.close_popup()
                     return True
+        elif key == "tab" and self.popup.lost:  # with the last of the names
+            self.popup.lost = False
+            return True
         elif key == "tab":
             self._replace_via_keyboard("  ", *self.selection)
             return True
@@ -227,6 +242,7 @@ class CompletingArea(CodeArea):
             yield
         finally:
             self._editing = False
+        self._cursor_moved()
 
     def _set_document(self, text: str, language: str | None) -> None:
         self.close_popup()
@@ -234,7 +250,11 @@ class CompletingArea(CodeArea):
         super()._set_document(text, language)
 
     def watch_selection(self) -> None:
-        if not self._editing and (self._word or self._escaped is not None):
+        if not self._editing:
+            self._cursor_moved()
+
+    def _cursor_moved(self) -> None:
+        if self._word or self._escaped is not None or self.popup.lost:
             self._follow(opens=False)
 
     def on_blur(self) -> None:
@@ -245,6 +265,7 @@ class CompletingArea(CodeArea):
         self.close_popup()
 
     def close_popup(self) -> None:
+        self.popup.lost = False
         if self._word:
             self._word = None
             with guarded():
@@ -284,31 +305,43 @@ class CompletingArea(CodeArea):
         word = context_at(before, len(before))
         return word if word and word.prefix else None
 
-    def _offer(self, word: Context, chosen: Candidate | None = None) -> None:
-        library = self._library()
-        names = candidates(word, library)
-        if not names or [name.text for name in names] == [word.prefix]:
+    def _offer(self, word: Context) -> None:
+        names = self._names_for(word)
+        if not names:
             self.close_popup()
             return
-        self._word, self._known = word, _lists(library)
-        self.popup.fill(names, chosen)
+        self._word = word
+        self.popup.fill(names)
         self._put_popup()
+
+    def _names_for(self, word: Context) -> list[Candidate]:
+        """None of them if the word is complete, and no other one begins or goes on like it."""
+        library = self._library()
+        self._known = lists_of(library)
+        names = candidates(word, library)
+        return [] if [name.text for name in names] == [word.prefix] else names
 
     def _accept(self) -> None:
         """Put the chosen name in place of the word, as one step for undo."""
-        seen = self.popup.chosen
         self.library_changed()
-        word = self._word
-        if not word or not seen or self.popup.chosen != seen:
+        word, name = self._word, self.popup.take()
+        if not word or not name:
             return
         self.close_popup()
         row, column = self.cursor_location
-        self._paste_over(seen.text, self._start, (row, name_end(self.document.get_line(row), column, word.kind)))
+        self._paste_over(name.text, self._start, (row, name_end(self.document.get_line(row), column, word.kind)))
 
     def library_changed(self) -> None:
         """To be called when it may have changed."""
-        if self._word and not _same(self._known, _lists(self._library())):
-            self._offer(self._word, self.popup.chosen)
+        if not self._word or same_lists(self._known, lists_of(self._library())):
+            return
+        names = self._names_for(self._word)
+        if names:
+            self.popup.update_rows(names)
+            self._put_popup()
+        else:
+            self.close_popup()
+            self.popup.lost = True
 
     def insert_name(self, name: str, selection: Selection) -> None:
         """In place of what was selected, as one step for undo."""
@@ -344,174 +377,13 @@ class CompletingArea(CodeArea):
         self.call_after_refresh(self._view_moved)
 
 
-type _Lists = tuple[list[dict], ...]
+type Lists = tuple[list[dict], ...]
 
 
-def _lists(library: Library) -> _Lists:
+def lists_of(library: Library) -> Lists:
     """The session never changes a list, but puts a new one in its place."""
     return library.instruments, library.synths, library.patches, library.functions
 
 
-def _same(some: _Lists, others: _Lists) -> bool:
+def same_lists(some: Lists, others: Lists) -> bool:
     return len(some) == len(others) and all(a is b for a, b in zip(some, others))
-
-
-# ---- the browser -------------------------------------------------------------------------------
-
-
-class _Filter(PromptLine):
-    """Hands on the keys for the list, and those of the editor's commands."""
-
-    BINDINGS = [
-        Binding("up", "screen.move(-1)"),
-        Binding("down", "screen.move(1)"),
-        Binding("pageup", "screen.page(-1)"),
-        Binding("pagedown", "screen.page(1)"),
-        Binding("ctrl+e", "screen.command('eval')"),
-        Binding("ctrl+a", "screen.command('eval_all')"),
-        Binding("ctrl+t", "screen.command('mute')"),
-        Binding("ctrl+f", "screen.leave_for('find')"),
-        Binding("ctrl+o", "screen.leave_for('save')"),
-        Binding("ctrl+r", "screen.leave_for('open')"),
-        Binding("ctrl+g", "screen.leave_for('help')"),
-    ]
-
-
-class BrowserScreen(Over):
-    """Every instrument and patch, or only the patches. Closes with the chosen name.
-
-    It lies over the text only: the Tracker's state and the messages stay in sight.
-    """
-
-    app: TrackerLiveApp
-
-    DEFAULT_CSS = """
-    BrowserScreen { background: transparent; }
-    BrowserScreen Vertical {
-        margin: 1 0 2 0; background: $background;
-        border-top: solid $foreground 40%; border-bottom: solid $foreground 40%;
-        border-subtitle-color: $text-muted;
-    }
-    BrowserScreen Horizontal { height: 1; padding: 0 1; }
-    BrowserScreen Static { width: auto; height: 1; }
-    BrowserScreen Input, BrowserScreen Input:focus {
-        width: 1fr; height: 1; border: none; padding: 0; background: $background; background-tint: transparent;
-    }
-    BrowserScreen _Names { height: 1fr; }
-    """
-    BINDINGS = [Binding("ctrl+p", "cancel", show=False, priority=True)]
-
-    def __init__(self, library: Library, only_patches: bool = False) -> None:
-        super().__init__()
-        self._library = library
-        self._known: _Lists = ()
-        self._only_patches = only_patches
-        self._typed = ""
-        self._line = _Filter(compact=True)
-        self._note = Static("", markup=False)
-        self._names = _Names()
-
-    def compose(self) -> ComposeResult:
-        with Vertical() as box:
-            box.border_subtitle = "Enter Insert  ↑↓ Choose  Esc Close"
-            with Horizontal():
-                yield Static("Insert: ", markup=False)
-                yield self._line
-                yield self._note
-            yield self._names
-
-    def on_mount(self) -> None:
-        with guarded():
-            self._fill()
-
-    def _fill(self, chosen: Candidate | None = None) -> None:
-        self._known = _lists(self._library)
-        names = self._matching()
-        self._names.fill(names, chosen)
-        self._note.update("" if names else " No match")
-
-    def _matching(self) -> list[Candidate]:
-        typed = "_".join(self._typed.lower().split())  # as the Tracker makes names
-        if self._only_patches:
-            return candidates(Context("patch", typed, 0), self._library, sys.maxsize)
-        only_instruments = Library(instruments=self._library.instruments)
-        instruments = candidates(Context("sound", typed, 0), only_instruments, sys.maxsize)
-        # `engine/name` is for synth lines. In a pattern, a patch has its name only.
-        patches = [
-            replace(patch, text=patch.text.rpartition("/")[2])
-            for patch in candidates(Context("patch", "", 0), self._library, sys.maxsize)
-        ]
-        found = [patch for patch in patches if typed in patch.text.lower()]
-        return instruments + sorted(found, key=lambda patch: not patch.text.lower().startswith(typed))
-
-    def library_changed(self) -> None:
-        """To be called when it may have changed."""
-        if not _same(self._known, _lists(self._library)):
-            self._fill(self._names.chosen)
-
-    @guarded()
-    def on_input_changed(self, event: Input.Changed) -> None:
-        event.stop()
-        self._look(self._line.value)
-
-    def _look(self, typed: str) -> None:
-        if typed != self._typed:
-            self._typed = typed
-            self._fill()
-
-    @guarded()
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        event.stop()
-        self._look(event.value)
-        seen = self._names.chosen
-        self.library_changed()
-        if seen and self._names.chosen == seen:
-            self.close(seen.text)
-
-    def action_move(self, by: int) -> None:
-        self._look(self._line.value)  # the last key may not have been seen yet
-        self._names.move(by)
-
-    def action_page(self, by: int) -> None:
-        self._look(self._line.value)
-        self._names.move(by * max(1, self._names.size.height - 1), around=False)
-
-    def action_command(self, name: str) -> None:
-        """Runs in the text below."""
-        self.app.run_command(name)
-
-    def action_leave_for(self, name: str) -> None:
-        """Asks something itself, so this must be closed."""
-        self.close(None)
-        self.app.run_command(name)
-
-
-class Browsing:
-    def __init__(self, app: TrackerLiveApp, area: CompletingArea) -> None:
-        self._app = app
-        self._area = area
-        self._screen: BrowserScreen | None = None
-
-    async def ask(self) -> None:
-        area, library, document = self._area, self._app.session.library, self._app.filing.doc
-        text, selection = area.text, area.selection
-        only_patches = on_synth_line(text, area.location_to_offset(area.cursor_location))
-        if not library.patches and (only_patches or not library.instruments):
-            what = "patches" if only_patches else "instruments or patches"
-            self._app.show(f"No {what} are known: the Tracker lists them")
-            return
-        self._screen = BrowserScreen(library, only_patches)
-        try:
-            name = await self._app.filing.ask(self._screen)
-        finally:
-            self._screen = None
-        if name is None:
-            return
-        if self._app.filing.doc is not document or area.text != text:
-            self._app.show(f"{name} was not inserted: the text has changed meanwhile", error=True)
-            return
-        area.insert_name(name, selection)
-
-    def library_changed(self) -> None:
-        if self._screen and self._screen.is_mounted:
-            self._screen.library_changed()
