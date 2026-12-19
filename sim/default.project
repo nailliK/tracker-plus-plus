@@ -1,0 +1,35 @@
+# What tracker-sim has when it gets no --project FILE. One item per line.
+tracks 8
+synthslots 8
+budget 24        # synth notes at once over all synths; a placeholder, not a measurement
+
+# instrument KIND [SLICES] "FILE NAME" [LENGTH]    LENGTH: ms until it has played out, 500 if not given
+instrument oneshot "BD 01.wav" 400
+instrument oneshot "SN 01.wav" 300
+instrument oneshot "HH closed.wav" 80
+instrument oneshot "HH open.wav" 600
+instrument oneshot "Clap.wav" 250
+instrument oneshot "Rim.wav" 100
+instrument slice 8 "amen break.wav" 220
+instrument slice 16 "vox chops.wav" 180
+instrument loop "Vinyl Loop.wav" 2000
+instrument loop "Perc Loop.wav" 1700
+instrument granular "Choir.wav" 3000
+instrument wavetable "Saw Table.wav" 1000
+
+# patch ENGINE MOST-VOICES "NAME"
+patch FAT 8 "Glass Pad"
+patch FAT 8 "Warm Strings"
+patch FAT 4 "Big Lead"
+patch VAP 6 "Glass Pad"
+patch VAP 6 "Neon Keys"
+patch VAP 6 "Night Drive"
+patch ACD 4 "Acid"
+patch ACD 1 "Rubber Bass"
+patch PRC 8 "Tin Drum"
+patch PRC 8 "Deep Tom"
+
+# load SYNTH "PATCH" VOICES    in the synth from the start
+load 1 "fat/glass_pad" 4
+load 2 "rubber_bass" 1
+load 3 "neon_keys" 4

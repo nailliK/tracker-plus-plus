@@ -1,0 +1,478 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The simulated Tracker (build/tracker-sim), over its virtual serial port."""
+
+import os
+import re
+import signal
+import statistics
+import subprocess
+import time
+from contextlib import contextmanager
+
+import pytest
+import serial
+
+from tracker_live.protocol import encode_request, parse_line
+
+CYCLE_MS = 1000 / 0.575
+# The simulator's own times are whole milliseconds, so a wait can end up to 1 ms early.
+
+
+def fnv(text: str) -> str:
+    h = 2166136261
+    for b in text.encode():
+        h = (h ^ b) * 16777619 % 2**32
+    return f"{h:08x}"
+
+
+def wait_for(check, seconds=5.0):
+    """The first true value of check(), which is tried until then."""
+    end = time.monotonic() + seconds
+    while not (value := check()):
+        assert time.monotonic() < end, "waited too long"
+        time.sleep(0.005)
+    return value
+
+
+class Client:
+    """A host without any cleverness: requests one at a time, and every line it got with its arrival time."""
+
+    def __init__(self, port: str):
+        self.serial = serial.Serial(port, timeout=0.02)
+        self.lines: list[tuple[float, bytes]] = []
+        self.rest = b""
+        self.id = 0
+
+    def close(self):
+        self.serial.close()
+
+    def read(self):
+        data = self.serial.read(self.serial.in_waiting or 1)
+        now = time.monotonic()
+        *whole, self.rest = (self.rest + data).split(b"\n")
+        self.lines += [(now, line) for line in whole]
+
+    def messages(self):
+        return [(at, m) for at, line in self.lines if (m := parse_line(line))]
+
+    def events(self, name):
+        return [m for _, m in self.messages() if m.kind == "event" and m.name == name]
+
+    def send(self, command, *args, body=None):
+        self.id += 1
+        self.serial.write(encode_request(self.id, command, *args, body=body))
+        return self.id
+
+    def ask(self, command, *args, body=None, seconds=3.0):
+        """Returns the final reply and its items."""
+        start = len(self.lines)
+        id = self.send(command, *args, body=body)
+        end = time.monotonic() + seconds
+        while True:
+            mine = [m for _, line in self.lines[start:] if (m := parse_line(line)) and m.id == id]
+            if mine and mine[-1].kind != "item":
+                return mine[-1], mine[:-1]
+            assert time.monotonic() < end, f"no reply to {command} {args}"
+            self.read()
+
+    def eval(self, text):
+        reply, _ = self.ask("eval", body=text.encode())
+        assert reply.kind == "ok", reply
+        return reply
+
+    def wait_event(self, name, seconds=5.0, **fields):
+        """The first event with these fields, old ones included."""
+
+        def found():
+            self.read()
+            return next((m for m in self.events(name) if fields.items() <= m.fields.items()), None)
+
+        return wait_for(found, seconds)
+
+    def read_for(self, seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.read()
+
+
+class Sim:
+    def __init__(self, process, port, notes):
+        self.process, self.port, self.notes_file = process, port, notes
+        self.clients: list[Client] = []
+
+    def connect(self, port=None) -> Client:
+        self.clients.append(Client(port or self.port))
+        return self.clients[-1]
+
+    def notes(self):
+        """(ms, "d1", rest) of every whole line in the note log."""
+        text = self.notes_file.read_text()
+        out = []
+        for line in text[: text.rfind("\n") + 1].splitlines():
+            ms, slot, rest = line.split(" ", 2)
+            out.append((int(ms), slot, rest))
+        return out
+
+
+@pytest.fixture
+def sim(built, tmp_path):
+    """sim(*args) starts a simulator. All of them are stopped at the end."""
+    binary = built("tracker-sim")
+    started: list[Sim] = []
+
+    def start(*args) -> Sim:
+        notes = tmp_path / f"notes{len(started)}"
+        process = subprocess.Popen(
+            [binary, "--notes", notes, *map(str, args)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        )
+        started.append(Sim(process, "", notes))
+        line = process.stdout.readline()
+        assert line.startswith("port /dev/"), line
+        started[-1].port = line.removeprefix("port ").strip()
+        return started[-1]
+
+    yield start
+    for s in started:
+        for c in s.clients:
+            c.close()
+        if s.process.poll() is None:
+            s.process.kill()
+        s.process.wait()
+        s.process.stdin.close()
+        s.process.stdout.close()
+
+
+def refused(binary, *args) -> str:
+    """The message with which it doesn't start."""
+    r = subprocess.run([binary, *map(str, args)], stdin=subprocess.PIPE, capture_output=True, text=True, timeout=10)
+    assert r.returncode != 0 and r.stdout == "" and r.stderr, r
+    return r.stderr
+
+
+# ---- patterns ---------------------------------------------------------------------------------
+
+
+def test_notes_in_time(sim):
+    s = sim()
+    c = s.connect()
+    c.eval('d1 $ s "bd_01*4"')
+    notes = wait_for(lambda: len(n := s.notes()) >= 9 and n, 10)
+    for i, (ms, slot, rest) in enumerate(notes):
+        assert slot == "d1" and re.fullmatch(r"sample [1-8] bd_01 note=\d+ vel=\d+ dur=0", rest)
+        assert abs(ms - notes[0][0] - i * CYCLE_MS / 4) <= 10
+
+
+def test_lit_steps_in_time(sim):
+    s = sim()
+    c = s.connect()
+    text = 'd1 $ s "bd_01*4"'
+    c.eval(text)
+    c.ask("lit", "on")
+    reply, _ = c.ask("status")
+    clock = time.monotonic() * 1000 - int(reply.fields["now"])  # the device's zero, at most a round trip late
+    c.read_for(5)
+    steps = [(at * 1000 - clock, step) for at, m in c.messages() if m.name == "lit" for step in m.lit]
+    notes = [ms for ms, _, _ in s.notes()]
+    assert len(steps) >= 6
+    print(f"lit: {max(arrived - step.at for arrived, step in steps):.1f} ms after the note at most")
+    for arrived, step in steps:
+        assert (step.slot, f"{step.hash:08x}", text[step.start : step.end], step.dur) == (1, fnv(text), "bd_01", 125)
+        nearest = min(notes, key=lambda ms: abs(ms - step.at))
+        assert abs(nearest - step.at) <= 10 and abs(arrived - nearest) <= 100
+
+
+def test_round_trip(sim):
+    c = sim().connect()
+    c.eval('d2 $ s "sn_01*8"')
+    times = []
+    for i in range(50):
+        before = time.monotonic()
+        c.eval(f'd1 $ s "bd_01*{i % 7 + 1} sn_01" # gain 0.{i + 10}')
+        times.append((time.monotonic() - before) * 1000)
+    print(f"round trip: median {statistics.median(times):.2f} ms, worst {max(times):.2f} ms")
+    assert statistics.median(times) < 20 and max(times) < 50
+
+
+def test_reopening_the_port(sim):
+    s = sim()
+    c = s.connect()
+    text = 'd1 $ s "bd_01*8"'
+    c.eval(text)
+    c.ask("lit", "on")
+    c.wait_event("slot", state="playing")
+    c.close()
+    before = len(s.notes())
+    time.sleep(1)
+    assert len(s.notes()) - before >= 3  # it plays on with nobody there
+    c = s.connect()
+    reply, items = c.ask("status")
+    assert reply.kind == "ok" and [i.fields["hash"] for i in items] == [fnv(text)]
+    c.read_for(0.7)
+    assert not c.events("lit") and not c.events("slot")  # nothing from before, and lit is off again
+
+
+def test_held_up(sim):
+    """After the Mac has slept it goes on from where it was, instead of playing everything it missed."""
+    s = sim()
+    c = s.connect()
+    c.eval('d1 $ s "bd_01*8"')
+    c.wait_event("slot", state="playing")
+    before = int(c.ask("status")[0].fields["now"])
+    s.process.send_signal(signal.SIGSTOP)
+    time.sleep(2)
+    s.process.send_signal(signal.SIGCONT)
+    assert int(c.ask("status")[0].fields["now"]) - before < 1100
+    notes = len(s.notes())
+    time.sleep(1)
+    assert 3 <= len(s.notes()) - notes <= 6
+
+
+# ---- the project --------------------------------------------------------------------------------
+
+
+def test_default_project(sim):
+    c = sim().connect()
+    hello, _ = c.ask("hello", 1)
+    assert hello.fields["device"] == "tracker-sim" and hello.fields["tracks"] == hello.fields["synths"] == "8"
+    instruments = [i.fields for i in c.ask("list", "instruments")[1]]
+    assert len(instruments) == 12
+    assert {i["kind"] for i in instruments} == {"oneshot", "loop", "slice", "granular", "wavetable"}
+    assert {"bd_01", "sn_01"} <= {i["name"] for i in instruments if i["kind"] == "oneshot"}
+    assert all((i["slices"] != "0") == (i["kind"] == "slice") for i in instruments)
+    patches = [(p.fields["engine"], p.fields["name"]) for p in c.ask("list", "patches")[1]]
+    assert len(patches) == 10 and len({e for e, _ in patches}) == 4
+    names = [name for _, name in patches]
+    assert [n for n in names if names.count(n) > 1] == ["glass_pad"] * 2
+    assert {("FAT", "glass_pad"), ("VAP", "glass_pad"), ("ACD", "acid")} <= set(patches)
+    assert not {i["name"] for i in instruments} & set(names)
+    assert [i.fields["slot"] for i in c.ask("list", "synths")[1]] == ["1", "2", "3"]
+
+
+def test_own_project(sim, tmp_path, built):
+    project = tmp_path / "my.project"
+    project.write_text(
+        "# mine\ntracks 1\nsynthslots 2\nbudget 2\n\n"
+        'instrument oneshot "Short.wav" 100  # plays 100 ms\ninstrument oneshot "Long.wav" 3000\n'
+        'instrument slice 4 "say \\"é\\".wav"\npatch FAT 6 "Big One"\nload 2 "fat/big_one" 5\n'
+    )
+    c = sim("--project", project).connect()
+    hello, _ = c.ask("hello", 1)
+    assert (hello.fields["tracks"], hello.fields["synths"]) == ("1", "2")
+    assert c.ask("list", "instruments")[1][2].fields["slices"] == "4"
+    assert c.ask("list", "synths")[1][0].fields == {
+        "slot": "2", "engine": "FAT", "patch": "Big One", "name": "big_one", "voices": "5"
+    }  # fmt: skip
+    c.eval("setcps 1")
+    # one track for both: free again once the short sample has played out
+    c.eval('d1 $ s "short ~"')
+    c.eval('d2 $ s "~ short"')
+    c.read_for(2.5)
+    assert not c.events("warn")
+    c.eval('d1 $ s "long ~"')
+    c.wait_event("warn", code="tracks")
+    c.eval('d3 $ n "[0,4,7]" # s "syn2"')
+    c.wait_event("warn", code="load")
+
+    for bad in ("tracks many\n", "tracks 99\n", "instrument drum \"x.wav\"\n", "\nfrobnicate 1\n", 'load 1 "nothing" 4\n'):
+        project.write_text(bad)
+        assert f"{project}:{bad.count(chr(10))}: " in refused(built("tracker-sim"), "--project", project)
+    assert "nowhere" in refused(built("tracker-sim"), "--project", tmp_path / "nowhere")
+
+
+def test_synth_notes_in_the_log(sim):
+    s = sim()
+    c = s.connect()
+    c.eval('d3 $ n "4" # s "syn1" # macro1 1 # legato 0.5')
+    ms, slot, rest = wait_for(s.notes)[0]
+    assert slot == "d3" and re.fullmatch(r"synth 1 glass_pad note=\d+ vel=\d+ dur=8[67]\d macro1=65535", rest), rest
+
+
+# ---- loading ---------------------------------------------------------------------------------------
+
+
+def test_loading(sim):
+    c = sim("--load-time", 200, "--fail-load", "acid").connect()
+    before = time.monotonic()
+    reply, _ = c.ask("synth", 4, 0, body=b"vap/glass_pad")
+    assert reply.kind == "ok"
+    assert c.ask("synth", 4, 0, body=b"acid")[0].fields["code"] == "busy"
+    done = c.wait_event("synth", slot="4")
+    assert time.monotonic() - before >= 0.198
+    assert done.fields == {"slot": "4", "ok": "1", "engine": "VAP", "patch": "Glass Pad", "name": "glass_pad", "voices": "4"}
+    c.wait_event("library")
+    c.ask("synth", 4, 0, body=b"acid")
+    failed = c.wait_event("synth", slot="4", ok="0")
+    assert "acid" in failed.fields["err"]
+    loaded = {i.fields["slot"]: i.fields["engine"] for i in c.ask("list", "synths")[1]}
+    assert loaded["4"] == "VAP"
+
+
+# ---- trouble on demand -------------------------------------------------------------------------------
+
+
+def test_reply_delay(sim):
+    c = sim("--reply-delay", 300).connect()
+    before = time.monotonic()
+    c.ask("hello", 1)
+    assert time.monotonic() - before < 0.2  # a host can still connect
+    before = time.monotonic()
+    ids = [c.send("eval", body=b'd1 $ s "bd_01"'), c.send("unmute")]
+    c.read_for(0.6)
+    replies = [(at, m) for at, m in c.messages() if m.id in ids]
+    assert [m.id for _, m in replies] == ids
+    took = [at - before for at, _ in replies]
+    assert 0.299 <= min(took) and max(took) < 0.45, took
+
+
+def test_noise(sim):
+    c = sim("--noise").connect()
+    for _ in range(20):
+        reply, items = c.ask("list", "patches")
+        assert reply.kind == "ok" and len(items) == 10
+        time.sleep(0.01)
+    assert sum(parse_line(line) is None for _, line in c.lines) >= 10
+
+
+def test_other_protocol_version(sim):
+    c = sim("--proto", 2).connect()
+    reply, _ = c.ask("hello", 1)
+    assert reply.kind == "err" and (reply.fields["code"], reply.fields["proto"]) == ("version", "2")
+
+
+def test_dropped_connection(sim, tmp_path):
+    link = tmp_path / "tracker"
+    s = sim("--drop-after", 1, "--link", link)
+    c = s.connect(str(link))
+    text = 'd1 $ s "bd_01*8"'
+    c.eval(text)
+
+    def gone():
+        try:
+            c.read()
+        except (serial.SerialException, OSError):
+            return True
+
+    wait_for(gone)
+    dropped = time.monotonic()
+    assert not os.path.lexists(link)
+    assert s.process.stdout.readline().startswith("port /dev/")
+    assert 0.8 < time.monotonic() - dropped < 1.5
+    c = s.connect(str(link))
+    assert c.ask("status")[1][0].fields["hash"] == fnv(text)
+    c.read_for(1.2)  # once only
+    assert c.ask("status")[0].kind == "ok"
+
+
+# ---- the link ------------------------------------------------------------------------------------------
+
+
+def test_link(sim, tmp_path, built):
+    link = tmp_path / "tracker"
+    link.symlink_to("/dev/gone")
+    first = sim("--link", link)
+    assert os.readlink(link) == first.port
+    first.process.kill()
+    first.process.wait()
+    assert os.path.lexists(link)  # stale now
+    second = sim("--link", link)
+    assert os.readlink(link) == second.port and second.connect(str(link)).ask("status")[0].kind == "ok"
+    third = sim("--link", link)  # takes it over
+    second.process.terminate()
+    assert second.process.wait(5) == 0
+    assert os.readlink(link) == third.port  # it wasn't the second's any more
+    third.process.terminate()
+    assert third.process.wait(5) == 0
+    assert not os.path.lexists(link)
+
+    file = tmp_path / "precious"
+    file.write_text("text")
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    for path in (file, folder):
+        assert str(path) in refused(built("tracker-sim"), "--link", path)
+    assert file.read_text() == "text" and folder.is_dir() and not list(folder.iterdir())
+
+
+@pytest.mark.parametrize("how", ["eof", signal.SIGINT, signal.SIGTERM])
+def test_clean_end(sim, tmp_path, how):
+    link = tmp_path / "tracker"
+    s = sim("--link", link)
+    s.connect().eval('d1 $ s "bd_01"')
+    if how == "eof":
+        s.process.stdin.close()
+    else:
+        s.process.send_signal(how)
+    assert s.process.wait(2) == 0
+    assert not os.path.lexists(link)
+
+
+def test_wrong_options(built):
+    binary = built("tracker-sim")
+    assert "--load-time" in refused(binary, "--load-time", "soon")
+    refused(binary, "--frobnicate")
+
+
+# ---- hosts that misbehave ----------------------------------------------------------------------------------
+
+
+def test_nobody_reads(sim):
+    s = sim()
+    c = s.connect()
+    c.eval('d1 $ s "bd_01*8"')
+    c.ask("lit", "on")
+    c.wait_event("slot", state="playing")
+    port = os.open(s.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)  # the same port, without reading
+    request = b"".join(b"%d list functions\n" % i for i in range(1, 2000))
+    sent = 0
+    for _ in range(100):
+        try:
+            sent += os.write(port, request[sent:])
+        except BlockingIOError:
+            pass
+        time.sleep(0.01)
+    assert sent < len(request)
+    before = len(s.notes())
+    time.sleep(1)
+    assert len(s.notes()) - before >= 3  # the music goes on
+    os.close(port)
+    c.close()
+
+    time.sleep(0.05)
+    port = os.open(s.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)  # the next one, with settings of its own
+    try:
+        time.sleep(0.5)
+        with pytest.raises(BlockingIOError):
+            os.read(port, 1000)  # no old output, whole or half
+        os.write(port, b"1 unmute\r\n")
+        time.sleep(0.1)
+        assert os.read(port, 1000) == b"@1 ok\n"
+    finally:
+        os.close(port)
+
+
+def test_write_and_leave(sim):
+    s = sim()
+    for text in ('d1 $ s "bd_01*8"', 'd2 $ s "sn_01*8"'):
+        with serial.Serial(s.port) as port:
+            port.write(encode_request(1, "eval", body=text.encode()))
+            port.flush()
+    with serial.Serial(s.port) as port:
+        port.write(b"2 eval 500\nd1 $")  # and the rest never comes
+        port.flush()
+    time.sleep(0.05)
+    assert len(s.connect().ask("status")[1]) == 2
+
+
+def cpu_seconds(pid) -> float:
+    minutes, seconds = subprocess.check_output(["ps", "-o", "cputime=", "-p", str(pid)], text=True).strip().rsplit(":", 1)
+    return int(minutes.split(":")[-1]) * 60 + float(seconds)
+
+
+def test_idle(sim):
+    alone, connected = sim(), sim()
+    connected.connect()
+    before = [cpu_seconds(s.process.pid) for s in (alone, connected)]
+    time.sleep(3)
+    used = [(cpu_seconds(s.process.pid) - b) / 3 * 100 for s, b in zip((alone, connected), before)]
+    print(f"idle: {used[0]:.1f} % alone, {used[1]:.1f} % with a host")
+    assert max(used) < 10

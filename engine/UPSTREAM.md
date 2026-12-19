@@ -75,5 +75,5 @@ Every change to a vendored file is listed here.
     of control pass in d9 and that `midichan` is refused everywhere. `FakeHost` has synths.
   - `tests/test_scheduler.cpp`: the test mapper makes `s "synth"` a synth note. `testPlayback`, `testIdleUpdates`,
     `testNoteStartCap`, `testMono` and `testHushAndErrors` use it in d9 to d12, where those slots were MIDI.
-- `tests/test_core.cpp`: calls `testLive`, `testVoices` and `testRuntime`.
+- `tests/test_core.cpp`: calls `testLive`, `testVoices`, `testRuntime` and `testServer`.
 - Added, not upstream: `tests/test_live.cpp`, `tests/test_voices.cpp`, `tests/test_runtime.cpp`, `tests/blocks_main.cpp` (the `blocks` tool), `Makefile` at the repo root.

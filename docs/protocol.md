@@ -128,6 +128,13 @@ If the device does not speak the host's version it replies
 `err code=version proto=N msg="..."`; the host then does not send anything but
 `hello`. Nothing in the host or device may assume a count: use these fields.
 
+An accepted `hello` starts a new session: the device turns `lit` off and drops
+the events it has not sent yet (a line it has begun is finished). Patterns,
+mutes and synths stay as they are. The host therefore sends `hello` first, and
+fetches the lists and `status` after it. A device that notices by itself that
+another program has opened the port also forgets unanswered requests, replies
+not sent yet and half a request from before.
+
 ```
 > 1 hello 1
 < @1 ok proto=1 device="Polyend Tracker+" firmware="0.3.1" patterns=16 tracks=8 synths=8 voices=8 body=4096
@@ -166,7 +173,8 @@ order. An empty list is just `ok`.
 | `engine`, `patch`, `name` | As above |
 | `voices` | Most voices this engine allows for the patch |
 
-`list functions`: Tidal functions and controls the device understands.
+`list functions`: Tidal functions and controls the device understands. Those
+that `eval` would refuse are not listed.
 
 | Field | Meaning |
 |---|---|
@@ -210,6 +218,7 @@ Names for `s` follow the shortening rules in section 8.
   digits. Until the start, the old version keeps playing and the slot reports
   `next=H`: it becomes `queued` if it was stopped, or stays `playing`.
 - `setcps` accepted: `ok cps=C` with the tempo now in force, in cycles per second.
+  It takes 0.01 to 50; anything else is `err code=check`.
 - Rejected: `err` with `pos=A:B` when the place is known. The device keeps
   what was playing. A pattern that is accepted but later fails to sound is
   covered in section 5 (`slot` event).
@@ -231,10 +240,13 @@ Names for `s` follow the shortening rules in section 8.
 
 ### 4.4 silence, mute, unmute, hush, lit
 
-- `silence N`: stop pattern slot N. It becomes `stopped`, hash `00000000`.
+- `silence N`: stop pattern slot N from the next cycle on, like `dN silence`.
+  Until then it plays on and stays `playing`; then it becomes `stopped`, hash
+  `00000000`. A version that only waits to start is dropped at once.
 - `mute N on` / `mute N off`: silence or restore slot N's sound while it keeps
   its place in time. `unmute` clears mute on all slots.
-- `hush`: stop every slot now. Mute flags are kept.
+- `hush`: stop every slot immediately, without waiting for the cycle. Mute flags
+  are kept.
 - `lit on` / `lit off`: turn `lit` events on or off. Default after connecting
   is off.
 
@@ -253,6 +265,7 @@ Example, with slot 4 playing hash `9c1f02aa` and slot 1 playing hash `f5841df5`:
 < @! slot slot=4 state=playing hash=9c1f02aa next=00000000 muted=1
 > 21 silence 4
 < @21 ok
+                                  (at the next cycle)
 < @! slot slot=4 state=stopped hash=00000000 next=00000000 muted=1
 > 22 silence 4
 < @22 ok
@@ -337,6 +350,10 @@ A is the first byte, B is one past the last (so `A <= B <= length`).
 
 An error never stops what is playing.
 
+For `eval` and `synth` the length is checked first. If it is good, the device
+reads the body before it reports anything else, such as `range` for a synth slot
+that does not exist, so the next request is read from the right place.
+
 ## 5. Events
 
 ```
@@ -391,6 +408,17 @@ Replies come first and are never dropped. `lit` events MAY be dropped under
 load, and at most 20 `lit` events are sent per second. `slot`, `synth`,
 `library` and `warn` events SHOULD be delivered.
 
+Nothing a host fails to read may hold up the music. When the device has no room
+left for another reply, it stops reading requests until there is (so a host that
+only writes will find its writes blocked). When it has no room for an event:
+
+- `slot`: once there is room it sends one event with the slot's state at that
+  time, in place of all those it could not send. The last event of a slot is
+  always right.
+- `synth` and `library`: sent later in the same way; `err` may then be a general
+  text.
+- `warn`: may be lost.
+
 ## 7. Lit steps and the clock
 
 ```
@@ -403,6 +431,8 @@ load, and at most 20 `lit` events are sent per second. `slot`, `synth`,
   (half-open); `AT` when it starts and `DUR` how long it sounds, both in ms.
 - A step with the same `AT` as `now` is sounding now; the host times it from
   `AT - now`, not from when the line arrived.
+- A sample that plays to its end has no length the device knows: its steps have
+  `DUR` 125.
 - Several steps per note are allowed (up to four ranges per note), separated by
   commas, with no spaces. The line must fit the line limit.
 - The device clock is in milliseconds and **wraps at 2^32**. Subtract with
@@ -478,7 +508,11 @@ How the device plays what `eval` accepts.
   requests again. The host MUST wait for 250 ms of silence after such a reply
   before it sends the next request.
 - A line whose id is missing or invalid cannot be answered: the device ignores
-  it (discarding to the next LF) and the host will time out.
+  it (discarding to the next LF) and the host will time out. This also goes for a
+  line over the limit: without a valid id it is skipped to its LF, and there is
+  no `toolong` and no wait for quiet.
+- The 1 s counts from the last byte that arrived, so a slow body is no error as
+  long as it keeps coming.
 - A line that is valid but for an unknown command gets `err code=unknown`. The
   device cannot know whether a body follows or how long it is, so it reads only
   that line. Anything after the LF is read as new request lines (and, if it was

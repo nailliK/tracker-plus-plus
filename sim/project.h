@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The simulator's project: the instruments, patches and synths that a Tracker would have on its card.
+#pragma once
+#include <stdint.h>
+
+#include <string>
+#include <vector>
+
+#include "runtime.h"
+
+namespace tl {
+
+struct Project {
+    struct Instrument {
+        tc::InstrKind kind;
+        int slices;
+        std::string file;
+        uint32_t lengthMs;  // until it has played out
+    };
+    struct Patch {
+        std::string engine, name;
+        int maxVoices;
+    };
+    struct Load {
+        int slot, patch, voices;  // 0-based
+    };
+    int tracks = 8, synthSlots = 8, budget = 24;
+    std::vector<Instrument> instruments;
+    std::vector<Patch> patches;
+    std::vector<Load> loads;
+};
+
+// Reads a project (format: sim/default.project). `name` is for messages. False, and `error`, if it is wrong.
+bool parseProject(const std::string& text, const std::string& name, Project& out, std::string& error);
+// The one built in, sim/default.project.
+const char* defaultProject();
+// The patches that `name`, or engine/name, can mean, shortened or not.
+std::vector<int> findPatches(const Project& project, const std::string& name);
+
+// The Tracker that has this project. Patches take a while to load, and one can be made to fail.
+class ProjectHost : public LiveHost {
+public:
+    // failing: the patch whose loads fail, "" = none
+    void init(const Project& project, uint32_t loadMs, const std::string& failing);
+    const Project& project() const { return project_; }
+    // Ends the loads that are due, with Runtime::loadDone().
+    void update(Runtime& runtime, uint32_t nowMs);
+
+    int instrumentCount() const override;
+    tc::InstrumentInfo instrument(int i) const override;
+    uint8_t volumeStep(int i, float ratio) const override;
+    int synthSlots() const override;
+    int patchCount() const override;
+    bool patch(int i, const char*& engine, const char*& name, int& maxVoices) const override;
+    const SynthState& synth(int slot) const override;
+    void startLoad(int slot, int patch, int voices) override;
+
+private:
+    struct Loading {
+        bool active;
+        int patch, voices;
+        uint32_t doneMs;
+    };
+    void put(int slot, int patch, int voices);
+
+    Project project_;
+    uint32_t loadMs_ = 0, nowMs_ = 0;
+    std::vector<int> failing_;
+    std::vector<SynthState> synths_;
+    std::vector<Loading> loading_;
+};
+
+}  // namespace tl
