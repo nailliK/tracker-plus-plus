@@ -848,6 +848,7 @@ static void testGolden() {
 void testScheduler(int& pass, int& fail);
 void testMapping(int& pass, int& fail);
 void testLive(int& pass, int& fail);
+void testVoices(int& pass, int& fail);
 
 // Source steps (editor highlighting): "onset:step+step ..." per onset event.
 static std::string srcString(const char* code, int cycles = 1) {
@@ -1098,6 +1099,7 @@ int main() {
     testScheduler(gPass, gFail);
     testMapping(gPass, gFail);
     testLive(gPass, gFail);
+    testVoices(gPass, gFail);
     printf("%d passed, %d failed\n", gPass, gFail);
     return gFail ? 1 : 0;
 }

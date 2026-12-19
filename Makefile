@@ -16,12 +16,15 @@ endif
 # Always applied; CXXFLAGS is for the caller (optimisation, debug info, sanitizers).
 BASEFLAGS := -std=c++17 $(WARN)
 CXXFLAGS ?= -O2 -g
-CPPFLAGS += -Iengine/core -MMD -MP
+CPPFLAGS += -Iengine/core -Iengine/live -MMD -MP
 
 CORE_SRC := $(wildcard engine/core/*.cpp)
 CORE_OBJ := $(CORE_SRC:%.cpp=$(BUILD)/%.o)
+# Our own code (not vendored): every engine/live/*.cpp is built into the tests.
+LIVE_SRC := $(wildcard engine/live/*.cpp)
+LIVE_OBJ := $(LIVE_SRC:%.cpp=$(BUILD)/%.o)
 TEST_SRC := engine/tests/test_core.cpp engine/tests/test_scheduler.cpp engine/tests/test_mapping.cpp \
-            engine/tests/test_live.cpp
+            engine/tests/test_live.cpp engine/tests/test_voices.cpp
 TEST_OBJ := $(TEST_SRC:%.cpp=$(BUILD)/%.o)
 
 .PHONY: all test-engine blocks clean
@@ -33,7 +36,7 @@ test-engine: $(BUILD)/engine_tests
 
 blocks: $(BUILD)/blocks
 
-$(BUILD)/engine_tests: $(CORE_OBJ) $(TEST_OBJ)
+$(BUILD)/engine_tests: $(CORE_OBJ) $(LIVE_OBJ) $(TEST_OBJ)
 	$(CXX) $(BASEFLAGS) $(CXXFLAGS) -o $@ $^
 
 $(BUILD)/blocks: $(CORE_OBJ) $(BUILD)/engine/tests/blocks_main.o
@@ -46,4 +49,4 @@ $(BUILD)/%.o: %.cpp
 clean:
 	rm -rf $(BUILD)
 
--include $(CORE_OBJ:.o=.d) $(TEST_OBJ:.o=.d) $(BUILD)/engine/tests/blocks_main.d
+-include $(CORE_OBJ:.o=.d) $(LIVE_OBJ:.o=.d) $(TEST_OBJ:.o=.d) $(BUILD)/engine/tests/blocks_main.d
