@@ -1,0 +1,346 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The editor's screen: what the keys do, and what the header, the markers and the message line show."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Coroutine
+from pathlib import Path
+
+from rich.cells import cell_len, set_cell_size
+from rich.text import Text
+from textual import events
+from textual.app import ComposeResult, RenderResult
+from textual.widget import Widget
+from textual.widgets import Static, TextArea
+
+from tracker_live.document import Block, block_at
+from tracker_live.evaluations import Evaluation, Evaluations
+from tracker_live.link import Link, LinkState
+from tracker_live.protocol import PROTOCOL_VERSION
+from tracker_live.session import Outcome, Session
+from tracker_live.ui.code_area import CodeArea, CodeAreaApp
+
+KEYS = " ^E Eval  ^A All  ^T Mute  ^K Hush  ^O Save  ^X Exit  ^G Help"
+UNTITLED = "untitled.tidal"
+SEARCHING = "○ Looking for a Tracker…"
+UNSAVED = "Unsaved text: press ^X again to leave without saving"
+
+MARKERS = {
+    "playing": ("▶ playing", "#00af5f"),
+    "queued": ("… queued", "#5f87ff"),
+    "edited": ("● edited", "#d78700"),
+    "muted": ("muted", "#8a8a8a"),
+    "error": ("error", "#ff5f5f"),
+}
+
+# Commands that have no `command_` method yet.
+NOT_YET = {
+    "eval_all": "^A (evaluate all)",
+    "save": "^O (save)",
+    "open": "^R (open)",
+    "find": "^F (find)",
+    "help": "^G (help)",
+    "browse": "^P (browse)",
+}
+
+
+class _Header(Widget):
+    """Name and state. If there is too little room the program's and the file's name give way."""
+
+    TITLE = "tracker-live  "
+
+    file_name = ""
+    unsaved = False
+    connection = SEARCHING
+    cps: float | None = None
+
+    @property
+    def text(self) -> str:
+        return f" {self.TITLE}{self.file_name}{self._star}  {self._state}"
+
+    @property
+    def _star(self) -> str:
+        return " *" if self.unsaved else ""
+
+    @property
+    def _state(self) -> str:
+        return self.connection if self.cps is None else f"{self.connection}  {self.cps:g} cps"
+
+    def render(self) -> RenderResult:
+        start, name, end, state = " " + self.TITLE, self.file_name, f"{self._star}  ", self._state + " "
+        room = self.size.width - cell_len(start + end + state)
+        if room < cell_len(name):
+            start, room = " ", room + cell_len(self.TITLE)
+        room = max(0, room)
+        if cell_len(name) > room:
+            name = set_cell_size(name, room - 1) + "…" if room else ""
+        return Text(start + name + end + " " * (room - cell_len(name)) + state, no_wrap=True)
+
+
+class _Editor(CodeArea):
+    """Tells the app about commands, edits and keys at once, before the next key changes the text."""
+
+    app: TrackerLiveApp
+
+    def on_code_area_command(self, message: CodeArea.Command) -> None:
+        message.stop()
+        self.app.run_command(message.name)
+
+    def on_text_area_changed(self, message: TextArea.Changed) -> None:
+        message.stop()
+        self.app.text_changed()
+
+    def on_key(self, event: events.Key) -> None:
+        self.app.stay()
+
+    def action_cut(self) -> None:
+        self.app.stay()  # ^U is a priority binding: it never comes to on_key
+        super().action_cut()
+
+
+class TrackerLiveApp(CodeAreaApp):
+    """Edits one document and plays it on the Tracker that `find_port` finds."""
+
+    CSS = """
+    _Header { height: 1; }
+    _Editor, _Editor:focus {
+        border: none;
+        border-top: solid $foreground 40%;
+        border-bottom: solid $foreground 40%;
+        padding: 0 1;
+        background: $background;
+    }
+    #message { height: 1; padding: 0 1; text-wrap: nowrap; text-overflow: ellipsis; }
+    #message.error { color: $text-error; }
+    #keys { height: 1; text-wrap: nowrap; color: $text-muted; }
+    """
+
+    def __init__(self, path: Path | None, find_port: Callable[[], str | None], state_dir: Path) -> None:
+        super().__init__()
+        self.state_dir = state_dir
+        self.path = path  # None: the document has no name yet
+        self.status_text = ""  # the message line
+        text, problem = "", ""
+        self._saved: str | None = None  # the text as it is in the file; None: there is no file
+        if path is not None:
+            try:
+                text = self._saved = path.read_text(encoding="utf-8-sig")
+            except FileNotFoundError:
+                pass
+            except UnicodeDecodeError:
+                problem = f"{path.name} was not opened: it isn't UTF-8 text"
+            except (OSError, ValueError) as e:
+                problem = f"{path.name} was not opened: {getattr(e, 'strerror', None) or e}"
+        if problem:
+            self.path = None  # so that saving can't overwrite what was not opened
+        self._problem = problem
+
+        self._header = _Header()
+        self._area = _Editor(text)
+        if self._saved is not None:
+            self._saved = self._area.text  # unusual line breaks become ordinary ones
+        self._message = Static("", id="message", markup=False)
+
+        self.link = Link(find_port, lambda message: self.session.on_event(message), self._on_link_state)
+        self.session = Session(self.link.request, self._on_session_change)
+        self._evaluations = Evaluations(self.session.eval_block, self._evaluated, self._spawn)
+        self._evaluations.set_text(self._area.text)
+        self._flashing: Evaluation | None = None
+        self._refresh_due = False
+        self._notice = ""  # the last one seen
+        self._play_errors: dict[int, tuple[str, int]] = {}  # the last one seen of each slot
+        self._leaving = False  # ^X was pressed, and nothing since
+
+    def compose(self) -> ComposeResult:
+        yield self._header
+        yield self._area
+        yield self._message
+        yield Static(KEYS, id="keys", markup=False)
+
+    async def on_mount(self) -> None:
+        self._refresh_header()
+        if self._problem:
+            self._show(self._problem, error=True)
+        await self.link.start()
+
+    async def on_unmount(self) -> None:
+        # Nothing is sent: the Tracker plays on.
+        await self.link.stop()
+        self.session.disconnected()
+
+    def _spawn(self, coroutine: Coroutine[None, None, None]) -> None:
+        self.run_worker(coroutine, group="evaluations", exclusive=False)
+
+    # ---- what the screen shows -----------------------------------------------------------------
+
+    @property
+    def header_text(self) -> str:
+        return self._header.text
+
+    def _show(self, message: str, error: bool = False) -> None:
+        """Put this on the message line."""
+        self.status_text = " ".join(message.split())
+        self._message.set_class(error, "error")
+        self._message.update(self.status_text)
+
+    def _refresh_header(self) -> None:
+        self._header.file_name = self.path.name if self.path else UNTITLED
+        self._header.unsaved = self._area.text != self._saved
+        self._header.cps = self.session.cps
+        self._header.refresh()
+
+    def _refresh_marks(self) -> None:
+        """Markers, errors and the flash, at the places where their blocks are now."""
+        blocks = self._evaluations.blocks
+        markers, errors = {}, []
+        for i, b in enumerate(blocks):
+            if i in self._evaluations.rejected:
+                marker, span = "error", self._evaluations.rejected[i]
+            else:
+                marker = self.session.marker(b, blocks)
+                span = self.session.error_span(b) if marker == "error" else None
+            if marker:
+                markers[self._area.offset_to_location(b.start)[0]] = MARKERS[marker]
+            if span:
+                errors.append(_visible(b, span))
+        self._area.set_markers(markers)
+        self._area.set_errors(errors)
+        if self._flashing:
+            if self._flashing.index is None:
+                self._area.move_flash(0, 0)
+            else:
+                b = blocks[self._flashing.index]
+                self._area.move_flash(b.start, b.end)
+
+    def text_changed(self) -> None:
+        """Take in the text as it is now. Does nothing if it is the same.
+
+        The editor calls this after an edit. Whatever uses blocks or offsets calls it first, as the
+        message about the last edit may still be on its way.
+        """
+        if self._area.text == self._evaluations.text:
+            return
+        self.stay()
+        self._evaluations.set_text(self._area.text)
+        self._refresh_marks()
+        self._refresh_header()
+
+    # ---- the Tracker ---------------------------------------------------------------------------
+
+    def _on_link_state(self, state: LinkState, fields: dict[str, str]) -> None:
+        if state == "connected":
+            self._header.connection = f"● {fields.get('device', 'Tracker')}"
+            self.run_worker(self.session.sync(fields), group="sync", exclusive=False)
+        elif state == "version_mismatch":
+            self._header.connection = (
+                f"○ Tracker speaks protocol {fields.get('proto', '?')}, this editor speaks {PROTOCOL_VERSION}"
+            )
+        else:
+            self._header.connection = SEARCHING
+            self.session.disconnected()
+        self._on_session_change()
+
+    def _on_session_change(self) -> None:
+        # Events can come in bursts, and typing must not wait for them: one refresh for all.
+        if not self._refresh_due:
+            self._refresh_due = self.call_later(self._session_changed)
+
+    def _session_changed(self) -> None:
+        self._refresh_due = False
+        self.text_changed()
+        self._refresh_header()
+        self._refresh_marks()
+        if self.session.notice != self._notice:
+            self._notice = self.session.notice
+            if self._notice:
+                self._show(self._notice)
+        for number, slot in self.session.slots.items():
+            error = (slot.error, slot.error_hash)
+            if slot.error and self._play_errors.get(number) != error:
+                self._show(f"d{number}: {slot.error}", error=True)
+            self._play_errors[number] = error
+
+    # ---- commands ------------------------------------------------------------------------------
+
+    def run_command(self, name: str) -> None:
+        """Run `command_<name>`, for a key of CodeArea's."""
+        self.text_changed()
+        if name != "exit":
+            self.stay()
+        command = getattr(self, f"command_{name}", None)
+        if command:
+            command()
+        else:
+            self._show(f"{NOT_YET[name]} isn't there yet")
+
+    def _cursor(self) -> int:
+        return self._area.location_to_offset(self._area.cursor_location)
+
+    def _block_under_cursor(self) -> Block | None:
+        return block_at(self._evaluations.blocks, self._cursor())
+
+    def command_eval(self) -> None:
+        block = self._block_under_cursor()
+        if block is None:
+            self._show("Nothing to evaluate here")
+            return
+        if block.kind == "hush":
+            self._evaluations.drop_waiting_patterns()
+        self._evaluations.submit(self._evaluations.blocks.index(block), self._cursor() - block.start)
+
+    def _evaluated(self, evaluation: Evaluation, outcome: Outcome) -> None:
+        self.text_changed()
+        self._show(outcome.message, error=not outcome.ok)
+        if evaluation.index is not None and not outcome.unanswered:
+            block = self._evaluations.blocks[evaluation.index]
+            self._flashing = evaluation
+            self._area.flash(block.start, block.end, outcome.ok)
+            if outcome.span and self._cursor_is_still_at(evaluation, block):
+                self._area.move_cursor(self._area.offset_to_location(block.start + outcome.span[0]))
+        self._refresh_marks()
+
+    def _cursor_is_still_at(self, evaluation: Evaluation, block: Block) -> bool:
+        """In the block, or where it was at the evaluation: that can be a blank line below the block."""
+        cursor = self._cursor()
+        return block.comment_start <= cursor <= block.end or cursor - block.start == evaluation.cursor
+
+    def command_mute(self) -> None:
+        block = self._block_under_cursor()
+        if block is None or block.kind != "pattern" or block.slot is None:
+            self._show("Nothing to mute here")
+            return
+        self._do(self.session.toggle_mute(block.slot))
+
+    def command_hush(self) -> None:
+        self._evaluations.drop_waiting_patterns()
+        self._do(self.session.hush())
+
+    def _do(self, action: Coroutine[None, None, Outcome]) -> None:
+        """Run something that doesn't wait behind evaluations, and show its outcome."""
+
+        async def run() -> None:
+            outcome = await action
+            self._show(outcome.message, error=not outcome.ok)
+
+        self.run_worker(run(), group="commands", exclusive=False)
+
+    def command_exit(self) -> None:
+        if self._leaving or self._area.text == (self._saved or ""):
+            self.exit()
+            return
+        self._leaving = True
+        self._show(UNSAVED)
+
+    def stay(self) -> None:
+        """Any key but ^X: the next ^X asks again."""
+        if self._leaving:
+            self._leaving = False
+            self._show("")
+
+
+def _visible(block: Block, span: tuple[int, int]) -> tuple[int, int]:
+    """The place of a mistake in the document. An empty one, such as the end, becomes the character next to it."""
+    a, b = span
+    if a == b:
+        a, b = (a, a + 1) if block.body[a : a + 1].strip() else (max(0, a - 1), a)
+    return block.start + a, block.start + b

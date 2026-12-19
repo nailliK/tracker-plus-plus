@@ -9,6 +9,9 @@ dependencies = [
     "pyserial>=3.5,<4",
 ]
 
+[project.scripts]
+tracker-live = "tracker_live.cli:main"
+
 [dependency-groups]
 dev = [
     "pytest>=9,<10",

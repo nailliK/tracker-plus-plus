@@ -63,10 +63,10 @@ async def test_error_and_flash_style_then_flash_expires():
     async with app.run_test(size=(60, 10)) as pilot:
         area = app.query_one(CodeArea)
         before = cells(area, 0)
-        area.set_error((0, 2))
+        area.set_errors([(0, 2)])
         await pilot.pause()
         assert cells(area, 0) != before
-        area.set_error(None)
+        area.set_errors([])
         area.flash(0, 2, True)
         await pilot.pause()
         assert cells(area, 0) != before

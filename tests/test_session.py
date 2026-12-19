@@ -433,6 +433,34 @@ async def test_toggle_mute(fake, session):
     assert fake.sent == [("mute", 3, "on"), ("mute", 3, "off")]
 
 
+async def test_mute_pressed_twice_before_the_first_reply_ends_unmuted(fake, session):
+    gate = asyncio.Event()
+
+    async def slow(args, body):
+        await gate.wait()
+        return ok()
+
+    fake.handlers["mute"] = slow
+    presses = [asyncio.create_task(session.toggle_mute(3)) for _ in range(2)]
+    await asyncio.sleep(0)
+    gate.set()
+    # the `slot` events come after the replies, so here none has come yet
+    assert [o.message for o in await asyncio.gather(*presses)] == ["d3 muted", "d3 unmuted"]
+    assert fake.sent == [("mute", 3, "on"), ("mute", 3, "off")]
+    assert session.changes
+
+
+async def test_an_outcome_tells_whether_the_tracker_answered(fake, session):
+    (b,) = blocks_of('d1 $ s "a"')
+    fake.handlers["eval"] = lambda args, body: err(code="check", msg="no")
+    assert not (await session.eval_block(b)).unanswered
+    for problem in (LinkDown("x"), RequestTimeout("x")):
+        fake.handlers["eval"] = lambda args, body: problem
+        assert (await session.eval_block(b)).unanswered
+    (s,) = blocks_of('synth 1 "a"')
+    assert (await session.eval_block(s)).unanswered  # its event never comes
+
+
 # ---- evaluate all -----------------------------------------------------------------------------
 
 FILE = """setcps 0.5

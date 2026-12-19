@@ -11,7 +11,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Literal
 
@@ -55,6 +55,8 @@ class Outcome:
     ok: bool
     message: str
     span: tuple[int, int] | None = None  # chars within block.body
+    # Not ok because there was no answer, which says nothing about the block. (Not part of `==`.)
+    unanswered: bool = field(default=False, compare=False)
 
 
 @dataclass
@@ -166,6 +168,7 @@ class Session:
         self._fetching: asyncio.Task[None] | None = None
         self._fetch_again = False
         self._asking: set[asyncio.Task[None]] = set()  # only to keep the tasks alive
+        self._mute_locks: dict[int, asyncio.Lock] = {}
         self._epoch = 0  # counts disconnections
 
     # ---- what the device says ------------------------------------------------------------------
@@ -377,14 +380,15 @@ class Session:
         try:
             return await action(), False
         except LinkDown:
-            return Outcome(False, NOT_CONNECTED), False
+            return Outcome(False, NOT_CONNECTED, unanswered=True), False
         except RequestTimeout:
-            return Outcome(False, "The Tracker did not answer. Not repeated; check the markers"), True
+            message = "The Tracker did not answer. Not repeated; check the markers"
+            return Outcome(False, message, unanswered=True), True
         except ValueError as e:  # the request breaks a limit
             return Outcome(False, str(e)), False
         except Exception as e:
             _log.exception("a command failed")
-            return Outcome(False, f"Unexpected error: {e}"), False
+            return Outcome(False, f"Unexpected error: {e}", unanswered=True), False
 
     async def _look(self) -> None:
         """After a timeout the request may have gone through: see what the Tracker says. Never raises."""
@@ -437,7 +441,8 @@ class Session:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.synth_timeout
         epoch = self._epoch
-        too_late = Outcome(False, f"synth {slot}: no answer from the Tracker after {self.synth_timeout:g} s")
+        message = f"synth {slot}: no answer from the Tracker after {self.synth_timeout:g} s"
+        too_late = Outcome(False, message, unanswered=True)
         waited = False  # for another load
         while True:
             while patient and (others := self._loads.get(slot)):
@@ -559,7 +564,9 @@ class Session:
         if timed_out:
             await self._look()
         for b in planned:
-            results.setdefault(index[id(b)], Outcome(False, "Not sent: the Tracker did not answer"))
+            results.setdefault(
+                index[id(b)], Outcome(False, "Not sent: the Tracker did not answer", unanswered=True)
+            )
         return [(blocks[i], results[i]) for i in sorted(results)]
 
     def _has_synth(self, slot: int, name: str, voices: int | None) -> bool:
@@ -582,13 +589,21 @@ class Session:
 
     async def toggle_mute(self, slot: int) -> Outcome:
         async def action() -> Outcome:
-            muted = slot in self.slots and self.slots[slot].muted
+            epoch = self._epoch
+            known = self.slots.get(slot) or Slot("stopped", 0, 0, False, "")
+            muted = known.muted
             reply = await self._request("mute", slot, "off" if muted else "on")
             if not reply.ok:
                 return _failure(reply)
+            if epoch == self._epoch:
+                # The `slot` event comes after the reply, but the next toggle must not wait for it.
+                self.slots[slot] = replace(self.slots.get(slot, known), muted=not muted)
+                self._on_change()
             return Outcome(True, f"d{slot} {'unmuted' if muted else 'muted'}")
 
-        return await self._guarded(action)
+        # One after the other: each one depends on what the one before it did.
+        async with self._mute_locks.setdefault(slot, asyncio.Lock()):
+            return await self._guarded(action)
 
     # ---- what the screen shows -----------------------------------------------------------------
 

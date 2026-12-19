@@ -64,7 +64,7 @@ class CodeArea(TextArea):
         # get_line, so it would paint over lit words on the cursor's row.
         self.highlight_cursor_line = False
         self._lit: list[tuple[int, int]] = []
-        self._error: tuple[int, int] | None = None
+        self._errors: list[tuple[int, int]] = []
         self._flash: tuple[int, int, bool] | None = None
         self._flash_timer: Timer | None = None
         self._markers: dict[int, tuple[str, str]] = {}
@@ -99,9 +99,9 @@ class CodeArea(TextArea):
         self._lit = list(ranges)
         self._restyle()
 
-    def set_error(self, range: tuple[int, int] | None) -> None:
-        """Mark one character range as an error, or clear it with None."""
-        self._error = range
+    def set_errors(self, ranges: list[tuple[int, int]]) -> None:
+        """Mark the given (start, end) character ranges as errors."""
+        self._errors = list(ranges)
         self._restyle()
 
     def flash(self, start: int, end: int, ok: bool) -> None:
@@ -111,6 +111,12 @@ class CodeArea(TextArea):
         self._flash = (start, end, ok)
         self._flash_timer = self.set_timer(FLASH_SECONDS, self._end_flash)
         self._restyle()
+
+    def move_flash(self, start: int, end: int) -> None:
+        """After an edit: where the flashing range is now. Does nothing once the flash is over."""
+        if self._flash is not None:
+            self._flash = (start, end, self._flash[2])
+            self._restyle()
 
     def _end_flash(self) -> None:
         self._flash = None
@@ -135,8 +141,7 @@ class CodeArea(TextArea):
         styled: list[tuple[tuple[int, int], Style]] = [
             (r, LIT_STYLE) for r in self._lit
         ]
-        if self._error is not None:
-            styled.append((self._error, ERROR_STYLE))
+        styled += [(r, ERROR_STYLE) for r in self._errors]
         if self._flash is not None:
             f_start, f_end, ok = self._flash
             styled.append(((f_start, f_end), FLASH_OK_STYLE if ok else FLASH_ERROR_STYLE))
