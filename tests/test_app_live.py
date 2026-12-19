@@ -39,6 +39,7 @@ async def long_note(d):
 # ---- lit steps ---------------------------------------------------------------------------------
 
 
+@pytest.mark.xdist_group("time")
 async def test_each_word_is_lit_when_it_sounds(desk):
     async with desk(text="setcps 1\n\n" + TWO) as d:
         asked = asyncio.get_running_loop().time() * 1000

@@ -15,7 +15,8 @@ tracker-live = "tracker_live.cli:main"
 [dependency-groups]
 dev = [
     "pytest>=9,<10",
-    "pytest-asyncio",
+    "pytest-asyncio>=1.5,<2",
+    "pytest-xdist==3.8.0",
 ]
 
 [build-system]
@@ -31,5 +32,6 @@ asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 markers = [
     "project(text): the simulator runs with this project file",
+    "seeds(count): the test has a random `seed`, of so many; see --all-seeds",
     "faults(text, ...): the test causes errors that the editor logs, each with one of these texts",
 ]

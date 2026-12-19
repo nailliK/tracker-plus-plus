@@ -30,6 +30,38 @@ from tracker_live.faults import LOGGER  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 
 
+TARGETS = ("tracker-sim", "blocks", "token")
+IN_A_WORKER = "PYTEST_XDIST_WORKER" in os.environ
+SOME_SEEDS = 3
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--all-seeds", action="store_true", help=f"the tests that do things at random: all seeds, not only {SOME_SEEDS}"
+    )
+
+
+def pytest_generate_tests(metafunc):
+    if mark := metafunc.definition.get_closest_marker("seeds"):
+        (count,) = mark.args
+        metafunc.parametrize("seed", range(count if metafunc.config.getoption("all_seeds") else SOME_SEEDS))
+
+
+def make(target):
+    """Why it can't be built, or ""."""
+    r = subprocess.run(["make", target], cwd=ROOT, capture_output=True, text=True)
+    return f"make {target} failed:\n{r.stdout}{r.stderr}" if r.returncode else ""
+
+
+def pytest_configure(config):
+    """With several workers: build everything before they start, as they would all do it at once in one folder."""
+    if IN_A_WORKER or not getattr(config.option, "numprocesses", None):
+        return
+    for target in TARGETS:
+        if problem := make(target):
+            pytest.exit(problem, returncode=1)
+
+
 def pytest_unconfigure():
     shutil.rmtree(_AWAY, ignore_errors=True)
 
@@ -47,15 +79,14 @@ def clipboard(tmp_path_factory, monkeypatch):
 @pytest.fixture(scope="session")
 def built():
     """built(target) runs `make target` once and returns build/<target>."""
-    done: dict[str, Path] = {}
+    done = set(TARGETS) if IN_A_WORKER else set()
 
     def build(target: str) -> Path:
         if target not in done:
-            r = subprocess.run(["make", target], cwd=ROOT, capture_output=True, text=True)
-            if r.returncode != 0:
-                pytest.fail(f"make {target} failed:\n{r.stdout}{r.stderr}", pytrace=False)
-            done[target] = ROOT / "build" / target
-        return done[target]
+            if problem := make(target):
+                pytest.fail(problem, pytrace=False)
+            done.add(target)
+        return ROOT / "build" / target
 
     return build
 

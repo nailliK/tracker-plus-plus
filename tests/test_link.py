@@ -205,6 +205,7 @@ async def test_noise(host, start_sim, sim_port):
         await asyncio.sleep(0.01)
 
 
+@pytest.mark.xdist_group("time")
 async def test_late_reply(host, start_sim, sim_port):
     start_sim("--reply-delay", "3000")
     h = await host(sim_port)
@@ -216,6 +217,7 @@ async def test_late_reply(host, start_sim, sim_port):
     assert time.monotonic() - before > 3 and len(reply.items) == 3
 
 
+@pytest.mark.xdist_group("time")
 async def test_killed_and_restarted(host, start_sim, sim_port):
     process = start_sim("--reply-delay", "1500")
     h = await host(sim_port)
@@ -275,6 +277,7 @@ def test_find_tracker(monkeypatch):
 # ---- requests -----------------------------------------------------------------------------------
 
 
+@pytest.mark.xdist_group("time")
 @pytest.mark.parametrize("code", ["timeout", "toolong", "range"])
 async def test_silence_after_bad_input(host, device, code):
     """Nothing is sent for 250 ms after the reply, whatever the device sends in that time."""
@@ -343,6 +346,7 @@ async def test_limits(host, device):
     assert d.commands() == ["hello", "eval", "x" * 1000]
 
 
+@pytest.mark.xdist_group("time")
 @pytest.mark.parametrize("size", [4096, 10])
 async def test_device_stops_reading(host, device, size):
     d = device(hello=HELLO.replace("body=100", "body=4096"))
@@ -371,6 +375,7 @@ async def test_device_stops_reading(host, device, size):
     assert time.monotonic() - before < 1
 
 
+@pytest.mark.xdist_group("time")
 async def test_stop_while_writing(host, device):
     d = device(hello=HELLO.replace("body=100", "body=4096"))
     h = await host(d.path)
@@ -511,6 +516,7 @@ async def test_stop_and_start(host, device):
     assert (await h.request("hush")).ok
 
 
+@pytest.mark.xdist_group("time")
 @pytest.mark.parametrize("when", ["searching", "opening", "waiting for hello"])
 async def test_stop_before_connected(host, device, when):
     d = device(hello=None)
@@ -538,6 +544,7 @@ async def test_find_port_that_raises(host, device):
     await host(find_port)
 
 
+@pytest.mark.xdist_group("time")
 async def test_no_answer_to_hello(host, device):
     d = device(hello=None)
     h = await host(d.path, connected=False)
@@ -596,6 +603,7 @@ async def test_stop_while_closing(host, device, monkeypatch):
     assert closed and not link_threads()
 
 
+@pytest.mark.xdist_group("time")
 @pytest.mark.parametrize("how", ["unplugged", "path gone"])
 async def test_unplugged(host, device, how):
     d = device(lambda id, words, body: None)

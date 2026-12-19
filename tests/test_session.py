@@ -1676,6 +1676,7 @@ def test_no_lit_spans_of_a_slot_that_does_not_sound(session, slot):
     assert session.lit_spans(lit(0, LitStep(1, h, 7, 9, 0, 50)), blocks) == []
 
 
+@pytest.mark.xdist_group("time")
 def test_the_work_per_lit_event_does_not_grow_with_the_steps(session):
     blocks = blocks_of("\n\n".join(f'd{i % 8 + 1} $ s "bd*{i}"' for i in range(1000)))
     for n in range(1, 9):

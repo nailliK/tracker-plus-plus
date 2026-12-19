@@ -203,6 +203,7 @@ async def test_offsets_follow_every_kind_of_change():
         assert right()
 
 
+@pytest.mark.xdist_group("time")
 async def test_drawing_a_line_takes_no_longer_in_a_long_text():
     app = Host()
     async with app.run_test(size=(60, 10)) as pilot:

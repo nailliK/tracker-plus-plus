@@ -39,7 +39,7 @@ async def test_type_a_block_and_evaluate_it(desk):
 
 
 async def test_a_mistake_is_shown_and_the_old_version_plays_on(desk):
-    async with desk(text=GOOD) as d:
+    async with desk(text=GOOD, quick=True) as d:
         await d.press("ctrl+e")
         await until(lambda: d.marker(0) == "▶ playing")
         await d.press(*" # fats 3")
@@ -233,7 +233,7 @@ async def test_a_chord_is_lit_with_its_modifiers(desk):
 async def test_a_synth_without_a_patch(desk):
     """The user's first try: the pattern was evaluated, but not the line above it that loads the patch."""
     missing = 'synth 4 has no patch loaded: evaluate synth 4 "…"'
-    async with desk("--load-time", "300", text='synth 4 "fat/glass_pad" 6\n\nd1 $ n "c\'maj" # s "syn4"', cursor=(2, 0)) as d:
+    async with desk("--load-time", "300", text='synth 4 "fat/glass_pad" 6\n\nd1 $ n "c\'maj" # s "syn4"', cursor=(2, 0), quick=True) as d:
         await d.press("ctrl+e")
         await d.says(missing)
         await d.app.link.request("synth", 4, 6, body=b"fat/glass_pad")  # not with a key, which has an answer itself
@@ -249,7 +249,7 @@ async def test_too_few_voices(desk):
 
 
 async def test_a_warning_shows_until_the_next_outcome(desk):
-    async with desk(text='d1 $ s "nosuch"') as d:
+    async with desk(text='d1 $ s "nosuch"', quick=True) as d:
         await d.press("ctrl+e")
         await d.says("no instrument or synth named 'nosuch'")
         d.write(GOOD)
@@ -307,7 +307,7 @@ async def test_repeating_warnings_leave_an_error_alone(desk):
 
 
 async def test_a_warning_held_back_by_an_error_comes_when_it_is_edited_away(desk):
-    async with desk(text=BAD + '\n\nd2 $ s "nope"', cursor=(2, 0)) as d:
+    async with desk(text=BAD + '\n\nd2 $ s "nope"', cursor=(2, 0), quick=True) as d:
         warning = "no instrument or synth named 'nope'"
         heard, on_event = [], d.app.session.on_event
         d.app.session.on_event = lambda m: (heard.append(m.fields.get("msg")), on_event(m))
@@ -363,6 +363,7 @@ async def test_warnings_that_come_together_share_the_line(tmp_path):
         assert line.strip() == d.app.status_text
 
 
+@pytest.mark.xdist_group("time")
 async def test_the_work_per_key_grows_no_faster_than_the_text(tmp_path):
     async with alone(tmp_path) as d:
 
@@ -415,7 +416,7 @@ async def test_a_frozen_device_is_reported_although_newer_text_waits(desk):
 
 
 async def test_mute_and_unmute(desk):
-    async with desk(text=GOOD) as d:
+    async with desk(text=GOOD, quick=True) as d:
         await d.press("ctrl+e")
         await until(lambda: d.marker(0) == "▶ playing")
         await d.press("ctrl+t")
@@ -428,6 +429,7 @@ async def test_mute_and_unmute(desk):
         await until(lambda: d.marker(0) == "muted" and d.app.status_text == "d1 muted")
 
 
+@pytest.mark.xdist_group("time")
 async def test_hush_stops_every_note_and_clears_the_markers(desk):
     text = 'setcps 2\n\nd1 $ s "bd_01*16"\n\nd2 $ s "sn_01*16"'
     async with desk(text=text) as d:
@@ -507,7 +509,7 @@ async def test_another_protocol_version(desk):
 
 
 async def test_losing_the_tracker_and_getting_it_back(desk):
-    async with desk(text=GOOD) as d:
+    async with desk(text=GOOD, quick=True) as d:
         await d.press("ctrl+e")
         await until(lambda: d.marker(0) == "▶ playing")
         sent = d.count_requests()
@@ -524,7 +526,7 @@ async def test_losing_the_tracker_and_getting_it_back(desk):
 async def test_the_tracker_plays_on_after_exit(built, tmp_path):
     built("tracker-sim")
     notes = tmp_path / "notes"
-    async with SimProcess("--notes", str(notes)) as sim:
+    async with SimProcess("--notes", str(notes), "--cps", "4") as sim:
         app = TrackerLiveApp(None, lambda: sim.port, tmp_path)
         async with app.run_test() as pilot:
             d = Desk(app, pilot, sim, notes)

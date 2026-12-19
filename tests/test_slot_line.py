@@ -278,7 +278,7 @@ SET = 'd1 $ s "bd_01*8"\n\nd2 $ s "sn_01*8"\n\nd3 $ fats'
 
 
 async def test_it_follows_what_is_done(desk):
-    async with desk(text=SET, cursor=(0, 0)) as d:
+    async with desk(text=SET, cursor=(0, 0), quick=True) as d:
         await says(d)
         assert drawn(d) == " " + " ".join(f"{n}·" for n in range(1, 17))
         assert d.screen().index(drawn(d).ljust(80)) == 24 - 3  # right above the message line
@@ -311,7 +311,7 @@ async def test_no_tracker(tmp_path):
 
 
 async def test_the_cable_and_a_restart(desk):
-    async with desk(text=SET, cursor=(0, 0)) as d:
+    async with desk(text=SET, cursor=(0, 0), quick=True) as d:
         await d.press("ctrl+a")
         await says(d, playing=[1, 2], error=[3])
         place = slots(d).region, d.area.region
@@ -521,7 +521,7 @@ async def test_the_help_explains_the_signs_in_one_line(tmp_path):
 
 
 async def test_its_colours(desk):
-    async with desk(text=SET, cursor=(0, 0)) as d:
+    async with desk(text=SET, cursor=(0, 0), quick=True) as d:
         await d.press("ctrl+a")
         await says(d, playing=[1, 2], error=[3])
         y = slots(d).region.y
@@ -535,7 +535,7 @@ async def test_a_fault_in_the_markers_leaves_the_slots_unknown(desk, monkeypatch
     def boom(*args, **kw):
         raise RuntimeError("injected")
 
-    async with desk(text='d1 $ s "bd_01*8"') as d:
+    async with desk(text='d1 $ s "bd_01*8"', quick=True) as d:
         await d.press("ctrl+e")
         await says(d, playing=[1])
         monkeypatch.setattr(d.app.session, "markers", boom)
@@ -553,7 +553,7 @@ async def test_a_fault_in_it_stops_nothing(desk, monkeypatch, where):
     def boom(*args, **kw):
         raise RuntimeError("injected")
 
-    async with desk(text='d1 $ s "bd_01*8"') as d:
+    async with desk(text='d1 $ s "bd_01*8"', quick=True) as d:
         holder, name = {
             "states": (d.app.session, "slot_states"),
             "show": (slots(d), "show"),

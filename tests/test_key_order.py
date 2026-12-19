@@ -139,7 +139,7 @@ async def test_hush_waits_for_nothing(tmp_path, what):
 
 
 async def test_nothing_that_was_evaluated_before_a_hush_plays_after_it(desk):
-    async with desk(text='d1 $ s "bd_01*8"') as d:
+    async with desk(text='d1 $ s "bd_01*8"', quick=True) as d:
         for opened in (False, True):
             hushed = d.hushed_at()
             if opened:
@@ -468,7 +468,7 @@ class Player:
         return Reply(command != "synth", {}, [])
 
 
-@pytest.mark.parametrize("seed", range(8))
+@pytest.mark.seeds(8)
 async def test_a_burst_does_what_the_same_keys_do_one_at_a_time(tmp_path, seed, clipboard, monkeypatch):
     """After each burst: the text, the cursor, the selection, the clipboard, the popup, and what plays."""
     monkeypatch.setattr("tracker_live.ui.keys.PATIENCE", 10)  # a slow computer is no reason for another order

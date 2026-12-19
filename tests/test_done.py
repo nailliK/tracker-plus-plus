@@ -13,6 +13,7 @@ import time
 from contextlib import asynccontextmanager
 from statistics import median
 
+import pytest
 from desk import Desk, as_in_the_program, until
 from test_cli import terminal  # noqa: F401
 
@@ -118,6 +119,7 @@ async def test_4_names_complete_and_a_synth_loads(desk):
 
 
 # 5. Steps light up within 100 ms of the note log. From the line in the log to the bytes for the terminal.
+@pytest.mark.xdist_group("time")
 def test_5_steps_light_up_in_time(built, terminal, tmp_path):  # noqa: F811
     built("tracker-sim")
     file = tmp_path / "set.tidal"
@@ -209,6 +211,7 @@ async def test_6_killing_and_restarting_the_simulator(built, tmp_path):
 
 # 7. On the simulator, the time from `^E` to the reply is under 50 ms. Here even to the answer on the terminal,
 #    with all 16 slots playing.
+@pytest.mark.xdist_group("time")
 def test_7_the_reply_comes_quickly(built, terminal, tmp_path):  # noqa: F811
     built("tracker-sim")
     file = tmp_path / "set.tidal"

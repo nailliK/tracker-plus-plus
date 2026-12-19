@@ -869,7 +869,7 @@ class Walk:
             assert lost in self.may_go or self.is_kept(lost), (lost, self.steps)
 
 
-@pytest.mark.parametrize("seed", range(12))
+@pytest.mark.seeds(12)
 async def test_a_walk(tmp_path, disk, monkeypatch, seed):
     monkeypatch.setattr(recovery, "DELAY", 0.01)
     monkeypatch.setattr(recovery, "INTERVAL", 0.02)

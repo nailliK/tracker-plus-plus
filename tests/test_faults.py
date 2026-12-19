@@ -62,7 +62,7 @@ async def still_works(d):
 
 
 async def test_in_a_command(desk):
-    async with desk(text=TWO) as d:
+    async with desk(text=TWO, quick=True) as d:
         toggle, d.app.session.toggle_mute = d.app.session.toggle_mute, boom
         await d.press("ctrl+t")
         await is_told(d)
@@ -79,7 +79,7 @@ async def test_in_a_command(desk):
 @pytest.mark.parametrize("key", ["ctrl+e", "ctrl+a"])
 @pytest.mark.parametrize("where", ["request", "session", "screen"])
 async def test_in_an_evaluation(desk, key, where):
-    async with desk(text=TWO) as d:
+    async with desk(text=TWO, quick=True) as d:
         holder, name = {
             "request": (d.app.session, "_request"),
             "session": (d.app.session, "_eval"),
@@ -109,7 +109,7 @@ async def test_in_the_lighting_timer(desk):
 
 
 async def test_in_an_event_callback(desk):
-    async with desk(text=TWO) as d:
+    async with desk(text=TWO, quick=True) as d:
         on_event, d.app.session.on_event = d.app.session.on_event, boom
         await d.press("ctrl+e")
         await is_told(d)
@@ -118,7 +118,7 @@ async def test_in_an_event_callback(desk):
 
 
 async def test_in_the_link_state_callback(desk):
-    async with desk(text=TWO, connected=False) as d:
+    async with desk(text=TWO, connected=False, quick=True) as d:
         sync, d.app.session.sync = d.app.session.sync, boom
         d.app._on_link_state("connected", {})
         await is_told(d)
@@ -132,7 +132,7 @@ TEXT_FAULTS = ["split_blocks", "_show", "superseded", "check", "Evaluations", "M
 
 @pytest.mark.parametrize("what", TEXT_FAULTS)
 async def test_hush_and_exit_work_whatever_else_fails(desk, monkeypatch, what):
-    async with desk(text='d1 $ s "bd_01*8"') as d:
+    async with desk(text='d1 $ s "bd_01*8"', quick=True) as d:
         await d.press("ctrl+e")
         await d.goes_on(1)
         if what == "split_blocks":
@@ -182,7 +182,7 @@ async def test_a_fault_at_the_start_does_not_keep_the_tracker_away(built, tmp_pa
         return right(self, *args)
 
     monkeypatch.setattr(holder, what, once)
-    async with at_the_simulator(tmp_path, connected=False) as d:
+    async with at_the_simulator(tmp_path, connected=False, quick=True) as d:
         await until(lambda: "● tracker-sim" in d.app.header_text)
         d.write('d1 $ s "bd_01*8"')
         await d.press("ctrl+e")
@@ -360,7 +360,7 @@ async def drawn(d):
 
 @pytest.mark.parametrize("keys", [["ctrl+z"], ["ctrl+z", "ctrl+z"], ["ctrl+z", "ctrl+z", "ctrl+y"]])
 async def test_in_undo_and_redo(desk, broken, keys):
-    async with desk(text='d1 $ s "bd_01*8"') as d:
+    async with desk(text='d1 $ s "bd_01*8"', quick=True) as d:
         await d.press("enter", *'d2 $ s "x"', "enter", "enter", "up", "y")
         await d.press(*keys[:-1])
         sent = d.count_requests()

@@ -157,6 +157,7 @@ def refused(binary, *args) -> str:
 # ---- patterns ---------------------------------------------------------------------------------
 
 
+@pytest.mark.xdist_group("time")
 def test_notes_in_time(sim):
     s = sim()
     c = s.connect()
@@ -167,6 +168,7 @@ def test_notes_in_time(sim):
         assert abs(ms - notes[0][0] - i * CYCLE_MS / 4) <= 10
 
 
+@pytest.mark.xdist_group("time")
 def test_lit_steps_in_time(sim):
     s = sim()
     c = s.connect()
@@ -186,6 +188,7 @@ def test_lit_steps_in_time(sim):
         assert abs(nearest - step.at) <= 10 and abs(arrived - nearest) <= 100
 
 
+@pytest.mark.xdist_group("time")
 def test_round_trip(sim):
     c = sim().connect()
     c.eval('d2 $ s "sn_01*8"')
@@ -216,6 +219,7 @@ def test_reopening_the_port(sim):
     assert not c.events("lit") and not c.events("slot")  # nothing from before, and lit is off again
 
 
+@pytest.mark.xdist_group("time")
 def test_held_up(sim):
     """After the Mac has slept it goes on from where it was, instead of playing everything it missed."""
     s = sim()
@@ -251,6 +255,16 @@ def test_default_project(sim):
     assert {("FAT", "glass_pad"), ("VAP", "glass_pad"), ("ACD", "acid")} <= set(patches)
     assert not {i["name"] for i in instruments} & set(names)
     assert [i.fields["slot"] for i in c.ask("list", "synths")[1]] == ["1", "2", "3"]
+
+
+def test_start_tempo(sim):
+    s = sim("--cps", 4)
+    c = s.connect()
+    assert c.ask("status")[0].fields["cps"] == "4"
+    c.eval('d1 $ s "hh_closed"')
+    wait_for(lambda: len(s.notes()) >= 5)
+    at = [ms for ms, _, _ in s.notes()]
+    assert {b - a for a, b in zip(at, at[1:])} <= {249, 250, 251}
 
 
 def test_own_project(sim, tmp_path, built):
@@ -360,6 +374,7 @@ def test_the_editor_and_the_tracker_know_the_same_arp_modes(sim):
 # ---- loading ---------------------------------------------------------------------------------------
 
 
+@pytest.mark.xdist_group("time")
 def test_loading(sim):
     c = sim("--load-time", 200, "--fail-load", "acid").connect()
     before = time.monotonic()
@@ -380,6 +395,7 @@ def test_loading(sim):
 # ---- trouble on demand -------------------------------------------------------------------------------
 
 
+@pytest.mark.xdist_group("time")
 def test_reply_delay(sim):
     c = sim("--reply-delay", 1000).connect()
     before = time.monotonic()
@@ -423,6 +439,7 @@ def test_other_protocol_version(sim):
     assert reply.kind == "err" and (reply.fields["code"], reply.fields["proto"]) == ("version", "2")
 
 
+@pytest.mark.xdist_group("time")
 def test_dropped_connection(sim, tmp_path):
     link = tmp_path / "tracker"
     s = sim("--drop-after", 1, "--link", link)
@@ -504,12 +521,15 @@ def test_stdin_is_ignored(sim):
 def test_wrong_options(built):
     binary = built("tracker-sim")
     assert "--load-time" in refused(binary, "--load-time", "soon")
+    for cps in ("0", "51", "fast", "-1", "1 2", ""):
+        assert "--cps" in refused(binary, f"--cps={cps}")
     refused(binary, "--frobnicate")
 
 
 # ---- hosts that misbehave ----------------------------------------------------------------------------------
 
 
+@pytest.mark.xdist_group("time")
 def test_nobody_reads(sim):
     s = sim()
     c = s.connect()

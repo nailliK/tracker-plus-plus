@@ -184,8 +184,12 @@ class Desk:
 
 
 @asynccontextmanager
-async def at_the_simulator(tmp_path, *args, path=None, text=None, cursor=None, size=(80, 24), connected=True):
+async def at_the_simulator(
+    tmp_path, *args, path=None, text=None, cursor=None, size=(80, 24), connected=True, quick=False
+):
+    """`quick`: a cycle takes 0.25 s at first, not 1.74 s, for a test that only waits for the next one."""
     as_in_the_program()
+    args = (*args, "--cps", "4") if quick else args
     notes = tmp_path / "notes"
     async with SimProcess("--notes", str(notes), *args) as sim:
         app = TrackerLiveApp(path, lambda: sim.port, tmp_path / "state")

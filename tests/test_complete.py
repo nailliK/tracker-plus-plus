@@ -136,6 +136,7 @@ def test_only_the_cursors_line_counts():
     assert context_at(text, len(text)) == Context("function", "fa", len(text) - 2)
 
 
+@pytest.mark.xdist_group("time")
 def test_fast_in_a_long_file():
     # the cost does not grow with the document: compare a short one with one of 2000 lines
     def time_it(text):

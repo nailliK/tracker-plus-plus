@@ -41,6 +41,7 @@ constexpr char kUsage[] =
     "  --reply-delay MS     take every request MS later, except `hello`: at once, or right after the\n"
     "                       requests that still wait (a `hello` line that arrives in pieces is delayed)\n"
     "  --drop-after SECONDS once, pull the cable; plug it in again a second later\n"
+    "  --cps N              the tempo at the start, as `setcps N` would set it (default 0.575)\n"
     "  --load-time MS       how long a patch takes to load (default 300)\n"
     "  --fail-load NAME     loading this patch (or engine/patch) fails\n"
     "  --noise              log lines between the messages\n"
@@ -50,6 +51,7 @@ constexpr char kUsage[] =
 
 struct Options {
     std::string project, link, notes, failLoad;
+    const char* cps = nullptr;
     int replyDelayMs = 0, dropAfterS = -1, loadMs = 300, proto = 1;
     bool noise = false, exitWithStdin = false;
 };
@@ -151,6 +153,12 @@ public:
         runtime_.init(&host_, &player_, &server_, project.tracks);
         runtime_.setSynthBudget(project.budget);
         server_.init(&runtime_, &host_, DeviceInfo{"tracker-sim", "0.1", project.tracks, options.proto});
+    }
+
+    // As `setcps` does. False if it takes no such tempo.
+    bool setTempo(const std::string& cps) {
+        const std::string text = "setcps " + cps;
+        return cps.find_first_not_of("0123456789.") == std::string::npos && runtime_.eval(text.c_str(), (int)text.size()).ok;
     }
 
     bool plugIn(std::string& error) {
@@ -322,14 +330,15 @@ private:
 // ---- the command line -------------------------------------------------------------------------------
 
 bool parseOptions(int argc, char** argv, Options& o, std::string& error) {
-    enum { kProject = 1, kLink, kNotes, kReplyDelay, kDropAfter, kLoadTime, kFailLoad, kNoise, kProto, kExitWithStdin, kHelp };
+    enum { kProject = 1, kLink, kNotes, kReplyDelay, kDropAfter, kLoadTime, kFailLoad, kNoise, kProto, kExitWithStdin, kCps, kHelp };
     static const option kOptions[] = {
         {"project", required_argument, nullptr, kProject},        {"link", required_argument, nullptr, kLink},
         {"notes", required_argument, nullptr, kNotes},            {"reply-delay", required_argument, nullptr, kReplyDelay},
         {"drop-after", required_argument, nullptr, kDropAfter},   {"load-time", required_argument, nullptr, kLoadTime},
         {"fail-load", required_argument, nullptr, kFailLoad},     {"noise", no_argument, nullptr, kNoise},
         {"proto", required_argument, nullptr, kProto},            {"exit-with-stdin", no_argument, nullptr, kExitWithStdin},
-        {"help", no_argument, nullptr, kHelp},                    {nullptr, 0, nullptr, 0},
+        {"cps", required_argument, nullptr, kCps},                {"help", no_argument, nullptr, kHelp},
+        {nullptr, 0, nullptr, 0},
     };
     int which = 0;
     const auto number = [&](int& out) {
@@ -355,6 +364,7 @@ bool parseOptions(int argc, char** argv, Options& o, std::string& error) {
             case kNoise: o.noise = true; break;
             case kProto: if (!number(o.proto)) return false; break;
             case kExitWithStdin: o.exitWithStdin = true; break;
+            case kCps: o.cps = optarg; break;
             case kHelp: printf("%s", kUsage); exit(0);
             default: error = "see tracker-sim --help"; return false;  // getopt said what is wrong
         }
@@ -402,6 +412,8 @@ int run(int argc, char** argv) {
     signal(SIGPIPE, SIG_IGN);
 
     const auto simulator = std::make_unique<Simulator>(options, project, notesFd);  // 1 MB
+    if (options.cps && !simulator->setTempo(options.cps))
+        return fail(std::string("--cps takes 0.01 to 50, not '") + options.cps + "'");
     bool ok = simulator->plugIn(error);
     if (ok) ok = simulator->run(error);
     simulator->unplug();

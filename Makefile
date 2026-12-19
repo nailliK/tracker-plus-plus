@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # tracker-live: engine tests and tools. Output goes to build/.
 #   make test-engine   build and run the engine tests (from inside engine/)
+#   make test          run the Python tests, in four processes; ARGS=... gives pytest more options
 #   make blocks        build build/blocks FILE (prints "start end" bytes per block)
 #   make token         build build/token FILE (prints patchToken for each line)
 #   make sim           build build/tracker-sim, the simulated Tracker (also: make tracker-sim)
@@ -33,8 +34,12 @@ TEST_OBJ := $(TEST_SRC:%.cpp=$(BUILD)/%.o)
 SIM_SRC  := $(wildcard sim/*.cpp)
 SIM_OBJ  := $(SIM_SRC:%.cpp=$(BUILD)/%.o)
 
-.PHONY: all test-engine blocks token sim tracker-sim clean
+.PHONY: all test test-engine blocks token sim tracker-sim clean
 all: test-engine
+
+# Light on the processor, as the tests mostly wait. Those that measure time run one after the other (loadgroup).
+test:
+	uv run pytest -n 4 --dist loadgroup $(ARGS)
 
 # Tests open golden/... relatively, so they run from inside engine/.
 test-engine: $(BUILD)/engine_tests

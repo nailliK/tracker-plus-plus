@@ -581,7 +581,7 @@ async def playing(d):
 async def test_leaving_the_music_on(desk, tmp_path):
     path = tmp_path / "a.tidal"
     path.write_text(GOOD)
-    async with desk(path=path) as d:
+    async with desk(path=path, quick=True) as d:
         await playing(d)
         sent = d.count_requests()
         for cancel in ("c", "ctrl+x", "escape"):
@@ -600,7 +600,7 @@ async def test_leaving_the_music_on(desk, tmp_path):
 async def test_stopping_the_music(desk, tmp_path):
     path = tmp_path / "a.tidal"
     path.write_text(GOOD)
-    async with desk(path=path) as d:
+    async with desk(path=path, quick=True) as d:
         await playing(d)
         sent = d.count_requests()
         await d.press("ctrl+x")
@@ -613,7 +613,7 @@ async def test_stopping_the_music(desk, tmp_path):
 async def test_a_tracker_that_does_not_answer_the_hush(desk, tmp_path):
     path = tmp_path / "a.tidal"
     path.write_text(GOOD)
-    async with desk(path=path) as d:
+    async with desk(path=path, quick=True) as d:
         await playing(d)
         request, gate = d.app.session._request, threading.Event()
 
@@ -647,7 +647,7 @@ async def test_a_queued_pattern_counts_as_music_and_a_lost_tracker_does_not(desk
 
 
 async def test_hush_works_in_every_prompt_and_leaves_it_open(desk, tmp_path):
-    async with desk(text=GOOD) as d:
+    async with desk(text=GOOD, quick=True) as d:
         for open_it in ("ctrl+o", "ctrl+x", "ctrl+f", "ctrl+g"):
             await playing(d)
             sent = d.count_requests()
@@ -698,7 +698,7 @@ async def test_leaving_works_even_if_it_cannot_ask(tmp_path, monkeypatch, what):
 @pytest.mark.faults("injected")
 @pytest.mark.parametrize("what", ["_next_picture", "_session_changed"])
 async def test_after_a_hush_the_lights_go_out_whatever_fails(desk, monkeypatch, what):
-    async with desk(text=GOOD) as d:
+    async with desk(text=GOOD, quick=True) as d:
         await playing(d)
         await until(lambda: d.lit(0) == "bd_01")
         monkeypatch.setattr(d.app, "text_changed", boom)

@@ -469,6 +469,7 @@ def many():
     )
 
 
+@pytest.mark.xdist_group("time")
 async def test_from_the_key_to_the_text(tmp_path):
     """With 2000 items, and the popup open: also until the popup is drawn."""
     async with alone(tmp_path) as d:
@@ -488,6 +489,7 @@ async def test_from_the_key_to_the_text(tmp_path):
             assert median(times) < 0.030, times
 
 
+@pytest.mark.xdist_group("time")
 @pytest.mark.parametrize("opens", [True, False])
 async def test_the_editors_own_work_per_key(tmp_path, opens):
     async with alone(tmp_path) as d:
@@ -653,7 +655,7 @@ async def test_keys_in_the_browser_that_come_at_once_count_in_order(d):
 
 
 async def test_commands_work_in_the_browser(desk):
-    async with desk(text='d1 $ s "bd_01*4"') as d:
+    async with desk(text='d1 $ s "bd_01*4"', quick=True) as d:
         await browse(d)
         await d.press("ctrl+e")
         await d.says("d1 ok")
