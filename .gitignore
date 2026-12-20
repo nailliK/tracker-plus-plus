@@ -31,3 +31,12 @@ __pycache__/
 .vscode/
 .idea/
 .DS_Store
+
+# setup.sh, build.sh and update.sh
+/toolchain/
+/venv/
+/downloads/
+/test-project/
+/.extras-seen.json
+/*.log
+*.ptf.rejected

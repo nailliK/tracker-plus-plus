@@ -1,4 +1,4 @@
-// MY SETTINGS: change a value, save, then run build.sh in the folder above mtplus.
+// MY SETTINGS: change a value, save, then run ./build.sh
 //
 // Change only the numbers and the names in quotes. A value that can't work stops the build with a
 // message that says why.
