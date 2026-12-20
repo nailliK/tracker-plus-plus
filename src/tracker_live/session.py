@@ -11,6 +11,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable, Iterable
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
@@ -235,6 +236,7 @@ class Session:
         self._asking_again: asyncio.Task[None] | None = None
         self._asking: set[asyncio.Task[None]] = set()  # only to keep the tasks alive
         self._mute_locks: dict[int, asyncio.Lock] = {}
+        self._looking: set[asyncio.Task[None]] = set()  # `_look`s that go on
         self._epoch = 0  # counts disconnections
 
     async def _ask(self, command: str, *args: object, **how: Any) -> Reply:
@@ -549,18 +551,24 @@ class Session:
             _log.exception("a command failed")
             return Outcome(False, f"Unexpected error: {e}", unanswered=True), False
 
-    async def _look(self) -> None:
-        """After a timeout the request may have gone through: see what the Tracker says. Never raises."""
-        try:
-            await self._load_status()
-        except Exception:
-            pass
+    def _look(self) -> None:
+        """After a timeout the request may have gone through: ask for the `status`. Nobody waits for the answer, as
+        a Tracker that hangs doesn't give that one either, and the timeout should be told first.
+        """
+
+        async def look() -> None:
+            with suppress(Exception):
+                await self._load_status()
+
+        task = at_once(look())
+        self._looking.add(task)
+        task.add_done_callback(self._looking.discard)
 
     async def _guarded(self, action: Callable[[], Awaitable[Outcome]]) -> Outcome:
         """Never raises (but for being cancelled). A timeout is followed by one `status`, not by a repeat."""
         outcome, timed_out = await self._attempt(action)
         if timed_out:
-            await self._look()
+            self._look()
         return outcome
 
     async def eval_block(self, b: Block) -> Outcome:
@@ -768,7 +776,7 @@ class Session:
             if may_send(b):
                 await run(b, lambda: self._eval(b))
         if timed_out:
-            await self._look()
+            self._look()
         if stopped:
             for b in planned:
                 if index[id(b)] not in results:
@@ -817,6 +825,8 @@ class Session:
 
         # One after the other: each one depends on what the one before it did.
         async with self._mute_locks.setdefault(slot, asyncio.Lock()):
+            if self._looking:  # an unanswered one may have gone through
+                await asyncio.wait(self._looking)
             return await self._guarded(action)
 
     # ---- what the screen shows -----------------------------------------------------------------
@@ -901,6 +911,11 @@ class Session:
         """Whether a pattern slot plays and isn't muted."""
         known = self.slots.get(slot) if slot is not None else None
         return known is not None and known.state == "playing" and not known.muted
+
+    @property
+    def status_known(self) -> bool:
+        """Whether `slots` is all there is."""
+        return self._status_known
 
     def plays(self) -> bool:
         """Whether there is music: a pattern that sounds, or that will at the next cycle."""

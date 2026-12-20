@@ -421,8 +421,47 @@ async def test_a_timeout_asks_for_status_and_does_not_repeat(fake, session):
     (b,) = blocks_of("d1 $ s")
     out = await session.eval_block(b)
     assert not out.ok
+    await settle(lambda: session.slots)
     assert fake.commands() == ["eval", "status"]
     assert session.slots[1].next == 5
+
+
+@pytest.mark.parametrize("what", ["eval", "hush", "all"])
+async def test_a_timeout_is_told_before_the_status_is_known(fake, session, what):
+    """A frozen Tracker doesn't answer that either, which takes as long again."""
+    gate = asyncio.Event()
+
+    async def status(args, body):
+        await gate.wait()
+        return ok({"slot": 1, "state": "queued", "hash": "0", "next": "5", "muted": 0})
+
+    fake.handlers |= {"eval": lambda *a: RequestTimeout("slow"), "hush": lambda *a: RequestTimeout("slow"), "status": status}
+    (b,) = blocks_of("d1 $ s")
+    asked = {"eval": lambda: session.eval_block(b), "hush": session.hush, "all": lambda: session.eval_all([b])}[what]()
+    out = await asyncio.wait_for(asked, 1)
+    assert "did not answer" in (out[0][1] if what == "all" else out).message
+    assert fake.commands() == ["hush" if what == "hush" else "eval", "status"] and not session.slots
+    gate.set()
+    await settle(lambda: session.slots)
+    assert session.slots[1].next == 5
+
+
+async def test_after_a_mute_without_an_answer_the_next_one_knows_what_became_of_it(fake, session):
+    gate = asyncio.Event()
+
+    async def status(args, body):
+        await gate.wait()
+        return ok({"slot": 3, "state": "stopped", "muted": 1})
+
+    fake.handlers |= {"mute": lambda *a: RequestTimeout("slow"), "status": status}
+    assert (await asyncio.wait_for(session.toggle_mute(3), 1)).unanswered
+    fake.handlers["mute"] = lambda *a: ok()
+    second = asyncio.create_task(session.toggle_mute(3))
+    await ticks()
+    assert fake.commands() == ["mute", "status"]
+    gate.set()
+    assert await second == Outcome(True, "d3 unmuted")
+    assert fake.sent[-1] == ("mute", 3, "off")
 
 
 async def test_a_body_over_the_limit_is_an_outcome(fake, session):
@@ -1541,10 +1580,11 @@ async def test_one_failed_status_does_not_make_another_miss_events(fake, session
     fake.handlers["status"] = status
     older = asyncio.create_task(session.sync())
     await ticks()
-    newer = asyncio.create_task(session._look())  # `sync` would ask again
+    newer = asyncio.create_task(session._load_status())  # `sync` would ask again
     await ticks()
     asked[1].set_result(RequestTimeout("slow"))
-    await newer
+    with pytest.raises(RequestTimeout):
+        await newer
     session.on_event(slot_event(1, hash=2))
     item = {"state": "playing", "next": "0", "muted": 0}
     asked[0].set_result(ok({"slot": 1, "hash": "1", **item}, {"slot": 2, "hash": "3", **item}))

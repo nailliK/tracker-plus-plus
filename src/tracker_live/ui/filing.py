@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 _log = logging.getLogger(__name__)
 
 UNTITLED = "untitled.tidal"
+KEPT = f"Unsaved text of {UNTITLED} is kept: start without a file name to get it"
 YES_NO = [("y", "Yes"), ("n", "No")]
 YES_NO_CANCEL = [*YES_NO, ("c", "Cancel")]
 COPY_PATIENCE = 1.0  # seconds that a question waits for the recovery file
@@ -414,8 +415,14 @@ class Filing:
     # ---- recovering ----------------------------------------------------------------------------
 
     def start(self) -> None:
-        """Offer what an editor that has ended left of this document."""
+        """Offer what an editor that has ended left of this document, and tell of a text without a name.
+
+        Nothing else would: it belongs to no file, so it is offered only to an editor started without one.
+        """
         doc = self.doc
+        if self._asked_for and not self.problem and not self.note and (kept := self._lost(doc, None, "")):
+            kept[0].release()  # not taken, only looked at
+            self._app.show(KEPT)
         lost = self._lost(doc, self._asked_for, self.text)
         if lost:
             self.in_turn(lambda: self._offer(doc, *lost))
@@ -442,8 +449,11 @@ class Filing:
             elif answer == "y" and doc is self.doc:
                 if doc.path is None:  # the file couldn't be read
                     doc.path = claim.path
+                is_the_files = doc.saved is not None and self._app.document_text == doc.saved
                 doc.recovered.append(_Recovered(claim, self._app.replace_document(claim.text)))
                 self.changed()
+                undo = "brings the file's text back" if is_the_files else "takes it out again"
+                self._app.show(f"Recovered; ^Z {undo}")
                 return
         except BaseException:
             claim.release()

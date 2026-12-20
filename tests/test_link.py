@@ -567,9 +567,13 @@ async def test_port_in_use(host, device):
         h = await host(lambda: looked.append(1) or d.path, connected=False)
         await until(lambda: len(looked) >= 3, 15)
         assert time.monotonic() - before > 1.5  # 1 s between attempts, so no busy loop
-        assert d.requests == [] and h.states == []
+        assert d.requests == [] and h.states == [("port_in_use", {})]
+        d.unplug()
+        Path(d.path).unlink()
+        await until(lambda: h.names == ["port_in_use", "searching"])
     finally:
         os.close(other)
+    device()
     await h.connected(10)
 
 

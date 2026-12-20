@@ -186,10 +186,14 @@ both.
 ## Files and recovery
 
 Your sets are ordinary text files. `^O` saves and `^R` opens. Text that isn't saved yet is also kept in a recovery file, about
-once a second. If the editor ends without saving, the text is offered the next time you open the same file.
+once a second. If the editor ends without saving, the text is offered the next time you open the same file. Text that never
+had a file name is offered when you start without one; until then, every start with a file name says that it is there.
 
 If the cable is pulled, you can write on. The editor connects again by itself and shows what still plays. It never evaluates
 anything by itself. After a restart of the Tracker, press `^A` to bring your set back.
+
+`○ The Tracker's port is in use` at the top means that another program has it, such as a second editor. Close that one, and
+this one connects.
 
 Recovery files and `errors.log` are in `~/.local/state/tracker-live`.
 

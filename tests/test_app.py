@@ -412,6 +412,16 @@ async def test_a_frozen_device_is_reported_although_newer_text_waits(desk):
         assert d.marker(0) == ""
 
 
+async def test_a_frozen_tracker_is_reported_as_soon_as_the_design_says(desk):
+    async with desk(text=GOOD) as d:
+        os.kill(d.sim._process.pid, signal.SIGSTOP)
+        try:
+            await d.press("ctrl+e")
+            await until(lambda: "did not answer" in d.app.status_text, 3)  # 2 s for the reply, and nothing more
+        finally:
+            os.kill(d.sim._process.pid, signal.SIGCONT)
+
+
 # ---- mute and hush -----------------------------------------------------------------------------
 
 
@@ -523,6 +533,65 @@ async def test_losing_the_tracker_and_getting_it_back(desk):
         assert d.marker(0) == "" and "eval" not in [s[0] for s in sent]
 
 
+BACK = "Connected again, and nothing plays: ^A evaluates everything again"
+
+
+async def kill(d):
+    os.kill(d.sim._process.pid, signal.SIGKILL)
+    await until(lambda: "Looking for" in d.app.header_text)
+
+
+async def test_after_a_restart_of_the_tracker_the_way_back_is_told(desk):
+    async with desk(text=GOOD, quick=True) as d:
+        await d.press("ctrl+a")
+        await d.says("All: 1 pattern")
+        await d.goes_on(1)
+        await kill(d)
+        await d.says(BACK)
+        await d.press("ctrl+a")
+        await d.says("All: 1 pattern")
+        await d.goes_on(1)
+        d.app.link._connection.lose("pulled out")
+        await until(lambda: "Looking for" in d.app.header_text)
+        said = d.messages()
+        await until(lambda: "● tracker-sim" in d.app.header_text and d.marker(0) == "▶ playing")
+        assert said == []  # it plays on
+
+
+@pytest.mark.parametrize("why", ["nothing played", "evaluated already", "no pattern in the text"])
+async def test_the_way_back_is_told_only_if_there_is_one(desk, why):
+    async with desk(text=GOOD, quick=True) as d:
+        if why != "nothing played":
+            await d.press("ctrl+a")
+            await d.goes_on(1)
+        if why == "no pattern in the text":
+            d.write("-- nothing")
+        said = d.messages()
+        await kill(d)
+        if why == "evaluated already":
+            on_state = d.app.link._on_state
+
+            def at_once(state, fields):
+                on_state(state, fields)
+                if state == "connected":
+                    d.app.command_eval_all()
+
+            d.app.link._on_state = at_once
+        await until(lambda: "● tracker-sim" in d.app.header_text and d.app.session._status_known)
+        await d.settled()
+        await d.pilot.pause()
+        assert BACK not in said
+
+
+async def test_a_port_that_is_in_use_is_told(desk, tmp_path):
+    async with desk() as first:
+        async with alone(tmp_path / "second") as d:
+            d.app.link._find_port = lambda: first.sim.port
+            await until(lambda: "○ The Tracker's port is in use" in d.app.header_text)
+            await first.app.link.stop()
+            await until(lambda: "● tracker-sim" in d.app.header_text)
+
+
 async def test_the_tracker_plays_on_after_exit(built, tmp_path):
     built("tracker-sim")
     notes = tmp_path / "notes"
@@ -600,7 +669,7 @@ async def test_a_new_file_is_empty_and_unsaved(tmp_path):
 async def test_a_file_that_cannot_be_read_is_not_opened(tmp_path):
     (tmp_path / "latin.tidal").write_bytes(b'd1 $ s "\xe9"')
     (tmp_path / "folder").mkdir()
-    for name, reason in (("latin.tidal", "UTF-8"), ("folder", "directory")):
+    for name, reason in (("latin.tidal", "UTF-8"), ("folder", "it is a folder")):
         async with alone(tmp_path, tmp_path / name) as d:
             assert name in d.app.status_text and reason in d.app.status_text
             assert d.area.text == "" and d.app.path is None  # so that saving can't overwrite it

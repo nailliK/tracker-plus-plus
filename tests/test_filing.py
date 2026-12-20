@@ -339,6 +339,7 @@ async def test_recovered_text_is_unsaved_text_on_top_of_the_files(tmp_path, lost
         await d.asked(f"Recover unsaved text of set1.tidal from {now:%H:%M}? Yes / No")
         await d.press("y")
         await until(lambda: d.area.text == "new\ntext")
+        await d.says("Recovered; ^Z brings the file's text back")
         assert "set1.tidal *" in d.app.header_text and path.read_text() == "old"
         await d.press("ctrl+z")
         assert d.area.text == "old" and "*" not in d.app.header_text
@@ -382,6 +383,72 @@ async def test_any_other_way_keeps_it(tmp_path, lost, key):
         await d.asked("Recover")
         await d.press("y")
         await until(lambda: d.area.text == "new")
+
+
+OTHERS = "Unsaved text of untitled.tidal is kept: start without a file name to get it"
+
+
+async def test_text_without_a_name_is_told_of_when_a_file_is_opened(tmp_path, lost):
+    path = tmp_path / "set1.tidal"
+    path.write_text("old")
+    lost(None, "new")
+    for _ in range(2):  # it stays
+        async with alone(tmp_path, path) as d:
+            await d.says(OTHERS)
+            assert OTHERS in d.screen()[-2] and len(d.app.screen_stack) == 1 and len(d.recovery_files()) == 1
+    lost(path, "newer")
+    async with alone(tmp_path, path) as d:
+        await d.asked("Recover unsaved text of set1.tidal")
+        await d.press("n")
+        await closed(d)
+        assert d.bottom == OTHERS
+    async with alone(tmp_path) as d:
+        await d.asked("Recover unsaved text of untitled.tidal")
+        assert d.app.status_text == ""
+        await d.press("y")
+        await d.says("Recovered; ^Z takes it out again")
+        assert d.area.text == "new"
+
+
+@pytest.mark.parametrize("text", [None, "", "\n"])
+async def test_there_is_nothing_to_tell_without_such_a_text(tmp_path, lost, text):
+    if text is not None:
+        lost(None, text)
+    async with alone(tmp_path, tmp_path / "set1.tidal") as d:
+        await d.pilot.pause()
+        assert d.app.status_text == ""
+
+
+async def test_the_text_of_an_untitled_document_that_is_open_elsewhere_is_not_lost(tmp_path):
+    async with alone(tmp_path, text="first") as a:
+        await until(a.recovery_files)
+        async with alone(tmp_path, tmp_path / "set1.tidal") as d:
+            await d.pilot.pause()
+            assert d.app.status_text == ""
+
+
+async def test_why_a_file_was_not_opened_is_not_covered(tmp_path, lost):
+    (tmp_path / "set1.tidal").write_bytes(b"\xff")
+    lost(None, "new")
+    async with alone(tmp_path, tmp_path / "set1.tidal") as d:
+        await d.says("set1.tidal was not opened: it isn't UTF-8 text")
+
+
+async def test_the_name_of_a_folder(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "sets").mkdir()
+    (tmp_path / "file").write_text("x")
+    async with alone(tmp_path, text="a") as d:
+        for typed, says in (
+            ("sets", "sets was not saved: it is a folder"),
+            ("file/b", f"b was not saved: there is no folder {os.path.realpath(tmp_path)}/file"),
+        ):
+            await d.press("ctrl+o")
+            await d.asked("Save as:")
+            await d.press("ctrl+u", *typed, "enter")
+            await d.says(says)
+    async with alone(tmp_path, tmp_path / "sets") as d:
+        await d.says("sets was not opened: it is a folder")
 
 
 async def test_the_text_that_is_in_the_file_is_not_offered(tmp_path, lost):

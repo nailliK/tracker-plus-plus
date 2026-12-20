@@ -228,7 +228,9 @@ def _read(path: Path) -> bytes | None:
         mode = path.stat().st_mode
     except FileNotFoundError:
         return None
-    if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):  # reading a pipe could wait for ever
+    if stat.S_ISDIR(mode):
+        raise ValueError("it is a folder")
+    if not stat.S_ISREG(mode):  # reading a pipe could wait for ever
         raise ValueError("it isn't an ordinary file")
     return path.read_bytes()
 
@@ -236,11 +238,11 @@ def _read(path: Path) -> bytes | None:
 def _save(target: Path, data: bytes, known: bytes | None, secure: Callable[[], object]) -> bytes:
     if target.is_file() and not os.access(target, os.W_OK):  # replacing it would work nevertheless
         raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+    if not target.parent.is_dir():
+        raise ValueError(f"there is no folder {target.parent}")
     current = _read(target)
     if current is not None and current != known:
         raise Conflict(current)
-    if not target.parent.is_dir():
-        raise ValueError(f"there is no folder {target.parent}")
     _remove_leftovers(target)
     if current is None:
         replace_file(target, _temporary(target), data)

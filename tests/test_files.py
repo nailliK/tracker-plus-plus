@@ -70,7 +70,7 @@ def test_what_cannot_be_opened(tmp_path):
     os.mkfifo(fifo)  # opening it would wait for ever
     locked.write_bytes(b"a")
     locked.chmod(0)
-    for path, reason in ((latin, "UTF-8"), (fifo, "file"), (locked, "denied"), (tmp_path, "directory"), (latin / "x", "irectory")):
+    for path, reason in ((latin, "UTF-8"), (fifo, "file"), (locked, "denied"), (tmp_path, "it is a folder"), (latin / "x", "irectory")):
         with pytest.raises(NotOpened, match=reason):
             load(path)
     assert latin.read_bytes() == b"\xe9"

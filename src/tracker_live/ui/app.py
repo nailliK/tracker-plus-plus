@@ -42,6 +42,8 @@ from tracker_live.ui.slot_line import LEAST_HEIGHT, STATES, SlotLine
 
 KEYS = " ^E Eval  ^A All  ^T Mute  ^K Hush  ^O Save  ^X Exit  ^G Help"
 SEARCHING = "○ Looking for a Tracker…"
+IN_USE = "○ The Tracker's port is in use"
+NOTHING_PLAYS = "Connected again, and nothing plays: ^A evaluates everything again"
 NOTHING_HERE = "Nothing to evaluate here"
 EVALUATING_ALL = "Evaluating all…"
 
@@ -183,6 +185,8 @@ class TrackerLiveApp(CodeAreaApp):
         self._progress_text = ""  # the last thing said of an "evaluate all" that is under way
         self._lighting = Lighting()
         self._lit_timer: Timer | None = None  # only while something is lit
+        self._played = False  # when the connection was lost; until the Tracker says what plays now
+        self._evaluated_before = 0  # `evaluated` when it was there again
         self._refresh_due = False
         self._line = MessageLine(
             self._draw_line,
@@ -373,6 +377,7 @@ class TrackerLiveApp(CodeAreaApp):
     def _on_link_state(self, state: LinkState, fields: dict[str, str]) -> None:
         if state == "connected":
             self._header.connection = f"● {fields.get('device', 'Tracker')}"
+            self._evaluated_before = self.evaluated
             for task in (self._ask_for_lit, partial(self.session.sync, fields)):
                 with guarded():  # neither depends on the other
                     self.spawn(task())
@@ -383,7 +388,9 @@ class TrackerLiveApp(CodeAreaApp):
         elif state == "bad_limits":
             self._header.connection = f"○ Can't use this Tracker: {fields['problem']}"
         else:
-            self._header.connection = SEARCHING
+            self._header.connection = IN_USE if state == "port_in_use" else SEARCHING
+            with guarded():
+                self._played = self._played or self.session.plays()
             with guarded():
                 self.session.disconnected()
             self.call_later(guarded()(self._notices.clear))
@@ -421,6 +428,15 @@ class TrackerLiveApp(CodeAreaApp):
                 self._show(f"d{number}: {slot.error}", error=True, marked=marked)
             self._play_errors[number] = error
         self._refresh_marks()
+        if self._played and self.session.status_known:
+            self._played = False
+            self._tell_if_nothing_plays()
+
+    def _tell_if_nothing_plays(self) -> None:
+        """After a reconnect: the message line may still tell of patterns that a restart has ended."""
+        is_newer = self.evaluated != self._evaluated_before or self._error_stands()
+        if not is_newer and not self.session.plays() and any(b.kind == "pattern" for b in self._evaluations.blocks):
+            self._show(NOTHING_PLAYS)
 
     # ---- commands ------------------------------------------------------------------------------
 

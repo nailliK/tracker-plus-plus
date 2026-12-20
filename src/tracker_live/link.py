@@ -8,6 +8,7 @@ opens, reads and closes it (`_Port`), and writes run in a worker thread.
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
 import os
 import random
@@ -22,7 +23,7 @@ from serial.tools import list_ports
 
 from tracker_live.protocol import MAX_ID, PROTOCOL_VERSION, Message, encode_request, parse_line, read_limits
 
-LinkState = Literal["searching", "connected", "version_mismatch", "bad_limits"]
+LinkState = Literal["searching", "connected", "version_mismatch", "bad_limits", "port_in_use"]
 
 USB_IDS = {(0x16D0, 0x1118), (0x16D0, 0x1119)}
 MAX_LINE = 1024  # bytes, including the LF
@@ -37,6 +38,7 @@ CLOSE_TIMEOUT = 2.0
 DISCARDING_CODES = {"timeout", "toolong", "range"}
 
 THREAD_NAME = "tracker-live port"
+IN_USE = "the port is in use"  # a reason for losing a connection
 
 _log = logging.getLogger(__name__)
 
@@ -120,7 +122,8 @@ class _Port:
                 self._path, exclusive=True, timeout=PATH_CHECK_INTERVAL, write_timeout=WRITE_TIMEOUT
             )
         except Exception as e:
-            self._post(self._on_lost, str(e))
+            in_use = isinstance(e, OSError) and e.errno in (errno.EWOULDBLOCK, errno.EBUSY)
+            self._post(self._on_lost, IN_USE if in_use else str(e))
             return
         with self._using:
             self._serial = port
@@ -199,7 +202,7 @@ class _Connection:
     ) -> None:
         self.lost = asyncio.Event()
         self.body_limit = 0  # set from `hello`
-        self._reason = ""
+        self.reason = ""  # for losing it
         self._next_id = next_id
         self._on_event = on_event
         self._loop = asyncio.get_running_loop()
@@ -212,7 +215,7 @@ class _Connection:
 
     async def request(self, command: str, *args: object, body: bytes | None = None, timeout: float) -> Reply:
         if self.lost.is_set():
-            raise LinkDown(self._reason)
+            raise LinkDown(self.reason)
         if body is not None and len(body) > self.body_limit:
             raise ValueError(f"body of {len(body)} bytes; this device takes at most {self.body_limit}")
         id = self._next_id()
@@ -234,7 +237,7 @@ class _Connection:
         """Fail every request, now and from now on. Only the first reason counts."""
         if self.lost.is_set():
             return
-        self._reason = reason
+        self.reason = reason
         self.lost.set()
         for request in self._requests.values():
             if not request.reply.done():
@@ -296,7 +299,7 @@ class Link:
 
     The callbacks run on the event loop. The state is "searching" until `on_state` says otherwise,
     and `on_state` is called once per change. Its dict has the fields of the reply to `hello`, and
-    is empty for "searching". For "bad_limits" it has the `problem`: nothing but `hello` is sent to a device with
+    is empty for "searching" and "port_in_use", when the port is there, but another program has it. For "bad_limits" it has the `problem`: nothing but `hello` is sent to a device with
     impossible limits, as to one with another version. `stop` itself reports nothing.
     """
 
@@ -367,13 +370,14 @@ class Link:
         """One attempt. Returns when there is no connection, or no longer one."""
         path = await asyncio.to_thread(self._find_port)
         if path is None:
+            self._set_state("searching")
             return
         connection = _Connection(path, self._new_id, self._silence, self._event)
         try:
             with suppress(LinkDown, RequestTimeout):
                 await self._use(connection, path)
             self._connection = None
-            self._set_state("searching")
+            self._set_state("port_in_use" if connection.reason == IN_USE else "searching")
         finally:
             self._connection = None
             closing = asyncio.create_task(connection.close())
