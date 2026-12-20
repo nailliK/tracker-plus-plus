@@ -238,7 +238,7 @@ async def test_the_status_is_not_asked_for_longer_than_needed(session, fake, mon
         session.disconnected()
     else:
         fake.handlers["status"] = lambda args, body: ok(cps=1)
-        await session._look()
+        await session._load_status()
     count = fake.commands().count("status")
     await asyncio.wait_for(learning, 1)
     assert fake.commands().count("status") == count
