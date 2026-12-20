@@ -738,12 +738,21 @@ bool Synth::loadPatchFromWorkspace(int part, std::optional<std::string> override
     {
         polysynth::InstrumentTypeId resolvedId = parts[part].instrumentTypeId;
         bool matched = false;
-        for (const auto& info : pluginTypes)
+        // MT: the Tracker's own IDs of every engine before any Wave ID. The two sets overlap (PHZ's 10 is
+        // DIRT's Wave ID), and one pass gave whichever engine came first on the card.
+        for (const bool wave : { false, true })
         {
-            if (info.playTrackerTypeId == savedTypeId || info.waveTypeId == savedTypeId)
+            for (const auto& info : pluginTypes)
             {
-                resolvedId = info.trackerTypeId;
-                matched = true;
+                if ((wave ? info.waveTypeId : info.playTrackerTypeId) == savedTypeId)
+                {
+                    resolvedId = info.trackerTypeId;
+                    matched = true;
+                    break;
+                }
+            }
+            if (matched)
+            {
                 break;
             }
         }

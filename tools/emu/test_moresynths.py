@@ -15,6 +15,7 @@ from vtables import slots
 
 SETTINGS = "_ZN18SynthPartsSettings5extraE"
 SIZE = 64                       # one part's settings
+VALUES, VALUES_PARTS = 18116, 19712     # mtProject.values, and its first three parts' settings
 MASTER, BUTTON0 = None, None    # set from the enum in main
 PLAY = 23
 POOL = 112                      # AudioMemory's blocks
@@ -111,6 +112,28 @@ def song(axf, project, blocks=700):
     r.press_play()
     left, right = r.interrupts_run(blocks)
     return left, right, r.notes, loaded, r.failures
+
+
+def every_engine(axf):
+    """Each engine on the card in a part of its own, saved, and a restart. The engines' Tracker and Wave
+    IDs overlap (PHZ's Tracker ID is DIRT's Wave ID), so a patch can look like another engine's."""
+    r = start(axf)
+    m, kept = r.m, []
+    for part in range(9):
+        at = m.addr("mtProject") + VALUES_PARTS + SIZE * part if part < 3 else m.addr(SETTINGS) + SIZE * (part - 3)
+        m.write(at + 4, struct.pack("<ii", 1, part))
+    m.call(m.addr("_ZN5Synth16updateToSettingsERK11strMtValuesb"), r.synth, m.addr("mtProject") + VALUES, 1,
+           max_insns=900_000_000)
+    for part in range(9):
+        m.call(m.addr("_ZN5Synth20savePatchToWorkspaceEi"), r.synth, part, max_insns=400_000_000)
+        kept.append(engine(r, part))
+    fm = m.addr("newFileManager")
+    m.call(m.addr("_ZN12cFileManager23setProjectStructChangedEv"), fm)
+    m.call(m.addr("_ZN12cFileManager18flushWorkspaceSaveEv"), fm, max_insns=900_000_000)
+    again = start(axf, r.sd.files, r.sd.dirs)
+    got = [engine(again, part) for part in range(9)]
+    check(len({n.split("(")[1] for n in kept}) == 9, "nine different engines in nine parts", f"{kept}")
+    check(got == kept, "after a restart: every engine as saved", f"{got}")
 
 
 def twelve(axf, files, dirs):
@@ -260,6 +283,8 @@ def main():
     again = start(axf, r.sd.files, r.sd.dirs)
     check(settings(again) == want and "Off" not in engine(again, 3), "after a restart: its settings as saved",
           f"{settings(again)}")
+
+    every_engine(axf)
 
     count = 9                           # the fake card's engines
     for i in range(9):
