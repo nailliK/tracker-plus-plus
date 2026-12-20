@@ -17,7 +17,8 @@ block-splitting change below, which adds eleven checks in `test_core.cpp`; the r
 
 ## Changes
 
-Every change to a vendored file is listed here.
+The files named in this list were modified for tracker-live on 2026-12-18 and 2026-12-19. They are not the original
+ones, although their headers are unchanged. Every change to a vendored file is listed here.
 
 - `tests/test_core.cpp`: removed `testEditorModel` and `testWavParse` (declarations and calls);
   their test files are not vendored.

@@ -188,7 +188,6 @@ async def at_the_simulator(
     tmp_path, *args, path=None, text=None, cursor=None, size=(80, 24), connected=True, quick=False
 ):
     """`quick`: a cycle takes 0.25 s at first, not 1.74 s, for a test that only waits for the next one."""
-    as_in_the_program()
     args = (*args, "--cps", "4") if quick else args
     notes = tmp_path / "notes"
     async with SimProcess("--notes", str(notes), *args) as sim:
@@ -205,7 +204,6 @@ async def at_the_simulator(
 @asynccontextmanager
 async def alone(tmp_path, path=None, text=None, size=(80, 24)):
     """The app with no Tracker to be found."""
-    as_in_the_program()
     app = TrackerLiveApp(path, lambda: None, tmp_path / "state")
     async with app.run_test(size=size) as pilot:
         d = Desk(app, pilot)

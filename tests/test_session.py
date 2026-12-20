@@ -650,7 +650,7 @@ async def test_a_late_event_of_an_earlier_load_is_not_credited(fake, session):
     fake.handlers["synth"] = lambda args, body: replies.pop(0)
     assert not (await session.eval_block(x)).ok
     second = asyncio.create_task(session.eval_block(y))
-    await settle(lambda: len(fake.sent) == 2)
+    await settle(lambda: fake.commands().count("synth") == 2)
     await asyncio.sleep(0.01)
     session.on_event(event("synth", slot=2, ok=1, engine="E", patch="X", name="x", voices=4))
     await asyncio.sleep(0.02)

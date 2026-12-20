@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 from statistics import median
 
 import pytest
-from desk import Desk, as_in_the_program, until
+from desk import Desk, until
 from test_cli import terminal  # noqa: F401
 
 from tracker_live.ui.app import TrackerLiveApp
@@ -41,6 +41,11 @@ def logged(file, slot):
 def gaps(notes):
     """The times between notes, in ms."""
     return [b[0] - a[0] for a, b in zip(notes, notes[1:])]
+
+
+def most_of(times):
+    """What 90 % of them don't exceed."""
+    return sorted(times)[int(len(times) * 0.9)]
 
 
 # 1. `tracker-live --sim` opens, and a block typed and evaluated with `^E` shows as playing and appears in the
@@ -145,7 +150,7 @@ def test_5_steps_light_up_in_time(built, terminal, tmp_path):  # noqa: F811
     assert [name for _, name in lit] == [name for _, name in sounded[: len(lit)]]
     late = [(a - b) * 1000 for (a, _), (b, _) in zip(lit, sounded)]
     print(f"\nnote log to lit: median {median(late):.0f} ms, most {max(late):.0f} ms, of {len(late)}")
-    assert median(late) < 100, late
+    assert median(late) < 100 and most_of(late) < 100, late
 
 
 # 6. Killing and restarting the simulator loses no text and reconnects.
@@ -164,7 +169,6 @@ async def by_itself(program, link, notes):
 
 
 async def test_6_killing_and_restarting_the_simulator(built, tmp_path):
-    as_in_the_program()
     program, port, path = built("tracker-sim"), tmp_path / "port", tmp_path / "set.tidal"
     path.write_text('synth 4 "acid"\n\nd1 $ s "bd_01*4"\n\nd2 $ n "0*4" # s "syn4"\n')
     app = TrackerLiveApp(path, lambda: str(port) if port.exists() else None, tmp_path / "state")
@@ -232,4 +236,4 @@ def test_7_the_reply_comes_quickly(built, terminal, tmp_path):  # noqa: F811
         t.wait_for(f"\x1b[7;32;49md{n} $", since, quiet=0.0005)
         took.append((time.monotonic() - start) * 1000)
     print(f"\n^E to the answer on the screen: median {median(took):.0f} ms, most {max(took):.0f} ms, of {len(took)}")
-    assert median(took) < 50, took
+    assert median(took) < 50 and most_of(took) < 50, took

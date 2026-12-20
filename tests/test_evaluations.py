@@ -110,13 +110,13 @@ async def test_a_hush_block_is_sent_at_once_and_waits_for_no_other():
     await b.submit(0)
     await b.answer(A)
     for _ in range(2):  # the second one while the first is on its way
-        b.e.submit(0)
+        b.e.submit(0)  # only the first one is sent at once, and before the hush
         b.e.drop_for_hush()
         b.e.submit(1)
-        b.e.submit(0)  # takes over the task of the one that was dropped
-    assert b.sent == [A, "hush", "hush"]
-    await b.turn()
-    assert b.sent == [A, "hush", "hush", A]
+        b.e.submit(0)
+    assert b.sent == [A, A, "hush", "hush"]
+    await b.answer(A)  # its task takes over the one that waits
+    assert b.sent == [A, A, "hush", "hush", A]
     await b.answer("hush", BAD)
     assert b.finished[-1] == ("hush", 1, BAD) and b.e.rejected == {1: (0, 2)}
 

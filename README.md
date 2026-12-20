@@ -33,6 +33,12 @@ would sound. Now change the `4` to an `8` and press `^E` again. `^K` stops every
 | `uv run tracker-live set1.tidal` | look for a real Tracker, for when there is firmware |
 | `uv run tracker-live --port PATH set1.tidal` | use this serial port |
 
+To start it in the folder where your sets are, say where tracker-live is, with the path of this folder:
+
+```sh
+uv run --project ~/tracker-live tracker-live --sim set1.tidal
+```
+
 ## Blocks
 
 A block is one pattern, on one line or several. A blank line ends it, and so does a line that begins with `d1`, `d2` and
@@ -141,7 +147,7 @@ doesn't exist is accepted, as in Tidal: the pattern "plays", but is silent, and 
 | `d1 $ sound "bd*4"` | `d1 $ sound "bd_01*4"` | sounds have the names of the Tracker's samples |
 | `d1 $ n "c'maj e'min" # sound "superpiano"` | `d1 $ n "c'maj e'min" # sound "syn1"` | there are no SuperDirt synths |
 | `d1 $ sound "drum:3"` | `d1 $ sound "amen_break:3"` | the number picks a slice of a sliced sample |
-| `once $ sound "bd_01"` | `d1 $ sound "bd_01"` | only `d1` to `d16`, `jumpIn`, `jumpMod`, `setcps`, `hush` and `synth` begin a block |
+| `once $ sound "bd_01"` | `d1 $ sound "bd_01"` | there is no `once`: this one repeats until you press `^K`. Only `d1` to `d16`, `jumpIn`, `jumpMod`, `setcps`, `hush` and `synth` begin a block |
 | `d1 $ n "0 .. <3 5>" # sound "syn1"` | `d1 $ n "<[0 .. 3] [0 .. 5]>" # sound "syn1"` | a range needs a plain number or note on each side |
 
 **Chords** work with all of Tidal's names and modifiers, and `arp` with all its modes:

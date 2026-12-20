@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import inspect
 import logging
 import os
 import re
@@ -23,7 +24,7 @@ os.environ.update(
     HOME=str(_AWAY / "home"), PATH=f"{_AWAY / 'bin'}:{_REAL_PATH}", FAKE_CLIPBOARD=str(_AWAY / "clipboard")
 )
 
-from desk import at_the_simulator  # noqa: E402
+from desk import as_in_the_program, at_the_simulator  # noqa: E402
 
 from tracker_live.faults import LOGGER  # noqa: E402
 
@@ -113,6 +114,18 @@ def no_faults(request):
     assert expected or not mark, "the mark `faults` needs the text of the error"
     others = [error for error in errors if not any(text in error for text in expected)]
     assert not others, "\n".join(others)
+
+
+@pytest.fixture
+async def _eager_tasks():
+    as_in_the_program()
+
+
+@pytest.fixture(autouse=True)
+def like_the_program(request):
+    """Every async test runs its tasks as the program does."""
+    if inspect.iscoroutinefunction(request.function):
+        request.getfixturevalue("_eager_tasks")
 
 
 @pytest.fixture
