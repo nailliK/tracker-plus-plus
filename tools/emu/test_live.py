@@ -80,6 +80,10 @@ port, port_off, port_failed: the USB serial port with a computer on it (virtual_
   stack under them is the test's): requests answered by the server, or by the port itself (the switch Off, the engine
   stopped); every other line by the console as before; whole lines only; a computer that doesn't read; an editor that quits
   in the middle of a request; `live on=0` after the switch went Off; bye before a USB reset.
+screen, screen_states, screen_leave, screen_failed, screen_full: Live mode's screen as CE's display code draws it
+  (screen_rig.py): Off, On with an editor and every state a row has; another screen and back, the button twice, Play and Stop, Back, the switch Off;
+  an engine that has stopped; 16 rows with the widest names against the frame's limit, and a project of 8 tracks.
+  Pictures go to build/test_out/live_screens.
 overflow: a stack overflow inside update(): State::failed, every note stopped, the song heard again, one log line,
   no hang, and Live can't be turned on again.
 
@@ -529,9 +533,9 @@ def pattern_screen(r) -> None:
 class LiveRig:
     """A power-on with the project in the Workspace and on the card, the switch as asked, and the load done."""
 
-    def __init__(self, axf: Path, project: Path, live_on: bool = True):
+    def __init__(self, axf: Path, project: Path, live_on: bool = True, rig=BootRig):
         self.axf = axf
-        self.r = r = BootRig(axf)
+        self.r = r = rig(axf)
         self.m = m = r.m
         r.card_from(project, PROJECT)
         r.sd.dirs.add("Mods")
@@ -995,6 +999,8 @@ def update_budget(axf: Path, project: Path) -> None:
     us = m.call(m.addr("_ZN4mods4live12lastUpdateUsEv"))
     check(0 < us <= longest // CLOCK_MHZ + 1, f"lastUpdateUs() {us} us, the clock's longest "
           f"{longest // CLOCK_MHZ} us")
+    load = [int(n) for n in re.findall(r" load=(\d+)", q.ask("status"))]
+    check(len(load) == 1 and 0 < load[0] < 100, f"status gives the load, a share of the time ({load})")
     # The same patterns on a slower chip (8 cycles an instruction): the budget now ends passes early, a pass can go
     # over by the one query it had begun and what it delivers, and the notes still come.
     per_us[0] = CLOCK_MHZ // 8
@@ -2459,7 +2465,306 @@ SECTIONS = ("memory", "selftest", "stack", "console", "fault", "switch", "silenc
             "new_while_on", "update_budget", "overflow", "clock", "clock_play", "midi_start", "overload", "interrupt_cost", "preempt",
             "export", "notes", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
             "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
-            "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_failed")
+            "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_failed", "screen",
+            "screen_states", "screen_leave", "screen_failed", "screen_full")
+
+
+BUTTON = range(8)               # interfaceButton0-7, under the screen
+SONG, PATTERN_KEY = 17, 22
+FRAME_BYTES = 8172              # kFrameControlBytes: a control past it isn't drawn
+ROW_GREEN, ROW_YELLOW, ROW_GREY90, ROW_RED, ROW_GREY57 = 0x30CB3F, 0xFEF749, 0x909090, 0xCD1818, 0x575757
+STATE_COLOUR = {"playing": ROW_GREEN, "waiting": ROW_YELLOW, "muted": ROW_GREY90, "failed": ROW_RED, "empty": ROW_GREY57,
+                "no track": ROW_GREY57}
+
+
+def tap(q, button: int, blocks: int = 5) -> None:
+    q.r.press(button)
+    q.step(2)
+    q.r.release(button)
+    q.step(blocks)
+
+
+def rows_of(frame) -> list[tuple]:
+    """The 16 rows: (name, state, the state's colour, what it plays)"""
+    out = []
+    for i in range(16):
+        x, y = 300 * (i // 8), 33 + 47 * (i % 8)
+        inside = sorted(frame.find("", (x, y, x + 300, y + 47)), key=lambda t: (t[0] > x + 45, t[1]))
+        texts = [t[3] for t in inside]
+        out.append((texts[0], texts[1], inside[1][4], texts[2] if len(texts) > 2 else "") if len(texts) > 1 else (*texts, "", "", "", "")[:4])
+    return out
+
+
+def side_of(frame) -> list[str]:
+    return [t[3] for t in sorted(frame.find("", (600, 30, 800, 425)), key=lambda t: (t[1], t[0]))]
+
+
+def bar_of(frame) -> dict[int, list[str]]:
+    out: dict[int, list[str]] = {}
+    for x, y, _, s, _ in sorted(frame.find("", (0, 425, 800, 480)), key=lambda t: t[1]):
+        out.setdefault(x // 100, []).append(s)
+    return out
+
+
+class Screen:
+    """LV1 opened, and what a user does to get at the Live screen; pictures of what CE's display code draws."""
+    OUT = Path(__file__).resolve().parents[2] / "build" / "test_out" / "live_screens"
+
+    def __init__(self, axf: Path, project: Path):
+        from screen_rig import ScreenRig
+        self.q = q = LiveRig(axf, lv1(project), rig=lambda a: ScreenRig(str(a)))
+        self.r, m = q.r, q.m
+        self.lost_at = m.addr("_ZN11displayList9overflowsE"), m.addr("_ZN11displayList15droppedCommandsE")
+        self.lost = self.lost_now()
+
+    def lost_now(self) -> tuple[int, int]:
+        """Controls left out of a frame or thrown away, and commands dropped, since power-on"""
+        return self.q.m.r32(self.lost_at[0]), self.q.m.r32(self.lost_at[1])
+
+    def shot(self, name: str = ""):
+        f = self.r.shoot(40)                                # 0.12 s: the rows are read ten times a second
+        if name:
+            f.save(self.OUT / f"{name}.png")
+        return f
+
+    def to_button(self):
+        """The Pattern screen's page 4"""
+        tap(self.q, SONG)
+        tap(self.q, PATTERN_KEY)
+        for _ in range(4):
+            f = self.shot()
+            if bar_of(f).get(6) == ["Live"]:
+                return f
+            tap(self.q, BUTTON[7])
+        return f
+
+    def open(self) -> None:
+        self.to_button()
+        tap(self.q, BUTTON[6])
+
+    def editor(self) -> Computer:
+        pc = Computer(self.q)
+        pc.open()
+        pc.ask("hello 2")
+        return pc
+
+    def evaluate(self, pc: Computer, *lines: str) -> None:
+        for line in lines:
+            got = pc.ask("eval", line)
+            check(any(" ok " in ln for ln in answered(got, self.q.id)), f"{line} ({got[:1]})")
+
+    def end(self) -> None:
+        check(self.lost_now() == self.lost, "nothing left out, thrown away or dropped since power-on")
+        check(not self.r.failures, f"no rig failures ({self.r.failures[:1]})")
+        check(self.r.max_stack() <= STACK_CEILING, f"main stack {self.r.max_stack()} B <= {STACK_CEILING} B")
+
+
+FAST, FAST_BAR = 800.0, 104     # CE's fastest tempo, and a bar's blocks at it
+
+
+def mockup_labels(name: str) -> set[str]:
+    svg = (Path(__file__).resolve().parents[2] / "docs" / "mods" / "img" / f"{name}.svg").read_text()
+    return set(re.findall(r'<text class="lbl"[^>]*>([^<]*)<', svg))
+
+
+def screen(axf: Path, project: Path) -> None:
+    s = Screen(axf, project)
+    q, m, r = s.q, s.q.m, s.r
+    f = s.to_button()
+    f.save(s.OUT / "live-button.png")
+    check(bar_of(f).get(6) == ["Live"] and bar_of(f).get(7) == ["More"], f"the button Live left of More ({bar_of(f)})")
+    saves = []
+    save = next(y.addr for n, y in r.syms.items() if "saveWorkspacePatternNow" in n and y.is_func)
+    r.watch(save, lambda mm: saves.append(mm.arg(1)))
+    m.uc.ctl_flush_tb()
+    tap(q, BUTTON[6])
+    check(len(saves) == 1, f"the pattern is saved before the screen is left ({saves})")
+    f = s.shot("live-off")
+    check(f.find("Live mode", (0, 0, 300, 28)) != [], f"it opens the screen ({f.strings()[:6]})")
+    check(not f.find("", (280, 0, 800, 28)), "with nothing else in the title bar")
+    rows = rows_of(f)
+    check([x[0] for x in rows] == [f"d{i}" for i in range(1, 17)], f"16 rows ({rows})")
+    check({x[1:] for x in rows} == {("empty", ROW_GREY57, "")}, "all empty")
+    check(side_of(f)[:2] == ["No editor", "Tempo"] and re.fullmatch(r"\d+\.\d BPM", side_of(f)[2]) is not None
+          and side_of(f)[3:] == ["Memory", "--", "Load", "--"], f"no editor, the tempo, no figures ({side_of(f)})")
+    check(bar_of(f) == {0: ["Live", "Off"], 7: ["Back"]}, f"Live Off, Back ({bar_of(f)})")
+    check(f.pixel(770, 109) == 0xFFFFFF and f.pixel(780, 119) == 0xFFFFFF, "the square: stopped")
+
+    # an editor, and Live on from the screen
+    pc = s.editor()
+    tap(q, BUTTON[0])
+    f = s.shot()
+    check(q.state() == 1 and bar_of(f)[0] == ["Live", "On"], f"the button turns Live on ({bar_of(f)})")
+    check(side_of(f)[0] == "Editor connected", f"the editor shows ({side_of(f)})")
+    check(not q.transport_now()[0], "the transport isn't touched")
+    s.end()
+
+
+def screen_states(axf: Path, project: Path) -> None:
+    s = Screen(axf, project)
+    q, r = s.q, s.r
+    pc = s.editor()
+    s.open()
+    tap(q, BUTTON[0])
+    names = re.findall(r'name="([^"]*)"', "\n".join(pc.ask("list instruments", passes=20)))
+    check(len(names) >= 4, f"LV1's instruments ({names})")
+    q.set_bpm(FAST)
+    q.play_from(0)
+    late = 'd5 $ n "<0 0 0 0 0 c\'mni7>" # s "%s"' % names[3]     # its sixth cycle fails: later than the trial looks
+    s.evaluate(pc, *(f'd{i} $ s "{names[i - 1]}*2"' for i in (1, 2, 3, 4)), late)
+    q.stop()
+    f = s.shot()
+    check([x[1] for x in rows_of(f)[:5]] == ["waiting"] * 5, f"stopped, the patterns wait ({rows_of(f)[:5]})")
+    tap(q, PLAY)
+    check(q.transport_now()[0] == 1, "the Play button plays")
+    q.step(FAST_BAR * 2)
+    pc.ask("mute 4 on")
+    q.step(FAST_BAR)
+    s.evaluate(pc, 'd9 $ s "syn1*2"', 'd10 $ s "syn2*2"')
+    q.step(FAST_BAR * 5 // 2)
+    # one that waits for the bar line
+    for _ in range(400):
+        pc.step(1)
+        if q.starts and q.starts[-1].block == q.block - 1 and q.starts[-1].slot == 1 and q.block - bar_block(q) < 40:
+            break
+    got = pc.ask("eval", f'd6 $ s "{names[0]}"')
+    f = s.shot("live-on")
+    rows = rows_of(f)
+    print("   ", rows)
+    inst = [sample_name(q, i) for i in range(4)]
+    check([x[1] for x in rows] == ["playing"] * 3 + ["muted", "failed", "waiting"] + ["empty"] * 2 + ["playing"] * 2 + ["empty"] * 6,
+          "playing, muted, failed, waiting and empty")
+    check(all(x[2] == STATE_COLOUR[x[1]] for x in rows), "each in its colour")
+    check([x[3] for x in rows[:4]] == [f"{i + 1}. {n}" for i, n in enumerate(inst)], f"the instruments they played ({inst})")
+    check(rows[4][3] == f"4. {inst[3]}" and rows[5][3] == "", "the failed one's too, and none for the one that waits")
+    check(all(re.fullmatch(rf"Synth {i} \(\w+\)", rows[8 + i - 1][3]) for i in (1, 2)), f"the synths, as the title bar names them ({rows[8:10]})")
+    check(side_of(f)[2] == "800.0 BPM" and re.fullmatch(r"\d+%", side_of(f)[4]) is not None and side_of(f)[4] != "0%"
+          and re.fullmatch(r"\d+%", side_of(f)[6]) is not None, f"the tempo and the figures ({side_of(f)})")
+    check(f.pixel(769, 114) == 0xFFFFFF and f.pixel(781, 107) != 0xFFFFFF, "the triangle: playing")
+    check(mockup_labels("live-on") <= set(f.strings()) and mockup_labels("live-off") - {"No editor"} <= set(f.strings()),
+          f"every label of the mockups is there ({mockup_labels('live-on') - set(f.strings())})")
+    s.end()
+
+
+def screen_leave(axf: Path, project: Path) -> None:
+    s = Screen(axf, project)
+    q, m, r = s.q, s.q.m, s.r
+    pc = s.editor()
+    s.open()
+    tap(q, BUTTON[0])
+    q.set_bpm(FAST)
+    s.evaluate(pc, *(f'd{i} $ s "syn{i}*2"' for i in (1, 2, 3)))
+    tap(q, PLAY)
+    q.step(FAST_BAR * 2)
+    f = s.shot()
+    rows = rows_of(f)
+    check([x[1] for x in rows[:4]] == ["playing"] * 3 + ["empty"], f"three patterns ({rows[:4]})")
+    # another screen, and back: Live plays on, and the same is drawn
+    tap(q, SONG)
+    at = len(q.starts)
+    q.step(FAST_BAR * 2)
+    check(q.state() == 1 and len(q.starts) > at + 8, f"on the Song screen the patterns play on ({len(q.starts) - at} notes)")
+    s.open()
+    again = s.shot()
+    check(rows_of(again) == rows and side_of(again)[:3] == side_of(f)[:3] and bar_of(again) == bar_of(f),
+          f"back on it, the same is drawn ({rows_of(again)[:4]})")
+
+    # the button twice, Stop, and Back
+    tap(q, BUTTON[0])
+    f = s.shot()
+    check(q.state() == 0 and bar_of(f)[0] == ["Live", "Off"] and {x[1] for x in rows_of(f)} == {"empty"}, "the button: Live off, nothing left")
+    tap(q, BUTTON[0])
+    f = s.shot()
+    check(q.state() == 1 and bar_of(f)[0] == ["Live", "On"] and {x[1:] for x in rows_of(f)} == {("empty", ROW_GREY57, "")}, "again: on, and empty")
+    tap(q, PLAY)
+    check(not q.transport_now()[0], "the Play button stops")
+    tap(q, BUTTON[7])
+    f = s.shot()
+    check(f.find("Pattern", (0, 0, 300, 28)) != [] and q.state() == 1, "Back: the Pattern screen, Live still on")
+    s.open()
+
+    # the switch goes Off while the screen is open: there is no such screen then
+    q.switch(False)
+    q.step(4)
+    f = s.shot()
+    check(q.state() == 0 and f.find("Pattern", (0, 0, 300, 28)) != [], "the switch Off: back on the Pattern screen")
+    s.end()
+
+
+def screen_failed(axf: Path, project: Path) -> None:
+    s = Screen(axf, project)
+    q, m, r = s.q, s.q.m, s.r
+    s.open()
+    tap(q, BUTTON[0])
+    check(q.state() == 1, "Live on")
+    m.write(m.addr("_ZN4mods4live14testDeepUpdateE"), bytes((34,)))
+    q.step(2)
+    f = s.shot()
+    check(q.state() == FAILED and bar_of(f)[0] == ["Live", "Off"] and {x[1] for x in rows_of(f)} == {"empty"},
+          "Live mode stopped by itself: the screen says Off, and nothing is left")
+    tap(q, BUTTON[0])
+    f = s.shot("live-failed")
+    check(q.state() == FAILED and f.find("Live mode has stopped:") != [] and f.find("switch the Tracker off and on") != [],
+          f"the button says why it can't turn it on ({f.strings()[-4:]})")
+    s.end()
+
+
+def screen_full(axf: Path, project: Path) -> None:
+    s = Screen(axf, project)
+    q, m, r = s.q, s.q.m, s.r
+    pc = s.editor()
+    s.open()
+    tap(q, BUTTON[0])
+    # 16 rows in use, with the widest names there can be
+    long_names = [b"W" * 31, b"The longest name an instrument h", b"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm", b"a jungle string orig 2 lower -12"]
+    for i, n in enumerate(long_names):
+        m.write(sample_name_at(q, i), n[:32].ljust(32, b"\0"))
+    q.step(4)
+    names = re.findall(r'name="([^"]*)"', "\n".join(pc.ask("list instruments", passes=20)))
+    for i in range(1, 17):
+        pc.ask("eval", f'd{i} $ s "{names[(i - 1) % 4] if i < 9 else "syn1"}*2"')
+    q.set_bpm(FAST)
+    tap(q, PLAY)
+    q.step(FAST_BAR * 3)
+    f = s.shot("live-full")
+    rows = rows_of(f)
+    frame = 4 * len(r.frames[-1])
+    print(f"    16 rows with long names: {frame} bytes of {FRAME_BYTES} for the frame")
+    check([x[1] for x in rows] == ["playing"] * 16 and all(x[3] for x in rows), f"16 rows play ({rows})")
+    check(all(x[3].startswith(f"{i % 4 + 1}. ") for i, x in enumerate(rows[:8])), "with their instruments")
+    fonts = r.fonts()
+    ends = [x + sum(fonts[h]["widths"][ord(c)] for c in s) for x, y, h, s, _ in f.find("", (45, 30, 300, 425))]
+    check(max(ends) <= 288, f"a long name ends inside its row ({max(ends)} px, the row's line at 288)")
+    check(frame < FRAME_BYTES, "the frame's limit")
+
+    # a project of 8 tracks
+    m.write(m.addr("mtProject") + MUTE_AT["tracks"], b"\x01")
+    m.call(m.addr("_Z21applyProjectMaxTracksv"), max_insns=100_000_000)
+    f = s.shot("live-8-tracks")
+    print("   ", rows_of(f)[7:10])
+    check([x[1:] for x in rows_of(f)[8:]] == [("no track", ROW_GREY57, "")] * 8, "rows without a track say so")
+    s.end()
+
+
+def bar_block(q) -> int:
+    """The block the last bar began in: pattern 1's first note of it."""
+    ones = [s.block for s in q.starts if s.slot == 1]
+    return ones[-1] if ones else 0
+
+
+def sample_name_at(q, i: int) -> int:
+    return q.m.addr("mtProject") + gdb_int_once(q, "(int)&((strMtProject*)0)->instrument[0].sample.file_name") + i * INSTRUMENT_BYTES
+
+
+def sample_name(q, i: int) -> str:
+    return q.m.cstr(sample_name_at(q, i))
+
+
+def gdb_int_once(q, expression: str) -> int:
+    known = gdb_int_once.__dict__
+    if expression not in known:
+        known[expression] = gdb_int(q, expression)
+    return known[expression]
 
 
 def main() -> int:

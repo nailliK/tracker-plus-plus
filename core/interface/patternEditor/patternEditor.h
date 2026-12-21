@@ -358,7 +358,7 @@ class cPatternEditor : public ModuleBase
 
     //--------------------------------------------------------
     // powiekszona funkcjolanosc przyciskow pod ekranem - 2 strony
-    uint8_t actionButtonsPagesCount() const; // CE's 3; a fourth when the mods' buttons overflow page 3 (MT)
+    uint8_t actionButtonsPagesCount() const; // CE's 3; a fourth when the mods' buttons overflow page 3, and for Live (MT)
     uint8_t actualActionButtonsPage = 0;
 
     void setActionButtonPage1Funct();

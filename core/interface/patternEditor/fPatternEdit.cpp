@@ -25,6 +25,7 @@
 #include "acidfill.h"           // MT:
 #include "arpfill.h"            // MT:
 #include "humanize.h"           // MT:
+#include "live/liveScreen.h"    // MT:
 #include "mods.h"               // MT:
 #include "modsPatternButtons.h" // MT:
 #include "pnemqol.h"            // MT:
@@ -5900,7 +5901,14 @@ void cPatternEditor::setActionButtonPage3Funct()
     ip->setButtonObj(interfaceButton7, buttonPress, functNextActionButtonPage);
 }
 
-#if MT_MODS // MT: page 4, the mods' buttons past page 3's five; it exists only when there is one
+#if MT_HAS_LIVE // MT: Live mode's screen
+static void functLive()
+{
+    mods::live::screen::open();
+}
+#endif
+
+#if MT_MODS // MT: page 4, the mods' buttons past page 3's five, and Live; it exists only when there is one of them
 void cPatternEditor::setActionButtonPage4Funct()
 {
     ip->clearButtonsRange(interfaceButton0, interfaceButton6);
@@ -5922,14 +5930,21 @@ void cPatternEditor::setActionButtonPage4Funct()
         }
     }
 
+#if MT_HAS_LIVE // MT: in edit mode or not
+    if (mods::liveOn())
+    {
+        ip->setButtonObj(interfaceButton0 + mods::kPatternLiveSlot, buttonPress, functLive);
+    }
+#endif
+
     ip->setButtonObj(interfaceButton7, buttonPress, functNextActionButtonPage);
 }
 #endif
 
 uint8_t cPatternEditor::actionButtonsPagesCount() const
 {
-#if MT_MODS // MT: a fourth page when a mod's button doesn't fit page 3
-    if (mods::patternEditorOverflowButton(0) != nullptr)
+#if MT_MODS // MT: a fourth page when a mod's button doesn't fit page 3, and for Live
+    if (mods::patternEditorOverflowButton(0) != nullptr || mods::liveOn())
     {
         return 4;
     }

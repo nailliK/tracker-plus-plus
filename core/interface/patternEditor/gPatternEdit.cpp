@@ -1722,7 +1722,7 @@ void cPatternEditor::showActionButtonPage3Labels()
     display.synchronizeRefresh();
 }
 
-#if MT_MODS // MT: page 4, the mods' buttons past page 3's five
+#if MT_MODS // MT: page 4, the mods' buttons past page 3's five, and Live
 void cPatternEditor::showActionButtonPage4Labels()
 {
     for (uint8_t i = 0; i < 7; i++)
@@ -1755,6 +1755,21 @@ void cPatternEditor::showActionButtonPage4Labels()
         }
         showModButton(i, button);
     }
+
+#if MT_HAS_LIVE // MT: in edit mode or not
+    if (mods::liveOn())
+    {
+        const uint8_t i = mods::kPatternLiveSlot;
+        display.setControlText(label[i], "Live");
+        display.setControlColors(label[i], display.getTheme().activeButtonLabelsColors);
+        display.setControlData(label[i], &labelDataGreen);
+        display.setControlValue(label[i], 0);
+        display.setControlStyle(label[i],
+                                controlStyleCenterX | controlStyleCenterY | controlStyleFont3 | controlStyleShow |
+                                  (display.getTheme().patternEditorBottomButtonsLines ? controlStyleSpecialFx : 0));
+        display.refreshControl(label[i]);
+    }
+#endif
 
     labelDataMore.dotIndicator.current = 3;
 

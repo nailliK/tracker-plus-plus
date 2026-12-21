@@ -136,6 +136,7 @@ void turnOn(void* arg)
 {
     Parts& p = *static_cast<Parts*>(arg);
     startRuntime(p); // empty: no pattern of the last time
+    p.host.forgetSources();
     p.overloadToldMs = p.runtime.nowMs() - kOverloadEveryMs;
     p.server.liveChanged(true);
 }
@@ -264,6 +265,35 @@ void noteTime(UpdateTimes& t, uint32_t now, uint32_t us)
     t.current = us > t.current ? us : t.current;
 }
 
+uint8_t percent(int used, int all)
+{
+    return static_cast<uint8_t>(used >= all ? 100 : (used * 100 + all - 1) / all); // rounded up: 0 is nothing at all
+}
+
+void noteUsage(Parts& p, uint32_t now, uint32_t us)
+{
+    Usage& u = p.usage;
+    u.busyUs += us;
+    const uint32_t loadUs = now - u.loadFromUs;
+    if (loadUs >= 1000000)
+    {
+        const uint32_t load = u.busyUs / (loadUs / 100);
+        u.load = static_cast<uint8_t>(load < 100 ? load : 100);
+        u.loadFromUs = now;
+        u.busyUs = 0;
+        p.server.setLoad(u.load);
+    }
+    const uint8_t events = percent(tc::engineHighWater(), tc::kEventArena);
+    const uint8_t controls = percent(tc::engineCtlHighWater(), tc::kCtlPool);
+    u.memory = events > controls ? events : controls;
+    if (now - u.memoryFromUs >= 2000000)
+    {
+        u.memoryBefore = u.memory;
+        u.memoryFromUs = now;
+        tc::engineResetStats();
+    }
+}
+
 } // namespace
 
 bool wantsUpdate()
@@ -299,6 +329,7 @@ void update()
     {
         const uint32_t now = microsNow();
         noteTime(job.parts->times, now, now - started);
+        noteUsage(*job.parts, now, now - started);
     }
     port::afterPass();
 }

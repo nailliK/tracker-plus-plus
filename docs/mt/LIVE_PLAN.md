@@ -79,6 +79,13 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
   bytes that wait for the server, 1,024 B, and for the computer, 2,048 B, a console line, `.noinit`); DTCM 8 B
   (4,208 B to 4,200 B free, floor 4,096 B); ITCM the same. The server is read, polled and sent in Live mode's pass, on
   its own stack, and takes no new request once 2 ms of the pass are gone.
+* The screen (Task 20, `liveScreen.*`): flash 3,896 B; SDRAM 1,440 B (what is shown, and the last reading); DTCM 8 B
+  (4,200 B to 4,192 B free, floor 4,096 B: the screen's object); ITCM the same; `sizeof(Parts)` grows by the last
+  instrument of each pattern and the load and memory figures, in the same block. A frame with 16 rows in use and the
+  longest names is 4,508 B of the 8,172 B that a frame's controls may take (screen_rig.py). The screen is read ten
+  times a second, only while it is open, and drawn when something in it changed.
+  * Load is the share of the last second that the main-loop passes took, with the interrupts that came in between; the
+    interrupt's own part (the clock and the notes) isn't in it. The editor's `status` gives the same figure.
 * The serial port in release builds (Task 7): `-DENABLE_DEV_CONSOLE` is on in the Tracker+ mods builds
   (platforms/imx/makefile and core/makefile; not with `MT_NO_MODS`, so the plain-CE reference has none).
   The port is still turned on only by `/.develop`; without it the USB descriptors are as before

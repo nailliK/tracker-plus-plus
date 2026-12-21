@@ -264,6 +264,7 @@ const SampleControls* startingNote()
 void Host::start(const tl::NoteStart& n)
 {
     counts.starts++;
+    sources[n.slot] = static_cast<uint8_t>(n.synth ? kFirstSynth + n.target : kFirstSample + n.e->chan);
     if (n.synth)
     {
         startSynth(n);
@@ -271,6 +272,14 @@ void Host::start(const tl::NoteStart& n)
     else
     {
         startSample(n);
+    }
+}
+
+void Host::forgetSources()
+{
+    for (volatile uint8_t& s : sources)
+    {
+        s = kNoSource;
     }
 }
 

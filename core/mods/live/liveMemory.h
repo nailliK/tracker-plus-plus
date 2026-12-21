@@ -48,6 +48,19 @@ struct UpdateTimes
     uint32_t current, last;
 };
 
+// What the engine uses, for the screen and the editor. Load: the share of the time that Live mode's main-loop passes
+// took, in the last whole second. Memory: the fullest that the engine's store for one query got (its events or their
+// controls), of this 2 s and the 2 s before.
+struct Usage
+{
+    uint32_t loadFromUs, busyUs;
+    uint32_t memoryFromUs;
+    uint8_t load, memory, memoryBefore; // percent
+
+    int loadPercent() const { return load; }
+    int memoryPercent() const { return memory > memoryBefore ? memory : memoryBefore; }
+};
+
 // Live mode's state that no audio block needs, and the engine, as one object.
 struct Parts
 {
@@ -56,6 +69,7 @@ struct Parts
     Host host;
     SelfTestReport report;
     UpdateTimes times;
+    Usage usage;
     uint32_t overloadToldMs; // Runtime::nowMs() of the last overload warning
 };
 

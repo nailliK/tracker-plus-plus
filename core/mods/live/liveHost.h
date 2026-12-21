@@ -64,6 +64,14 @@ class Host final : public tl::LiveHost, public tl::VoiceSink
     void warnIgnored(tl::Server& server, uint32_t nowMs); // main loop: the controls that did nothing
     const SampleControls* startingControls() const { return starting; }
 
+    // What pattern `slot` played last, for the screen (main loop): kNoSource, kFirstSample + the instrument, or
+    // kFirstSynth + the synth.
+    static constexpr uint8_t kNoSource = 0;
+    static constexpr uint8_t kFirstSample = 1;
+    static constexpr uint8_t kFirstSynth = kFirstSample + kSampleInstrumentsCount;
+    uint8_t lastSource(int slot) const { return sources[slot]; }
+    void forgetSources(); // main loop, while no note can start
+
     struct Counts
     {
         uint32_t starts, stops, drops, allOffs;
@@ -112,6 +120,7 @@ class Host final : public tl::LiveHost, public tl::VoiceSink
     const SampleControls* starting;
     SynthNote synthNotes[kSynthInstrumentsCount][kVoices];
     int synthNotesOn;                    // of them, those with `on`
+    volatile uint8_t sources[tc::kSlots]; // written by the interrupt, a byte a note
     uint32_t ignored[tc::kSlots];        // bits: tc::TMod, since the last warnIgnored()
     uint32_t ignoredToldMs[tc::kSlots];
     bool ignoredTold[tc::kSlots];

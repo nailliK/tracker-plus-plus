@@ -227,8 +227,13 @@ def jobs_for(args, projects):
                         # the host's notes, on LV1 (make_live_test_projects.py)
                         "notes", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
                         "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
-                        "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_failed"):
+                        "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_failed",
+                        "screen", "screen_states", "screen_leave", "screen_failed", "screen_full"):
             jobs.append(live_job(f"live {section.replace('_', ' ')}", section, project=Path(args.project)))
+        # page 4 of the Pattern screen's buttons: the mods' sixth button, and Live's own place
+        for name, part in (("pattern page 4", "mods"), ("live pattern page 4", "live")):
+            jobs.append(Job(name, e / "test_patternpage4.py", mods, args.project, part,
+                            inputs=[mods, Path(args.project)]))
         jobs.append(Job("send leak", e / "test_send_leak.py", mods, ref, projects["held"],
                         inputs=[mods, ref, projects["held"]]))
         # Resample's Trk Audio on the real boot: the recorder's gates against normal playback, the

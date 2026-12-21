@@ -1,8 +1,8 @@
 // Modular-Trackular mods. SPDX-License-Identifier: MIT
 //
-// Mods' buttons on the Pattern screen. Page 3 of the bottom bar has free buttons, and a
-// page 4 holds the overflow; the buttons of the mods that are on take them in list order, so a button's place depends
-// on which mods are on. They work in edit mode, like the other editing buttons, and are
+// Mods' buttons on the Pattern screen. Page 3 of the bottom bar has free buttons, and a page 4 holds the overflow
+// and Live mode's button; the buttons of the mods that are on take them in list order, so a button's place depends
+// on which mods are on (Live's doesn't). They work in edit mode, like the other editing buttons, and are
 // greyed out otherwise. A button with a hold function works in every mode, like Name.
 
 #ifndef MODS_MODSPATTERNBUTTONS_H_
@@ -27,9 +27,12 @@ struct PatternButton
 // Page 3's free buttons: CE binds 0 and 1 (Name) and 7 (More).
 constexpr uint8_t kPatternButtonFirst = 2;
 constexpr uint8_t kPatternButtonSlots = 5;
-// Page 4's: the buttons past page 3's five, from button 0 up to CE's More. The page exists only when
-// there is one.
-constexpr uint8_t kPatternOverflowSlots = 7;
+// Page 4's: the buttons past page 3's five, from button 0 up to Live. The page exists when there is one of them, or
+// while Live mode's switch is on.
+constexpr uint8_t kPatternOverflowSlots = 6;
+// Page 4's button left of CE's More: always Live's place, whatever other mods are on, and empty while its switch is
+// off. Not in the list: Live mode is device-wide (liveOn(), not on()) and its button works in every mode.
+constexpr uint8_t kPatternLiveSlot = 6;
 
 // The n-th button of the list whose mod is on, or nullptr past the last. An entry with
 // neither function is skipped, so a list is never empty in a build without its mods.

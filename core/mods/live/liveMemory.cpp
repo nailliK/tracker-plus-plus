@@ -48,6 +48,7 @@ Parts* construct()
         made = new (block + kGuardBytes + kStackBytes) Parts;
         memset(&made->report, 0, sizeof(made->report));
         memset(&made->times, 0, sizeof(made->times));
+        memset(&made->usage, 0, sizeof(made->usage));
     }
     return made;
 }

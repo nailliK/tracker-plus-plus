@@ -4,8 +4,8 @@ A small text editor for the terminal, for playing [TidalCycles](https://tidalcyc
 Tracker+ over USB. You write a pattern, press a key, and it plays. Change it and press the key again: the new version
 takes over at the next cycle. A mistake in the text never stops what is playing.
 
-**For now there is nothing to hear.** The firmware for the Tracker+ that this needs doesn't exist yet. The editor plays a
-simulated Tracker, which follows your patterns, with lit steps and all, but makes no sound.
+To hear it you need a Tracker+ with this repository's firmware: see [On the Tracker+](#on-the-tracker). Without one, the
+editor plays a simulated Tracker, which follows your patterns, with lit steps and all, but makes no sound.
 
 You don't need to install TidalCycles, Haskell or SuperCollider.
 
@@ -30,7 +30,7 @@ would sound. Now change the `4` to an `8` and press `^E` again. `^K` stops every
 | Start with | |
 |---|---|
 | `uv run tracker-live --sim set1.tidal` | open a file, or begin a new one with that name |
-| `uv run tracker-live set1.tidal` | look for a real Tracker, for when there is firmware |
+| `uv run tracker-live set1.tidal` | play on a Tracker+ in Live mode, which it finds by itself |
 | `uv run tracker-live --port PATH set1.tidal` | use this serial port |
 
 To start it in the folder where your sets are, say where tracker-live is, with the path of this folder:
@@ -195,15 +195,16 @@ both.
 
 ## On the Tracker+
 
-The firmware for this is still being made, and Live mode can't be started on a Tracker+ yet. The editor is ready for it.
-Two things on the Tracker+ are there already:
+Live mode is a mod of this repository's firmware. [Its page](../docs/mods/live.md) has pictures of every step.
 
 1. Put an empty file `/.develop` on the card. It turns on the serial port over USB, which the editor needs. The editor
    finds the Tracker+ by itself, without `--port`.
 2. Switch on Live mode in Config → Mods.
+3. On the Pattern screen press More until Live shows, just left of it, and press it. On the screen that opens, press the
+   button under Live. It says On.
+4. Press Play on the Tracker.
 
-Live mode itself will be started with a button on one of the More pages of the Pattern screen, which is not built yet.
-While it is off, the editor says `Live mode is off on the Tracker`, and goes on by itself when it is switched on.
+While Live is off, the editor says `Live mode is off on the Tracker`, and goes on by itself when it is switched on.
 
 The Tracker+ plays your patterns with its own project:
 
@@ -211,6 +212,7 @@ The Tracker+ plays your patterns with its own project:
   shown as `… queued`.
 - **`d1` plays on track 1, `d2` on track 2** and so on. A slot without a track is shown as `×`.
 - **The synths are the project's.** A `synth` line is refused with `Live mode plays the project's synths; set them up on the Tracker.`
+- **On those synths `pan`, `room`, `delay` and the macros do nothing**, unlike on the simulated Tracker's. The editor says so.
 
 When the Tracker changes its USB mode, the editor says so, lets go of the port, and connects again when it is back.
 
