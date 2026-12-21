@@ -1,0 +1,10 @@
+-- one
+-- two
+d1 $ s "bd"
+  -- inner comment
+  # speed 2
+
+-- orphan comment
+
+   -- indented comment
+d2 $ s "sn"

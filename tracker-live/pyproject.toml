@@ -1,0 +1,37 @@
+[project]
+name = "tracker-live"
+version = "0.1.0"
+description = "Nano-style terminal editor for live coding Tidal patterns on a Polyend Tracker+"
+requires-python = ">=3.13,<3.14"
+license = "GPL-3.0-or-later"
+dependencies = [
+    "textual>=8.2.8,<9",
+    "pyserial>=3.5,<4",
+]
+
+[project.scripts]
+tracker-live = "tracker_live.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9,<10",
+    "pytest-asyncio>=1.5,<2",
+    "pytest-xdist==3.8.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tracker_live"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = [
+    "project(text): the simulator runs with this project file",
+    "seeds(count): the test has a random `seed`, of so many; see --all-seeds",
+    "faults(text, ...): the test causes errors that the editor logs, each with one of these texts",
+]

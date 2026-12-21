@@ -1,0 +1,9 @@
+-- basic
+d1 $ s "bd*2"
+
+-- snare
+d2 $ s "sn"
+   # speed 2
+d3 $ s "hh"
+setcps 0.5
+hush

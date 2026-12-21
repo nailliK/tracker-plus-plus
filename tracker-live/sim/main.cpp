@@ -1,0 +1,426 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// tracker-sim: a Tracker without sound, on a virtual serial port. One thread, one loop: what comes in,
+// the audio blocks that are due by the clock, what goes out. Nothing in it waits for a host.
+#include <errno.h>
+#include <fcntl.h>
+#include <getopt.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <deque>
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "project.h"
+#include "pty.h"
+#include "runtime.h"
+#include "server.h"
+
+namespace tl {
+namespace {
+
+constexpr char kUsage[] =
+    "usage: tracker-sim [options]\n"
+    "\n"
+    "Prints `port <path>` once it is ready (and again after --drop-after). Ends at SIGINT or\n"
+    "SIGTERM. Ignores its standard input, except with --exit-with-stdin.\n"
+    "\n"
+    "  --project FILE       instruments, patches, tracks (default: built in, sim/default.project)\n"
+    "  --link PATH          also make PATH a symbolic link to the port; replaces a link, nothing else\n"
+    "  --notes FILE|-       write every note as it would play:\n"
+    "                       <ms> d<N> sample|synth <track or synth> <name> note=<n> vel=<v> dur=<ms> [mod=value ...]\n"
+    "                       ms: the device clock. dur 0: plays out. vel 255: the instrument's own volume\n"
+    "  --reply-delay MS     take every request MS later, except `hello`: at once, or right after the\n"
+    "                       requests that still wait (a `hello` line that arrives in pieces is delayed)\n"
+    "  --drop-after SECONDS once, pull the cable; plug it in again a second later\n"
+    "  --cps N              the tempo at the start, as `setcps N` would set it (default 0.575)\n"
+    "  --load-time MS       how long a patch takes to load (default 300)\n"
+    "  --fail-load NAME     loading this patch (or engine/patch) fails\n"
+    "  --noise              log lines between the messages\n"
+    "  --proto N            speak version N of the protocol only\n"
+    "  --exit-with-stdin    end when standard input is closed: for a program that starts the simulator\n"
+    "                       and holds a pipe to it, so that it goes away with that program\n";
+
+struct Options {
+    std::string project, link, notes, failLoad;
+    const char* cps = nullptr;
+    int replyDelayMs = 0, dropAfterS = -1, loadMs = 300, proto = 1;
+    bool noise = false, exitWithStdin = false;
+};
+
+volatile sig_atomic_t gStop = 0;
+void onSignal(int) { gStop = 1; }
+
+int64_t nowUs() {
+    using namespace std::chrono;
+    return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+// ---- the note log ------------------------------------------------------------------------------
+
+const char* modName(tc::TMod m) {
+    static const char* const kNames[] = {"none",      "slice", "finetune", "cutoff",   "hcutoff", "bandf",     "pan",
+                                         "begin",     "end",   "reverse",  "resonance", "release", "attack",    "drive",
+                                         "crush",     "room",  "delay",    "cc",       "bend",    "size",      "delaytime",
+                                         "delayfeedback", "program", "touch", "macro1", "macro2",  "macro3",    "macro4",
+                                         "macro5",    "macro6"};
+    static_assert(sizeof kNames / sizeof kNames[0] == (size_t)tc::TMod::Count, "a name for every one");
+    return kNames[(int)m];
+}
+
+uint32_t samplesToMs(int64_t samples) { return (uint32_t)(samples * 17 / 750); }  // at 750000/17 Hz
+
+// Also keeps the samples that end by themselves, and for how long they play.
+class Player : public VoiceSink {
+public:
+    void init(const ProjectHost* host, int logFd) { host_ = host, logFd_ = logFd; }
+
+    void start(const NoteStart& n) override {
+        if (!n.synth && n.e->dur == 0 && n.e->chan < host_->instrumentCount()) {
+            const uint32_t lengthMs = host_->project().instruments[n.e->chan].lengthMs;
+            ringing_.push_back({n.id, n.e->block + (uint32_t)((uint64_t)lengthMs * 750 / 17 / tc::kBlockSamples)});
+        }
+        if (logFd_ >= 0) log(n);
+    }
+    void stop(bool, int, uint32_t id) override {
+        for (size_t i = 0; i < ringing_.size(); i++)
+            if (ringing_[i].id == id) {
+                ringing_.erase(ringing_.begin() + (long)i);
+                return;
+            }
+    }
+    void dropped(int, char) override {}
+
+    // Main loop, after tick(): the samples that are over.
+    void finish(Runtime& runtime, uint32_t block) {
+        for (size_t i = 0; i < ringing_.size();) {
+            if ((int32_t)(block - ringing_[i].endBlock) < 0) {
+                i++;
+                continue;
+            }
+            const uint32_t id = ringing_[i].id;
+            ringing_.erase(ringing_.begin() + (long)i);
+            runtime.finished(id);
+        }
+    }
+
+private:
+    struct Ringing {
+        uint32_t id, endBlock;
+    };
+
+    void log(const NoteStart& n) {
+        const tc::Entry& e = *n.e;
+        char name[16] = "";
+        if (n.synth) snprintf(name, sizeof name, "%s", host_->synth(n.target).name);
+        else tc::sampleToken(host_->instrument(e.chan).name, name, sizeof name);
+        char line[512];  // room for every mod there can be
+        int len = snprintf(line, sizeof line, "%u d%d %s %d %s note=%d vel=%d dur=%u",
+                           (unsigned)samplesToMs((int64_t)e.block * tc::kBlockSamples + e.offset), n.slot + 1,
+                           n.synth ? "synth" : "sample", n.target + 1, name, e.note, e.vel, (unsigned)samplesToMs(e.dur));
+        for (int i = 0; i < e.nmods; i++) {
+            const tc::TMod m = (tc::TMod)e.modId[i];
+            const int value = m == tc::TMod::FineTune ? (int16_t)e.modVal[i] : e.modVal[i];
+            len += snprintf(line + len, sizeof line - (size_t)len, " %s=%d", modName(m), value);
+        }
+        line[len++] = '\n';
+        // A pipe nobody reads must not hold up the music: a pipe that can be written to has room for a line.
+        pollfd p{logFd_, POLLOUT, 0};
+        if (::poll(&p, 1, 0) != 1 || !(p.revents & POLLOUT)) return;
+        if (::write(logFd_, line, (size_t)len) < 0) logFd_ = -1;
+    }
+
+    const ProjectHost* host_ = nullptr;
+    int logFd_ = -1;
+    std::vector<Ringing> ringing_;
+};
+
+// ---- the simulator -------------------------------------------------------------------------------
+
+class Simulator {
+public:
+    Simulator(const Options& options, const Project& project, int notesFd) : options_(options) {
+        host_.init(project, (uint32_t)options.loadMs, options.failLoad);
+        player_.init(&host_, notesFd);
+        runtime_.init(&host_, &player_, &server_, project.tracks);
+        runtime_.setSynthBudget(project.budget);
+        server_.init(&runtime_, &host_, DeviceInfo{"tracker-sim", "0.1", project.tracks, options.proto});
+    }
+
+    // As `setcps` does. False if it takes no such tempo.
+    bool setTempo(const std::string& cps) {
+        const std::string text = "setcps " + cps;
+        return cps.find_first_not_of("0123456789.") == std::string::npos && runtime_.eval(text.c_str(), (int)text.size()).ok;
+    }
+
+    bool plugIn(std::string& error) {
+        if (!port_.open(error)) return false;
+        if (!options_.link.empty() && !makeLink(options_.link, port_.path(), error)) {
+            port_.close();
+            return false;
+        }
+        printf("port %s\n", port_.path().c_str());
+        fflush(stdout);
+        return true;
+    }
+    void unplug() {
+        if (!port_.isOpen()) return;
+        if (!options_.link.empty()) removeLink(options_.link, port_.path());
+        port_.close();
+    }
+
+    // Until it is told to stop. False, and `error`, if it can't go on.
+    bool run(std::string& error) {
+        startUs_ = loadFromUs_ = nowUs();
+        const int64_t dropUs = options_.dropAfterS < 0 ? -1 : startUs_ + options_.dropAfterS * 1000000LL;
+        bool dropped = false;
+        while (!gStop && wait()) {
+            const int64_t us = nowUs();
+            if (dropUs >= 0 && us >= dropUs && !dropped) {
+                unplug();
+                dropped = true;
+            }
+            if (dropped && !port_.isOpen() && us >= dropUs + 1000000 && !plugIn(error)) return false;
+            const uint32_t ms = (uint32_t)(us / 1000);
+            host_.update(runtime_, ms);
+            takeInput(ms);
+            server_.poll(ms);
+            play(us);
+            runtime_.update();
+            sendOutput(ms);
+            measure(us);
+        }
+        return true;
+    }
+
+private:
+    struct Chunk {
+        uint32_t dueMs;
+        std::string bytes;
+    };
+    static constexpr size_t kMostInput = 8192;
+
+    // Up to 1 ms, less if something comes in. False when standard input has ended,
+    // with --exit-with-stdin.
+    bool wait() {
+        pollfd p[2] = {{options_.exitWithStdin ? STDIN_FILENO : -1, POLLIN, 0}, {port_.fd(), POLLIN, 0}};
+        // a port nobody has open is always ready, and one that isn't read may stay so
+        if (::poll(p, present_ && inputSize_ < kMostInput ? 2 : 1, 1) <= 0 || !p[0].revents) return true;
+        char ignored[256];
+        const ssize_t n = ::read(STDIN_FILENO, ignored, sizeof ignored);
+        return n > 0 || (n < 0 && errno == EINTR);
+    }
+
+    // Does it start with a whole `hello` line?
+    static bool isHello(const std::string& bytes) {
+        const size_t digits = bytes.find_first_not_of("0123456789");
+        return digits != std::string::npos && bytes.compare(digits, 7, " hello ") == 0 && bytes.find('\n') != std::string::npos;
+    }
+
+    void takeInput(uint32_t ms) {
+        const bool now = port_.clientPresent();
+        if (now && !present_) {
+            input_.clear();
+            inputSize_ = 0;
+            output_.clear();
+            atLineStart_ = true;
+            server_.connected();
+        }
+        present_ = now;
+        char buf[4096];
+        // also with nobody there: the last one may have written something before it left
+        const int n = inputSize_ < kMostInput ? port_.read(buf, sizeof buf) : 0;
+        if (n > 0) {
+            std::string bytes(buf, (size_t)n);
+            inputSize_ += bytes.size();
+            while (isHello(bytes)) {
+                const size_t size = bytes.find('\n') + 1;
+                input_.push_back({ms, bytes.substr(0, size)});
+                bytes.erase(0, size);
+            }
+            if (!bytes.empty()) input_.push_back({ms + (uint32_t)options_.replyDelayMs, bytes});
+        }
+        while (!input_.empty() && (int32_t)(ms - input_.front().dueMs) >= 0) {
+            std::string& bytes = input_.front().bytes;
+            const int taken = server_.receive((const uint8_t*)bytes.data(), (int)bytes.size(), ms);
+            inputSize_ -= (size_t)taken;
+            bytes.erase(0, (size_t)taken);
+            if (!bytes.empty()) return;  // no room for replies
+            input_.pop_front();
+        }
+    }
+
+    void play(int64_t us) {
+        int64_t due = (us - startUs_) * 750000 / 17 / tc::kBlockSamples / 1000000;
+        if (due - played_ > kSecondOfBlocks) {  // the Mac slept, say
+            startUs_ += (due - played_) * 1000000 * 17 * tc::kBlockSamples / 750000;
+            due = played_;
+        }
+        for (; played_ < due; played_++) {
+            runtime_.tick();
+            player_.finish(runtime_, (uint32_t)played_);
+            runtime_.update();
+        }
+    }
+
+    void sendOutput(uint32_t ms) {
+        if (!present_) return;
+        for (;;) {
+            if (output_.empty()) {
+                uint8_t buf[Server::kMaxLine];
+                const int n = server_.send(buf, sizeof buf);
+                output_.assign((const char*)buf, (size_t)n);
+                if (atLineStart_ && options_.noise && ms - noiseMs_ >= kNoiseEveryMs) {
+                    output_.insert(0, noise());
+                    noiseMs_ = ms;
+                }
+                if (output_.empty()) return;
+                atLineStart_ = output_.back() == '\n';
+            }
+            const int n = port_.write(output_.data(), (int)output_.size());
+            output_.erase(0, (size_t)n);
+            if (!output_.empty()) return;
+        }
+    }
+
+    const char* noise() {
+        static const char* const kNoise[] = {"[usb] 64 bytes in, 0 errors\n", "sd: read \"Glass Pad\n", "\n", "@\n", "@! \n",
+                                             "@1\n", "@7 okay cps=1\n", "@! slot slot=1 state=\"\n", "\xff\xfe boot\r\n"};
+        return kNoise[noiseCount_++ % (sizeof kNoise / sizeof kNoise[0])];
+    }
+
+    // The share of the last second that the loop was at work.
+    void measure(int64_t passStartUs) {
+        const int64_t now = nowUs();
+        busyUs_ += now - passStartUs;
+        if (now - loadFromUs_ < 1000000) return;
+        server_.setLoad((int)(busyUs_ * 100 / (now - loadFromUs_)));
+        loadFromUs_ = now;
+        busyUs_ = 0;
+    }
+
+    static constexpr int64_t kSecondOfBlocks = 750000 / 17 / tc::kBlockSamples;
+    static constexpr uint32_t kNoiseEveryMs = 10;
+
+    const Options options_;
+    ProjectHost host_;
+    Player player_;
+    Runtime runtime_;
+    Server server_;
+    VirtualPort port_;
+    bool present_ = false;
+    std::deque<Chunk> input_;  // came in, not taken by the server yet
+    size_t inputSize_ = 0;
+    std::string output_;       // from the server, not written yet
+    bool atLineStart_ = true;
+    uint32_t noiseMs_ = 0;
+    size_t noiseCount_ = 0;
+    int64_t startUs_ = 0, played_ = 0;  // when block 0 was due; blocks played
+    int64_t loadFromUs_ = 0, busyUs_ = 0;
+};
+
+// ---- the command line -------------------------------------------------------------------------------
+
+bool parseOptions(int argc, char** argv, Options& o, std::string& error) {
+    enum { kProject = 1, kLink, kNotes, kReplyDelay, kDropAfter, kLoadTime, kFailLoad, kNoise, kProto, kExitWithStdin, kCps, kHelp };
+    static const option kOptions[] = {
+        {"project", required_argument, nullptr, kProject},        {"link", required_argument, nullptr, kLink},
+        {"notes", required_argument, nullptr, kNotes},            {"reply-delay", required_argument, nullptr, kReplyDelay},
+        {"drop-after", required_argument, nullptr, kDropAfter},   {"load-time", required_argument, nullptr, kLoadTime},
+        {"fail-load", required_argument, nullptr, kFailLoad},     {"noise", no_argument, nullptr, kNoise},
+        {"proto", required_argument, nullptr, kProto},            {"exit-with-stdin", no_argument, nullptr, kExitWithStdin},
+        {"cps", required_argument, nullptr, kCps},                {"help", no_argument, nullptr, kHelp},
+        {nullptr, 0, nullptr, 0},
+    };
+    int which = 0;
+    const auto number = [&](int& out) {
+        char* end = nullptr;
+        errno = 0;
+        const long n = strtol(optarg, &end, 10);
+        if (end != optarg && !*end && !errno && n >= 0 && n <= 1000000) {
+            out = (int)n;
+            return true;
+        }
+        error = std::string("--") + kOptions[which].name + " takes a number, not '" + optarg + "'";
+        return false;
+    };
+    for (int c; (c = getopt_long(argc, argv, "", kOptions, &which)) != -1;) {
+        switch (c) {
+            case kProject: o.project = optarg; break;
+            case kLink: o.link = optarg; break;
+            case kNotes: o.notes = optarg; break;
+            case kReplyDelay: if (!number(o.replyDelayMs)) return false; break;
+            case kDropAfter: if (!number(o.dropAfterS)) return false; break;
+            case kLoadTime: if (!number(o.loadMs)) return false; break;
+            case kFailLoad: o.failLoad = optarg; break;
+            case kNoise: o.noise = true; break;
+            case kProto: if (!number(o.proto)) return false; break;
+            case kExitWithStdin: o.exitWithStdin = true; break;
+            case kCps: o.cps = optarg; break;
+            case kHelp: printf("%s", kUsage); exit(0);
+            default: error = "see tracker-sim --help"; return false;  // getopt said what is wrong
+        }
+    }
+    if (optind < argc) {
+        error = std::string("unexpected '") + argv[optind] + "'";
+        return false;
+    }
+    return true;
+}
+
+bool readProject(const std::string& path, Project& out, std::string& error) {
+    if (path.empty()) return parseProject(defaultProject(), "sim/default.project", out, error);
+    std::ifstream file(path);
+    std::stringstream text;
+    if (!file || !(text << file.rdbuf())) {
+        error = "can't read " + path;
+        return false;
+    }
+    return parseProject(text.str(), path, out, error);
+}
+
+int fail(const std::string& error) {
+    fprintf(stderr, "tracker-sim: %s\n", error.c_str());
+    return 1;
+}
+
+int run(int argc, char** argv) {
+    Options options;
+    Project project;
+    std::string error;
+    if (!parseOptions(argc, argv, options, error) || !readProject(options.project, project, error)) return fail(error);
+    if (!options.failLoad.empty() && findPatches(project, options.failLoad).empty())
+        return fail("--fail-load: there is no patch '" + options.failLoad + "'");
+    int notesFd = -1;
+    if (options.notes == "-") notesFd = STDOUT_FILENO;
+    else if (!options.notes.empty()) {
+        notesFd = open(options.notes.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if (notesFd < 0) return fail("can't write " + options.notes + ": " + strerror(errno));
+    }
+
+    struct sigaction stop{};
+    stop.sa_handler = onSignal;
+    for (int s : {SIGINT, SIGTERM, SIGHUP}) sigaction(s, &stop, nullptr);
+    signal(SIGPIPE, SIG_IGN);
+
+    const auto simulator = std::make_unique<Simulator>(options, project, notesFd);  // 1 MB
+    if (options.cps && !simulator->setTempo(options.cps))
+        return fail(std::string("--cps takes 0.01 to 50, not '") + options.cps + "'");
+    bool ok = simulator->plugIn(error);
+    if (ok) ok = simulator->run(error);
+    simulator->unplug();
+    return ok ? 0 : fail(error);
+}
+
+}  // namespace
+}  // namespace tl
+
+int main(int argc, char** argv) { return tl::run(argc, argv); }

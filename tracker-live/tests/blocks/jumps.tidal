@@ -1,0 +1,6 @@
+d1 $ s "bd"
+jumpMod 4 2 $ s "sn"
+jumpIn 3 1 $ s "hh"
+
+jumpMod 2 4
+  $ s "cp"

@@ -1,0 +1,6 @@
+d1 $ s "bd"
+	# speed 2
+	
+	d3	$	s "sn"
+	-- tab comment
+d4 $ s "hh"
