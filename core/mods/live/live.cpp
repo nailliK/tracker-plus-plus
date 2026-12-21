@@ -74,6 +74,20 @@ namespace
 // the audio interrupt only: it nests, and MIDI and USB are not delayed.
 const tc::SchedulerHooks kHooks = { disableAudioInterrupt, enableAudioInterrupt };
 
+// A nudged note that waits, an arp and a roll: with the song silent their timers run past their notes, and the song
+// would come back with a track that waits for ever, or that plays its first note as the old arp or roll. An export
+// plays the song all along (silencesSong's caller): its steps are left alone.
+void resetSongSteps()
+{
+    if (sequencer.isRenderMode())
+    {
+        return;
+    }
+    disableAudioInterrupt();
+    sequencer.resetStepFxForMods();
+    enableAudioInterrupt();
+}
+
 // Live mode stops until the next power-on. The engine's state can't be trusted: the host stops the notes.
 void fail()
 {
@@ -82,6 +96,7 @@ void fail()
     {
         parts->host.allNotesOff();
     }
+    resetSongSteps();
     gSilenceSong = false;
     DevConsole_Printf("live: stopped: its stack overflowed\n");
 }
@@ -214,7 +229,23 @@ bool prepare()
 bool projectLoading()
 {
     const uint8_t operation = newFileManager.getCurrentOperation();
-    return operation == fmOpenProject || operation == fmLoadWorkspaceProject;
+    return operation == fmOpenProject || operation == fmLoadWorkspaceProject || operation == fmImportModFile;
+}
+
+// A file operation that changes instruments one by one, over many passes: the engine and the editor hear of the
+// result, once. Meanwhile Host::startSample refuses an instrument that is gone.
+bool instrumentsChanging()
+{
+    switch (newFileManager.getCurrentOperation())
+    {
+    case fmImportSamplesToWorkspace:
+    case fmCopyInstrumentsInWorkspace:
+    case fmDeleteInstruments:
+    case fmImportSampleFromSampleEditor:
+    case fmSaveRecordedSound:
+    case fmReloadSamples: return true;
+    default: return false;
+    }
 }
 
 void noteTime(UpdateTimes& t, uint32_t now, uint32_t us)
@@ -242,7 +273,7 @@ void update()
         stopForExport();
     }
     Pass job = { memory::parts(), false, 0, 0, takeClockEvents() };
-    if (!projectLoading())
+    if (!projectLoading() && !instrumentsChanging())
     {
         job.changed = job.parts->host.pollProjectChanges(job.tracks, job.voiceTotal);
     }
@@ -263,6 +294,7 @@ bool setLive(bool on)
             gState = State::off; // first: the interrupt starts no further note
             parts->host.allNotesOff();
             run(turnOff, parts);
+            resetSongSteps(); // what an export left meanwhile
             gSilenceSong = false;
         }
         return true;
@@ -277,6 +309,7 @@ bool setLive(bool on)
     }
     // Silent before the open notes stop, so that no step in between leaves one sounding.
     gSilenceSong = true;
+    resetSongSteps();
     sequencer.stopAllOpenNotesForMods();
     if (!run(turnOn, memory::parts()))
     {

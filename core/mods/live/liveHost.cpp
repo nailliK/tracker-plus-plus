@@ -156,9 +156,14 @@ const tl::SynthState& Host::synth(int slot) const
     return synths[slot >= 0 && slot < kSynthInstrumentsCount ? slot : 0];
 }
 
-// As the Song screen's tempo knob (fSongEdit.cpp): the user's own change, saved with the project.
+// As the Song screen's tempo knob (fSongEdit.cpp): the user's own change, saved with the project. A Tempo effect
+// that the song left would hide it, so it ends. An export has the song's own tempo: nothing changes until it is over.
 float Host::setTempo(float bpm)
 {
+    if (sequencer.isRenderMode())
+    {
+        return sequencer.getCurrentTempo();
+    }
     if (!(bpm > Sequencer::MIN_TEMPO)) // NaN too
     {
         bpm = Sequencer::MIN_TEMPO;
@@ -167,7 +172,10 @@ float Host::setTempo(float bpm)
     {
         bpm = Sequencer::MAX_TEMPO;
     }
+    disableAudioInterrupt();
     mtProject.values.globalTempo = bpm;
+    sequencer.endTempoFxForMods();
+    enableAudioInterrupt();
     newFileManager.setProjectStructChanged();
     return sequencer.getCurrentTempo();
 }

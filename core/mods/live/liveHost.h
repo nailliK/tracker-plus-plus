@@ -4,8 +4,8 @@
 // The engine's view of the Tracker: the open project's sample instruments, its synths and its tempo
 // (main loop), and where its notes go (tl::VoiceSink, audio interrupt).
 //
-// The engine sees a copy of the project's names, kinds and voices, never mtProject itself, so they change
-// only between two of its calls, and it is told (pollProjectChanges).
+// The engine sees a copy of the project's names, kinds and voices, so they change only between two of its calls,
+// and it is told (pollProjectChanges). An instrument's volume (volumeStep) and the tempo are read from mtProject.
 
 #ifndef MODS_LIVE_LIVEHOST_H_
 #define MODS_LIVE_LIVEHOST_H_

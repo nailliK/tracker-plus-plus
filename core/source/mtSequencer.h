@@ -655,8 +655,18 @@ class Sequencer
 #if MT_HAS_RESAMPLE || MT_HAS_LIVE // MT: for mods::resample's track rule and mods::live, the mute CE's own rule reads
     uint8_t trackMutedForMods(uint8_t track) { return isTrackEngineMuted(track); }
 #endif
-#if MT_HAS_LIVE // MT: for mods::live, which stops the song's notes when it starts
+#if MT_HAS_LIVE // MT: for mods::live, which stops the song's notes when it starts, and gives the song back clean
     void stopAllOpenNotesForMods() { stopAllOpenNotes(); }
+    void resetStepFxForMods() // what a step leaves for later ones; the audio interrupt masked
+    {
+        for (strPlayer::strPlayerTrack& track : player.track)
+        {
+            track.roll.reset();
+            track.arp.reset();
+            track.micromove.reset();
+        }
+    }
+    void endTempoFxForMods() { player.tempoFx.isActive = 0; } // a Stop effect that waits (stopAfterCurrentStep) stays
     bool synthsMutedForMods() const { return synthsMuteState == MuteState::kMuted; }
 #endif
 

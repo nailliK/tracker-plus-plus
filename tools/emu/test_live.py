@@ -69,6 +69,10 @@ mute: a muted sample track, a synth track muted while its note sounds (note-off 
 finished: a one-shot's end is reported once, by its own id; a loop's never.
 instrument_replaced, track_mode_lowered, synth_off: no note to an empty instrument, a hidden track, a synth without voices.
 lit: the events of `lit on`.
+carried_nudge, carried_arp, carried_roll: the song after Live off, note for note as without Live, with one under way when Live came on;
+  the same with the audio interrupt fired inside setLive.
+tempo_effect: setcps ends the song's Tempo effect; during an export it changes nothing.
+library_once: an import or delete of many instruments gives the editor one library event, at its end.
 colours_live, colours_song: compared as sound, sample by sample: the song's effects left on a track against Live's notes,
   and Live's controls, held note and release against the song after Live off.
 export: also cuts Live's held sample and synth releases before the first rendered block.
@@ -738,7 +742,7 @@ def switch(axf: Path, project: Path) -> None:
     check(q.transport_now() == running, "the transport untouched")
     check(q.counts()["allOffs"] == offs + 1, "every live note was stopped")
     check("@! live on=0" in q.received(), "the event live on=0")
-    check("state=stopped" in q.ask("hello 2") or "code=off" in q.ask("status"), "status with Live off: err code=off")
+    check(" err code=off" in q.ask("status"), "status with Live off: err code=off")
     q.step(20)
     check(q.files() == files, "no project file changed")
     after = q.project()
@@ -771,13 +775,28 @@ def switch(axf: Path, project: Path) -> None:
     m.write(at + named, b"Funky")
     q.step(2)
 
+    # synth 1's voices, as the instrument editor writes them: 0, and as they were
+    voices = m.addr("mtProject") + SYNTH_PARTS_AT + gdb_int(q, "&((SynthPartSettings*)0)->voiceCount")
+    had = m.r32(voices)
+    before = len([ln for ln in q.ask("list synths").splitlines() if " item" in ln])
+    check(had > 0, f"synth 1 has voices ({had})")
+    for count, listed in ((0, before - 1), (had, before)):
+        kinds.update(instrumentsChanged=0, synthsChanged=0)
+        q.received()
+        m.write(voices, struct.pack("<i", count))
+        q.step(3)
+        check(kinds["synthsChanged"] == 1 and q.received().count("@! library") == 1, f"synth 1 to {count} voices: the engine and the "
+              f"editor are told once ({kinds})")
+        now = [ln for ln in q.ask("list synths").splitlines() if " item" in ln]
+        check(len(now) == listed, f"list synths has {listed} ({len(now)})")
+
     reply = q.ask("eval", "setcps 1")
     tempo = m.call(m.addr("_ZN9Sequencer15getCurrentTempoEv"), m.addr("sequencer"))
     tempo = struct.unpack("<f", struct.pack("<I", m.uc.reg_read(UC_ARM_REG_S0)))[0]
     check(" cps=1" in reply and tempo == 240.0, f"setcps 1 sets the project's tempo to 240 BPM ({reply}, {tempo})")
     reply = q.ask("eval", "setcps 9")
     print("setcps 9:", reply)
-    check(" ok" not in reply or "cps=3.3333" in reply, "a tempo over 800 BPM is held to it or refused")
+    check(" ok cps=3.3333" in reply and q.bpm() == 800.0, f"a tempo over 800 BPM is held to it ({q.bpm()})")
 
     # refusals
     check(q.set_live(False), "off")
@@ -1462,6 +1481,7 @@ SYNTH1 = 64                     # an instrument number in the song: synth 1
 FX_TEMPO, FX_PAN, FX_REVERSE, FX_LOWPASS, FX_HIGHPASS, FX_SLICE, FX_BITS = 15, 31, 26, 27, 28, 25, 39
 FX_ARP, FX_CHORD, FX_ROLL = 21, 14, 3
 INSTRUMENT_BYTES, DELAY_SEND_AT, REVERB_SEND_AT = 372, 0x106, 0x170   # strInstrument
+SYNTH_PARTS_AT = 0x4D00         # in mtProject: values.synthPart, synths 1 to 3
 MUTE_AT = {"sample": 0x46E0, "midi": 0x4CF6, "tracks": 0x4DC1}  # in mtProject
 
 
@@ -1619,6 +1639,12 @@ def gdb_layout(q) -> tuple[dict[str, int], int, int]:
         at, mode, size = values[-3:]
         setattr(gdb_layout, "is", (dict(zip(names, values)), at + mode * size, size))
     return getattr(gdb_layout, "is")
+
+
+def gdb_int(q, expression: str) -> int:
+    out = subprocess.run([str(TOOLCHAIN / "arm-none-eabi-gdb"), "-batch", "-ex", f"print (int)({expression})", str(q.axf)],
+                         capture_output=True, text=True, check=True)
+    return int(re.findall(r"= (-?\d+)", out.stdout)[0])
 
 
 def synths(axf: Path, project: Path) -> None:
@@ -1900,10 +1926,209 @@ def colours_song(axf: Path, project: Path) -> None:
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
 
 
+# The song's steps that carry something into later ones: (what is on track 1, the place for Live on, for Live
+# off, and of the first step after it that starts afresh)
+CARRIED = {
+    "nudge": ({0: dict(note=60, nudge=50), 4: dict(note=64), 8: dict(note=64), 12: dict(note=64)}, 0.2, 34.2, 35.9),
+    "arp": ({0: dict(note=60, fx=(FX_ARP, 14), fx2=(FX_CHORD, 3)), 8: dict(note=72)}, 2.2, 20.2, 23.95),
+    "roll": ({0: dict(note=60, fx=(FX_ROLL, 5)), 8: dict(note=72)}, 2.2, 20.2, 23.95),
+}
+
+
+def carried_nudge(axf: Path, project: Path) -> None:
+    carried(axf, project, "nudge")
+
+
+def carried_arp(axf: Path, project: Path) -> None:
+    carried(axf, project, "arp")
+
+
+def carried_roll(axf: Path, project: Path) -> None:
+    carried(axf, project, "roll")
+
+
+def carried(axf: Path, project: Path, name: str) -> None:
+    """The song after Live off, note for note as if Live had never been on: a nudged note that waited when Live came on,
+    an arp and a roll under way. Also with the audio interrupt fired inside setLive, and after a Stop and Play."""
+    q = LiveRig(axf, project)
+    m = q.m
+    told: list[tuple] = []
+    where = [0.0]
+
+    def place() -> float:
+        return (q.transport_now()[1] - 1) / STEP
+
+    def note(kind):
+        return lambda mm: told.append((round(where[0], 1), kind, mm.arg(1) & 0xFF, mm.read(mm.arg(2), 1)[0]))
+
+    for kind, symbol in (("on", "_ZN9Sequencer10sendNoteOnEhPNS_9strPlayer14strPlayerTrack11strSendStepE"),
+                         ("off", "_ZN9Sequencer11sendNoteOffEhPNS_9strPlayer14strPlayerTrack11strSendStepEa")):
+        q.r.watch(m.addr(symbol), note(kind))
+    m.uc.ctl_flush_tb()
+    set_live, plain_interrupt, inside = m.addr("_ZN4mods4live7setLiveEb"), q.r.interrupt, [0]
+
+    def interrupt(stack=None):
+        """One that fires inside setLive."""
+        out = plain_interrupt(stack)
+        q.block += 1
+        return out
+
+    def switch_live(on: bool, preempted: bool) -> None:
+        if not preempted:
+            check(q.set_live(on), f"Live {'on' if on else 'off'} at step {where[0]:.2f}")
+            return
+        q.r.interrupt = interrupt
+        inside[0] += q.r.call_preempted(set_live, (int(on),), 20, 900)
+        q.r.interrupt = plain_interrupt
+        check(q.r.preempt_last & 0xFF != 0, f"Live {'on' if on else 'off'} at step {where[0]:.2f}, the interrupt inside")
+
+    def song(steps: dict, on_at: float, off_at: float, afresh: float, live: bool, preempted: bool = False) -> list[tuple]:
+        """The song's notes from that step on, and those of a new Play."""
+        empty_song(q)
+        for step, what in steps.items():
+            put(q, 0, step, what["note"], 0, what.get("fx", (0, 0)), what.get("fx2", (0, 0)), nudge=what.get("nudge", -1))
+        q.stop()
+        q.step(4)
+        q.play_from(0)
+        todo = [(on_at, True), (off_at, False)] if live else []
+        began = False
+        while where[0] < off_at + 30:
+            where[0] = place()
+            if todo and where[0] > todo[0][0]:
+                switch_live(todo[0][1], preempted)
+                todo = todo[1:]
+            if not began and where[0] > afresh:
+                told.clear()                                # what was under way, a roll or an arp, the song alone plays on
+                began = True
+            q.step()
+        after = told[[n[1] for n in told].index("on"):]
+        q.stop()
+        q.step(4)
+        told.clear()
+        where[0] = 0.0
+        q.play_from(0)
+        while where[0] < 14:
+            q.step()
+            where[0] = place()
+        again = list(told)
+        where[0] = 0.0
+        return after + [("play again",)] + again
+
+    def only(notes: list[tuple], what: str) -> list:
+        return [n[2:] for n in notes if n[1:2] == (what,)]
+
+    q.set_bpm(200.0)
+    steps, on_at, off_at, afresh = CARRIED[name]
+    want = song(steps, on_at, off_at, afresh, live=False)
+    check(len(only(want, "on")) >= 5, f"{name}: the song without Live plays {len(only(want, 'on'))} notes")
+    for preempted in (False, True):
+        got = song(steps, on_at, off_at, afresh, live=True, preempted=preempted)
+        check(only(got, "on") == only(want, "on"), f"{name}: after Live off the same notes ({len(only(got, 'on'))} of "
+              f"{len(only(want, 'on'))}; {only(got, 'on')[:6]}, {only(want, 'on')[:6]})")
+        check(len(only(got, "off")) == len(only(want, "off")), f"{name}: and as many note-offs")
+        near = [abs(a[0] - b[0]) for a, b in zip([n for n in got if n[1:2] == ("on",)], [n for n in want if n[1:2] == ("on",)])]
+        check(not near or max(near) <= 0.2, f"{name}: at the same steps (at most {max(near, default=0):.2f} away)")
+    check(inside[0] >= 2, f"{inside[0]} interrupts fired inside setLive")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def tempo_effect(axf: Path, project: Path) -> None:
+    """setcps against a Tempo effect of the song: the tempo asked for is in force, but an export's song keeps its own."""
+    q = LiveRig(axf, project)
+    m = q.m
+    empty_song(q)
+    put(q, 0, 0, 60, 0, fx=(FX_TEMPO, 60))
+    own = q.set_bpm(150.0)
+    q.play_from(0)
+    q.step(60)
+    fx = q.bpm()
+    check(fx != 150.0, f"the song's Tempo effect is in force ({fx} BPM; the project's was {own})")
+    check(q.set_live(True) and q.bpm() == fx, "Live on: it still is")
+    reply = q.ask("eval", "setcps 1")
+    check(" ok" in reply and " cps=1" in reply and q.bpm() == 240.0, f"setcps 1: 240 BPM in force ({reply}, {q.bpm()})")
+    q.step(200)
+    check(q.bpm() == 240.0, "and stays: the song's steps are silent, their Tempo effects too")
+    q.stop()
+    check(q.bpm() == 240.0, "after a Stop too: it is the project's")
+
+    # an export renders the song with its own tempo, whatever the editor asks for meanwhile
+    seq = m.addr("sequencer")
+    m.call(m.addr("_ZN9Sequencer15detachFromTimerEv"), seq)
+    reply = q.ask("eval", "setcps 0.5")
+    check(q.bpm() == 240.0 and " cps=1" in reply, f"setcps during an export changes nothing, and says so ({reply}, {q.bpm()})")
+
+    # and Live turned off meanwhile leaves the song's waiting nudged note to it
+    empty_song(q)
+    put(q, 0, 0, 60, 0, nudge=50)
+    q.play_from(0)
+    for _ in range(200):
+        q.step()
+        if q.transport_now()[1] > 20:
+            break
+    q.notes.clear()
+    where = q.transport_now()
+    check(where[1] < 250 and q.set_live(False), f"Live off in an export, a nudged note waits ({where})")
+    q.step(60)
+    check([n[0] for n in q.notes][:1] == ["on"], f"it is in the export ({q.notes[:2]}, {q.transport_now()})")
+    m.call(m.addr("_ZN9Sequencer13attachToTimerEv"), seq)
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def library_once(axf: Path, project: Path) -> None:
+    """A file operation that changes many instruments, over many main-loop passes: one library event, once it is over."""
+    q, p = lv1_rig(axf, project)
+    m = q.m
+    fm = m.addr("newFileManager")
+    check(q.set_live(True), "Live on")
+    q.step(3)
+    q.received()
+    active = m.addr("mtProject")                            # strInstrument::isActive is its first byte
+    at = fm + gdb_int(q, "&((cFileManager*)0)->currentOperation")
+    for name in ("fmImportModFile", "fmImportSamplesToWorkspace", "fmDeleteInstruments", "fmCopyInstrumentsInWorkspace",
+                 "fmImportSampleFromSampleEditor"):
+        was = [m.r8(active + i * INSTRUMENT_BYTES) for i in range(4)]
+        during = []
+        for i in range(4):                                  # as the operation's steps do, one a pass
+            m.write(at, bytes([gdb_int(q, name)]))
+            m.write(active + i * INSTRUMENT_BYTES, bytes([1 - was[i]]))
+            m.call(m.addr("_ZN4mods6updateEv"), max_insns=100_000_000)
+            during += q.received()
+        check(during.count("@! library") == 0, f"{name}: none while it runs ({during.count('@! library')})")
+        m.write(at, bytes([0]))
+        m.call(m.addr("_ZN4mods6updateEv"), max_insns=100_000_000)
+        m.call(m.addr("_ZN4mods6updateEv"), max_insns=100_000_000)
+        check(q.received().count("@! library") == 1, f"{name}: one when it is over")
+        for i in range(4):
+            m.write(active + i * INSTRUMENT_BYTES, bytes([was[i]]))
+        q.step(3)
+        q.received()
+    check(q.set_live(False), "off")
+    m.write(at, bytes([gdb_int(q, "fmImportModFile")]))
+    check(not q.set_live(True) and not q.silent(), "refused while a module is imported")
+    m.write(at, bytes([0]))
+    check(q.set_live(True), "on once it is over")
+
+    # CE's own: two instruments deleted, from its first step to its last
+    q.step(3)
+    q.received()
+    started = m.call(m.addr("_ZN12cFileManager17deleteInstrumentsEhh"), fm, 0, 1, max_insns=100_000_000) & 0xFF
+    passes = 0
+    while m.r8(at) or passes == 0:
+        q.step()
+        passes += 1
+        if passes > 4000:
+            break
+    q.step(3)
+    events = q.received().count("@! library")
+    check(started and events == 1, f"CE's delete of two instruments, {passes} passes: one library event ({started}, {events})")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
 SECTIONS = ("memory", "selftest", "stack", "console", "fault", "switch", "silence", "open_while_on",
             "new_while_on", "update_budget", "overflow", "clock", "clock_play", "midi_start", "overload", "interrupt_cost", "preempt",
             "export", "notes", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
-            "lit", "colours_live", "colours_song")
+            "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
+            "carried_roll", "tempo_effect", "library_once")
 
 
 def main() -> int:
