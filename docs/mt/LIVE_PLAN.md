@@ -109,3 +109,101 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
   21,864 B of the 32 KB (start-up pattern 1, its interrupts' 104-byte frames included), 11 KB short
   of the guard, so an overflow needs a pattern far deeper than the deepest known one, plus 4 KB.
   An MPU region on the guard would catch it at the first write; not done.
+
+## Gate
+
+The gate firmware: `live` at `7fb23c1` (firmware sources unchanged since; the build ran at `890708d`, which only
+adds test-project tooling), release build with Live mode compiled in, switch Off by default. The `.ptf` for the
+device check is `build/device/live-gate/TrackerPlus_MT_1.2.0b_live-gate_890708d.ptf` (4,953,315 B, sha256
+`4d40776269a036eb4268bcd458da5c7f90fe96c1ad0aa5ef973c0e4b2d1dc9be`). The device checklist is tracker-live's
+`.superpowers/sdd/2026-12-20-live-mode/task-9-checklist.md`.
+
+### What ran
+
+Images rebuilt from this branch with NPROC=18 after `make clean`: the full image (`make plus`), the reference
+(`-DMT_NO_MODS EDITION_NAME=CE`), the diagnostic (`-DMT_LOCKUP_RECORDER=1 EDITION_NAME=CE`) and the live-test image
+(`-DMT_LIVE_TEST_HOOKS`). Then `tools/run_tests.py --tier release --project test-project` (the user's Beat Slice
+project, read only), `--jobs 18 --no-cache`, through a wrapper that skips jobs whose inputs don't exist here
+(8 skipped: sai start, dco6 level a, synthfx, masterfx pack, masterfx sdk, masterfx guards, masterfx cost, boot
+synthfx hang: the d9a6795/p1 images, sy9's sources and the masterfx/synthfx packs and cards are not on this Mac).
+
+The release tier's `boot`/`preempt` jobs need a real project, and `test-project`'s `project.mt` is file version 16
+(2,320 B); the project maker only took version 17 (2,324 B). It now converts a 16 as the firmware loads one
+(`project_v16_to_v17` in `tools/emu/make_masterfx_test_project.py`; `tools/emu/test_project_v16.py`, job `project v16`):
+`recoveryProjectVersion16` sets `recorderGainUsb` = 0 and 17 sets `maxTracksMode` to its default, so 4 bytes
+go in at file offset 0x80C (the end of `strMtValues`, where the 16 already had the project name), the header says
+17 and size 0x914, the name, path and CRC follow 4 B later, and the maker clears the CRC as before. The slice and
+template makers read the source's `project.mt` themselves and use the same conversion. `test-project` itself is
+never written.
+
+### The comparison with `modular`
+
+The reference is `be46978` (`modular` 9f01f95 plus cpu_limit.py), built and run the same way with the same tools
+(same project-maker change) on this Mac. Release tier, 77 jobs run there:
+
+| | `modular` (baseline) | `live` |
+|---|---|---|
+| jobs run | 77 | 79 (adds `live`, `project v16`) |
+| pass | 43 | 46 |
+| fail | 34 | 33 |
+
+Every job fails or passes as on the baseline, with the same failing lines, except:
+* `live` and `project v16`: new jobs, both pass (`live`: 46 checks, the start-up check, the stack, the console).
+* `synths`: fails on the baseline (WAVE 8 voices, longest clip run 14), passes on `live`. The baseline
+  investigation traced that failure to where the voices land in memory (the open engine seeds each oscillator's
+  start phase from the voice's address), which Live mode's extra SDRAM moves. Not a fix of anything.
+* Numbers that depend on memory addresses or junk differ in failing jobs that fail either way (`power-on sound
+  engines` N5 WTFM peak 16 against 6, resample's `0x83424560` against `0x83564560`).
+
+The 33 that fail on both (class as in tracker-live's `baseline-investigation.md` where it covers them):
+
+| job | failing lines, both | cause |
+|---|---|---|
+| humanize, swing, colorsong, resample, copypattern, tracklen | crash in `mods::onWorkspaceLoaded` | rigs never run `Synth::init` (d211c26) |
+| legato (3), arpfill (6) | | rig read-before-write; `kSynthInstrumentsCount` 12 |
+| synthfx page (14), masterfx ui (2), masterfx ducks (4) | | tests' premises (12 synths, Global Mixer page 4) |
+| synthfx pack | not an ELF | the stub `synths_level_a.axf` (sy9's sources missing) |
+| arpfill keys 1,668 / keys 2 1,546 / keys playing 1,108 | identical line for line | not investigated (not in the quick tier, so not in the baseline investigation) |
+| boot synthfx, preempt synthfx | `Synth FX isn't in play` | not investigated; the same on the baseline |
+| cost | `the mods add at most 3,800 to the worst block (14,048)` | not investigated; the same |
+| power-on sound engines (8), dco6 (1), songloop (1) | | a power-on plays unlike a File open; not investigated |
+| resample sound (5), trk record (5), instruments (23), preempt (1) | | not investigated; the same |
+| slicethru (1), templates (IndexError) | `the project has a slicethru.bin from 1.2.0`; `IndexError` reading a pattern | the test-project's own files, not what the rigs expect; the same on the baseline |
+| junk diff held mods, sim boot held mods and reference, sim songstop none / colorsong / copytonew | `vtables.Unmodelled: UsbImpl` | the simulator's model lacks 4 `UsbImpl` slots |
+
+New failure from Live mode: none found. The rows marked "not investigated" fail identically on `modular`, so they
+are the baseline's; a later task or the user decides on them.
+
+### What did not run, and the risk
+
+* No clock: the rigs count instructions, not time. Live mode's `evalUs` and `updateUs` are 0 there. The device
+  reads them. The start-up check's one-time stall (pattern 1's eval is about 14.35M instructions, about 27 ms
+  or more at 528 MHz) is an estimate.
+* No USB host: the console's replies and `ping` are checked on the rig's model of the serial port, not
+  against a real USB stack and `miniterm`.
+* No real SDRAM timing: the 1,280 KiB block and the 173,176 B of engine buffers sit in SDRAM, with its latency
+  and cache behaviour unmodelled. The engine's speed on the device is unknown until the device check.
+* No PSP on real silicon: the stack switch is checked on Unicorn's Cortex-M model. The faults on the PSP, an
+  interrupt frame landing on it and the guard are modelled, not measured.
+* A pass is not "safe on the unit". The risks are in "Risks" above (the 4 KB guard is checked after a call,
+  not an MPU region; what lies under the block depends on the link). The device check is the next gate; if the
+  line says `FAILED` or the unit hangs, stop and diagnose before anything else.
+
+### Figures
+
+| | `modular` 9f01f95 | `live` 7fb23c1 | change |
+|---|---|---|---|
+| `sizeof(Parts)` on ARM | | 1,020,520 B | `Runtime` 1,004,424, `Server` 16,008, report 88 |
+| `MT_LIVE_SDRAM_KIB` | | 1,280 KiB | block 1,088 KiB + engine buffers 192 KiB |
+| sample memory (`SAMPLE_MEMORY_SIZE`) | 55,377,920 B | 54,067,200 B | -1,310,720 B (1,280 KiB, under the user's 2 MB) |
+| engine stack, PSP high-water | | pattern 0: 9,472 B; pattern 1: 21,864 B of 32,768 | 11 KB short of the guard |
+| main stack high-water (boot rig) | 8,124 B | 8,124 B | 0 (ceiling 12,288 B) |
+| flash free | 15,004,324 B | 14,833,120 B | -171,204 B |
+| ITCM free | 31,552 B | 31,552 B | 0 |
+| DTCM free (floor 4,096 B) | 4,864 B | 4,224 B | -640 B (96 B Live, 512 B the console's send buffer and ring) |
+| OCRAM free | 2,940 B | 2,940 B | 0 |
+| SDRAM free (floor 262,144 B) | 334,184 B | 353,368 B | +19,184 B (memory.log's figure; not explained here, the sample pool is 1,310,720 B smaller) |
+
+`memory.log` has no `LOW`. Start-up line on the rig: `live: selftest ok parts=1020520 stack=21864 events=77 sdram=1280K`.
+The instruction counts of the start-up check (`Runtime::eval` 1,203,289 and 14,353,761; `update()` at most 270,232 a
+call; `tick()` at most 1,003 a block) are in "Cost".

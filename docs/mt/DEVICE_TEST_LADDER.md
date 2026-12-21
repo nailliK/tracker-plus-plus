@@ -246,6 +246,21 @@ The emulator opens both RS projects through CE's Open and reads what the steps e
 Off, both buttons Off; RS2 Resample On, both On. The tap's own work is about 2,780 instructions a
 block in the emulator (about 0.7 % of the CPU by 1.2.0's figure), its code in flash.
 
+## Live mode gate
+
+Before any other Live mode step on the unit, the gate firmware (`docs/mt/LIVE_PLAN.md`, "Gate") goes up as
+one device test, with `/.develop` on the card and today's firmware beside it for going back:
+
+1. Flash it. It must boot to the Pattern screen, with the switch Off (Live mode is Off after every power-on).
+2. Config -> Mods -> Live mode: On, then power off and on. The start-up check runs once in the first main loop
+   (a stall of about 30 ms or more, once).
+3. With `/.develop`, Config shows free heap, max stack and audio CPU; with the USB cable in, the serial console
+   prints one `live: selftest ok ...` line (or `FAILED ...`) and answers `ping`.
+4. Open a project and play it for a minute with Live mode On, then Off. No crackle, no hang.
+
+A `FAILED` line, a hang or no boot: stop, and read the lockup record (`/mfx_log.txt`) only on the diagnostic build.
+The full list for the user is tracker-live's `.superpowers/sdd/2026-12-20-live-mode/task-9-checklist.md`.
+
 ## What a firmware comes with
 
 Each one handed over says what ran, what didn't, and the risk to the unit.
