@@ -285,6 +285,8 @@ public:
         return t != kStopped ? t : 0;
     }
     float followCps() const { return followCps_; }
+    // Main loop: the host has just changed its tempo. The next tickFollow() brings it too.
+    void expectTempo(float bpm) { followCps_ = bpm / 240.0f; }
     // Is a note of this version still queued? (Notes of a version nothing uses can be.)
     bool queued(int slot, uint8_t version) const;
     // The main loop's clock: samples since the start (follow mode: ticks; just before 0 while stopped).

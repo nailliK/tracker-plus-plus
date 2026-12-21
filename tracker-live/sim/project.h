@@ -59,6 +59,7 @@ public:
     bool live = true;
     float bpm = 120;
     void setVoices(int slot, int voices);
+    void setSample(int i, const std::string& file) { project_.instruments[(size_t)i].file = file; }
     bool liveOn() const override { return live; }
     float setTempo(float wanted) override;
 

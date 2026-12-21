@@ -43,6 +43,7 @@ public:
 
     // Something of the device itself changed: queue the event.
     void tracksChanged(int tracks, int voiceTotal);  // also a synth's voices
+    void libraryChanged();                          // an instrument, its name or its sample: Runtime::instrumentsChanged() too
     void transportChanged(bool playing);             // Play or Stop
     void liveChanged(bool on);
     void bye();  // USB goes away: sent before everything that waits

@@ -718,10 +718,43 @@ def test_plus_mod_off_in_config(sim):
     wait_for(lambda: c.ask("hello", 2)[0].kind == "ok")
 
 
+def test_plus_mod_off_answers_whole_requests(sim):
+    s, c, _ = plus(sim)
+    s.control("mod off")
+    c.wait_event("live", on="0")
+    c.serial.write(b"61 hel")
+    time.sleep(0.1)
+    c.serial.write(b"lo 2\n62 eval 9\nd1\n8 $ s\n63 status\n")
+    wait_for(lambda: c.read() or [m for _, m in c.messages() if m.id == 63])
+    replies = [(m.id, m.fields["code"]) for _, m in c.messages() if m.kind == "err"]
+    assert replies == [(61, "off"), (62, "off"), (63, "off")]
+
+
+def test_plus_each_play_and_stop_is_told(sim):
+    s, c, _ = plus(sim)
+    s.control("play")
+    c.wait_event("transport", play="1")
+    c.read_for(0.3)
+    s.control("play")  # again, from the start
+    wait_for(lambda: c.read() or len(c.events("transport")) == 2)
+    assert float(c.events("transport")[1].fields["cycle"]) < 0.1
+
+
+def test_plus_sample_replaced(sim):
+    s, c, _ = plus(sim)
+    s.control("sample 1 Boom.wav")
+    c.wait_event("library")
+    assert c.ask("list", "instruments")[1][0].fields["name"] == "boom"
+    c.eval('d1 $ s "boom"')
+
+
 def test_plus_overload(sim):
     s, c, _ = plus(sim)
     s.control("overload")
+    s.control("overload")  # at most one a second
     assert "silenced its synths" in c.wait_event("warn", code="overload").fields["msg"]
+    c.read_for(0.2)
+    assert len(c.events("warn")) == 1
 
 
 @pytest.mark.xdist_group("time")

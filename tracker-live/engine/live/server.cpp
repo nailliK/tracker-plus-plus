@@ -579,6 +579,10 @@ void Server::tracksChanged(int tracks, int voiceTotal) {
     if (missedTracks_ || !pushTracks()) missedTracks_ = true;
 }
 
+void Server::libraryChanged() {
+    if (missedLibrary_ || !pushLibrary()) missedLibrary_ = true;
+}
+
 void Server::transportChanged(bool playing) {
     playing_ = playing;
     if (missedTransport_ || !pushTransport()) missedTransport_ = true;

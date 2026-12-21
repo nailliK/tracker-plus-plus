@@ -587,7 +587,8 @@ How the device plays what `eval` accepts.
   them with `err code=check`.
 
 **Synth voices**
-- There is no fixed total across synths. Each synth slot has its own maximum
+- Without a `voicetotal` (0) there is no fixed total across synths. With one, as on the
+  Tracker+, it is what the project's synths have together. Each synth slot has its own maximum
   (its voice count), so a chord on one synth does not use up another's voices.
   The most any slot can have is `voices` from `hello`.
 - A slot that reaches its maximum drops its own oldest note and sends
@@ -619,7 +620,7 @@ How the device plays what `eval` accepts.
 
 **Restart**
 - After the device restarts, every slot is stopped and unmuted and every synth
-  slot is empty. Nothing is re-evaluated by the device.
+  slot is empty; on the Tracker+ the synths are the project's, and Live mode is off. Nothing is re-evaluated by the device.
 
 ## 9. Recovery from bad input
 

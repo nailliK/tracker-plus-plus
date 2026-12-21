@@ -50,7 +50,7 @@ constexpr char kUsage[] =
     "                       which waits for Play. --cps sets the sequencer's tempo. In the notes, a synth has\n"
     "                       track=<N> after its number. Lines on standard input are what its user does:\n"
     "                       play [STEP]   stop   bpm N   tracks 4|8|12|16   voices SYNTH N (0: off)\n"
-    "                       live on|off   mod on|off (in Config)   overload   usb-reset\n"
+    "                       sample N FILE   live on|off   mod on|off (in Config)   overload   usb-reset\n"
     "  --proto N            speak version N of the protocol only (default 2)\n"
     "  --exit-with-stdin    end when standard input is closed: for a program that starts the simulator\n"
     "                       and holds a pipe to it, so that it goes away with that program\n";
@@ -281,8 +281,10 @@ private:
         const bool onOff = n.size() == 1 && (word == "on" || word == "off");
         if (what == "play" && (n.empty() || (n.size() == 1 && n[0] >= 0 && n[0] < 64))) {
             sequencer_.play(n.empty() ? 0 : n[0]);
+            turned_ = true;
         } else if (what == "stop" && n.empty()) {
             sequencer_.playing = false;
+            turned_ = true;
         } else if (what == "bpm" && n.size() == 1 && n[0] >= 40 && n[0] <= 800) {
             host_.bpm = (float)n[0];
         } else if (what == "tracks" && n.size() == 1 && (n[0] == 4 || n[0] == 8 || n[0] == 12 || n[0] == 16)) {
@@ -293,14 +295,29 @@ private:
             host_.setVoices(n[0] - 1, n[1]);
             runtime_.synthsChanged();
             server_.tracksChanged(tracks_, host_.project().voiceTotal);
+        } else if (what == "sample" && n.size() == 2 && n[0] >= 1 && n[0] <= host_.instrumentCount()) {
+            host_.setSample(n[0] - 1, word);
+            runtime_.instrumentsChanged();
+            server_.libraryChanged();
         } else if (what == "live" && onOff) {
             host_.live = word == "on";
             if (!host_.live) runtime_.hush();
             server_.liveChanged(host_.live);
         } else if (what == "mod" && onOff) {
             modOn_ = word == "on";
-            if (!modOn_) runtime_.hush();
+            if (!modOn_) {
+                runtime_.hush();
+                input_.clear();
+                inputSize_ = 0;
+                offLine_.clear();
+                offBody_ = 0;
+                server_.connected();
+                server_.liveChanged(false);
+            }
         } else if (what == "overload" && n.empty()) {
+            const int64_t us = nowUs();
+            if (us < overloadUs_) return true;
+            overloadUs_ = us + 1000000;
             server_.warn("overload", -1, "the Tracker silenced its synths for a moment: they took too long");
         } else if (what == "usb-reset" && n.empty()) {
             server_.bye();
@@ -313,11 +330,23 @@ private:
 
     // With the mod off in Config nothing of Live mode runs: whoever asks is told so.
     void refuse(const std::string& bytes) {
-        std::istringstream in(bytes);
-        for (std::string line; std::getline(in, line);) {
-            const size_t digits = line.find_first_not_of("0123456789");
-            if (digits != 0 && digits != std::string::npos && line[digits] == ' ')
-                output_ += "@" + line.substr(0, digits) + " err code=off msg=\"Live mode is off in Config > Mods\"\n";
+        for (const char c : bytes) {
+            if (offBody_ > 0) {
+                offBody_--;
+                continue;
+            }
+            if (c != '\n') {
+                offLine_ += c;
+                continue;
+            }
+            std::istringstream in(offLine_);
+            std::string id, command, length;
+            in >> id >> command;
+            for (std::string word; in >> word;) length = word;
+            if (!id.empty() && !command.empty() && id.find_first_not_of("0123456789") == std::string::npos)
+                output_ += "@" + id + " err code=off msg=\"Live mode is off in Config > Mods\"\n";
+            if (command == "eval" || command == "synth") offBody_ = atoi(length.c_str());
+            offLine_.clear();
         }
     }
 
@@ -377,10 +406,10 @@ private:
     }
 
     void tickPlus() {
-        const bool was = runtime_.playing();
         runtime_.tick(sequencer_.transport(host_.bpm));
         sequencer_.advance(host_.bpm);
-        if (runtime_.playing() != was) server_.transportChanged(!was);
+        if (turned_) server_.transportChanged(runtime_.playing());
+        turned_ = false;
     }
 
     void sendOutput(uint32_t ms) {
@@ -426,6 +455,10 @@ private:
     Sequencer sequencer_;
     int tracks_ = 8;
     bool modOn_ = true, stdinEnded_ = false;
+    bool turned_ = false;       // Play or Stop since the last block
+    std::string offLine_;       // with the mod off: the start of a request
+    int offBody_ = 0;           // and what is left of its body
+    int64_t overloadUs_ = 0;    // when the next warning may come
     std::string controls_;      // the start of a line on standard input
     int64_t resetUs_ = -1;      // when the port goes away after `usb-reset`
     ProjectHost host_;

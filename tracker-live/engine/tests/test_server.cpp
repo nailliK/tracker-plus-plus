@@ -742,6 +742,12 @@ void testPlusEvents() {
     SEXPECT(has(ask("1 hello 2\n"), " tracks=8 ") && has(ask("1 hello 2\n"), " voicetotal=24 "), "hello has the new ones");
     gS.liveChanged(true);
     SEXPECT(drain() == "@! live on=1\n", "live");
+    gS.libraryChanged();
+    SEXPECT(drain() == "@! library\n", "a sample was loaded");
+    for (int i = 0; i < 400; i++) gS.warn("name", 0, "something or other");
+    for (int i = 0; i < 100; i++) gS.libraryChanged();
+    std::string rest = drain();
+    SEXPECT(rest.size() > 11 && rest.substr(rest.size() - 11) == "@! library\n" && count(rest, "library") < 100, "later, once");
 
     // no room: the last of each comes later, once
     for (int i = 0; i < 400; i++) gS.warn("name", 0, "something or other");

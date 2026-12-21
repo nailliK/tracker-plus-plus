@@ -34,6 +34,7 @@ struct Host : tl::LiveHost {
     tl::SynthState pad = {};
     float asked = 0;    // the last setTempo()
     float most = 400;   // tempo limit of the project
+    void (*mapping)() = nullptr;  // called once when a note is mapped, in the middle of update()
     Host() {
         pad.loaded = true;
         pad.voices = 8;
@@ -41,7 +42,7 @@ struct Host : tl::LiveHost {
     }
     int instrumentCount() const override { return 1; }
     InstrumentInfo instrument(int) const override { return InstrumentInfo{true, InstrKind::OneShot, 0, "bd.wav"}; }
-    uint8_t volumeStep(int, float) const override { return 50; }
+    uint8_t volumeStep(int, float) const override;
     int synthSlots() const override { return 1; }
     int patchCount() const override { return 0; }
     bool patch(int, const char*&, const char*&, int&) const override { return false; }
@@ -145,6 +146,13 @@ void onGrid(const char* what, double first, double every, double end, double sla
         const double at = first + (double)i * every;
         FEXPECT(fabs(gRec.notes[i].tick - at) <= slack, "%s: note %zu at %.1f, want %.1f", what, i, gRec.notes[i].tick, at);
     }
+}
+
+uint8_t Host::volumeStep(int, float) const {
+    void (*f)() = gHost.mapping;
+    gHost.mapping = nullptr;
+    if (f) f();
+    return 50;
 }
 
 // ---- time ----------------------------------------------------------------------------------
@@ -413,10 +421,88 @@ void testEval() {
     FEXPECT(gRec.ringing.empty() && gR.status(0).state == tl::SlotStatus::Stopped, "hush");
 }
 
+// A text that fails in its ninth cycle goes back to the one heard last, never to one that nobody heard.
+void testGoingBack() {
+    const std::string heard = "d1 $ s \"bd\" # gain 0.9", other = "d1 $ s \"bd*2\"",
+                      fails = "d1 $ n \"<0 1 2 3 4 5 6 7 c'mni7>\" # s \"pad\"";
+    uint32_t hash = 0;
+    const auto begin = [&](double until) {
+        start();
+        good(heard);
+        play();
+        playTo(until);
+        hash = gR.status(0).hash;
+    };
+    const auto check = [&](const char* what) {
+        playTo(11 * 9216);
+        const tl::SlotStatus s = gR.status(0);
+        FEXPECT(hash && s.hash == hash && s.err[0], "%s: %08x, want %08x", what, s.hash, hash);
+    };
+    begin(2 * 9216 + 100);
+    stop();
+    blocks(2);
+    good(other);
+    blocks(2);
+    good(fails);
+    play();
+    check("another text while stopped");
+
+    begin(2 * 9216 + 8000);
+    good(other);
+    playTo(3 * 9216 - 300);  // it is queued
+    play(-9000);
+    block();
+    good(fails);
+    check("Play again before the other text began");
+
+    begin(2 * 9216 + 100);
+    play(500);
+    block();
+    good(fails);
+    check("after Play while playing");
+
+    begin(2 * 9216 + 100);
+    stop();
+    blocks(5);
+    play(-6000);
+    playTo(-3000);
+    stop();
+    blocks(5);
+    good(fails);
+    play();
+    check("Stop again before the first bar line");
+
+    begin(2 * 9216 + 100);
+    for (int i = 0; i < 640; i++) block(false);  // eval() has a note to queue
+    gHost.mapping = [] {
+        stop();
+        block(false);
+    };
+    good(fails);
+    FEXPECT(!gHost.mapping, "stopped in the middle of it");
+    blocks(5);
+    play();
+    check("Stop during eval()");
+}
+
+// What the host's position can do while it plays.
+void testJumps() {
+    start();
+    good("d1 $ n \"c\" # s \"pad\" # legato 0.9");
+    play();
+    playTo(2000);
+    gR.tick(Transport{true, (int32_t)gSeq.pos - 20, 120});
+    FEXPECT(gRec.ringing.size() == 1, "a few ticks back is no new start");
+    gSeq.pos += 3 * 9216;
+    block();
+    FEXPECT(gRec.ringing.empty(), "bars ahead: what rang ends");
+}
+
 void testSetcps() {
     start();
     tl::EvalResult r = eval("setcps 0.75");
     FEXPECT(r.ok && gHost.asked == 180.0f && r.cps == 0.75f, "asked %f, cps %f", (double)gHost.asked, (double)r.cps);
+    FEXPECT(gR.cps() == 0.75f, "cps() at once: %f", (double)gR.cps());
     r = eval("setcps 2");
     FEXPECT(r.ok && gHost.asked == 480.0f && fabsf(r.cps - 400.0f / 240) < 1e-6f, "the tempo in force: %f", (double)r.cps);
     gSeq.bpm = 90;
@@ -486,6 +572,8 @@ void testFollow(int& pass, int& fail) {
     testPlayAgain();
     testBarLine();
     testEval();
+    testGoingBack();
+    testJumps();
     testSetcps();
     testLit();
     testBudget();
