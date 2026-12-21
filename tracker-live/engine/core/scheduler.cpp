@@ -77,7 +77,7 @@ void Scheduler::init(Program* live, Event* buf, int cap, Mapper* mapper, Entry* 
         s.version = s.nextVersion = 0;
         s.fallback = 0;
         s.fallbackVersion = s.errVersion = 0;
-        s.playedOk = s.silenced = false;
+        s.playedOk = s.heard = s.silenced = false;
         s.pending = false;
         s.at = s.h = s.trig = s.fallbackTrig = Q{0, 1};
         s.failed = false;
@@ -99,6 +99,7 @@ void Scheduler::init(Program* live, Event* buf, int cap, Mapper* mapper, Entry* 
     tick_ = kStopped;
     followCps_ = 0.5f;  // 120 bpm
     startTick_ = 0;
+    host_ = endTick_ = 0;
     epoch_ = ready_ = 0;
     hushReq_ = 0;
     hushSeen_ = 0;
@@ -151,11 +152,12 @@ bool Scheduler::queued(int i, uint8_t version) const {
 void Scheduler::restart() {
     const uint32_t epoch = epoch_;
     fence();
-    const int32_t start = startTick_;
+    const int32_t start = startTick_, end = endTick_;
     const Q at = qint(start / kTicksPerCycle);
     for (int i = 0; i < kSlots; i++) {
         truncate(i, INT64_MIN);
         Slot& s = slot_[i];
+        s.heard = s.heard || sampleAt(s.trig) < end;
         s.h = s.trig = s.fallbackTrig = at;
         if (s.pending) s.at = at;
     }
@@ -251,7 +253,7 @@ void Scheduler::switchTo(int i, uint16_t root, uint8_t version, Q at) {
     if (s.h > at) {
         truncate(i, sampleAt(at));
         s.h = at;
-        if (at <= s.trig) s.playedOk = false;  // `expr` was queued, but none of it is left
+        if (at <= s.trig && !s.heard) s.playedOk = false;  // `expr` was queued, but none of it is left
     }
     s.next = root;
     s.nextVersion = version;
@@ -277,7 +279,7 @@ void Scheduler::startNext(int i) {
     s.next = 0;
     s.pending = false;
     s.trig = s.at;
-    s.playedOk = s.silenced = false;
+    s.playedOk = s.heard = s.silenced = false;
 }
 
 // A copy of a tree of `edit` in the live program. If it doesn't fit, names
@@ -356,7 +358,7 @@ void Scheduler::clearSlot(int i, Q now) {
     freeRoot(s.expr);
     freeRoot(s.next);
     freeRoot(s.fallback);
-    s.pending = s.playedOk = s.silenced = false;
+    s.pending = s.playedOk = s.heard = s.silenced = false;
     s.h = now;
 }
 
@@ -445,7 +447,7 @@ void Scheduler::fail(int i, const Error& err) {
     s.expr = s.fallback;
     s.version = s.fallbackVersion;
     s.trig = s.fallbackTrig;
-    s.playedOk = s.expr != 0;
+    s.playedOk = s.heard = s.expr != 0;
     s.fallback = 0;
 }
 
@@ -652,17 +654,24 @@ void Scheduler::tickFollow(Voice& v, const Transport& t) {
     const bool was = tick_ != kStopped;
     int32_t start = -1;  // of a new epoch, if there is one
     if (!t.playing) {
-        if (was) start = 0;
+        if (was) {
+            start = 0;
+            endTick_ = tick_;
+        }
         tick_ = kStopped;
     } else {
-        const int32_t far = was ? t.ticks - tick_ : 0;
-        const bool jump = far > kTicksPerCycle || far < -kTicksPerCycle;
+        const bool jump = was && (t.ticks < host_ - kBackTicks || t.ticks - tick_ > kTicksPerCycle);
+        int32_t bar = t.ticks / kTicksPerCycle;
+        if (bar * kTicksPerCycle > t.ticks) bar--;
         if (jump || (!was && t.ticks >= kTicksPerCycle)) start = t.ticks < 0 ? 0 : t.ticks - t.ticks % kTicksPerCycle;
-        if (!was || jump || floorDiv(t.ticks, kTicksPerCycle) != bar_) {
+        if (jump) endTick_ = tick_;
+        // up to the first bar line the host's swing can start anywhere: go by it in every block
+        if (!was || jump || t.ticks < 0 || bar != bar_) {
             tick_ = t.ticks;
             frac_ = 0;
         }
-        bar_ = (int32_t)floorDiv(t.ticks, kTicksPerCycle);
+        bar_ = bar;
+        host_ = t.ticks;
     }
     if (start >= 0) {
         startTick_ = start;

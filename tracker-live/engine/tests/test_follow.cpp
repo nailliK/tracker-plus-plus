@@ -59,9 +59,11 @@ struct Sequencer {
     double pos = 0;   // ticks since the first bar line after Play
     double bpm = 120;
     double swing = 0.5;  // share of two steps that the first one takes
-    double step() const { return bpm / 240 * kTicksPerCycle * kBlockSamples / 44100; }
+    double pairs = 0;    // where a pair of steps starts: at Play
+    double drift = 1;    // of its real speed, against its tempo
+    double step() const { return bpm / 240 * kTicksPerCycle * kBlockSamples / 44100 * drift; }
     int32_t reported() const {
-        const double pair = floor(pos / 1152) * 1152, in = (pos - pair) / 1152;
+        const double pair = pairs + floor((pos - pairs) / 1152) * 1152, in = (pos - pair) / 1152;
         const double warped = in < swing ? in / swing * 0.5 : 0.5 + (in - swing) / (1 - swing) * 0.5;
         return (int32_t)floor(pair + warped * 1152);
     }
@@ -101,12 +103,16 @@ struct Rec : tl::VoiceSink, tl::RuntimeEvents {
 
 tl::Runtime gR;
 
+int gLocks = 0, gNested = 0;  // the interrupt lock is never taken twice
+void lock() { gNested += ++gLocks > 1; }
+void unlock() { gLocks--; }
+
 void start(double bpm = 120) {
     gRec = Rec();
     gSeq = Sequencer();
     gSeq.bpm = bpm;
     gHost.asked = 0;
-    gR.init(&gHost, &gRec, &gRec, 16, tl::kTrackerPlusProfile);
+    gR.init(&gHost, &gRec, &gRec, 16, tl::kTrackerPlusProfile, SchedulerHooks{lock, unlock});
     gR.tick(gSeq.transport());  // stopped, but the tempo is known
 }
 void block(bool mainLoop = true) {
@@ -122,7 +128,7 @@ void playTo(double tick) {
 }
 void play(double from = 0) {
     gSeq.playing = true;
-    gSeq.pos = from;
+    gSeq.pos = gSeq.pairs = from;
 }
 void stop() { gSeq.playing = false; }
 tl::EvalResult eval(const std::string& t) { return gR.eval(t.c_str(), (int)t.size()); }
@@ -160,6 +166,14 @@ void testGrid() {
     playTo(4 * 9216 - 100);
     // the first block of a bar can be up to 13 ticks into it, which swing shows as up to 4 fewer: 0.9 ms
     onGrid("swing", 0, 576, 4 * 9216 - 100, 4.5);
+
+    // a sequencer whose speed isn't quite its tempo: every bar line puts it right
+    start();
+    gSeq.drift = 1.002;
+    good("d1 $ s \"bd*4\"");
+    play();
+    playTo(12 * 9216 - 100);
+    onGrid("drift", 0, 2304, 12 * 9216 - 100, 9216 * 0.002 + 2);
 
     // after more than an hour
     start();
@@ -239,6 +253,41 @@ void testPlayAgain() {
     FEXPECT(gRec.notes.empty(), "notes queued for the old position");
     playTo(9216 + 100);
     FEXPECT(gRec.notes.size() == 2 && gRec.notes[0].note == 60 && gRec.notes[1].note == 61, "cycle 0, a little late");
+
+    // the same for longer: a note of the old position becomes due
+    start();
+    good("d1 $ s \"bd*16\"");
+    play();
+    playTo(100);
+    stop();
+    block(false);
+    gRec.notes.clear();
+    play();
+    while (gSeq.pos < 700) block(false);
+    FEXPECT(gRec.notes.empty(), "%zu notes queued for the old position", gRec.notes.size());
+
+    // Play again without a Stop that the engine sees, in the same bar and just after a bar line
+    for (double from : {5000.0, 9216.0 + 300, 2 * 9216.0 + 5000}) {
+        start();
+        good("d1 $ s \"bd*4\"");
+        good("d9 $ n \"c\" # s \"pad\" # legato 0.9");
+        play();
+        playTo(from);
+        uint32_t old = 0;
+        for (const Played& n : gRec.notes)
+            if (n.slot == 8) old = n.id;
+        FEXPECT(gRec.ringing.count(old), "the long note rings");
+        gRec.notes.clear();
+        play();
+        block();
+        FEXPECT(!gRec.ringing.count(old), "the note of the old position ends");
+        playTo(9216 - 100);
+        std::vector<Played> drums;
+        for (const Played& n : gRec.notes)
+            if (n.slot == 0) drums.push_back(n);
+        gRec.notes = drums;
+        onGrid("Play while playing", 0, 2304, 9216 - 100, 14);  // the first one can be a block late
+    }
 }
 
 void testBarLine() {
@@ -249,6 +298,17 @@ void testBarLine() {
     FEXPECT(gRec.notes.empty(), "silent up to the bar line");
     playTo(9216 - 100);
     onGrid("from the bar line", 0, 2304, 9216 - 100);
+
+    // with swing the steps up to the bar line take longer: 11 of them, long and short from Play on
+    for (double bpm : {40.0, 120.0}) {
+        start(bpm);
+        gSeq.swing = 0.75;
+        good("d1 $ s \"bd*4\"");
+        play(5 * 576 - 9216);
+        const double bar = 5 * 576 - 9216 + 5 * 1152 + 0.75 * 1152;  // when the host is at 0
+        playTo(bar + 2 * 9216 - 100);
+        onGrid("swing from step 5", bar, 2304, bar + 2 * 9216 - 100, gSeq.step() + 2);
+    }
 
     // Live switched on in the middle of a song
     start();
@@ -308,6 +368,41 @@ void testEval() {
     playTo(9216 - 100);
     onGrid("the change after Stop", 0, 4608, 9216 - 100);
     FEXPECT(gR.status(0).hash == next && !gR.status(0).next, "and it is the one shown");
+
+    // a text that fails later, evaluated while stopped: the one that was heard before comes back
+    start();
+    good("d1 $ s \"bd\"");
+    play();
+    playTo(9216 + 100);
+    const uint32_t heard = gR.status(0).hash;
+    stop();
+    blocks(5);
+    good("d1 $ n \"<[0 1] [0 1] [0 1] [0 1] [0 1] c'mni7>\" # s \"pad\"");
+    const uint32_t fails = gR.status(0).next;
+    play();
+    playTo(9216);
+    FEXPECT(gR.status(0).hash == fails, "the new text plays first");
+    playTo(8 * 9216);
+    FEXPECT(gR.status(0).hash == heard && gR.status(0).err[0], "then the one before it");
+
+    // silenced while stopped: silent at once
+    start();
+    good("d1 $ s \"bd\"");
+    play();
+    playTo(1000);
+    stop();
+    blocks(5);
+    gR.silence(0);
+    blocks(1);
+    FEXPECT(gR.status(0).state == tl::SlotStatus::Stopped && !gR.status(0).hash, "silence while stopped");
+    start();
+    good("d1 $ s \"bd\"");
+    play();
+    playTo(1000);
+    gR.silence(0);
+    stop();
+    blocks(5);
+    FEXPECT(gR.status(0).state == tl::SlotStatus::Stopped && !gR.status(0).hash, "silence, then Stop");
 
     start();
     good("d1 $ n \"c\" # s \"pad\"");
@@ -394,5 +489,6 @@ void testFollow(int& pass, int& fail) {
     testSetcps();
     testLit();
     testBudget();
+    FEXPECT(gNested == 0 && gLocks == 0, "%d nested locks", gNested);
     printf("follow: %s\n", fail == f0 ? "ok" : "FAILED");
 }

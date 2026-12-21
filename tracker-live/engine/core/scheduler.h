@@ -280,12 +280,19 @@ public:
 
     // Follow mode: as the last tickFollow() saw them.
     bool transportPlaying() const { return tick_ != kStopped; }
-    int32_t tick() const { return transportPlaying() ? tick_ : 0; }
+    int32_t tick() const {
+        const int32_t t = tick_;  // once: the interrupt may stop in between
+        return t != kStopped ? t : 0;
+    }
     float followCps() const { return followCps_; }
     // Is a note of this version still queued? (Notes of a version nothing uses can be.)
     bool queued(int slot, uint8_t version) const;
     // The main loop's clock: samples since the start (follow mode: ticks; just before 0 while stopped).
-    int64_t now() const { return !follow_ ? (int64_t)block_ * kBlockSamples : transportPlaying() ? tick_ : -1; }
+    int64_t now() const {
+        if (!follow_) return (int64_t)block_ * kBlockSamples;
+        const int32_t t = tick_;  // once, as in tick()
+        return t != kStopped ? t : -1;
+    }
     float unitsPerSecond() const { return follow_ ? followCps_ * (float)kTicksPerCycle : (float)fsNum_ / (float)fsDen_; }
 
     // Time conversion (main loop; samples are ticks in follow mode). Cycle -> absolute sample (floor).
@@ -324,6 +331,7 @@ private:
         uint8_t fallbackVersion;
         uint8_t errVersion;   // of the pattern `err` is about
         bool playedOk;     // a window of `expr` was queued: it may become the fallback
+        bool heard;        // some of `expr` was heard before a Stop or a jump
         bool silenced;     // silence() since `expr` started: it may not
         bool pending;      // a switch at `at` is pending
         Q at;              // switch cycle
@@ -349,6 +357,8 @@ private:
         float frac, step;   // of `tick`; ticks in a block
     };
     static constexpr int32_t kStopped = INT32_MIN;
+    // The host's position only goes back when it starts again. Less than this (5 ms at 120 bpm) is no start.
+    static constexpr int32_t kBackTicks = 24;
 
     void play(Voice& v, const Now& n);
     int32_t lateBy(const Now& n, uint32_t at) const;
@@ -403,11 +413,12 @@ private:
     volatile uint32_t block_;
     bool follow_;
     float frac_;                  // of tick_
-    int32_t bar_;                 // of the host's last position
+    int32_t bar_, host_;          // the host's last position, and its bar
     float stepPerBpm_;            // ticks a block at 1 bpm
     volatile int32_t tick_;       // follow mode: the position, kStopped while stopped
     volatile float followCps_;
     volatile int32_t startTick_;  // where the patterns start in this epoch: a multiple of kTicksPerCycle
+    volatile int32_t endTick_;    // the position that the last epoch ended at
     volatile uint32_t epoch_;     // counts Stops and jumps (interrupt)
     volatile uint32_t ready_;     // the epoch the rings are for (main loop): no other one plays them
     volatile uint32_t hushReq_;   // incremented by hush()

@@ -423,6 +423,11 @@ void Runtime::queue(uint32_t (*clockUs)(), uint32_t budgetUs) {
         const bool failed = takeFailure(i, fail);
         if (!sched_.versions(i).playing && lastSerial(s) != 0)  // silenced, or failed with nothing to go back to
             addStart(i, failed ? s.window : sched_.sampleAt(sched_.horizon(i)), 0, 0, fail);
+        if (s.nstarts && !lastSerial(s) && !playing()) {  // while stopped it is silent already
+            if (s.starts[s.nstarts - 1].fail.set) s.fail = s.starts[s.nstarts - 1].fail;
+            s.nstarts = 0;
+            s.serial = s.hash = 0;
+        }
     }
 }
 
