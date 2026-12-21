@@ -34,16 +34,24 @@ constexpr uint32_t kStepNoteTicks = 12;
 // An external clock's pulse: its ticks are counted at once, when it arrives.
 constexpr int32_t kPulseTicks = 96;
 
+// A bar: 16 steps.
+constexpr uint32_t kBarTicks = 16 * kStepTicks;
+// The engine's ticks are an int32_t. Past this many since the first bar line the clock moves its bar on by
+// kRebaseTicks, a whole number of bars: the engine sees a jump back to the same place in a bar, and starts its
+// patterns again there (every 64 h at 120 BPM, every 9.7 h at 800, without a Stop).
+constexpr uint32_t kRebaseAt = 1u << 30;
+constexpr uint32_t kRebaseTicks = kRebaseAt / kBarTicks * kBarTicks;
+
 // The sequencer after its work for a block.
 struct Sequence
 {
     bool playing;
     bool external; // it counts an external clock's pulses
     uint32_t timer;
-    uint8_t pos; // track 1's step
+    uint8_t pos; // the step it plays (player.globalPos: forward from the step Play started at, whatever track 1 does)
 };
 
-// The sequencer's position as the engine wants it (tc::Transport::ticks), a block at a time. No CE in it:
+// The sequencer's position as the engine wants it (tc::Transport::ticks and pulse), a block at a time. No CE in it:
 // core/mods/tests/test_live.cpp.
 class Clock
 {
@@ -58,7 +66,9 @@ class Clock
     void reset() { *this = Clock(); }
 
     // The ticks since the first bar line at the block's start, before it negative; 0 while stopped. Every Play
-    // starts again from there. They step back at a Play only.
+    // starts again from there. They step back at a Play only (and by kRebaseTicks past kRebaseAt).
+    // With an external clock: where its last pulse began (the sequencer counts a pulse's 96 ticks at once, as it
+    // arrives), the same until the next one; before the first, a pulse before the first bar line.
     int32_t block(const Sequence& s)
     {
         const bool first = !seen;
@@ -70,27 +80,46 @@ class Clock
                 events |= kStopped;
             }
             playing = false;
+            pulseTicks = 0;
             return 0;
         }
+        pulseTicks = s.external ? kPulseTicks : 0;
         const uint32_t steps = (s.timer - 1) / kStepTicks; // since Play
+        // CE's timer runs over after 2^32 ticks (258 h at 120 BPM): that is no Play
+        const bool wrapped = timer >= 0xFFFF0000u && s.timer < 0x10000u;
         // Play while playing: the timer went down, or it is still in its first step, but from another one.
-        if (!playing || s.timer < timer || (steps == 0 && s.pos != from))
+        if (!playing || (s.timer < timer && !wrapped) || (steps == 0 && s.pos != from))
         {
             events |= kPlayed;
             playing = true;
             from = static_cast<uint8_t>(s.pos - steps);
-            bar = static_cast<int32_t>(firstBarTick(from) + (s.external ? 0 : kStepNoteTicks));
-            timer = first ? s.timer : 1;
-            // Before the external clock's first pulse the first bar line isn't due yet.
-            at = first ? static_cast<int32_t>(s.timer) : 1 - kPulseTicks;
-        }
-        if (s.timer != timer)
-        {
-            at = static_cast<int32_t>(timer); // where this block (or this pulse) started
+            bar = firstBarTick(from) + (s.external ? 0 : kStepNoteTicks);
+            if (s.external)
+            {
+                // no pulse yet (or Live came on mid-song): the last pulse's start; pulses already counted at this
+                // Play: from the first one, the rest come with the next pulse
+                at = first || s.timer == 1 ? s.timer - kPulseTicks : 1;
+            }
+            else
+            {
+                at = first ? s.timer : 1;
+            }
             timer = s.timer;
         }
-        return at - bar;
+        else if (s.timer != timer)
+        {
+            at = s.external ? s.timer - kPulseTicks : timer; // where this pulse, or this block, started
+            timer = s.timer;
+        }
+        if (static_cast<int32_t>(at - bar) >= static_cast<int32_t>(kRebaseAt))
+        {
+            bar += kRebaseTicks;
+        }
+        return static_cast<int32_t>(at - bar);
     }
+
+    // The ticks of a pulse after the last block(): kPulseTicks with an external clock, 0 with the internal one.
+    int32_t pulse() const { return pulseTicks; }
 
     bool isPlaying() const { return playing; }
     // kPlayed, kStopped: what happened since the last call. Not while block() can run.
@@ -103,9 +132,10 @@ class Clock
 
   private:
     uint32_t timer = 0; // after the last block
-    int32_t at = 0;     // before the last ticks were counted
-    int32_t bar = 0;    // the first bar line
-    uint8_t from = 0;   // the step Play started from
+    uint32_t at = 0;    // the timer where the ticks of this block (or of the last pulse) begin
+    uint32_t bar = 0;   // the timer at the first bar line (later ones: kRebaseAt)
+    int32_t pulseTicks = 0;
+    uint8_t from = 0; // the step Play started from
     uint8_t events = 0;
     bool playing = false;
     bool seen = false; // block() has run since reset()

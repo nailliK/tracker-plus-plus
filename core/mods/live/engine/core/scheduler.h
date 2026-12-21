@@ -40,7 +40,10 @@ constexpr int32_t kTicksPerCycle = 9216;  // the Tracker's sequencer: 576 a step
 struct Transport {
     bool playing;
     int32_t ticks;  // since the first bar line after Play; negative before it
-    float bpm;      // the project's tempo; cps = bpm / 240
+    float bpm;      // the project's tempo; cps = bpm / 240. Up to 1: not known, the last one stays
+    // With an external clock: the ticks of one of its pulses. `ticks` is then where the last pulse began,
+    // and stands still until the next one. 0: the ticks run evenly.
+    int32_t pulse = 0;
 };
 
 // One trigger, 48 bytes. The control mapping (step 4c, mapping.h) fills
@@ -211,7 +214,8 @@ public:
     void setLitStorage(uint16_t* src, LitRecord* ring) {
         litSrc_ = src;
         litRing_ = ring;
-        litHead_ = litTail_ = 0;
+        litHead_ = 0;
+        litTail_ = 0;
     }
     // Main loop: the records since the last call, oldest first (if more than
     // kLitRing came, the oldest are gone). Returns how many were written.
@@ -311,7 +315,8 @@ public:
     // block clock.
     void tick(Voice& v);
     // The same in follow mode. Its own position runs evenly with the tempo and
-    // is set by the host's at every bar line only, so swing doesn't move notes.
+    // is set by the host's at every bar line only, so swing doesn't move notes. With an external clock it
+    // is set at every pulse, and waits for the next one.
     void tickFollow(Voice& v, const Transport& t);
     uint32_t block() const { return block_; }
 
@@ -356,7 +361,8 @@ private:
     struct Now {
         uint32_t block;
         int32_t tick;       // follow mode: the position at its start
-        float frac, step;   // of `tick`; ticks in a block
+        float frac, step;   // of `tick`; ticks in a block at this tempo
+        float span;         // ticks that this block plays: `step`, but with an external clock other ones
     };
     static constexpr int32_t kStopped = INT32_MIN;
     // The host's position only goes back when it starts again. Less than this (5 ms at 120 bpm) is no start.

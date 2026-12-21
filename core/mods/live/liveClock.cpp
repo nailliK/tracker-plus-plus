@@ -27,10 +27,12 @@ void play(bool stopped)
     Parts* parts = memory::parts(); // made before Live can go on
     const Sequence now = { !stopped && sequencer.isPlay(),
                            !sequencer.isSetInternalClock() && !sequencer.isPlayingSelection(),
-                           sequencer.getSeqTimer(), sequencer.getActualPos() };
+                           sequencer.getSeqTimer(), static_cast<uint8_t>(sequencer.ptrPlayer->globalPos) };
     const int32_t ticks = gClock.block(now);
     parts->host.muteBlock();
-    parts->runtime.tick(tc::Transport{ now.playing, ticks, sequencer.getCurrentTempo() });
+    // With an external clock the tempo reads 0 until its second pulse, and after a second without one: the engine
+    // keeps the last one it had.
+    parts->runtime.tick(tc::Transport{ now.playing, ticks, sequencer.getCurrentTempo(), gClock.pulse() });
 }
 
 } // namespace

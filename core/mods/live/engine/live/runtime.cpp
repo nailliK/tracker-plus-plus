@@ -92,7 +92,9 @@ void Runtime::init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int t
     names_.r = mapper_.r = gate_.r = drops_.r = this;
     mapper_.version = 0;
     drops_.lastTarget = 0;
-    drops_.tracks = drops_.voices = drops_.load = 0;
+    drops_.tracks = 0;
+    drops_.voices = 0;
+    drops_.load = 0;
     live_.clear();
     edit_.clear();
     edit_.setRanges(editRanges_);
@@ -666,7 +668,9 @@ void Runtime::reportWarnings() {
     {
         Lock lock(hooks_);
         tracks = drops_.tracks, voices = drops_.voices, load = drops_.load;
-        drops_.tracks = drops_.voices = drops_.load = 0;
+        drops_.tracks = 0;
+        drops_.voices = 0;
+        drops_.load = 0;
     }
     const uint32_t now = nowMs();
     for (Warning& w : warn_)

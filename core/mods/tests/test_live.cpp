@@ -186,18 +186,21 @@ void joins()
     }
 }
 
-// Pulses of 96 ticks: nothing is due before the first one, and each bar line is due with the pulse CE plays it at.
+// Pulses of 96 ticks: nothing is due before the first one, and each pulse's ticks are where it began, held until the
+// next one, with Transport::pulse 96 (0 on the internal clock).
 void externalClock()
 {
     FakeSequencer s;
     s.external = true;
     Clock c;
     c.block(s.now());
+    CHECK(c.pulse() == 0); // stopped
     s.play(0);
     for (int b = 0; b < 20; b++)
     {
         s.count(0);
-        CHECK(c.block(s.now()) + 90 < 0); // 800 bpm counts 89 a block
+        check(c.block(s.now()) == -kPulseTicks, "external clock, before the first pulse: a pulse before the bar line");
+        check(c.pulse() == kPulseTicks, "external clock: pulses of 96 ticks");
     }
     int32_t before = -1000;
     for (int b = 0; b < 7 * 400; b++)
@@ -207,6 +210,72 @@ void externalClock()
         check(t == (b / 7) * 96, "external clock: the pulse's own tick, held until the next");
         check(t >= before, "external clock: never steps back");
         before = t;
+    }
+    // two pulses in one block: where the last one began
+    s.count(192);
+    CHECK(c.block(s.now()) == 400 * 96 + 96);
+    CHECK(c.takeEvents() == Clock::kPlayed);
+    // the clock stops without a Stop: the position stands
+    for (int b = 0; b < 700; b++)
+    {
+        s.count(0);
+        check(c.block(s.now()) == 400 * 96 + 96, "external clock stopped: the position stands");
+    }
+    // Start and the first pulse in one block (and a compensation pulse): from the first pulse's start
+    s.play(0);
+    s.count(192);
+    CHECK(c.block(s.now()) == 0 && c.takeEvents() == Clock::kPlayed);
+    s.count(96);
+    CHECK(c.block(s.now()) == 192);
+    // from step 5: the first bar line 11 steps on, with no 12 of CE's (they fall into the pulse)
+    s.play(5);
+    s.count(0);
+    CHECK(c.block(s.now()) == 1 - kPulseTicks - static_cast<int32_t>(firstBarTick(5)));
+    // Live on while the song plays: the last pulse's start
+    Clock late;
+    s.count(96 * 10);
+    CHECK(late.block(s.now()) == static_cast<int32_t>(1 + 96 * 9) - static_cast<int32_t>(firstBarTick(5)));
+    CHECK(late.pulse() == kPulseTicks && late.takeEvents() == Clock::kPlayed);
+    // back on the internal clock
+    s.external = false;
+    s.play(0);
+    s.block(15);
+    CHECK(c.block(s.now()) == -12 && c.pulse() == 0);
+}
+
+// A song that plays for days without a Stop: the ticks never run over, and the sequencer's timer running over is no Play.
+void longPlay()
+{
+    for (const bool external : { false, true })
+    {
+        FakeSequencer s;
+        s.external = external;
+        Clock c;
+        c.block(s.now());
+        s.play(0);
+        c.block(s.now());
+        c.takeEvents();
+        int32_t before = c.block(s.now());
+        int backs = 0, wrong = 0;
+        // 2^32 + 10^7 ticks in blocks of about a million, of 89 where the timer runs over as CE's does
+        uint64_t total = 1; // the timer, not run over
+        while (total < (1ull << 32) + 10000000)
+        {
+            const uint64_t was = total;
+            const bool nearOver = total + 3000000 > (1ull << 32) && total < (1ull << 32) + 3000000;
+            total += nearOver ? 89 : 1000003; // a block at 800 BPM where the timer runs over
+            s.timer = static_cast<uint32_t>(total);
+            const int32_t t = c.block(s.now());
+            // where the block (internal) or the pulse (external) began, from the first bar line, as int64
+            const int64_t want = external ? static_cast<int64_t>(total) - kPulseTicks - 1 : static_cast<int64_t>(was) - 13;
+            backs += t < before;
+            wrong += (t < 0 && want >= 0) || t > want || (want - t) % kBarTicks != 0;
+            before = t;
+        }
+        const std::string what = external ? "external clock" : "internal clock";
+        check(c.takeEvents() == 0, what + ": 2^32 ticks without a Stop, no Play");
+        check(wrong == 0, what + ": the ticks stay positive, and a step back keeps the place in the bar");
+        check(backs >= 1 && backs <= 6, what + ": they step back only past 2^30 (" + std::to_string(backs) + ")");
     }
 }
 
@@ -219,6 +288,7 @@ int main()
     playAndStop();
     joins();
     externalClock();
+    longPlay();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

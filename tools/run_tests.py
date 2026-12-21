@@ -223,7 +223,9 @@ def jobs_for(args, projects):
         # Live mode on and off: the switch, the song's silence, a project opened while it is on, the main-loop
         # work's length, an overflow of its stack, its clock and its share of the audio interrupt (needs LIVETEST)
         for section in ("switch", "silence", "open_while_on", "new_while_on", "update_budget", "overflow",
-                        "clock", "clock_play", "midi_start", "overload", "interrupt_cost", "preempt", "export",
+                        "clock", "clock_play", "midi_start",
+                        # an external clock: steady and from Start, tempo jumps and a ramp, a pause without Stop
+                        "ext_clock", "ext_slower", "ext_faster", "ext_ramp", "ext_stall", "overload", "interrupt_cost", "preempt", "export",
                         # the host's notes, on LV1 (make_live_test_projects.py)
                         "notes", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
                         "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",

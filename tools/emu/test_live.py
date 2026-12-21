@@ -559,7 +559,7 @@ class LiveRig:
         self.text = b""
         self.starts = []                # the engine's notes as the host gets them (Start)
         self.stops = []                 # (block, synth, target, id)
-        self.ticks = []                 # (block, playing, ticks, bpm) of each Runtime::tick
+        self.ticks = []                 # (block, playing, ticks, bpm, pulse) of each Runtime::tick
         # as the engine calls them, through its Sink (the host's second base)
         r.watch(m.addr("_ZThn4_N4mods4live4Host5startERKN2tl9NoteStartE"), self._on_start)
         r.watch(m.addr("_ZThn4_N4mods4live4Host4stopEbim"),
@@ -573,7 +573,7 @@ class LiveRig:
         self.starts.append(Start(self.block, slot + 1, bool(synth), target, ident, dur, offset, chan, note, vel, nmods))
 
     def _on_tick(self, mm) -> None:
-        self.ticks.append((self.block, *struct.unpack("<B3xif", mm.read(mm.arg(1), 12))))
+        self.ticks.append((self.block, *struct.unpack("<B3xifi", mm.read(mm.arg(1), 16))))
 
     # the unit's loop and interrupt
     def step(self, blocks: int = 1) -> None:
@@ -1276,6 +1276,155 @@ def midi_start(axf: Path, project: Path) -> None:
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
 
 
+SECOND = 128 / 44100            # an audio block
+
+
+class Clock24:
+    """An external MIDI clock, 24 pulses a beat, at most one a block (each one in the interrupt, as midiUpdate gets it)."""
+
+    def __init__(self, q, midi):
+        self.q, self.midi, self.phase, self.t = q, midi, 0.0, 0.0
+        self.pulses = 0
+
+    def run(self, seconds: float, bpm=lambda t: 120.0, on: bool = True) -> list[tuple[int, int]]:
+        """Plays; (block, the sequencer's timer after it) of each. bpm(t): the clock's tempo, t from the first run."""
+        seen = []
+        for _ in range(int(seconds / SECOND)):
+            b = bpm(self.t)
+            if on and b > 0:
+                self.phase += b * 24 / 60 * SECOND
+                if self.phase >= 1:
+                    self.phase -= 1
+                    self.pulses += 1
+                    self.midi("_ZN9Sequencer17handleMidiInClockEv")
+            self.q.step()
+            self.t += SECOND
+            seen.append((self.q.block - 1, self.q.transport_now()[1]))
+        return seen
+
+
+def external_rig(axf: Path, project: Path):
+    """Live on, 16 synth notes a bar on d1, the Tracker on an external clock (Config's Clock In: MIDI)."""
+    q = LiveRig(axf, project)
+    midi = Midi(q)
+    q.m.write(q.m.addr("mtConfig") + gdb_int(q, "&((strMtConfig*)0)->midi.clkIn"), b"\x01")
+    check(q.set_live(True) and " ok" in q.ask("eval", 'd1 $ s "syn1*16"'), "Live on, 16 notes a bar")
+    q.step(10)
+    return q, midi
+
+
+def against_steps(q, seen: list[tuple[int, int]], began: int) -> tuple[list[float], list[int], list[int]]:
+    """Live's notes since block `began` against the blocks in which the song plays its steps: each note's distance from the
+    start of the nearest step's block in ms (its offset in its block too), the steps without a note in their block, and
+    the notes' blocks."""
+    want = step_blocks(seen)
+    notes = [s for s in q.starts if s.block >= began]
+    got = [s.block for s in notes]
+    off = [((s.block - min(want, key=lambda w: abs(w - s.block))) * 128 + s.offset) / 44.1 for s in notes] if want else [1e9] * len(got)
+    lonely = [i for i, w in enumerate(want) if w not in got]
+    return off, lonely, got
+
+
+def report_external(what: str, q, seen, began: int, *, skip=()) -> None:
+    off, lonely, got = against_steps(q, seen, began)
+    want = step_blocks(seen)
+    worst = max((abs(x) for x in off), default=0.0)
+    print(f"   {what}: {len(got)} notes, {len(want)} steps; ms from the start of the step's block, per note: {[round(x, 1) for x in off]}")
+    check(len(got) == len(want) and not lonely and all(0 <= x < SECOND * 1000 for x in off),
+          f"{what}: a note with every step, in the step's own block ({len(got)} notes, {len(want)} steps, "
+          f"steps without one {lonely[:8]}, worst {worst:.1f} ms)")
+
+
+def start_external(q, midi) -> int:
+    midi("_ZN9Sequencer17handleMidiInStartEbb", 0, 0)
+    q.step()
+    q.starts.clear()
+    return q.block
+
+
+def ext_clock(axf: Path, project: Path) -> None:
+    """Live's notes with an external clock against the song's steps: steady, and from Start on, with Start and the first
+    pulse in different blocks, with and without a clock before Start (the tempo known, or not yet)."""
+    q, midi = external_rig(axf, project)
+    clk = Clock24(q, midi)
+    # no clock before Start: the Tracker knows no tempo until its second pulse
+    began = start_external(q, midi)
+    q.ticks.clear()
+    clk.run(0.05, on=False)
+    check(not q.starts, "Start, no pulse yet: no note")
+    check(q.ticks and all(t[4] == 96 for t in q.ticks), f"the engine is told of pulses of 96 ticks ({q.ticks[:1]})")
+    seen = clk.run(3.0, lambda t: 120.0)
+    report_external("120 BPM, no clock before Start", q, seen, began)
+    midi("_ZN9Sequencer16handleMidiInStopEv")
+    q.step(50)
+    # a clock running before Start
+    clk.run(1.0, lambda t: 137.0)
+    began = start_external(q, midi)
+    clk.phase = 0.5                                     # the first pulse a few blocks after Start
+    seen = clk.run(4.0, lambda t: 137.0)
+    report_external("137 BPM, steady, the clock running before Start", q, seen, began)
+    q.ticks.clear()
+    clk.run(0.1, lambda t: 137.0)
+    check(all(t[4] == 96 and t[1] for t in q.ticks), "pulses of 96 ticks while it plays")
+    midi("_ZN9Sequencer16handleMidiInStopEv")
+    q.step(5)
+    # back on the internal clock: pulse 0
+    q.m.write(q.m.addr("mtConfig") + gdb_int(q, "&((strMtConfig*)0)->midi.clkIn"), b"\x00")
+    q.set_bpm(120.0)
+    q.play_from(0)
+    q.ticks.clear()
+    q.step(20)
+    check(q.ticks and all(t[4] == 0 for t in q.ticks), f"internal clock: pulse 0 ({q.ticks[:1]})")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def ext_tempo(q, what: str, bpm) -> None:
+    midi = q.midi
+    clk = Clock24(q, midi)
+    clk.run(1.0, bpm)
+    clk.t = 0.0
+    began = start_external(q, midi)
+    seen = clk.run(7.0, bpm)
+    report_external(what, q, seen, began)
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def ext_slower(axf: Path, project: Path) -> None:
+    """An external clock's tempo jumps from 120 to 100 BPM: every Live note with the song's step."""
+    q, q.midi = external_rig(axf, project)
+    ext_tempo(q, "120 then 100 BPM", lambda t: 120.0 if t < 3 else 100.0)
+
+
+def ext_faster(axf: Path, project: Path) -> None:
+    """From 100 to 130 BPM."""
+    q, q.midi = external_rig(axf, project)
+    ext_tempo(q, "100 then 130 BPM", lambda t: 100.0 if t < 3 else 130.0)
+
+
+def ext_ramp(axf: Path, project: Path) -> None:
+    """A ramp from 120 down to 100 BPM over 5 s."""
+    q, q.midi = external_rig(axf, project)
+    ext_tempo(q, "a ramp 120 to 100 BPM", lambda t: 120.0 - min(max(t - 1, 0), 5) * 4.0)
+
+
+def ext_stall(axf: Path, project: Path) -> None:
+    """The external clock stops for 2 s without a Stop: Live stands still with the song, and goes on with it."""
+    q, midi = external_rig(axf, project)
+    clk = Clock24(q, midi)
+    clk.run(1.0)
+    began = start_external(q, midi)
+    seen = clk.run(3.0)
+    stalled = q.block
+    timer = q.transport_now()[1]
+    gap = clk.run(2.0, on=False)
+    check(all(t == timer for _b, t in gap), "the song stands still")
+    early = [s.block for s in q.starts if s.block >= stalled]
+    check(not early, f"no Live note while the clock is stopped ({len(early)} notes, at blocks {[b - stalled for b in early][:8]} after it)")
+    seen += gap + clk.run(3.0)
+    report_external("120 BPM, 2 s without a pulse in the middle", q, seen, began)
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
 def overloads(lines: list[str]) -> int:
     return sum(ln.startswith("@! warn code=overload ") for ln in lines)
 
@@ -1664,6 +1813,7 @@ def synths(axf: Path, project: Path) -> None:
     fresh_play(q, p, 172 * 2 + 20)
     first = [(note, channel) for block, note, _v, channel in p.synth_on if block == p.synth_on[0][0]]
     check(sorted(first) == [(60, 1), (64, 1), (67, 1)], f"d9 c'maj: a chord on synth 1 ({first})")
+    check({v for _b, _n, v, _c in p.synth_on} == {100}, f"at velocity 100, as a step of the song ({p.synth_on[:3]})")
     check(len(p.synth_on) == 9 and len(p.synth_off) == 6, f"three bars: 9 note-ons, 6 note-offs ({len(p.synth_on)}, {len(p.synth_off)})")
     check(not p.on, "no sample track is told")
     q.stop()
@@ -2462,7 +2612,8 @@ def port_failed(axf: Path, project: Path) -> None:
 
 
 SECTIONS = ("memory", "selftest", "stack", "console", "fault", "switch", "silence", "open_while_on",
-            "new_while_on", "update_budget", "overflow", "clock", "clock_play", "midi_start", "overload", "interrupt_cost", "preempt",
+            "new_while_on", "update_budget", "overflow", "clock", "clock_play", "midi_start", "ext_clock", "ext_slower", "ext_faster", "ext_ramp", "ext_stall",
+            "overload", "interrupt_cost", "preempt",
             "export", "notes", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
             "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
             "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_failed", "screen",
