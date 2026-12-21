@@ -42,6 +42,10 @@ console (Task 7): the dev console's serial port is in release builds (still turn
     engine rejects gives "FAILED pattern 1: <the engine's text>" cut to one line; the report holds the same reason.
   - The check's block count for the fake clock is clamped (0 for a cps that is 0, negative or NaN; at most 4,096).
 
+fault (Task 7 fix): a fault in the mods image with the serial port off (no /.develop) is a plain spin, as
+  before the console was in release builds: forced MemManage, BusFault, UsageFault and HardFault (not a
+  semihosting breakpoint) never reach USB_PollFromFault. With the port on they do.
+
     python tools/emu/test_live.py <mods.axf> [livetest.axf] [--ref reference.axf]
 """
 from __future__ import annotations
@@ -188,6 +192,7 @@ def main() -> int:
     else:
         print("SKIP stack: no test image (MT_LIVE_TEST_HOOKS) given")
     console(axf, Path(args[1]) if len(args) == 2 else None, ref)
+    fault(axf)
 
     print(f"{len(failures)} failures")
     return 1 if failures else 0
@@ -439,6 +444,29 @@ def console(axf: Path, livetest: Path | None, ref: Path | None) -> None:
     check(blocks(0.0) == 0 and blocks(-1.0) == 0 and blocks(float("nan")) == 0, "cps 0, negative or NaN: no blocks")
     check(blocks(1e-30) == 4096 and blocks(1e-6) == 4096, f"cps near 0 is clamped to 4,096 ({blocks(1e-30)})")
     check(abs(blocks(0.5625) - 4 / 0.5625 * 750000 / 17 / 128) <= 2, f"a normal cps is unchanged ({blocks(0.5625)})")
+
+
+def fault(axf: Path) -> None:
+    """Forced faults with the serial port off and on: does the handler reach USB_PollFromFault?"""
+    frame_sp = 0x20050000
+    for name in ("MemManage_Handler", "BusFault_Handler", "UsageFault_Handler", "HardFault_Handler"):
+        for serial in (False, True):
+            r, _w, _s = boot(axf, live_on=False, blocks=3)
+            m = r.m
+            m.write(m.addr("g_UsbState") + 4, bytes([1 if serial else 0]))     # isSerialEnabled (composite.h)
+            polls = []
+            poll = m.addr("USB_PollFromFault") & ~1
+            h = m.uc.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: polls.append(a), begin=poll, end=poll)
+            m.write(frame_sp, struct.pack("<16I", *([0] * 6), 0x60030000, 0x61000000, *([0] * 8)))
+            try:
+                m.call(m.addr(name), stack=frame_sp, max_insns=300_000)
+            except RuntimeError:
+                pass                                                          # it never returns: that is the point
+            m.uc.hook_del(h)
+            if serial:
+                check(len(polls) > 0, f"{name}, serial port on: the fault serves USB ({len(polls)} polls)")
+            else:
+                check(not polls, f"{name}, serial port off: a plain spin, USB_PollFromFault never reached ({len(polls)})")
 
 
 if __name__ == "__main__":

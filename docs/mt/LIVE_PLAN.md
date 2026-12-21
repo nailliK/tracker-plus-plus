@@ -59,6 +59,13 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
   (free 4,736 B to 4,224 B, floor 4,096 B): the USB serial send buffer `s_currSendBuf`, which the
   linker now keeps, and the ring's indices; SDRAM 4,224 B (the output ring `txBuffer` 4,096 B, the
   line buffer 96 B and the firmware name 32 B, in `.noinit` EXTERNAL_RAM; free 357,592 B to 353,368 B).
+  Fault behaviour (the dev console's handlers replace the startup file's endless loops and the semihosting
+  handler's `B .`): without `/.develop` (serial port off) `DevConsole_Fault` spins (`USB_SerialIsOn()` false),
+  exactly as before; nothing is served from the fault, and a semihosting breakpoint is still stepped over.
+  With `/.develop` the fault is reported and the USB controller is polled from the handler (docs/developer_guide.md,
+  Fault Reports). test_live.py's `fault` section checks all four handlers, port off and on.
+  DTCM is 128 B over the 4,096 floor (4,224 free): the CDC task's reference to `s_currSendBuf` (512 B,
+  virtual_com.c) keeps it from `--gc-sections` now that `DevConsole_TxRead` is linked.
   The lockup recorder build (`MT_LOCKUP_RECORDER`) leaves the console out (makefiles): its own fault handlers
   (BusFault and the others) would be replaced by the console's, and test_lockup_recorder failed that way; with
   the console in it had 4,072 B of DTCM free, under the floor. live.cpp has a weak do-nothing `DevConsole_Printf` for it.

@@ -274,6 +274,8 @@ void runPattern(void* arg)
 
 } // namespace
 
+// The 4,096 block cap is about 11.9 s of audio: a pattern under about 0.34 cps (80 BPM at 4 beats a cycle)
+// plays fewer than kCycles cycles in the check, which is enough for it (it is a start-up check, not a test of tempo).
 int selfTestBlocks(float cps)
 {
     if (!(cps > 0.0f)) // 0, negative and NaN

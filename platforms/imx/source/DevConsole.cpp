@@ -16,6 +16,7 @@ bool onDevStorageMode(bool enable);
 extern "C"
 {
     void USB_PollFromFault(void);
+    bool USB_SerialIsOn(void);
     extern void (*const g_pfnVectors[])(void);
     extern const char __exidx_start;
     extern const uint32_t _vStackBase;
@@ -471,6 +472,16 @@ extern "C" void DevConsole_RxBytes(const uint8_t* data, size_t length)
 // device stays on.
 extern "C" __attribute__((used)) void DevConsole_Fault(uint32_t* frame)
 {
+    // MT: without /.develop the serial port is off, and a fault is what it was before the console was in
+    // release builds: a plain spin. Nothing is served from here (no USB, no MSC reads of the card, no ring).
+    if (!USB_SerialIsOn())
+    {
+        for (;;)
+        {
+            __asm volatile("nop"); // not an empty loop: the compiler may not drop it
+        }
+    }
+
     const bool frameUsable = isOnStack(frame) && isOnStack(frame + kFrameWords - 1);
     faultFrame = frameUsable ? frame : nullptr;
     faulted = true;

@@ -237,6 +237,7 @@ arm-none-eabi-addr2line -f -C -e platforms/imx/build-MINI/TrackerMini.axf 0x6008
 * The firmware does not continue after a fault. It keeps the USB serial port alive from inside the fault handler, repeats the report every few seconds, and answers every console command with it, so a host that opens the port later still gets it. **Power-cycle the device afterwards.**
 * Log lines queued before the fault are delivered before the report.
 * If the stack pointer itself is invalid, a shorter `@fault cfsr=... no usable stack` line is sent.
+* **In a release build of this fork, without `/.develop`, a fault is what it was before the console was in release builds:** a plain spin (the handlers go straight to an endless loop when the serial port is off). Nothing is served from the fault handler: no USB, no mass-storage reads of the card, no output ring. A semihosting breakpoint is still stepped over. With `/.develop` the port is on and the fault is reported and served as described here. `tools/emu/test_live.py`'s `fault` section forces each fault handler with the port off and on.
 * The report needs the serial port, so it needs develop mode (`/.develop`). Without `ENABLE_DEV_CONSOLE` the fault handlers are the stock ones.
 * A semihosting breakpoint (`BKPT 0xAB`) is still stepped over, as the stock hard fault handler does.
 
