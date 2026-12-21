@@ -16,13 +16,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ce_to_120 as ce  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import make_masterfx_test_project as mfx  # noqa: E402
 
 NAME = "TP1 template source"
 PROJECT_CRC = ce.PROJECT_SIZE - 4
 
 
 def make(source: Path, out: Path) -> Path:
-    mt = bytearray((source / "project.mt").read_bytes())
+    mt = bytearray(mfx.current_project((source / "project.mt").read_bytes()))  # a version 16 one is converted
     if len(mt) != ce.PROJECT_SIZE or mt[:2] != b"MT":
         raise ce.Refused(f"project.mt: {len(mt)} bytes, not a project file this script knows.")
     folder = out / NAME

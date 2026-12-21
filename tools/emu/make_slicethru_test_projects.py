@@ -125,7 +125,7 @@ def copy(source: Path, out: Path, name: str) -> Path:
     if folder.exists():
         shutil.rmtree(folder)
     shutil.copytree(source, folder)
-    mt = bytearray((folder / "project.mt").read_bytes())
+    mt = bytearray(mfx.current_project((folder / "project.mt").read_bytes()))
     mt[ce.PROJECT_NAME:ce.PROJECT_NAME + ce.PROJECT_NAME_SIZE] = name.encode("ascii").ljust(ce.PROJECT_NAME_SIZE, b"\0")
     mt[mfx.PROJECT_CRC:mfx.PROJECT_CRC + 4] = bytes(4)
     (folder / "project.mt").write_bytes(bytes(mt))

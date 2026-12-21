@@ -67,6 +67,15 @@ def main() -> int:
         mt = (Path(sys.argv[1]) / "project.mt").read_bytes()
         if len(mt) == mfx.PROJECT_V16_SIZE and mt[ce.HEADER_VERSION] == 16:
             check_conversion(mt, "the given project")
+    if len(sys.argv) > 1:
+        import tempfile
+        import make_slicethru_test_projects as slicethru
+        import make_template_test_projects as templates
+        with tempfile.TemporaryDirectory() as out:
+            made = [slicethru.copy(Path(sys.argv[1]), Path(out), "SL copy"), templates.make(Path(sys.argv[1]), Path(out))]
+            for folder in made:
+                mt = (folder / "project.mt").read_bytes()
+                check(len(mt) == ce.PROJECT_SIZE and mt[ce.HEADER_VERSION] == 17, f"{folder.name}: a version 17 project.mt")
     print(f"{failures} failed" if failures else "All passed")
     return 1 if failures else 0
 

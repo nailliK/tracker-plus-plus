@@ -177,10 +177,16 @@ def project_v16_to_v17(source: bytes) -> bytes:
     return bytes(mt)
 
 
-def project_file(source: bytes, name: str, voices=VOICES, tempo=None, engine=None) -> bytes:
+def current_project(source: bytes) -> bytes:
+    """source as a version 17 project.mt: a version 16 one is converted (project_v16_to_v17), any other
+    is returned as it is, for the caller's own checks."""
     if len(source) == PROJECT_V16_SIZE and source[ce.HEADER_VERSION:ce.HEADER_VERSION + 1] == b"\x10":
-        source = project_v16_to_v17(source)
-    mt = bytearray(source)
+        return project_v16_to_v17(source)
+    return source
+
+
+def project_file(source: bytes, name: str, voices=VOICES, tempo=None, engine=None) -> bytes:
+    mt = bytearray(current_project(source))
     if len(mt) != ce.PROJECT_SIZE or mt[:2] != b"MT" or mt[ce.HEADER_VERSION] != ce.PROJECT_VERSION:
         raise ce.Refused(f"project.mt: {len(mt)} bytes. I only know version {ce.PROJECT_VERSION} "
                          f"at {ce.PROJECT_SIZE} bytes.")
