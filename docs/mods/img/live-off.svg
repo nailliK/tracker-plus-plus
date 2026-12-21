@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="480" viewBox="0 0 800 480" font-family="'Roboto Mono', 'DejaVu Sans Mono', Consolas, monospace">
+<title>Live mode: Off</title><desc>The Live screen with Live Off, no editor connected, the transport stopped and all sixteen patterns empty</desc>
+<defs><linearGradient id="shadow" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0A0A0A"/><stop offset="1" stop-color="#000000"/></linearGradient></defs>
+<rect x="0" y="0" width="800" height="480" fill="#000000"/>
+<rect x="0" y="0" width="800" height="28" fill="#080808"/>
+<line x1="0" y1="28.5" x2="800" y2="28.5" stroke="#FFFFFF" stroke-width="1"/>
+<text class="lbl" x="9" y="13" font-size="17" font-weight="700" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Live mode</text>
+<rect x="1" y="29" width="297" height="394" fill="#0A0A0A"/>
+<rect x="1" y="413" width="297" height="12" fill="url(#shadow)"/>
+<rect x="301" y="29" width="297" height="394" fill="#0A0A0A"/>
+<rect x="301" y="413" width="297" height="12" fill="url(#shadow)"/>
+<rect x="601" y="29" width="198" height="394" fill="#0A0A0A"/>
+<rect x="601" y="413" width="198" height="12" fill="url(#shadow)"/>
+<text class="lbl" x="14" y="56" font-size="17" font-weight="700" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">d1</text>
+<text class="val" x="59" y="56" font-size="14" font-weight="400" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">empty</text>
+<line x1="11" y1="79.5" x2="288" y2="79.5" stroke="#171717" stroke-width="1"/>
+<text class="lbl" x="14" y="103" font-size="17" font-weight="700" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">d2</text>
+<text class="val" x="59" y="103" font-size="14" font-weight="400" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">empty</text>
+<line x1="11" y1="126.5" x2="288" y2="126.5" stroke="#171717" stroke-width="1"/>
+<text class="lbl" x="14" y="150" font-size="17" font-weight="700" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">d3</text>
+<text class="val" x="59" y="150" font-size="14" font-weight="400" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">empty</text>
+<line x1="11" y1="173.5" x2="288" y2="173.5" stroke="#171717" stroke-width="1"/>
+<text class="lbl" x="14" y="197" font-size="17" font-weight="700" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">d4</text>
+<text class="val" x="59" y="197" font-size="14" font-weight="400" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">empty</text>
+<line x1="11" y1="220.5" x2="288" y2="220.5" stroke="#171717" stroke-width="1"/>
+<text class="lbl" x="14" y="244" font-size="17" font-weight="700" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">d5</text>
+<text class="val" x="59" y="244" font-size="14" font-weight="400" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">empty</text>
+<line x1="11" y1="267.5" x2="288" y2="267.5" stroke="#171717" stroke-width="1"/>
+<text class="lbl" x="14" y="291" font-size="17" font-weight="700" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">d6</text>
+<text class="val" x="59" y="291" font-size="14" font-weight="400" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">empty</text>
+<line x1="11" y1="314.5" x2="288" y2="314.5" stroke="#171717" stroke-width="1"/>
+<text class="lbl" x="14" y="338" font-size="17" font-weight="700" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">d7</text>
+<text class="val" x="59" y="338" font-size="14" font-weight="400" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">empty</text>
+<line x1="11" y1="361.5" x2="288" y2="361.5" stroke="#171717" stroke-width="1"/>
+<text class="lbl" x="14" y="385" font-size="17" font-weight="700" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">d8</text>
+<text class="val" x="59" y="385" font-size="14" font-weight="400" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">empty</text>
+<text class="lbl" x="314" y="56" font-size="17" font-weight="700" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">d9</text>
+<text class="val" x="359" y="56" font-size="14" font-weight="400" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">empty</text>
+<line x1="311" y1="79.5" x2="588" y2="79.5" stroke="#171717" stroke-width="1"/>
+<text class="lbl" x="314" y="103" font-size="17" font-weight="700" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">d10</text>
+<text class="val" x="359" y="103" font-size="14" font-weight="400" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">empty</text>
+<line x1="311" y1="126.5" x2="588" y2="126.5" stroke="#171717" stroke-width="1"/>
+<text class="lbl" x="314" y="150" font-size="17" font-weight="700" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">d11</text>
+<text class="val" x="359" y="150" font-size="14" font-weight="400" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">empty</text>
+<line x1="311" y1="173.5" x2="588" y2="173.5" stroke="#171717" stroke-width="1"/>
+<text class="lbl" x="314" y="197" font-size="17" font-weight="700" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">d12</text>
+<text class="val" x="359" y="197" font-size="14" font-weight="400" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">empty</text>
+<line x1="311" y1="220.5" x2="588" y2="220.5" stroke="#171717" stroke-width="1"/>
+<text class="lbl" x="314" y="244" font-size="17" font-weight="700" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">d13</text>
+<text class="val" x="359" y="244" font-size="14" font-weight="400" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">empty</text>
+<line x1="311" y1="267.5" x2="588" y2="267.5" stroke="#171717" stroke-width="1"/>
+<text class="lbl" x="314" y="291" font-size="17" font-weight="700" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">d14</text>
+<text class="val" x="359" y="291" font-size="14" font-weight="400" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">empty</text>
+<line x1="311" y1="314.5" x2="588" y2="314.5" stroke="#171717" stroke-width="1"/>
+<text class="lbl" x="314" y="338" font-size="17" font-weight="700" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">d15</text>
+<text class="val" x="359" y="338" font-size="14" font-weight="400" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">empty</text>
+<line x1="311" y1="361.5" x2="588" y2="361.5" stroke="#171717" stroke-width="1"/>
+<text class="lbl" x="314" y="385" font-size="17" font-weight="700" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">d16</text>
+<text class="val" x="359" y="385" font-size="14" font-weight="400" fill="#575757" text-anchor="start" dominant-baseline="central" xml:space="preserve">empty</text>
+<text class="lbl" x="614" y="50" font-size="14" font-weight="400" fill="#777777" text-anchor="start" dominant-baseline="central" xml:space="preserve">No editor</text>
+<text class="lbl" x="614" y="92" font-size="14" font-weight="400" fill="#777777" text-anchor="start" dominant-baseline="central" xml:space="preserve">Tempo</text>
+<text class="val" x="614" y="114" font-size="17" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">130.0 BPM</text>
+<rect x="768" y="107" width="14" height="14" fill="#FFFFFF"/>
+<text class="lbl" x="614" y="378" font-size="12" font-weight="400" fill="#777777" text-anchor="start" dominant-baseline="central" xml:space="preserve">Memory</text>
+<text class="val" x="786" y="378" font-size="12" font-weight="400" fill="#777777" text-anchor="end" dominant-baseline="central" xml:space="preserve">--</text>
+<text class="lbl" x="614" y="398" font-size="12" font-weight="400" fill="#777777" text-anchor="start" dominant-baseline="central" xml:space="preserve">Load</text>
+<text class="val" x="786" y="398" font-size="12" font-weight="400" fill="#777777" text-anchor="end" dominant-baseline="central" xml:space="preserve">--</text>
+<rect x="1" y="425" width="797" height="54" fill="#0A0A0A"/>
+<line x1="100.5" y1="438.5" x2="100.5" y2="479" stroke="#777777" stroke-width="1"/>
+<line x1="700.5" y1="438.5" x2="700.5" y2="479" stroke="#777777" stroke-width="1"/>
+<text class="lbl" x="50" y="441" font-size="14" font-weight="400" fill="#777777" text-anchor="middle" dominant-baseline="central" xml:space="preserve">Live</text>
+<text class="val" x="50" y="461" font-size="17" font-weight="300" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central" xml:space="preserve">Off</text>
+<line x1="10" y1="474" x2="90" y2="474" stroke="#30CB3F" stroke-width="0.5"/>
+<text class="lbl" x="750" y="451" font-size="14" font-weight="400" fill="#777777" text-anchor="middle" dominant-baseline="central" xml:space="preserve">Back</text>
+<rect x="2" y="2" width="796" height="476" rx="3" fill="none" stroke="#2F9BFF" stroke-width="2.5" stroke-dasharray="7 4"/>
+</svg>
