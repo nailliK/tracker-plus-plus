@@ -226,8 +226,10 @@ def jobs_for(args, projects):
                         "clock", "clock_play", "midi_start",
                         # an external clock: steady and from Start, tempo jumps and a ramp, a pause without Stop
                         "ext_clock", "ext_slower", "ext_faster", "ext_ramp", "ext_stall", "overload", "interrupt_cost", "preempt", "export",
+                        # an export after a Stop; a pad or a MIDI note held on Live's track
+                        "export_stopped", "pads", "pads_midi",
                         # the host's notes, on LV1 (make_live_test_projects.py)
-                        "notes", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
+                        "notes", "fine_tune", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
                         "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
                         "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_failed",
                         "screen", "screen_states", "screen_leave", "screen_failed", "screen_full"):

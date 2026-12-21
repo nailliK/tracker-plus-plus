@@ -68,14 +68,22 @@ synths: a chord, its note-offs, a synth on a sample track, one pitch from two pa
 mute: a muted sample track, a synth track muted while its note sounds (note-off in the next block), CE's synths' mute.
 finished: a one-shot's end is reported once, by its own id; a loop's never.
 instrument_replaced, track_mode_lowered, synth_off: no note to an empty instrument, a hidden track, a synth without voices.
-lit: the events of `lit on`.
+lit: the events of `lit on`: slot, hash, the range of the sound's name in the body, a step for each note.
 carried_nudge, carried_arp, carried_roll: the song after Live off, note for note as without Live, with one under way when Live came on;
   the same with the audio interrupt fired inside setLive.
 tempo_effect: setcps ends the song's Tempo effect; during an export it changes nothing.
 library_once: an import or delete of many instruments gives the editor one library event, at its end.
 colours_live, colours_song: compared as sound, sample by sample: the song's effects left on a track against Live's notes,
   and Live's controls, held note and release against the song after Live off.
-export: also cuts Live's held sample and synth releases before the first rendered block.
+export: also cuts Live's held sample and synth releases before the first rendered block (All Notes Off to the synth's part).
+export_stopped: play with Live on, Stop, then export as the Project screen does: track 1's player gets the song's notes as in an
+  export without Live (held controls, volume, ends), also with Live off during the export.
+pads, pads_midi: a pad, or a note from the MIDI jack, held on a track that Live uses: Live's notes leave it alone, and Live's
+  end of a note the pad has taken isn't sent to it.
+fine_tune: a fractional note or speed adds to the instrument's Fine Tune, whole semitones past +-100 cents into the note.
+ext_clock, ext_slower, ext_faster, ext_ramp, ext_stall: an external MIDI clock (24 a beat, in the interrupt): every Live note
+  in the block in which the song plays its step, from Start on, steady, after a tempo jump or in a ramp, and standing still
+  with the song while the clock pauses without a Stop; the engine is told of pulses of 96 ticks, and of none on the internal clock.
 port, port_off, port_failed: the USB serial port with a computer on it (virtual_com.c's task and callback run, the USB
   stack under them is the test's): requests answered by the server, or by the port itself (the switch Off, the engine
   stopped); every other line by the console as before; whole lines only; a computer that doesn't read; an editor that quits
@@ -1233,15 +1241,15 @@ class Midi:
     def _enter(self, uc, address, size, user):
         if self.next is None:
             return
-        name, args = self.next
+        name, args, method = self.next
         self.next = None
-        for reg, v in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2), (self.q.m.addr("sequencer"), *args)):
+        for reg, v in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2), (self.q.m.addr("sequencer"), *args) if method else args):
             uc.reg_write(reg, v)
         uc.reg_write(UC_ARM_REG_PC, self.q.m.addr(name) | 1)
 
-    def __call__(self, name: str, *args) -> None:
-        """At the next interrupt."""
-        self.next = (name, args)
+    def __call__(self, name: str, *args, method: bool = True) -> None:
+        """At the next interrupt. method: a Sequencer's, with `this` first; otherwise a plain function's arguments."""
+        self.next = (name, args, method)
 
 
 def midi_start(axf: Path, project: Path) -> None:
@@ -1608,13 +1616,14 @@ def export(axf: Path, project: Path) -> None:
                  max_insns=100_000_000) & 0xFF == 1, "CE's export starts")
     rendered = []                                           # the notes stopped by each rendered block
     q.r.watch(m.addr("_Z14artificial_isrv"), lambda mm: rendered.append({i for *_, i in q.stops}))
-    silenced = []
-    q.r.watch(m.addr("_ZN5Synth11silencePartEi"), lambda mm: silenced.append(mm.arg(1)))
+    silenced = []                                           # parts told All Notes Off by CE's host (Synth::silencePart)
+    q.r.watch(m.addr("_ZN11MidiAdapter17sendControlChangeEhhh"),
+              lambda mm: silenced.append(mm.arg(3) - 1) if mm.arg(1) & 0xFF == 123 else None)
     m.uc.ctl_flush_tb()
     # The screens call exportSound from mtInterface.update(); the same main-loop pass goes on to this.
     m.call(m.addr("_ZN4mods6updateEv"), max_insns=100_000_000)
     check(not rendered and not playing(q, 2), "before it renders, the sample is cut, its release too")
-    check(0 in silenced, f"and synth 1's ({silenced})")
+    check(0 in silenced, f"and synth 1's: All Notes Off to its part ({silenced})")
     for _ in range(400):
         q.step()
         if len(rendered) > 700:
@@ -1633,6 +1642,154 @@ def export(axf: Path, project: Path) -> None:
     q.step(20)
     check(len(q.starts) > 0 and not q.notes, "after it Live plays again, and the song doesn't")
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def export_stopped(axf: Path, project: Path) -> None:
+    """Play with Live on, Stop, then export as the Project screen does (it stops first): the song's notes start as in an
+    export without Live (no control of Live's held, the same volume, the same ends), also with Live off during it."""
+    q, p = lv1_rig(axf, project)
+    m = q.m
+    empty_song(q)
+    dry(q)
+    put(q, 0, 0, 60, 3)
+    put(q, 0, 8, 60, 3)
+    q.set_bpm(240.0)
+    rendered = [0]
+    events = []                                             # track 1's player during a render: (block, what, ...)
+    q.r.watch(m.addr("_Z14artificial_isrv"), lambda mm: rendered.__setitem__(0, rendered[0] + 1))
+    base = m.addr("instrumentPlayer")                       # track 1's
+
+    def on(mm):
+        if mm.arg(0) == base and m.r8(m.addr("_ZN11AudioStream10renderModeE")):
+            flags = m.read(base + gdb_layout(q)[1], gdb_layout(q)[2])
+            names = {n for n, i in gdb_layout(q)[0].items() if i < len(flags) and flags[i]}
+            events.append((rendered[0], "on", mm.arg(2) & 0xFF, ((mm.arg(3) & 0xFF) ^ 0x80) - 0x80, tuple(sorted(names))))
+    q.r.watch(m.addr("_ZN12playerEngine6noteOnEhaahhhh"), on)
+    for name, what in (("_ZN12playerEngine7noteOffEa", "off"), ("_ZN12playerEngine10noteOffCutEv", "cut")):
+        q.r.watch(m.addr(name), lambda mm, w=what: events.append((rendered[0], w)) if mm.arg(0) == base and
+                  m.r8(m.addr("_ZN11AudioStream10renderModeE")) else None)
+    m.uc.ctl_flush_tb()
+
+    def render(live_off_at: int | None = None) -> list:
+        events.clear()
+        rendered[0] = 0
+        check(m.call(m.addr("_ZN12cFileManager11exportSoundEh"), m.addr("newFileManager"), EXPORT_PATTERN,
+                     max_insns=100_000_000) & 0xFF == 1, "CE's export starts")
+        # the export window calls exportSound from mtInterface.update(); the same main-loop pass goes on to mods::update()
+        # (Tracker.cpp), and the next one's exporter.update() renders the first blocks
+        m.call(m.addr("_ZN4mods6updateEv"), max_insns=100_000_000)
+        for _ in range(6000):
+            q.step()
+            if live_off_at is not None and rendered[0] >= live_off_at:
+                check(q.set_live(False), f"Live off in the export, after {rendered[0]} blocks")
+                live_off_at = None
+            if not m.r8(m.addr("_ZN11AudioStream10renderModeE")):
+                break
+        q.step(50)
+        # from the song's first note on: Live's own notes, cut before the first block is rendered, aren't the song's
+        first = next((i for i, e in enumerate(events) if e[1] == "on"), len(events))
+        return [e for e in events[:first] if e[0] > 0] + events[first:]
+
+    alone = render()
+    print(f"   the song alone: {alone}")
+    check(sum(e[1] == "on" for e in alone) >= 2 and all(e[4] == () for e in alone if e[1] == "on"),
+          "without Live: the song's notes, with nothing held")
+    check(q.set_live(True), "Live on")
+    evaluate(q, 'd1 $ s "lofi_pluck_c_3*4" # pan 1 # lpf 300 # crush 4 # shape 0.6')
+    q.play_from(0)
+    q.step(100)
+    check(held(q, 0) >= {"panning", "filterCutoff", "bitDepth", "overdrive"}, f"Live's controls held on track 1 ({held(q, 0)})")
+    q.stop()                                                # the Project screen's Stop before its export
+    q.step(5)
+    after = render()
+    print(f"   after Live and Stop: {after}")
+    check(after == alone, "after Live and a Stop, the export's track 1 is the song's alone: the same notes, held controls, "
+          "volumes and ends")
+    check(not held(q, 0), f"and after it nothing of Live's is held ({held(q, 0)})")
+    q.play_from(0)
+    q.step(100)
+    q.stop()
+    q.step(5)
+    first_on = next(e[0] for e in alone if e[1] == "on")
+    off = render(live_off_at=first_on + 20)
+    print(f"   Live off during it: {off}")
+    check(off == alone, "Live off during the export: the song's sounding note isn't cut, the rest as the song alone")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def pad_held(axf: Path, project: Path, midi_in: bool) -> None:
+    q, p = lv1_rig(axf, project)
+    m = q.m
+    midi = Midi(q)
+    empty_song(q)
+    dry(q)
+    what = "a MIDI note" if midi_in else "a pad"
+    if midi_in:                                             # notes from the MIDI jack, all channels, to the sequencer
+        config = m.addr("mtConfig")
+        m.write(config + gdb_int(q, "&((strMtConfig*)0)->midi.notesInMode"), b"\x02")
+        m.write(config + gdb_int(q, "&((strMtConfig*)0)->midi.notesInChannel"), b"\x00")
+
+    def press(down: bool) -> None:
+        if midi_in:
+            midi("_Z16handleJackNoteOnhhh" if down else "_Z17handleJackNoteOffhhh", 1, 60, 100 if down else 0, method=False)
+            q.step()
+        else:
+            seq = m.addr("sequencer")
+            outside = gdb_int_once(q, "Sequencer::GRID_OUTSIDE_PATTERN")
+            if down:
+                m.call(m.addr("_ZN9Sequencer12handleNoteOnEhhas"), seq, outside, 60, 100, 5, max_insns=20_000_000)
+            else:
+                m.call(m.addr("_ZN9Sequencer13handleNoteOffEhhhs"), seq, outside, 60, 0, 5, max_insns=20_000_000)
+
+    check(q.set_live(True), "Live on")
+    evaluate(q, 'd1 $ s "strings-1"')                     # a loop on track 1, a note a bar
+    fresh_play(q, p, 100, bpm=240.0)
+    m.write(m.addr("mtProject") + gdb_int_once(q, "&((strMtProject*)0)->values.lastUsedInstrument"), b"\x02")
+    p.clear()                                               # strings-1, a loop: it sounds as long as it is held
+    began = q.block
+    press(True)
+    pad = [n for n in p.on if n[1] == 1]
+    check([n[2:4] for n in pad] == [(2, 60)], f"{what} on track 1: instrument 3 ({pad})")
+    starts = len(q.starts)
+    while len(q.starts) < starts + 1:
+        q.step()
+    q.step(20)
+    later = [n for n in p.on if n[1] == 1 and n[0] > began + 1] + [o for o in p.off if o[1] == 1 and o[0] > began + 1]
+    check(not later, f"held: Live's next note doesn't start on track 1, nor end what plays there ({later})")
+    check(playing(q, 0), "the held note sounds")
+    p.clear()
+    press(False)
+    q.step(2)
+    check([o[1] for o in p.off] == [1], f"released: its own note-off, once ({p.off})")
+    starts = len(q.starts)
+    while len(q.starts) < starts + 1:
+        q.step()
+    q.step(20)
+    check([n[1:3] for n in p.on] == [(1, 2)] and playing(q, 0), f"Live's next note plays on track 1 again ({p.on})")
+    # a pad pressed while Live's note sounds takes the player: Live's end of that note isn't sent to the pad's
+    q.ask("hush")
+    evaluate(q, 'd1 $ s "strings-1" # legato 0.5')
+    fresh_play(q, p, 30, bpm=240.0)
+    check(playing(q, 0), "Live's note sounds")
+    p.clear()
+    stops = len(q.stops)
+    press(True)
+    q.step(250)                                             # past the end of Live's note, half a bar
+    check([o for o in p.off if o[0] > p.on[0][0]] == [] if p.on else False,
+          f"Live's note ends while {what} holds the player: no note-off to it ({p.on}, {p.off}, {q.stops[stops:]})")
+    check(playing(q, 0), "the held note sounds on")
+    press(False)
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def pads(axf: Path, project: Path) -> None:
+    """A pad held on a track that Live uses: Live's notes leave it alone, and its release is its own."""
+    pad_held(axf, project, midi_in=False)
+
+
+def pads_midi(axf: Path, project: Path) -> None:
+    """The same with a note from the MIDI jack."""
+    pad_held(axf, project, midi_in=True)
 
 
 PATTERN_HEADER, TRACK_BYTES, STEP_BYTES = 28, 1025, 8     # strPattern: a length and 128 steps a track
@@ -1961,16 +2118,71 @@ def synth_off(axf: Path, project: Path) -> None:
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
 
 
+def fine_tune(axf: Path, project: Path) -> None:
+    """A fractional note, or a speed, adds to the instrument's own Fine Tune; whole semitones past +-100 cents go into the
+    note. Each Live note's pitch is compared with the song's way to the same pitch: a whole note, the Fine Tune set."""
+    q, p = lv1_rig(axf, project)
+    m = q.m
+    fine_at = m.addr("mtProject") + 3 * INSTRUMENT_BYTES + gdb_int(q, "&((strInstrument*)0)->fineTune")
+    vector = m.addr("instrumentPlayer") + gdb_int(q, "&((playerEngine*)0)->playMemPtr")
+    pitch_at = gdb_int(q, "&((AudioPlayMemory*)0)->pitchControl")
+    cents_at = gdb_int(q, "&((AudioPlayMemory*)0)->currentFineTune")
+    check(q.set_live(True), "Live on")
+
+    def play(fine: int, control: str) -> tuple[int, int, float]:
+        """The note given to track 1's player, its fine tune and its pitch."""
+        m.write(fine_at, struct.pack("<b", fine))
+        q.ask("hush")
+        evaluate(q, f'd1 $ {control} # s "lofi_pluck_c_3"')
+        fresh_play(q, p, 4)
+        player = struct.unpack("<I", m.read(struct.unpack("<I", m.read(vector, 4))[0], 4))[0]
+        note = p.on[0][3] if p.on else None
+        return note, ((m.r8(player + cents_at) ^ 0x80) - 0x80), struct.unpack("<f", m.read(player + pitch_at, 4))[0]
+
+    for fine, control, note, cents in ((60, 'note "0"', 60, 60), (60, 'note "0.1"', 60, 70), (0, 'note "0.1"', 60, 10),
+                                       (60, 'note "0.4"', 60, 100), (60, 'note "0.45"', 61, 5), (60, 'note "-0.5"', 60, 10),
+                                       (-60, 'note "-0.45"', 59, -5), (-60, 'note "0.45"', 60, -15), (100, 'note "0.5"', 61, 50),
+                                       (-100, 'note "-0.5"', 59, -50), (60, 'speed "1.0293"', 61, 10)):
+        got = play(fine, control)
+        want = play(cents, f'note "{note - 60}"')
+        check(got[:2] == (note, cents) and abs(got[2] - want[2]) <= abs(want[2]) * 1e-6,
+              f"Fine Tune {fine:+d}, {control}: note {note}, {cents:+d} cents, the pitch of the song's note {note} with Fine Tune "
+              f"{cents:+d} (note, cents, pitch: {got[0]}, {got[1]}, {got[2]:.6f}; the song's way {want[2]:.6f})")
+    m.write(fine_at, b"\x00")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
 def lit(axf: Path, project: Path) -> None:
+    """`lit on`: each step's slot, the hash of the body it came from, the byte range of its sound in that body, and when
+    it sounds: a step every 125 ms (4 a bar at 480 BPM), one for each of Live's notes."""
     q, p = lv1_rig(axf, project)
     check(q.set_live(True), "Live on")
-    evaluate(q, 'd1 $ s "hi_hat_3*4"')
+    body = 'd1 $ s "hi_hat_3*4"'
+    reply = q.ask("eval", body)
+    check(" ok" in reply, f"{body} ({reply})")
+    hashed = re.search(r"hash=([0-9a-f]{8})", reply)
     fresh_play(q, p, 172)
     check(not [ln for ln in q.received() if ln.startswith("@! lit ")], "no lit events unasked")
     check(" ok" in q.ask("lit on"), "lit on")
+    q.starts.clear()
     q.step(172 * 2)
     got = [ln for ln in q.received() if ln.startswith("@! lit ")]
     check(len(got) > 0, f"lit events ({len(got)}; {got[:1]})")
+    steps = []
+    for ln in got:
+        for step in re.search(r" steps=(\S+)", ln).group(1).split(","):
+            slot, digest, span, at, dur = step.split(":")
+            start, end = map(int, span.split("-"))
+            steps.append((int(slot), digest, start, end, int(at), int(dur)))
+    words = {body.encode()[a:b].decode() for _s, _h, a, b, _t, _d in steps}
+    check(steps and all(s[0] == 1 for s in steps), f"slot 1 ({sorted({s[0] for s in steps})})")
+    check(hashed is not None and all(s[1] == hashed.group(1) for s in steps),
+          f"the body's hash ({sorted({s[1] for s in steps})}, {hashed and hashed.group(1)})")
+    check(words == {"hi_hat_3"}, f"the range is the sound's name in the body ({words})")
+    at = sorted({s[4] for s in steps})
+    gaps = [b - a for a, b in zip(at, at[1:])]
+    check(len(at) >= len(q.starts) - 2 and all(abs(g - 125) <= 3 for g in gaps),
+          f"a step every 125 ms, one for each note ({len(at)} steps for {len(q.starts)} notes, {gaps[:8]})")
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
 
 
@@ -2614,7 +2826,7 @@ def port_failed(axf: Path, project: Path) -> None:
 SECTIONS = ("memory", "selftest", "stack", "console", "fault", "switch", "silence", "open_while_on",
             "new_while_on", "update_budget", "overflow", "clock", "clock_play", "midi_start", "ext_clock", "ext_slower", "ext_faster", "ext_ramp", "ext_stall",
             "overload", "interrupt_cost", "preempt",
-            "export", "notes", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
+            "export", "export_stopped", "pads", "pads_midi", "notes", "fine_tune", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
             "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
             "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_failed", "screen",
             "screen_states", "screen_leave", "screen_failed", "screen_full")

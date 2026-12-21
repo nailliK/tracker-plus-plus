@@ -63,6 +63,35 @@ struct SampleTrack
     int32_t resonance; // if so: the filter's before it. CE sets it only for an instrument with its filter on
 };
 
+// A Live note's fraction of a semitone (SampleControls::kFineTune, cents) goes on top of the instrument's own Fine Tune,
+// as CE's player takes one fine tune for both: whole semitones past CE's +-100 cents go into the note (0 to 120). Not
+// with `carry` false (Beat Slice, whose note picks the slice): there the cents stop at +-100.
+struct Pitch
+{
+    int note;
+    int cents;
+};
+constexpr Pitch addFineTune(int note, int instrumentCents, int liveCents, bool carry = true)
+{
+    int cents = instrumentCents + liveCents;
+    while (cents > 100)
+    {
+        cents -= 100;
+        note += carry ? 1 : 0;
+    }
+    while (cents < -100)
+    {
+        cents += 100;
+        note -= carry ? 1 : 0;
+    }
+    if (!carry)
+    {
+        const int sum = instrumentCents + liveCents;
+        cents = sum > 100 ? 100 : sum < -100 ? -100 : sum;
+    }
+    return { note < 0 ? 0 : note > 120 ? 120 : note, cents };
+}
+
 // The note that Host::start() is starting; nullptr for any other note-on (the pads', the song's).
 const SampleControls* startingNote();
 

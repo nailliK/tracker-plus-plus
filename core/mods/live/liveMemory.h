@@ -71,6 +71,7 @@ struct Parts
     UpdateTimes times;
     Usage usage;
     uint32_t overloadToldMs; // Runtime::nowMs() of the last overload warning
+    bool exportStopped;      // this export has ended Live's notes (liveClock.cpp's stopForExport)
 };
 
 namespace memory

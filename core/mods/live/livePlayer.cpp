@@ -131,6 +131,15 @@ bool playerEngine::modsLiveNoteOn(uint8_t instrument, int8_t note, int8_t volume
         return false; // nothing of the sample is left
     }
 
+    int8_t fineTune = 0;
+    if (c.has(SampleControls::kFineTune))
+    {
+        const mods::live::Pitch p = mods::live::addFineTune(
+          note, own.fineTune, static_cast<int16_t>(c.value[SampleControls::kFineTune]), own.playMode != playModeBeatSlice);
+        note = static_cast<int8_t>(p.note);
+        fineTune = static_cast<int8_t>(p.cents);
+    }
+
     AudioNoInterrupts();
     currentInstrument_idx = instrument;
     currentNote = note;
@@ -173,7 +182,7 @@ bool playerEngine::modsLiveNoteOn(uint8_t instrument, int8_t note, int8_t volume
     if (c.has(SampleControls::kFineTune))
     {
         held[parameterList::fineTune] = 1;
-        value.fineTune = static_cast<int8_t>(static_cast<int16_t>(c.value[SampleControls::kFineTune]));
+        value.fineTune = fineTune;
         setFxFinetune();
     }
     if (c.has(SampleControls::kReverse))

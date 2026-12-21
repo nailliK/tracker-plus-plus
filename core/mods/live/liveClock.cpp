@@ -60,15 +60,28 @@ void resetClock()
 }
 
 // AudioStream::renderMode keeps the audio interrupt out from here on, and the first block is rendered in the
-// next main-loop pass at the earliest (mtAudioExport::update), after this.
+// next main-loop pass at the earliest (mtAudioExport::update), after this. Once an export, whether the Tracker played
+// or not: a Stop (the Project screen's, before every export) ends Live's notes but leaves its controls held on the
+// sample tracks, and the song's notes would start with them.
 void stopForExport()
 {
-    if (state() == State::on && gClock.isPlaying())
+    Parts* parts = memory::parts();
+    if (state() != State::on || parts->exportStopped)
     {
-        disableAudioInterrupt();
-        play(true);
-        enableAudioInterrupt();
-        memory::parts()->host.allNotesOff(true); // the releases too: nothing of Live's rings into the file
+        return;
+    }
+    parts->exportStopped = true;
+    disableAudioInterrupt();
+    play(true);
+    enableAudioInterrupt();
+    parts->host.allNotesOff(true); // the releases too: nothing of Live's rings into the file; the tracks given back
+}
+
+void exportOver()
+{
+    if (Parts* parts = memory::parts())
+    {
+        parts->exportStopped = false;
     }
 }
 

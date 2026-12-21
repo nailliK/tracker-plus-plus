@@ -4,6 +4,7 @@
 // timer. The sequencer here counts as CE's does; the real one is in tools/emu/test_live.py.
 
 #include "live/liveClock.h"
+#include "live/livePlayer.h"
 
 #include <cstdio>
 #include <string>
@@ -279,6 +280,25 @@ void longPlay()
     }
 }
 
+// A Live note's cents on top of the instrument's Fine Tune, whole semitones past +-100 into the note.
+void fineTune()
+{
+    auto is = [](Pitch p, int note, int cents) { return p.note == note && p.cents == cents; };
+    CHECK(is(addFineTune(60, 60, 10), 60, 70));
+    CHECK(is(addFineTune(60, 0, 10), 60, 10));
+    CHECK(is(addFineTune(60, 60, 40), 60, 100));
+    CHECK(is(addFineTune(60, 60, 45), 61, 5));
+    CHECK(is(addFineTune(60, 60, -50), 60, 10));
+    CHECK(is(addFineTune(60, -60, -45), 59, -5));
+    CHECK(is(addFineTune(60, -60, 45), 60, -15));
+    CHECK(is(addFineTune(60, 100, 50), 61, 50));
+    CHECK(is(addFineTune(60, -100, -50), 59, -50));
+    CHECK(is(addFineTune(0, -60, -45), 0, -5));
+    CHECK(is(addFineTune(120, 60, 45), 120, 5));
+    CHECK(is(addFineTune(60, 60, 45, false), 60, 100));
+    CHECK(is(addFineTune(60, -60, -45, false), 60, -100));
+}
+
 } // namespace
 
 int main()
@@ -289,6 +309,7 @@ int main()
     joins();
     externalClock();
     longPlay();
+    fineTune();
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

@@ -138,6 +138,7 @@ void turnOn(void* arg)
     startRuntime(p); // empty: no pattern of the last time
     p.host.forgetSources();
     p.overloadToldMs = p.runtime.nowMs() - kOverloadEveryMs;
+    p.exportStopped = false; // Live goes on outside an export only
     p.server.liveChanged(true);
 }
 
@@ -319,6 +320,10 @@ void update()
     if (sequencer.isRenderMode())
     {
         stopForExport();
+    }
+    else
+    {
+        exportOver();
     }
     Pass job = { memory::parts(), false, 0, 0, takeClockEvents() };
     if (!projectLoading() && !instrumentsChanging())

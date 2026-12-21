@@ -76,6 +76,13 @@ const char* leaf(const char* path)
     return name;
 }
 
+// A pad or a MIDI note held on the track (CE's recOpen) has its player: the song's steps leave it alone too
+// (Sequencer::play_microStep), and so do Live's notes, and its note-off is the pad's.
+bool padHolds(int track)
+{
+    return sequencer.ptrPlayer->track[track].recOpen != 0;
+}
+
 } // namespace
 
 void Host::init()
@@ -292,7 +299,7 @@ void Host::startSample(const tl::NoteStart& n)
     const tc::Entry& e = *n.e;
     sampleId[n.target] = n.id;
     sampleRefused[n.target] = true;
-    if (e.chan >= kSampleInstrumentsCount || sequencer.trackMutedForMods(n.slot))
+    if (e.chan >= kSampleInstrumentsCount || sequencer.trackMutedForMods(n.slot) || padHolds(n.target))
     {
         return;
     }
@@ -421,7 +428,7 @@ void Host::stop(bool synth, int target, uint32_t id)
     else if (target >= 0 && target < kSampleTracks && sampleId[target] == id)
     {
         sampleId[target] = 0;
-        if (!sampleRefused[target])
+        if (!sampleRefused[target] && !padHolds(target)) // a pad that took the player since has its own note-off
         {
             instrumentPlayer[target].noteOff();
         }
@@ -489,7 +496,7 @@ void Host::pollFinished(tl::Runtime& rt)
     {
         uint32_t id = 0;
         disableAudioInterrupt(); // a start in between would give this note's end to the next one
-        if (sampleId[t] != 0 && (sampleRefused[t] || !instrumentPlayer[t].modsLiveSounds()))
+        if (sampleId[t] != 0 && (sampleRefused[t] || padHolds(t) || !instrumentPlayer[t].modsLiveSounds()))
         {
             id = sampleId[t];
             sampleId[t] = 0;

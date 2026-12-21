@@ -113,7 +113,7 @@ $(BUILD)/test_wr2: $(COMMON) test_wr2.cpp $(wildcard ../*.h)
 	@mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -o $@ $(filter %.cpp,$^)
 
-$(BUILD)/test_live: test_live.cpp ../live/liveClock.h ../modsBuild.h
+$(BUILD)/test_live: test_live.cpp ../live/liveClock.h ../live/livePlayer.h ../modsBuild.h
 	@mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -o $@ $(filter %.cpp,$^)
 

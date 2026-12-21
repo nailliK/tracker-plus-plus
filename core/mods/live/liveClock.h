@@ -152,8 +152,10 @@ void synthOverloaded();
 // -- main loop --
 void resetClock(); // before Live goes on
 
-// An export has begun, which stops the audio interrupt's own block: Live's notes end now.
+// Every pass during an export, which stops the audio interrupt's own block: the first time, Live's notes end and the
+// sample tracks are given back as the song had them. exportOver(): every pass outside one.
 void stopForExport();
+void exportOver();
 
 struct ClockEvents
 {
