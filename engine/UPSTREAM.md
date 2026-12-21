@@ -120,7 +120,7 @@ ones, although their headers are unchanged. Every change to a vendored file is l
   arithmetic only (newlib's may call `malloc`). `core/engine.cpp`: `formatVal` and `formatCtl` use `formatG(.., 9)`
   instead of `snprintf("%.9g")`. `tests/test_core.cpp`: calls `testNumfmt` (`tests/test_numfmt.cpp`).
 - No `long long` in printf, for newlib-nano (its `%lld` prints `ld`): `core/render.cpp` `Renderer::putRational` writes its
-  digits with `Renderer::putDigits` (`core/render.h`), no snprintf. `tests/test_numfmt.cpp`: `badNanoFormat` scans
+  digits with `Renderer::putDigits` (`core/render.h`), no snprintf. `tests/test_numfmt.cpp`: `scanBadFormat` scans
   `core` and `live` for formats newlib-nano can't do (`ll`, `z`, `j`, `t`, `L`, `%f %e %g %a`) and checks rendered
   numbers beyond 32 bits and negatives.
 - `core/engine.cpp` `fnInfo()`: the 256-entry table (2 KB of `.data`, as `key` starts at -1) is raw storage with

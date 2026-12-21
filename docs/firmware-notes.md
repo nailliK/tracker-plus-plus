@@ -70,7 +70,7 @@ These decisions bind the firmware:
   numbers with integers only, and `engine/core` and `engine/live` have no float format left.
 - **newlib-nano's printf has no `long long`** (`%lld` prints `ld`), no `%z`, `%j`, `%t`, `%L`, and no float conversions.
   `engine/core` and `engine/live` use only `%s %c %d %u %x %ld` with their plain flags/widths; `render.cpp` writes its
-  digits itself (`Renderer::putDigits`). A test (`badNanoFormat` in `tests/test_numfmt.cpp`) fails if one returns.
+  digits itself (`Renderer::putDigits`). A test (`scanBadFormat` in `tests/test_numfmt.cpp`) fails if one returns.
 - **Writable static storage.** Everything bigger than 256 bytes that the engine writes is behind a `TC_*_ATTR` macro (default
   empty; the firmware defines each, e.g. as `__NOINIT(EXTERNAL_RAM)`, so it lands in SDRAM, not DTCM). Constants are `const`
   and sit in flash. What the firmware must know:
