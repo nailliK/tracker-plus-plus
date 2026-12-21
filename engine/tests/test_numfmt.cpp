@@ -12,6 +12,7 @@
 #include "check.h"
 #include "numfmt.h"
 #include "parse.h"
+#include "render.h"
 #include "runtime.h"
 #include "selftest.h"
 
@@ -149,9 +150,82 @@ bool parsesAndChecks(const char* text) {
 
 }  // namespace
 
+// The format strings in core and live must work in newlib-nano: no ll, hh-free z j t L, no float conversions.
+// (Tests run from engine/.) Returns the first bad format found, or "".
+std::string badNanoFormat() {
+    for (const char* dir : {"core", "live"}) {
+        std::string cmd = std::string("cat ") + dir + "/*.cpp " + dir + "/*.h";
+        FILE* f = popen(cmd.c_str(), "r");
+        if (!f) return "cannot read sources";
+        std::string text;
+        char b[4096];
+        size_t n;
+        while ((n = fread(b, 1, sizeof b, f)) > 0) text.append(b, n);
+        pclose(f);
+        // look inside string literals only
+        bool inStr = false;
+        for (size_t i = 0; i < text.size(); i++) {
+            const char c = text[i];
+            if (c == '\n') { inStr = false; continue; }
+            if (!inStr) {
+                if (c == '/' && i + 1 < text.size() && text[i + 1] == '/') {
+                    while (i < text.size() && text[i] != '\n') i++;
+                } else if (c == '\'' && i + 2 < text.size()) {
+                    i += text[i + 1] == '\\' ? 3 : 2;
+                } else if (c == '"') {
+                    inStr = true;
+                }
+                continue;
+            }
+            if (c == '\\') { i++; continue; }
+            if (c == '"') { inStr = false; continue; }
+            if (c != '%') continue;
+            size_t j = i + 1;
+            if (j < text.size() && text[j] == '%') { i = j; continue; }
+            while (j < text.size() && strchr("-+ #0123456789.*", text[j])) j++;
+            std::string spec = text.substr(i, j - i + 3);
+            while (j < text.size() && strchr("hljztL", text[j])) {
+                if (text[j] != 'h' && !(text[j] == 'l' && text[j + 1] != 'l')) return spec;
+                j++;
+            }
+            if (j < text.size() && strchr("feEgGaAp", text[j])) return spec;
+        }
+    }
+    return "";
+}
+
+// Numbers beyond 32 bits in the scaled value (2147483647 * 10^9) and negatives render with the same digits as before.
+void testRenderedNumbers() {
+    struct { const char* in; const char* out; } cases[] = {
+        {"s \"x\" # n 2147483647", "s \"x\" # n 2147483647"},
+        {"s \"x\" # n (-2147483647)", "s \"x\" # n (-2147483647)"},
+        {"s \"x\" # speed 0.123456789", "s \"x\" # speed 0.123456789"},
+        {"s \"x\" # speed (-0.000000005)", "s \"x\" # speed (-0.000000005)"},
+        {"s \"x\" # speed 2147483.647", "s \"x\" # speed 2147483.647"},
+        {"s \"x\" # speed (-2147483.647)", "s \"x\" # speed (-2147483.647)"},
+        {"s \"x\" # speed 0.05", "s \"x\" # speed 0.05"},
+    };
+    for (auto& c : cases) {
+        tc::Program p;
+        tc::Error e;
+        const uint16_t r = tc::parseExpr(p, c.in, (int)strlen(c.in), e);
+        char out[256] = "";
+        if (r) {
+            tc::Renderer rr(out, sizeof out);
+            rr.expr(p, r);
+        }
+        NEXPECT(r && !strcmp(out, c.out), "render '%s' gave '%s' (%s)", c.in, out, r ? "" : e.msg);
+    }
+}
+
 void testNumfmt(int& pass, int& fail) {
     gPassP = &pass;
     gFailP = &fail;
+    {
+        const std::string bad = badNanoFormat();
+        NEXPECT(bad.empty(), "format newlib-nano can't print: %s", bad.c_str());
+    }
+    testRenderedNumbers();
     for (float v : {0.0f, -0.0f, 0.575f, 1.0f, 0.1f, 50.0f, 0.01f, 1e-7f, 123456789.0f, 3.4e38f, 1e-45f, -2.5f})
         for (int d : {6, 9}) NEXPECT(same(v, d), "formatG(%g, %d)", (double)v, d);
     for (float v : {1e-5f, 1e-4f, 9.9999995f, 999999.5f, 1234567.0f, 0.5f, 2.5f, 1e10f, 16777216.0f, 1.17549435e-38f, 1e-44f})

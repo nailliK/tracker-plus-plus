@@ -30,6 +30,7 @@ public:
 private:
     void put(char c);
     void puts(const char* s);
+    void putDigits(uint64_t v, int minDigits);
     void putRational(int32_t num, uint32_t den, int decimals);
     void node(const Program& p, uint16_t idx, int needPrec, int side);
     void mini(const Program& p, uint16_t idx);

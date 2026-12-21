@@ -230,10 +230,19 @@ struct FnInfo {
     float prob = 0;  // Sometimes: fixed probability
 };
 
+// TC_FNINFO_ATTR places the function table (256 * sizeof(FnInfo) = 2 KB, built on first use from the library),
+// e.g. in SDRAM (__NOINIT(EXTERNAL_RAM)) on the device. Default: empty. It is always written before being read:
+// raw storage, so no static constructor and no .data image; fnInfo() sets every entry on first use. Only the
+// flag below needs zeroed memory (plain .bss).
+#ifndef TC_FNINFO_ATTR
+#define TC_FNINFO_ATTR
+#endif
 static const FnInfo& fnInfo(int id) {
-    static FnInfo table[256];
+    TC_FNINFO_ATTR static unsigned char tableRaw[256 * sizeof(FnInfo)] __attribute__((aligned(8)));
+    FnInfo* const table = reinterpret_cast<FnInfo*>(tableRaw);
     static bool init = false;
     if (!init) {
+        for (int i = 0; i < 256; i++) new (&table[i]) FnInfo();
         static const struct { const char* n; Fn f; } names[] = {
             {"silence", Fn::Silence},   {"fast", Fn::Fast},           {"slow", Fn::Slow},
             {"hurry", Fn::Hurry},       {"rev", Fn::Rev},             {"palindrome", Fn::Palindrome},

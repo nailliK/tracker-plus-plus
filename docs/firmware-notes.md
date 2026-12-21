@@ -68,6 +68,22 @@ These decisions bind the firmware:
 - The table with the source ranges takes 8 bytes for each node, so 64 KB for the 8192 nodes of a program.
 - ~~`snprintf` with `%g` may call `malloc` in newlib.~~ Done: `tc::formatG` (`engine/core/numfmt.cpp`) formats
   numbers with integers only, and `engine/core` and `engine/live` have no float format left.
+- **newlib-nano's printf has no `long long`** (`%lld` prints `ld`), no `%z`, `%j`, `%t`, `%L`, and no float conversions.
+  `engine/core` and `engine/live` use only `%s %c %d %u %x %ld` with their plain flags/widths; `render.cpp` writes its
+  digits itself (`Renderer::putDigits`). A test (`badNanoFormat` in `tests/test_numfmt.cpp`) fails if one returns.
+- **Writable static storage.** Everything bigger than 256 bytes that the engine writes is behind a `TC_*_ATTR` macro (default
+  empty; the firmware defines each, e.g. as `__NOINIT(EXTERNAL_RAM)`, so it lands in SDRAM, not DTCM). Constants are `const`
+  and sit in flash. What the firmware must know:
+
+  | Macro | Storage | Size | Needs |
+  |---|---|---|---|
+  | `TC_ENGINE_ARENA_ATTR` | `gArenaRaw`, `gCtlPool`, `gParamsRaw` (`core/engine.cpp`) | 60 KB, 64 KB, 8 KB | write-before-read: not zeroed, no static constructor |
+  | `TC_CHECKER_ATTR` | `gCheckerStorage` (`core/check.cpp`) | 35 KB | write-before-read: placement-new on every check |
+  | `TC_FNINFO_ATTR` | `table` of `fnInfo` (`core/engine.cpp`) | 2 KB | write-before-read: every entry is set on first use |
+
+  Only small flags and counters (`init` in `fnInfo`, `gArenaTop`-style indexes, all under 256 bytes) need zeroed `.bss`.
+  The `fnInfo` table could not be a compile-time `const` table: it is indexed by library id and built by matching names
+  against `lib(id)` in another file.
 - On a Mac the deepest stack seen was 21 KB, for a chord with eight patterned modifiers in six groups inside `arp`. `tl::kSelfTestPatterns[1]` (`engine/live/selftest.h`) is
   such a pattern, with wrappers, which used 22.7 KB; the firmware checks it at start-up. There was
   no compiler for the device to measure with.

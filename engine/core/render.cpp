@@ -63,6 +63,18 @@ void Renderer::end(uint16_t idx) {
     if (spans_) spans_[idx].end = (uint16_t)n_;
 }
 
+// Decimal digits of v, at least minDigits (zero padded), without printf: newlib-nano's has no long long.
+void Renderer::putDigits(uint64_t v, int minDigits) {
+    char d[24];
+    int n = 0;
+    do {
+        d[n++] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v);
+    for (int i = n; i < minDigits; i++) put('0');
+    while (n) put(d[--n]);
+}
+
 void Renderer::putRational(int32_t num, uint32_t den, int dec) {
     if (den == 0) den = 1;
     int64_t a = num < 0 ? -(int64_t)num : num;
@@ -74,14 +86,11 @@ void Renderer::putRational(int32_t num, uint32_t den, int dec) {
         scale *= 10;
     }
     int64_t scaled = a * scale / den;
-    char buf[32];
     if (num < 0) put('-');
-    snprintf(buf, sizeof buf, "%lld", (long long)(scaled / scale));
-    puts(buf);
+    putDigits((uint64_t)(scaled / scale), 1);
     if (dec > 0) {
         put('.');
-        snprintf(buf, sizeof buf, "%0*lld", dec, (long long)(scaled % scale));
-        puts(buf);
+        putDigits((uint64_t)(scaled % scale), dec);
     }
 }
 
