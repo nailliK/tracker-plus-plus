@@ -120,11 +120,11 @@ def test_menu(m: Machine) -> None:
     check(m.r32(project_mods) == MENU_TYPE_GROUP and m.r32(project_mods + 4) == project,
           "a group inside Project Settings")
     pm_children = group_children(m, project_mods)
-    # Templates and PNEM QoL are one switch for the whole unit (docs/mt/TEMPLATES_PLAN.md,
+    # Templates, PNEM QoL and Live mode are one switch for the whole unit (docs/mt/TEMPLATES_PLAN.md,
     # docs/mt/PNEM_QOL_PORT_PLAN.md), so each has a line in Config -> Mods and none in Project
     # Settings -> Mods. PNEM QoL's line is a group, so the names come from the list the screen
     # shows (childsNames), not from each child's own name.
-    device_wide = sum(1 for n in group_names(m, mods) if n in ("Templates", "PNEM QoL"))
+    device_wide = sum(1 for n in group_names(m, mods) if n in ("Templates", "PNEM QoL", "Live mode"))
     per_project = built - device_wide
     check(len(pm_children) == per_project + 1 and len(group_names(m, project_mods)) == per_project + 1,
           "Project Settings -> Mods holds one item per project mod and Defaults",

@@ -23,6 +23,14 @@ namespace live
 constexpr uint8_t kRecord = static_cast<uint8_t>(Mod::live) + 1;
 constexpr uint8_t kRecordVersion = 0;
 
+// Boot, before mods.cfg is read. Touches no SDRAM: the engine is made later, in the main loop, by
+// memory::construct() (liveMemory.h).
+#if defined(MT_HOST_TEST)
+inline void init() {} // the host tests have no engine
+#else
+void init();
+#endif
+
 } // namespace live
 } // namespace mods
 

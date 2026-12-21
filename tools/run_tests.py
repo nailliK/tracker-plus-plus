@@ -124,6 +124,8 @@ def jobs_for(args, projects):
         Job("step0", e / "test_step0.py", mods, inputs=[mods]),
         # no static constructor may touch SDRAM, and no data or bss section may be in it
         Job("static init", e / "test_static_init.py", mods, inputs=[mods]),
+        # Live mode: its memory block in SDRAM (placement new, taken from sample memory), the switch Off leaves it alone
+        Job("live", e / "test_live.py", mods, inputs=[mods]),
         # the unit's own start up to SDRAM's set-up, with all RAM junk: nothing may touch SDRAM before it
         # (the boot, play and simulator rigs all start this way too: machine.py's power-on mode)
         Job("power on", e / "test_power_on.py", mods, inputs=[mods]),

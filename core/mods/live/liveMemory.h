@@ -1,0 +1,83 @@
+// Modular-Trackular mods. SPDX-License-Identifier: GPL-3.0-or-later WITH additional permissions
+// (see core/mods/live/engine/ADDITIONAL-PERMISSION)
+//
+// Live mode's memory: one block in SDRAM, taken from SAMPLE_MEMORY_SIZE (mtStructs.h):
+//   [guard 4,096 B][stack 32,768 B][Parts]
+// The engine's objects are made in it by placement new on the first construct(), from the main loop,
+// never by static constructors: SDRAM works only once main has set it up (modsSdram.h, PAST_FAILURES:
+// Arp Fill 1.0). With the switch Off nothing calls construct() and the block is never written.
+
+#ifndef MODS_LIVE_LIVEMEMORY_H_
+#define MODS_LIVE_LIVEMEMORY_H_
+
+#include "modsBuild.h"
+
+#if MT_HAS_LIVE && !defined(MT_HOST_TEST)
+
+#include <cstddef>
+#include <cstdint>
+
+#include "runtime.h"
+#include "server.h"
+
+namespace mods
+{
+namespace live
+{
+
+// What the firmware found when it evaluated the self-test patterns at start-up (Task 6 fills it).
+// The values the host and the console read back; magic is 0x4C495645 ("LIVE") once written.
+struct SelfTestReport
+{
+    uint32_t magic;
+    uint8_t ok;
+    uint8_t stackOverflow;
+    uint32_t partsBytes;
+    uint32_t stackHighWater;
+    uint32_t queryEvents;
+    uint32_t evalUs;
+    uint32_t updateUs;
+};
+
+// The engine as one object (the host and the clock join it in later tasks).
+struct Parts
+{
+    tl::Runtime runtime;
+    tl::Server server;
+    SelfTestReport report;
+};
+
+namespace memory
+{
+
+constexpr size_t kGuardBytes = 4096;
+constexpr size_t kStackBytes = 32 * 1024;
+
+// Makes Parts in the block the first time, and returns it; later calls return the same pointer.
+// Main loop only, once SDRAM is up (never from a static constructor or the interrupt).
+Parts* construct();
+
+// Forgets the objects (the pointer in DTCM only); called at boot. SDRAM is not touched.
+void reset();
+
+// The stack's lowest address (the guard's start) and its top: the stack grows down from stackTop().
+uint8_t* stackBase();
+uint8_t* stackTop();
+
+// What the build holds, for the rig to read in the image (flash): sizeof(Parts), the block's length,
+// SAMPLE_MEMORY_SIZE as this build has it.
+struct Sizes
+{
+    uint32_t partsBytes;
+    uint32_t blockBytes;
+    uint32_t sampleMemoryBytes;
+};
+extern const Sizes kSizes;
+
+} // namespace memory
+} // namespace live
+} // namespace mods
+
+#endif // MT_HAS_LIVE && !MT_HOST_TEST
+
+#endif /* MODS_LIVE_LIVEMEMORY_H_ */

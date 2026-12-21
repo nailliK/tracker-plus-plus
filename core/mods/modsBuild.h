@@ -150,9 +150,10 @@
 #undef MT_HAS_LIVE
 #define MT_HAS_LIVE 0
 #endif
-// KiB of SDRAM Live mode takes from SAMPLE_MEMORY_SIZE (the plan: at most 2 MB; Task 5 sets the
-// measured figure).
-#define MT_LIVE_SDRAM_KIB 2048
+// KiB of SDRAM Live mode takes from SAMPLE_MEMORY_SIZE (core/mods/live/liveMemory.h): the engine's
+// sizeof(Parts) on ARM, 1,020,464 B, plus the 36 KB of guard and stack, rounded up to 64 KB. At most 2048
+// (the user's limit); a static_assert in liveMemory.cpp checks both.
+#define MT_LIVE_SDRAM_KIB 1088
 
 // Twelve synth parts in place of CE's three (moresynths.h). Not a switch: the count is fixed in the build.
 #ifndef MT_HAS_MORESYNTHS
