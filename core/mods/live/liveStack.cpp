@@ -171,7 +171,8 @@ struct StubHost final : tl::LiveHost, tl::VoiceSink, tl::RuntimeEvents
 
 constexpr int kTracks = 8;
 constexpr int kCycles = 4;
-constexpr float kRate = 750000.0f / 17.0f; // the engine's sample rate (runtime.cpp's kRateNum / kRateDen)
+constexpr float kRate = static_cast<float>(tl::kTrackerPlusProfile.rateNum) / tl::kTrackerPlusProfile.rateDen;
+constexpr float kBpm = 138.0f;             // of the fake sequencer: the engine's usual 0.575 cycles a second
 constexpr int kTicksPerUpdate = 16;        // 46 ms of blocks a main-loop pass; the scheduler looks 250 ms ahead
 
 uint32_t microsNow()
@@ -224,15 +225,15 @@ void setText(char* out, size_t size, const char* text)
 }
 
 // On Live mode's stack: Parts made (the first time), the runtime set up afresh, one pattern
-// evaluated, then kCycles of its cycles played on a fake clock: tick() here stands for the audio
-// interrupt, which never sees this runtime.
+// evaluated, then kCycles of its cycles played on a fake clock and a fake sequencer that plays from a
+// bar line: tick() here stands for the audio interrupt, which never sees this runtime.
 void runPattern(void* arg)
 {
     Job& job = *static_cast<Job*>(arg);
     StubHost stubHost;
     Parts* parts = memory::construct();
     tl::Runtime& rt = parts->runtime;
-    rt.init(&stubHost, &stubHost, &stubHost, kTracks);
+    rt.init(&stubHost, &stubHost, &stubHost, kTracks, tl::kTrackerPlusProfile);
     const char* text = tl::kSelfTestPatterns[job.pattern];
 #if defined(MT_LIVE_TEST_HOOKS)
     if (testBadPattern && job.pattern == 0)
@@ -249,7 +250,8 @@ void runPattern(void* arg)
         setReason(job.msg, sizeof(job.msg), job.pattern, r.msg);
         return;
     }
-    const int blocks = selfTestBlocks(rt.cps());
+    const int blocks = selfTestBlocks(kBpm / 240.0f);
+    constexpr float kTicksPerBlock = kBpm / 240.0f * tc::kTicksPerCycle * tc::kBlockSamples / kRate;
     if (blocks == 0)
     {
         job.ok = false;
@@ -265,7 +267,7 @@ void runPattern(void* arg)
             const uint32_t us = microsNow() - u0;
             job.updateUs = us > job.updateUs ? us : job.updateUs;
         }
-        rt.tick();
+        rt.tick(tc::Transport{true, static_cast<int32_t>(static_cast<float>(b) * kTicksPerBlock), kBpm});
     }
     rt.update();
     rt.hush();

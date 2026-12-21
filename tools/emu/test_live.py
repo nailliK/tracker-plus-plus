@@ -237,6 +237,7 @@ def selftest(axf: Path, r, writes, sym) -> None:
     rep = report(m)
     print("report (switched On after boot):", rep, "per pattern stack", pattern_stacks(m))
     check(rep["magic"] == MAGIC and rep["ok"] == 1, "switched On after boot: the next pass ran the check, ok")
+    check(counts["tick"]["calls"] > 0, f"played with the Tracker's transport ({counts['tick']['calls']} blocks)")
     for name, c in counts.items():
         print(f"instructions {name}: calls {c['calls']}, max {c['max']:,}, each {c['each'][:4]}")
     check(len(counts["eval"]["each"]) == 2, f"Runtime::eval ran once for each pattern ({counts['eval']['each']})")
@@ -262,7 +263,8 @@ def thumb_count(m, address: int, size: int, cache: dict) -> int:
 def count_engine(m) -> dict:
     """Instructions inside each call of Runtime::eval, update and tick (and everything they call), from
     here on: a code hook at each entry notes its return address, a block hook counts until it comes back."""
-    funcs = {"eval": "_ZN2tl7Runtime4evalEPKci", "update": "_ZN2tl7Runtime6updateEv", "tick": "_ZN2tl7Runtime4tickEv"}
+    funcs = {"eval": "_ZN2tl7Runtime4evalEPKci", "update": "_ZN2tl7Runtime6updateEPFmvEm",
+             "tick": "_ZN2tl7Runtime4tickERKN2tc9TransportE"}
     counts = {k: {"calls": 0, "max": 0, "each": []} for k in funcs}
     state = {"name": None, "ret": 0, "n": 0}
     cache: dict = {}
@@ -443,7 +445,7 @@ def console(axf: Path, livetest: Path | None, ref: Path | None) -> None:
 
     check(blocks(0.0) == 0 and blocks(-1.0) == 0 and blocks(float("nan")) == 0, "cps 0, negative or NaN: no blocks")
     check(blocks(1e-30) == 4096 and blocks(1e-6) == 4096, f"cps near 0 is clamped to 4,096 ({blocks(1e-30)})")
-    check(abs(blocks(0.5625) - 4 / 0.5625 * 750000 / 17 / 128) <= 2, f"a normal cps is unchanged ({blocks(0.5625)})")
+    check(abs(blocks(0.5625) - 4 / 0.5625 * 44100 / 128) <= 2, f"a normal cps is unchanged ({blocks(0.5625)})")
 
 
 def fault(axf: Path) -> None:

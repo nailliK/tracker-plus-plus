@@ -5,7 +5,7 @@
 // heap, no OS, no exceptions.
 //
 // Two sides, as in the scheduler:
-//   audio interrupt: tick(), once per block of tc::kBlockSamples at 750000/17 Hz
+//   audio interrupt: tick(), once per block of tc::kBlockSamples at the profile's rate
 //   main loop:       everything else. Not reentrant: a LiveHost, VoiceSink or RuntimeEvents callback
 //                    may read (status(), cps(), nowMs()) but not change anything.
 //
@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "mapping.h"
+#include "profile.h"
 #include "scheduler.h"
 #include "tree.h"
 #include "voices.h"
@@ -38,6 +39,11 @@ public:
     // Returns at once; Runtime::loadDone() follows later from the main loop, not from inside this
     // call. Until then synth(slot) may say anything.
     virtual void startLoad(int slot, int patch, int voices) = 0;
+    // Follow mode (`setcps`): sets the project's tempo, and returns the tempo in force.
+    virtual float setTempo(float bpm) { return bpm; }
+    virtual bool externalClock() const { return false; }  // the tempo isn't the device's to set
+    // Off: the server answers nothing but `hello`.
+    virtual bool liveOn() const { return true; }
     const char* synthName(int slot) const override {
         const SynthState& s = synth(slot);
         return s.loaded ? s.name : nullptr;
@@ -83,7 +89,7 @@ public:
     virtual void lit(int slot, uint32_t hash, tc::SrcRange r, uint32_t atMs, uint32_t durMs) = 0;
 };
 
-// About 1 MB (1,005,392 bytes on a 64-bit host; see the assert below): too big for a device's fast
+// About 1 MB (1,005,480 bytes on a 64-bit host; see the assert below): too big for a device's fast
 // memory. Most of it is read on the main loop only, but tick() works in sched_ and pool_ (12 KB)
 // in every audio block, and those should be in fast memory; the entries and lit steps it reads once
 // per note may be slow. They are members here, so a device that places the whole object in slow
@@ -96,7 +102,7 @@ public:
     // `hooks` keep the interrupt out (device: disable / enable IRQs; they are never nested).
     // tick() may run once this has returned. Synths the host has loaded already are used as they are.
     void init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int tracks,
-              tc::SchedulerHooks hooks = tc::SchedulerHooks{nullptr, nullptr});
+              const Profile& profile = kSimProfile, tc::SchedulerHooks hooks = tc::SchedulerHooks{nullptr, nullptr});
 
     // Exactly one statement. A rejected one changes nothing.
     EvalResult eval(const char* text, int len);
@@ -109,7 +115,13 @@ public:
     // `name`: a patch name, or engine/name, shortened or not.
     LoadResult loadSynth(int slot, int voices, const char* name, int len);
     void loadDone(int slot, bool ok, const char* err);
-    void setSynthBudget(int notes);  // VoicePool::setSynthBudget
+    void setSynthBudget(int notes);  // VoicePool::setSynthBudget; nothing if the profile has no budget
+    // The project's track count changed. With direct tracks, the slots without a track stop at once,
+    // with an error in their status.
+    void setTracks(int tracks);
+    // The host's synths changed by themselves (not by a load): other voices, or one is there or gone.
+    // Notes above the new voices stop, and those of a synth that is gone.
+    void synthsChanged();
     void finished(uint32_t id);      // VoicePool::finished; main loop
 
     void instrumentsChanged();
@@ -118,8 +130,17 @@ public:
     float cps() const;
     uint32_t nowMs() const { return blockMs(sched_.block()); }  // wraps at 2^32
 
-    void tick();    // audio block
-    void update();  // main loop, every pass: queues notes, then delivers what happened
+    // Audio block: the first one, or with Profile::follow the second.
+    void tick();
+    void tick(const tc::Transport& t);
+    // Main loop, every pass: queues notes, then delivers what happened. With a clock, no new query
+    // starts after budgetUs: the rest waits for the next pass.
+    void update(uint32_t (*clockUs)() = nullptr, uint32_t budgetUs = 0);
+    // Main loop. Follow mode: the transport as the last tick() saw it, and cycles since the first bar
+    // line, 0 while stopped. Else it always plays.
+    bool playing() const { return !profile_.follow || sched_.transportPlaying(); }
+    float cyclePos() const;
+    bool loadsSynths() const { return profile_.loadSynths; }
 
 private:
     static constexpr int kVersions = 8;  // per slot; TrackerMapper takes numbers below 8
@@ -136,7 +157,7 @@ private:
     struct Version {
         uint32_t serial;      // of all evaluations, from 1; 0 = number never used
         uint32_t hash;
-        uint32_t lastOnset;   // block of the last note queued under this number, by any text
+        uint32_t lastOnset;   // block of the last note queued under this number, by any text (follow mode: at the tempo then)
         uint32_t litAfter;    // notes up to this block can be an older text's: not lit
         int nnodes;
         tc::SoundBindings bindings;
@@ -150,7 +171,7 @@ private:
     };
     // Queued but not heard yet: from `sample` on the slot plays this version.
     struct Start {
-        int64_t sample;
+        int64_t sample;         // Scheduler::now()'s clock
         uint32_t serial, hash;  // 0 = silence
         Failure fail;           // why, if the version before it failed
     };
@@ -191,6 +212,7 @@ private:
         bool map(const tc::Program& p, int slot, const tc::Event& e, float samplesPerCycle, float lenSamples,
                  tc::Entry& out) override;
         void commit(int slot, tc::Entry* e, int n) override;
+        void restarted(int64_t at) override;
     };
     // Scheduler -> pool, without the notes of synths that can't play.
     struct Gate : tc::Voice {
@@ -216,9 +238,8 @@ private:
         Lock& operator=(const Lock&) = delete;
     };
 
-    static uint32_t blockMs(uint32_t block);
+    uint32_t blockMs(uint32_t block) const;
     int synths() const;
-    int64_t nowSample() const { return (int64_t)sched_.block() * tc::kBlockSamples; }
 
     // eval
     EvalResult reject(const char* code, tc::SrcRange pos, const char* msg) const;
@@ -230,7 +251,7 @@ private:
     void bindSounds(tc::SoundBindings& b);
 
     // what is heard when
-    void queue();                      // runs the scheduler, and notes what it did
+    void queue(uint32_t (*clockUs)() = nullptr, uint32_t budgetUs = 0);  // runs the scheduler, and notes what it did
     bool takeFailure(int slot, Failure& out);
     void addStart(int slot, int64_t sample, uint32_t serial, uint32_t hash, const Failure& fail);
     static uint32_t lastSerial(const Slot& s);  // what plays after everything in starts
@@ -246,6 +267,9 @@ private:
     VoiceSink* sink_ = nullptr;
     RuntimeEvents* events_ = nullptr;
     tc::SchedulerHooks hooks_{nullptr, nullptr};
+    Profile profile_ = kSimProfile;
+    int tracks_ = 0;
+    int32_t settledBlocks_ = 0;  // a version whose last note was due longer ago has none left in the rings
     bool lit_ = false;
     uint32_t lastSerial_ = 0;
 

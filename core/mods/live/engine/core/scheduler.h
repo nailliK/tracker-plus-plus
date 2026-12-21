@@ -10,6 +10,11 @@
 //   interrupt: tick()                                     (the consumer)
 // Times on the main loop are samples (int64); entries carry a 32-bit block
 // index (block = 128 samples) plus a sample offset inside the block.
+//
+// Follow mode (setFollow, tickFollow() instead of tick()): the host gives the
+// position and the tempo. The main loop's times are then ticks of the host's
+// sequencer since cycle 0 (kTicksPerCycle a cycle), so a tempo change moves
+// nothing that is queued; only the interrupt turns ticks into samples.
 #pragma once
 #include <stdint.h>
 
@@ -26,15 +31,23 @@ constexpr int kMaxPendingOffs = 16;      // synth notes per slot (chords)
 static_assert(kMaxChordNotes <= kMaxPendingOffs, "the largest chord has room");
 constexpr int kMaxSampleOffs = 4;        // samples per slot, apart from those: at least its players
 
-// Note: a sample; Synth: a synth note. Any slot can hold both. Control is
-// never made here (upstream: MIDI messages without a note).
+// Note: a sample; Synth: a synth note. Any slot can hold both. Control:
+// ignored, plays nothing and cuts nothing (a mapper's commit() makes them to
+// take a note out; upstream: MIDI messages without a note).
 enum class EntryKind : uint8_t { Note = 0, Control = 1, Synth = 2 };
+
+constexpr int32_t kTicksPerCycle = 9216;  // the Tracker's sequencer: 576 a step, 16 steps a bar
+struct Transport {
+    bool playing;
+    int32_t ticks;  // since the first bar line after Play; negative before it
+    float bpm;      // the project's tempo; cps = bpm / 240
+};
 
 // One trigger, 48 bytes. The control mapping (step 4c, mapping.h) fills
 // everything but the timing; the interrupt applies it as given.
 struct Entry {
-    uint32_t block;      // absolute block index of the onset
-    uint32_t dur;        // samples until the noteOff (0 = none, plays out)
+    uint32_t block;      // absolute block index of the onset (follow mode: its tick, while queued)
+    uint32_t dur;        // samples until the noteOff (0 = none, plays out; follow mode: ticks, while queued)
     uint8_t offset;      // sample within the block (0..127)
     EntryKind kind;
     uint8_t chan;        // Note: instrument; Synth: synth slot, 0-based
@@ -65,6 +78,9 @@ public:
     // are queued (may rewrite them).
     virtual void begin(int slot, uint8_t version) { (void)slot, (void)version; }
     virtual void commit(int slot, Entry* e, int n) { (void)slot, (void)e, (void)n; }
+    // Follow mode, from update(): Stop, or a jump of the song, emptied the
+    // rings; every pattern starts again at tick `at`.
+    virtual void restarted(int64_t at) { (void)at; }
 };
 
 // What the interrupt drives (playerEngine / synths on the device, a recorder
@@ -75,6 +91,7 @@ public:
     // Returns a tag the scheduler hands back to this note's noteOff (the
     // device: which of the slot's players, and that player's note number,
     // so a noteOff for a stolen voice is ignored).
+    // `e` is only good during the call. Its times are samples in follow mode too.
     virtual uint16_t noteOn(int slot, const Entry& e, uint32_t late) = 0;
     // `chan` = the noteOn entry's chan (instrument or synth slot)
     virtual void noteOff(int slot, uint8_t chan, uint8_t note, uint8_t offset, uint16_t tag) = 0;
@@ -176,6 +193,9 @@ public:
     // never skipped or cut here, and don't cut samples. n is at most
     // kMaxSampleOffs, or samples still playing can get their noteOff early.
     void setSlotPlayers(int n) { players_ = n; }
+    // The host gives the transport from now on: right after init() and
+    // setSampleRate(), before the first update().
+    void setFollow();
     // Mute (Tidal's mute / solo, editor v2 Play + pad): a muted slot keeps
     // being queried and keeps its timing, but its notes don't play.
     void setMuted(int slot, bool on) {
@@ -222,6 +242,9 @@ public:
     // After silence (or evaluating an empty block) and hush nothing from
     // before comes back, whatever fails later.
     void silence(int slot);           // `dN silence`, switching like evaluate
+    // This slot stops now, and forgets its patterns; no note of it starts after
+    // this. Its sounding notes get no noteOff: the caller ends them.
+    void stop(int slot);
     void hush();                      // stop everything now; no note from before it starts after it
     // Cycles per second (exact). Takes effect at the window boundary after
     // everything already queued (<= lookahead + one window from now).
@@ -255,7 +278,24 @@ public:
     const SchedulerStats& stats() const { return stats_; }
     void resetStats();  // main loop; the interrupt's counters may lose a tick
 
-    // Time conversion (main loop). Cycle -> absolute sample (floor).
+    // Follow mode: as the last tickFollow() saw them.
+    bool transportPlaying() const { return tick_ != kStopped; }
+    int32_t tick() const {
+        const int32_t t = tick_;  // once: the interrupt may stop in between
+        return t != kStopped ? t : 0;
+    }
+    float followCps() const { return followCps_; }
+    // Is a note of this version still queued? (Notes of a version nothing uses can be.)
+    bool queued(int slot, uint8_t version) const;
+    // The main loop's clock: samples since the start (follow mode: ticks; just before 0 while stopped).
+    int64_t now() const {
+        if (!follow_) return (int64_t)block_ * kBlockSamples;
+        const int32_t t = tick_;  // once, as in tick()
+        return t != kStopped ? t : -1;
+    }
+    float unitsPerSecond() const { return follow_ ? followCps_ * (float)kTicksPerCycle : (float)fsNum_ / (float)fsDen_; }
+
+    // Time conversion (main loop; samples are ticks in follow mode). Cycle -> absolute sample (floor).
     int64_t sampleAt(Q cycle) const;
     // Sample -> cycle, rounded down to 1/kNowGrid of a cycle.
     Q cycleAt(int64_t sample) const;
@@ -268,6 +308,9 @@ public:
     // Called once per audio block: plays due entries, then advances the
     // block clock.
     void tick(Voice& v);
+    // The same in follow mode. Its own position runs evenly with the tempo and
+    // is set by the host's at every bar line only, so swing doesn't move notes.
+    void tickFollow(Voice& v, const Transport& t);
     uint32_t block() const { return block_; }
 
 private:
@@ -288,6 +331,7 @@ private:
         uint8_t fallbackVersion;
         uint8_t errVersion;   // of the pattern `err` is about
         bool playedOk;     // a window of `expr` was queued: it may become the fallback
+        bool heard;        // some of `expr` was heard before a Stop or a jump
         bool silenced;     // silence() since `expr` started: it may not
         bool pending;      // a switch at `at` is pending
         Q at;              // switch cycle
@@ -306,6 +350,23 @@ private:
         uint16_t tag;  // what the noteOn returned
     };
 
+    // The time of one audio block, for play().
+    struct Now {
+        uint32_t block;
+        int32_t tick;       // follow mode: the position at its start
+        float frac, step;   // of `tick`; ticks in a block
+    };
+    static constexpr int32_t kStopped = INT32_MIN;
+    // The host's position only goes back when it starts again. Less than this (5 ms at 120 bpm) is no start.
+    static constexpr int32_t kBackTicks = 24;
+
+    void play(Voice& v, const Now& n);
+    int32_t lateBy(const Now& n, uint32_t at) const;
+    static uint8_t offsetIn(const Now& n, uint32_t tick);
+    int64_t entryTime(const Entry& e) const;
+    void restart();
+    uint32_t lookahead() const;
+    int64_t lateLimit() const;
     Anchor makeAnchor(Q c0, int64_t s0, float s0f, Q cps) const;
     const Anchor& anchorFor(Q cycle) const;
     int64_t sampleAtAnchor(const Anchor& a, Q cycle, float* frac) const;
@@ -320,6 +381,7 @@ private:
     bool halveWindow(Q s, Q& e) const;
     bool queryWindow(int slot, Q s, Q e);
     void fail(int slot, const Error& err);
+    void clearSlot(int slot, Q now);
     void setIdle();
 
     Program* live_;
@@ -349,6 +411,16 @@ private:
     // interrupt side
     Ring ring_[kSlots];
     volatile uint32_t block_;
+    bool follow_;
+    float frac_;                  // of tick_
+    int32_t bar_, host_;          // the host's last position, and its bar
+    float stepPerBpm_;            // ticks a block at 1 bpm
+    volatile int32_t tick_;       // follow mode: the position, kStopped while stopped
+    volatile float followCps_;
+    volatile int32_t startTick_;  // where the patterns start in this epoch: a multiple of kTicksPerCycle
+    volatile int32_t endTick_;    // the position that the last epoch ended at
+    volatile uint32_t epoch_;     // counts Stops and jumps (interrupt)
+    volatile uint32_t ready_;     // the epoch the rings are for (main loop): no other one plays them
     volatile uint32_t hushReq_;   // incremented by hush()
     uint32_t hushSeen_;
     uint8_t rr_;                  // round-robin start among the slots

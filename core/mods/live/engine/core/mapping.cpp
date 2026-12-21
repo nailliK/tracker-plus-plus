@@ -156,9 +156,19 @@ const char* trackerLibIssue(int libId) {
 }
 
 namespace {
+// Controls of the reverb and delay all tracks share.
+bool isGlobalFx(int libId) {
+    static const char* const kNames[] = {"size", "sz", "delaytime", "delayt", "delayfeedback", "delayfb"};
+    const LibEntry& e = lib(libId);
+    if (e.cat != Cat::Control) return false;
+    for (const char* n : kNames)
+        if (!strcmp(n, e.name)) return true;
+    return false;
+}
+
 // Depth-first; depth is bounded by the tree's nesting (the parser and the
 // editor cap it far below this), width by nothing.
-bool checkNode(const Program& p, uint16_t x, int depth, Error& err) {
+bool checkNode(const Program& p, uint16_t x, int depth, bool globalFx, Error& err) {
     if (depth > 200) {
         err = Error();
         err.set(-1, "tracker mode: expression too deep to check");
@@ -172,16 +182,22 @@ bool checkNode(const Program& p, uint16_t x, int depth, Error& err) {
             err.node = x;
             return false;
         }
+        if (!globalFx && isGlobalFx((int)n.a)) {
+            err = Error();
+            err.set(-1, "%s changes the project's reverb or delay: not from patterns", lib((int)n.a).name);
+            err.node = x;
+            return false;
+        }
     }
     for (uint16_t c = n.first; c; c = p.at(c).next)
-        if (!checkNode(p, c, depth + 1, err)) return false;
+        if (!checkNode(p, c, depth + 1, globalFx, err)) return false;
     return true;
 }
 }  // namespace
 
-bool trackerCheck(const Program& p, int slot, Error& err) {
+bool trackerCheck(const Program& p, int slot, Error& err, bool globalFx) {
     const uint16_t b = p.block[slot];
-    return !b || checkNode(p, b, 0, err);
+    return !b || checkNode(p, b, 0, globalFx, err);
 }
 
 void TrackerMapper::init(const TrackerHost* host, float sampleRate) {

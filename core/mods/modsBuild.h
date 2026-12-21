@@ -152,7 +152,7 @@
 #endif
 // KiB of SDRAM Live mode takes from SAMPLE_MEMORY_SIZE, in two parts, each rounded up to 64 KB:
 //  - MT_LIVE_BLOCK_KIB, its block (core/mods/live/liveMemory.h): the engine's sizeof(Parts) on ARM,
-//    1,020,464 B, plus the 36 KB of guard and stack. A static_assert in liveMemory.cpp checks it.
+//    1,020,640 B, plus the 36 KB of guard and stack. A static_assert in liveMemory.cpp checks it.
 //  - the engine's own buffers, which core/makefile places in SDRAM (TC_ENGINE_ARENA_ATTR, TC_CHECKER_ATTR,
 //    TC_FNINFO_ATTR): 173,176 B on ARM, 192 KiB. tools/emu/test_live.py checks it from the image's symbols.
 // At most 2048 in all (the user's limit; liveMemory.cpp).

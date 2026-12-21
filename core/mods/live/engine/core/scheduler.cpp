@@ -77,7 +77,7 @@ void Scheduler::init(Program* live, Event* buf, int cap, Mapper* mapper, Entry* 
         s.version = s.nextVersion = 0;
         s.fallback = 0;
         s.fallbackVersion = s.errVersion = 0;
-        s.playedOk = s.silenced = false;
+        s.playedOk = s.heard = s.silenced = false;
         s.pending = false;
         s.at = s.h = s.trig = s.fallbackTrig = Q{0, 1};
         s.failed = false;
@@ -93,6 +93,14 @@ void Scheduler::init(Program* live, Event* buf, int cap, Mapper* mapper, Entry* 
     litRing_ = nullptr;
     litHead_ = litTail_ = 0;
     block_ = 0;
+    follow_ = false;
+    frac_ = stepPerBpm_ = 0;
+    bar_ = 0;
+    tick_ = kStopped;
+    followCps_ = 0.5f;  // 120 bpm
+    startTick_ = 0;
+    host_ = endTick_ = 0;
+    epoch_ = ready_ = 0;
     hushReq_ = 0;
     hushSeen_ = 0;
     rr_ = 0;
@@ -110,6 +118,53 @@ void Scheduler::setSampleRate(int64_t num, int64_t den) {
     lateBlocks_ = (uint32_t)(fs * 0.02f / kBlockSamples + 0.5f);
     cur_ = makeAnchor(Q{0, 1}, 0, 0.0f, Q{23, 40});  // Tidal 1.10's default 0.575
     hasPrev_ = false;
+}
+
+// One cycle is kTicksPerCycle "samples", for good: the tempo is only in the lengths of time below.
+void Scheduler::setFollow() {
+    stepPerBpm_ = (float)kTicksPerCycle * kBlockSamples / 240.0f * (float)fsDen_ / (float)fsNum_;
+    follow_ = true;
+    fsNum_ = kTicksPerCycle;
+    fsDen_ = 1;
+    cur_ = makeAnchor(Q{0, 1}, 0, 0.0f, Q{1, 1});
+    idleValid_ = false;
+}
+
+uint32_t Scheduler::lookahead() const {
+    return follow_ ? (uint32_t)(0.25f * unitsPerSecond()) : lookahead_;
+}
+int64_t Scheduler::lateLimit() const {
+    return follow_ ? (int64_t)(0.02f * unitsPerSecond()) : (int64_t)lateBlocks_ * kBlockSamples;
+}
+int64_t Scheduler::entryTime(const Entry& e) const {
+    return follow_ ? (int64_t)(int32_t)e.block : (int64_t)e.block * kBlockSamples + e.offset;
+}
+
+bool Scheduler::queued(int i, uint8_t version) const {
+    const Ring& r = ring_[i];
+    for (uint32_t h = r.head; h != r.tail; h++)
+        if (r.e[h & (kRingSize - 1)].pad[0] == version) return true;
+    return false;
+}
+
+// Follow mode: Stop, or the song is elsewhere. What was queued is for the old
+// position; every pattern starts again with the cycle at startTick_.
+void Scheduler::restart() {
+    const uint32_t epoch = epoch_;
+    fence();
+    const int32_t start = startTick_, end = endTick_;
+    const Q at = qint(start / kTicksPerCycle);
+    for (int i = 0; i < kSlots; i++) {
+        truncate(i, INT64_MIN);
+        Slot& s = slot_[i];
+        s.heard = s.heard || sampleAt(s.trig) < end;
+        s.h = s.trig = s.fallbackTrig = at;
+        if (s.pending) s.at = at;
+    }
+    mapper_->restarted(start);
+    idleValid_ = false;
+    fence();  // empty rings before they count as the new epoch's
+    ready_ = epoch;
 }
 
 Scheduler::Anchor Scheduler::makeAnchor(Q c0, int64_t s0, float s0f, Q cps) const {
@@ -157,13 +212,13 @@ Q Scheduler::cycleAt(int64_t sample) const {
 Q Scheduler::window() const {
     // largest 1/2^j cycle that lasts <= 125 ms
     const Anchor& a = cur_;
-    float maxCycles = 0.125f * (float)a.cps.n / (float)a.cps.d;
+    float maxCycles = 0.125f * (follow_ ? followCps_ : (float)a.cps.n / (float)a.cps.d);
     int32_t den = 1;
     while ((float)1 / (float)den > maxCycles && den < 1024) den *= 2;
     return Q{1, den};
 }
 
-Q Scheduler::nowCycle() const { return cycleAt((int64_t)block_ * kBlockSamples); }
+Q Scheduler::nowCycle() const { return cycleAt(now()); }
 
 // ---- main loop ---------------------------------------------------------------
 
@@ -173,7 +228,7 @@ void Scheduler::truncate(int slot, int64_t fromSample) {
     uint32_t t = r.tail;
     while (t != r.head) {
         const Entry& e = r.e[(t - 1) & (kRingSize - 1)];
-        if ((int64_t)e.block * kBlockSamples + e.offset < fromSample) break;
+        if (entryTime(e) < fromSample) break;
         t--;
     }
     r.tail = t;
@@ -198,7 +253,7 @@ void Scheduler::switchTo(int i, uint16_t root, uint8_t version, Q at) {
     if (s.h > at) {
         truncate(i, sampleAt(at));
         s.h = at;
-        if (at <= s.trig) s.playedOk = false;  // `expr` was queued, but none of it is left
+        if (at <= s.trig && !s.heard) s.playedOk = false;  // `expr` was queued, but none of it is left
     }
     s.next = root;
     s.nextVersion = version;
@@ -224,7 +279,7 @@ void Scheduler::startNext(int i) {
     s.next = 0;
     s.pending = false;
     s.trig = s.at;
-    s.playedOk = s.silenced = false;
+    s.playedOk = s.heard = s.silenced = false;
 }
 
 // A copy of a tree of `edit` in the live program. If it doesn't fit, names
@@ -297,18 +352,29 @@ bool Scheduler::usesVersion(int i, uint8_t v) const {
 
 void Scheduler::silence(int i) { switchTo(i, 0, 0, launchTime(Launch::Now, 0, nowCycle())); }
 
+void Scheduler::clearSlot(int i, Q now) {
+    Slot& s = slot_[i];
+    truncate(i, INT64_MIN);  // all of it: what is due already may be waiting for the start cap
+    freeRoot(s.expr);
+    freeRoot(s.next);
+    freeRoot(s.fallback);
+    s.pending = s.playedOk = s.heard = s.silenced = false;
+    s.h = now;
+}
+
+void Scheduler::stop(int i) {
+    idleValid_ = false;
+    clearSlot(i, nowCycle());
+    if (hooks_.lock) hooks_.lock();
+    memset(off_[i], 0, sizeof off_[i]);
+    nOff_[i] = 0;
+    if (hooks_.unlock) hooks_.unlock();
+}
+
 void Scheduler::hush() {
     idleValid_ = false;
     const Q nowC = nowCycle();
-    for (int i = 0; i < kSlots; i++) {
-        Slot& s = slot_[i];
-        truncate(i, INT64_MIN);  // all of it: what is due already may be waiting for the start cap
-        freeRoot(s.expr);
-        freeRoot(s.next);
-        freeRoot(s.fallback);
-        s.pending = s.playedOk = s.silenced = false;
-        s.h = nowC;
-    }
+    for (int i = 0; i < kSlots; i++) clearSlot(i, nowC);
     hushReq_ = hushReq_ + 1;
 }
 
@@ -348,6 +414,14 @@ void Scheduler::retireAnchor() {
 // down, so update() might still find nothing then, never miss work), or a
 // cps anchor retires.
 void Scheduler::setIdle() {
+    if (follow_) {  // the tempo can change: keep the horizon, not a time
+        int64_t until = INT32_MAX;
+        for (const Slot& s : slot_)
+            if ((s.expr || s.pending) && sampleAt(s.h) < until) until = sampleAt(s.h);
+        idleUntil_ = (uint32_t)until;
+        idleValid_ = true;
+        return;
+    }
     const int64_t now = (int64_t)block_ * kBlockSamples;
     int64_t until = now + (int64_t)lookahead_ + (int64_t)kBlockSamples * 4096;  // re-check now and then
     for (int i = 0; i < kSlots; i++) {
@@ -373,7 +447,7 @@ void Scheduler::fail(int i, const Error& err) {
     s.expr = s.fallback;
     s.version = s.fallbackVersion;
     s.trig = s.fallbackTrig;
-    s.playedOk = s.expr != 0;
+    s.playedOk = s.heard = s.expr != 0;
     s.fallback = 0;
 }
 
@@ -400,7 +474,7 @@ bool Scheduler::queryWindow(int i, Q s, Q e) {
     Slot& sl = slot_[i];
     Ring& r = ring_[i];
     int keyNudge = controlKey("nudge");
-    float fs = (float)fsNum_ / (float)fsDen_;
+    float fs = unitsPerSecond();
     for (;;) {
         Error err;
         stats_.queries++;
@@ -431,8 +505,8 @@ bool Scheduler::queryWindow(int i, Q s, Q e) {
             Entry& out = tmp_[cnt];
             memset(&out, 0, sizeof out);
             if (!mapper_->map(*live_, i, ev, spc, (float)len.n / (float)len.d * spc, out)) continue;
-            out.block = (uint32_t)(smp / kBlockSamples);
-            out.offset = (uint8_t)(smp % kBlockSamples);
+            out.block = (uint32_t)(follow_ ? smp : smp / kBlockSamples);
+            out.offset = (uint8_t)(follow_ ? 0 : smp % kBlockSamples);
             if (litSrc_) {  // its source steps, by its index before the sort (pad[0])
                 uint16_t* row = litSrc_ + (kSlots * kRingSize + cnt) * kLitSrc;
                 out.pad[0] = (uint8_t)cnt;
@@ -508,15 +582,16 @@ int Scheduler::takeLit(LitRecord* out, int cap) {
 }
 
 int Scheduler::update(uint32_t (*clockUs)(), uint32_t budgetUs) {
-    if (idleValid_ && (int32_t)(block_ - idleUntil_) < 0) {
+    if (epoch_ != ready_) restart();
+    if (idleValid_ && (follow_ ? now() + (int64_t)lookahead() <= (int64_t)idleUntil_ : (int32_t)(block_ - idleUntil_) < 0)) {
         stats_.idleUpdates++;
         return 0;
     }
     idleValid_ = false;
     retireAnchor();
-    int64_t now = (int64_t)block_ * kBlockSamples;
+    const int64_t now = this->now();
     Q nowC = cycleAt(now);
-    Q target = cycleAt(now + lookahead_);
+    Q target = cycleAt(now + lookahead());
     uint32_t t0 = clockUs ? clockUs() : 0;
     uint32_t waiting = 0;  // slots whose ring is full this round
     int queries = 0;
@@ -534,7 +609,7 @@ int Scheduler::update(uint32_t (*clockUs)(), uint32_t budgetUs) {
         }
         Slot& s = slot_[i];
         // stalled (e.g. project load): skip what can no longer play in time
-        if (sampleAt(s.h) + (int64_t)lateBlocks_ * kBlockSamples < now) {
+        if (sampleAt(s.h) + lateLimit() < now) {
             s.h = nowC;
             stats_.skips++;
         }
@@ -568,20 +643,86 @@ int Scheduler::update(uint32_t (*clockUs)(), uint32_t budgetUs) {
 // ---- interrupt ---------------------------------------------------------------
 
 void Scheduler::tick(Voice& v) {
-    const uint32_t b = block_;
+    play(v, Now{block_, 0, 0, 0});
+    block_ = block_ + 1;
+}
+
+void Scheduler::tickFollow(Voice& v, const Transport& t) {
+    const float bpm = t.bpm > 1.0f ? t.bpm : 1.0f;
+    const float step = bpm * stepPerBpm_;
+    followCps_ = bpm / 240.0f;
+    const bool was = tick_ != kStopped;
+    int32_t start = -1;  // of a new epoch, if there is one
+    if (!t.playing) {
+        if (was) {
+            start = 0;
+            endTick_ = tick_;
+        }
+        tick_ = kStopped;
+    } else {
+        const bool jump = was && (t.ticks < host_ - kBackTicks || t.ticks - tick_ > kTicksPerCycle);
+        int32_t bar = t.ticks / kTicksPerCycle;
+        if (bar * kTicksPerCycle > t.ticks) bar--;
+        if (jump || (!was && t.ticks >= kTicksPerCycle)) start = t.ticks < 0 ? 0 : t.ticks - t.ticks % kTicksPerCycle;
+        if (jump) endTick_ = tick_;
+        // up to the first bar line the host's swing can start anywhere: go by it in every block
+        if (!was || jump || t.ticks < 0 || bar != bar_) {
+            tick_ = t.ticks;
+            frac_ = 0;
+        }
+        bar_ = bar;
+        host_ = t.ticks;
+    }
+    if (start >= 0) {
+        startTick_ = start;
+        fence();  // where before the main loop can see that
+        epoch_ = epoch_ + 1;
+        if (was) {
+            memset(off_, 0, sizeof off_);
+            memset(nOff_, 0, sizeof nOff_);
+            v.allOff();
+        }
+    }
+    play(v, Now{block_, tick_, frac_, step});
+    if (t.playing) {
+        const float to = frac_ + step;
+        const int32_t whole = (int32_t)to;
+        tick_ = tick_ + whole;
+        frac_ = to - (float)whole;
+    }
+    block_ = block_ + 1;
+}
+
+// Blocks since an entry was due: 0 = in this one, below 0 = not yet.
+int32_t Scheduler::lateBy(const Now& n, uint32_t at) const {
+    if (!follow_) return (int32_t)(n.block - at);
+    const float ahead = (float)(int32_t)(at - (uint32_t)n.tick) - n.frac;
+    if (ahead >= n.step) return -1;
+    return ahead >= 0 ? 0 : 1 + (int32_t)(-ahead / n.step);
+}
+
+// Follow mode: the sample of the block a tick is at, 0 for one before it.
+uint8_t Scheduler::offsetIn(const Now& n, uint32_t tick) {
+    const float ahead = (float)(int32_t)(tick - (uint32_t)n.tick) - n.frac;
+    const int at = ahead > 0 ? (int)(ahead * kBlockSamples / n.step) : 0;
+    return (uint8_t)(at < kBlockSamples ? at : kBlockSamples - 1);
+}
+
+void Scheduler::play(Voice& v, const Now& n) {
     if (hushReq_ != hushSeen_) {
         hushSeen_ = hushReq_;
         memset(off_, 0, sizeof off_);
         memset(nOff_, 0, sizeof nOff_);
         v.allOff();
     }
+    if (follow_ && (n.tick == kStopped || epoch_ != ready_)) return;  // what is queued isn't for now
     for (int i = 0; i < kSlots; i++) {
         if (!nOff_[i]) continue;
         for (Off& o : off_[i])
-            if (o.active && (int32_t)(o.block - b) <= 0) {
+            if (o.active && lateBy(n, o.block) >= 0) {
                 o.active = false;
                 nOff_[i]--;
-                v.noteOff(i, o.chan, o.note, o.offset, o.tag);
+                v.noteOff(i, o.chan, o.note, follow_ ? offsetIn(n, o.block) : o.offset, o.tag);
             }
     }
     int starts = 0;
@@ -594,8 +735,12 @@ void Scheduler::tick(Voice& v) {
         fence();  // read the entries after seeing the tail
         while (h != t) {
             const Entry& e = r.e[h & (kRingSize - 1)];
-            int32_t late = (int32_t)(b - e.block);
+            int32_t late = lateBy(n, e.block);
             if (late < 0) break;
+            if (e.kind == EntryKind::Control) {
+                h++;
+                continue;
+            }
             const bool sample = e.kind != EntryKind::Synth;
             const bool waited = !sample && (int32_t)(capTail_[i] - h) > 0;  // behind capped samples
             if ((uint32_t)late > lateBlocks_ && !waited) {
@@ -611,8 +756,8 @@ void Scheduler::tick(Voice& v) {
                 int k = 1;
                 for (uint32_t at = h + 1; at != t && k <= players_ && !cut; at++) {
                     const Entry& later = r.e[at & (kRingSize - 1)];
-                    if ((int32_t)(b - later.block) < 0) break;
-                    if (later.kind == EntryKind::Synth) continue;
+                    if (lateBy(n, later.block) < 0) break;
+                    if (later.kind != EntryKind::Note) continue;
                     const int v = later.voices && later.voices < players_ ? later.voices : players_;
                     cut = k++ >= v;
                 }
@@ -639,14 +784,25 @@ void Scheduler::tick(Voice& v) {
                         offs[j].active = false;
                         nOff_[i]--;
                     }
-            const uint16_t tag = v.noteOn(i, e, (uint32_t)late);
+            uint32_t durSamples = e.dur;
+            uint16_t tag;
+            if (follow_) {  // a copy with this block's time
+                Entry now = e;
+                now.block = n.block;
+                now.offset = offsetIn(n, e.block);
+                if (e.dur) now.dur = 1 + (uint32_t)((float)e.dur * kBlockSamples / n.step);
+                durSamples = now.dur;
+                tag = v.noteOn(i, now, (uint32_t)late);
+            } else {
+                tag = v.noteOn(i, e, (uint32_t)late);
+            }
             if (sample) starts++;
             if (litRing_) {  // the steps it came from, for the editor
                 const uint16_t* src = litSrc_ + (i * kRingSize + (h & (kRingSize - 1))) * kLitSrc;
                 if (src[0]) {
                     LitRecord& l = litRing_[litTail_ & (kLitRing - 1)];
-                    l.block = e.block;
-                    const uint32_t blocks = e.dur / kBlockSamples + (e.dur % kBlockSamples != 0);
+                    l.block = follow_ ? n.block : e.block;
+                    const uint32_t blocks = durSamples / kBlockSamples + (durSamples % kBlockSamples != 0);
                     l.durBlocks = (uint16_t)(blocks < 65535 ? blocks : 65535);
                     l.version = e.pad[0];
                     int n = 0;
@@ -658,7 +814,7 @@ void Scheduler::tick(Voice& v) {
                 }
             }
             if (e.dur) {
-                uint64_t at = (uint64_t)e.block * kBlockSamples + e.offset + e.dur;
+                const uint64_t at = (uint64_t)e.block * kBlockSamples + e.offset + e.dur;
                 Off* slotFor = nullptr;
                 if (sample) {
                     // kept in the order they started: close the gaps, go last.
@@ -689,7 +845,7 @@ void Scheduler::tick(Voice& v) {
                 } else {
                     nOff_[i]++;
                 }
-                slotFor->block = (uint32_t)(at / kBlockSamples);
+                slotFor->block = follow_ ? e.block + e.dur : (uint32_t)(at / kBlockSamples);
                 slotFor->offset = (uint8_t)(at % kBlockSamples);
                 slotFor->note = e.note;
                 slotFor->chan = e.chan;
@@ -702,7 +858,6 @@ void Scheduler::tick(Voice& v) {
         r.head = h;
     }
     rr_ = (uint8_t)((rr_ + 1) % kSlots);
-    block_ = b + 1;
 }
 
 }  // namespace tc

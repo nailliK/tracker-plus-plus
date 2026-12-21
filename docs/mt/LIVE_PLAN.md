@@ -210,6 +210,7 @@ are the baseline's; a later task or the user decides on them.
 | | `modular` 9f01f95 | `live` 7fb23c1 | change |
 |---|---|---|---|
 | `sizeof(Parts)` on ARM | | 1,020,520 B | `Runtime` 1,004,424, `Server` 16,008, report 88 |
+| the same, engine with follow mode and protocol 2 (tracker-live f8f3144) | | 1,020,640 B | fits the same block; start-up line on the rig: `live: selftest ok parts=1020640 stack=21912 events=114 sdram=1280K` |
 | `MT_LIVE_SDRAM_KIB` | | 1,280 KiB | block 1,088 KiB + engine buffers 192 KiB |
 | sample memory (`SAMPLE_MEMORY_SIZE`) | 55,377,920 B | 54,067,200 B | -1,310,720 B (1,280 KiB, under the user's 2 MB) |
 | engine stack, PSP high-water | | pattern 0: 9,472 B; pattern 1: 21,864 B of 32,768 | 11 KB short of the guard |

@@ -19,8 +19,9 @@ namespace tl {
 struct DeviceInfo {
     const char* device;    // product name
     const char* firmware;  // version
-    int tracks;            // as given to Runtime::init()
-    int proto = 1;         // the version to speak; anything but 1 is for testing a host
+    int tracks;            // as given to Runtime::init(); later ones come with tracksChanged()
+    int voiceTotal = 0;    // synth voices that can sound at once over all synths, 0 = no fixed total
+    int proto = 2;         // the version to speak; anything but 2 is for testing a host
 };
 
 class Server : public RuntimeEvents {
@@ -39,6 +40,15 @@ public:
     // Replies first, then events, then lit steps. Returns the bytes written to `out`, 0 = nothing to
     // send. A line can be split over two calls, never mixed with another.
     int send(uint8_t* out, int cap);
+
+    // Something of the device itself changed: queue the event.
+    void tracksChanged(int tracks, int voiceTotal);  // also a synth's voices
+    void transportChanged(bool playing);             // Play or Stop
+    void liveChanged(bool on);
+    void bye();  // USB goes away: sent before everything that waits
+    // A request line or its body is partly read, or input is being skipped.
+    bool midRequest() const { return input_ != Input::Request || requestLen_ > 0; }
+    bool midLine() const { return sending_ != Sending::None; }  // a line is partly sent
 
     void setLoad(int percent) { load_ = percent; }  // the processor load `status` reports
 
@@ -101,7 +111,7 @@ private:
         SkipLine,  // until the LF
         SkipAll,   // until kQuietMs without input
     };
-    enum class Sending : uint8_t { None, Reply, Event };  // whose line is partly sent
+    enum class Sending : uint8_t { None, Reply, Event, Bye };  // whose line is partly sent
     enum class List : uint8_t { None, Instruments, Synths, Patches, Functions, Status };
 
     // input
@@ -136,6 +146,9 @@ private:
     bool pushSlot(int slot, const SlotStatus& s);
     bool pushSynth(int slot, bool loaded, const char* err);
     bool pushLibrary();
+    bool pushTracks();
+    bool pushTransport();
+    bool pushLive();
     void fillEvents();
     void pushLit();
 
@@ -165,6 +178,10 @@ private:
     uint32_t missedSlots_ = 0, missedSynths_ = 0;  // bits
     uint32_t failedSynths_ = 0;                    // those of missedSynths_ that failed
     bool missedLibrary_ = false;
+    bool missedTracks_ = false, missedTransport_ = false, missedLive_ = false;
+    bool playing_ = false, liveOn_ = false;        // as last told
+    bool bye_ = false;
+    int byeSent_ = 0;
 
     bool lit_ = false;
     Step steps_[kSteps];  // oldest first, from firstStep_ on
