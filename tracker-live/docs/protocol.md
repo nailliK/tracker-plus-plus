@@ -176,7 +176,8 @@ Reply fields:
 
 If the device does not speak the host's version it replies
 `err code=version proto=N msg="..."`; the host then does not send anything but
-`hello`. The host does the same if a limit is missing or impossible (section 2.1).
+`hello`. The host does the same if a limit is missing or impossible (section 2.1), or if
+`live` is neither `on` nor `off`.
 Nothing in the host or device may assume a count: use these fields.
 
 An accepted `hello` starts a new session: the device turns `lit` off and drops

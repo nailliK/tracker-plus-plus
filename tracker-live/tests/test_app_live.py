@@ -8,8 +8,10 @@ from statistics import median
 
 import pytest
 from desk import alone, until
+from test_slot_line import drawn, states_of
 
-from tracker_live.session import Library
+from tracker_live.session import LIVE_OFF, Library
+from tracker_live.ui.app import USB_MODE
 from tracker_live.ui.code_area import FLASH_ERROR_STYLE, FLASH_OK_STYLE
 
 TWO = 'd1 $ s "bd_01 sn_01"'
@@ -367,3 +369,104 @@ async def test_names_are_offered_although_the_first_lists_got_no_answer(desk):
         await until(lambda: library.functions and library.patches and library.instruments, 30)
         await d.press(*"d1 ", "dollar_sign", *" fas")
         await until(lambda: any("fastGap" in line for line in d.screen()))
+
+
+# ---- a Tracker+ ------------------------------------------------------------------------------------
+
+PLUS = "--tracker-plus"
+
+
+async def test_the_header_shows_the_transport(desk):
+    async with desk(PLUS, text=TWO) as d:
+        await until(lambda: d.app.header_text.endswith("● tracker-sim  0.5 cps  ■"))
+        await d.press("ctrl+e")
+        await until(lambda: d.marker(0) == "… queued" and drawn(d).startswith(" 1… 2·"))
+        d.control("play")
+        await until(lambda: d.app.header_text.endswith("0.5 cps  ▶") and d.marker(0) == "▶ playing")
+        await until(lambda: d.lit(0))
+        assert "▶" in d.screen()[0]
+        d.control("stop")
+        await until(lambda: d.app.header_text.endswith("0.5 cps  ■"))
+        await until(lambda: d.marker(0) == "… queued" and d.lit(0) == "")
+
+
+async def test_tracks_that_the_project_does_not_have(desk):
+    async with desk(PLUS) as d:
+        await until(lambda: drawn(d).endswith("8· 9× 10× 11× 12× 13× 14× 15× 16×"))
+        d.control("tracks 16")
+        await until(lambda: len(states_of(drawn(d))) == 16)
+        d.control("voices 1 6")
+        await until(lambda: d.app.session.library.synths[0]["voices"] == "6")
+
+
+async def test_a_synth_of_the_project_cannot_be_loaded(desk):
+    async with desk(PLUS, text='synth 4 "acid"') as d:
+        await d.press("ctrl+e")
+        await d.says("Live mode plays the project's synths; set them up on the Tracker.")
+        assert d.marker(0) == "error"
+
+
+async def test_an_overload_is_shown(desk):
+    async with desk(PLUS) as d:
+        d.control("overload")
+        await d.says("the Tracker silenced its synths for a moment: they took too long")
+
+
+async def test_live_off_and_on(desk):
+    async with desk(PLUS, text=TWO) as d:
+        await d.press("ctrl+e")
+        d.control("play")
+        await until(lambda: d.lit(0))
+        d.control("live off")
+        await d.says(LIVE_OFF)
+        await until(lambda: f"● {LIVE_OFF}" in d.app.header_text and d.marker(0) == "")
+        d.app._show("")
+        await d.press("ctrl+e")
+        await d.says(LIVE_OFF)
+        assert d.marker(0) == ""  # nothing is wrong with the block
+        await d.press("ctrl+a")
+        await until(lambda: d.app._evaluations._all is None and d.app.status_text == LIVE_OFF)
+        d.control("live on")
+        await d.says("")
+        await until(lambda: "● tracker-sim  0.5 cps" in d.app.header_text and d.app.session.status_known)
+        await d.press("ctrl+e")
+        await until(lambda: d.lit(0))  # asked for again
+
+
+async def test_live_is_off_when_the_editor_connects(desk):
+    async with desk(PLUS, text=TWO, connected=False) as d:
+        d.control("live off")
+        if d.app.link._connection:  # it was faster
+            d.app.link._connection.lose("pulled out")
+        await until(lambda: f"● {LIVE_OFF}" in d.app.header_text)
+        await d.says(LIVE_OFF)
+        d.control("live on")
+        await until(lambda: "● tracker-sim" in d.app.header_text and d.app.session.library.functions)
+        assert d.app.status_text == ""
+
+
+async def test_the_mod_is_off_in_config(desk):
+    async with desk(PLUS, text=TWO, connected=False) as d:
+        d.control("mod off")
+        if d.app.link._connection:
+            d.app.link._connection.lose("pulled out")
+        await until(lambda: f"○ {LIVE_OFF}" in d.app.header_text)
+        await d.says(LIVE_OFF)
+        d.app._show("")
+        await d.press("ctrl+e")
+        await d.says(LIVE_OFF)
+        d.control("mod on")
+        await until(lambda: "● tracker-sim" in d.app.header_text)
+        await d.says("")
+
+
+async def test_bye(desk):
+    async with desk(PLUS, text=TWO) as d:
+        d.control("usb-reset")
+        await d.says(USB_MODE)
+        await until(lambda: "○ Looking for a Tracker…" in d.app.header_text)
+        await until(lambda: "● tracker-sim" in d.app.header_text)
+        assert d.app.status_text == ""
+        d.control("play")
+        await d.press("ctrl+e")
+        await until(lambda: d.lit(0))

@@ -59,6 +59,14 @@ class MessageLine:
         self._now = line
         self._draw(line)
 
+    def take_back(self, text: str) -> None:
+        """This is no longer true: off the line with it, if it is there or waits."""
+        if self._next and self._next.text == text:
+            self._next = None
+        if self._now.text == text:
+            self._now = Line("")
+            self._draw(self._now)
+
     def fault(self, text: str) -> None:
         if text == self._fault:
             return  # it is there, or will be again

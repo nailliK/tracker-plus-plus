@@ -130,3 +130,17 @@ def test_a_second_fault_does_not_lose_the_error_nor_bring_back_the_first():
     b.line.fault("Another")
     b.wait(10)
     assert b.drawn[-2:] == [FAULT, "Another"]
+
+
+def test_what_is_no_longer_true_is_taken_back():
+    b = Bench()
+    b.line.show(Line("Live is off"))
+    b.line.take_back("something else")
+    assert b.drawn == ["Live is off"]
+    b.line.take_back("Live is off")
+    assert b.drawn == ["Live is off", ""]
+    b.line.fault(FAULT)
+    b.line.show(Line("Live is off"))  # waits until the fault was read
+    b.line.take_back("Live is off")
+    b.wait(10)
+    assert b.drawn == ["Live is off", "", FAULT]

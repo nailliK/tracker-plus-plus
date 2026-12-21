@@ -23,7 +23,7 @@ from serial.tools import list_ports
 
 from tracker_live.protocol import MAX_ID, PROTOCOL_VERSION, Message, encode_request, parse_line, read_limits
 
-LinkState = Literal["searching", "connected", "version_mismatch", "bad_limits", "port_in_use"]
+LinkState = Literal["searching", "connected", "version_mismatch", "bad_limits", "port_in_use", "off"]
 
 USB_IDS = {(0x16D0, 0x1118), (0x16D0, 0x1119)}
 MAX_LINE = 1024  # bytes, including the LF
@@ -31,6 +31,8 @@ MAX_LINE = 1024  # bytes, including the LF
 REPLY_TIMEOUT = 2.0  # seconds, all of these
 WRITE_TIMEOUT = 2.0  # a device that takes no input for so long is lost
 RETRY_INTERVAL = 1.0
+OFF_INTERVAL = 2.0  # between two `hello`s while Live mode is off in the Tracker's settings
+BYE_PATIENCE = 5.0  # for the port to go away after `bye`
 SILENCE = 0.25  # after a reply that says the device discards its input
 PATH_CHECK_INTERVAL = 0.5
 CLOSE_TIMEOUT = 2.0
@@ -38,7 +40,8 @@ CLOSE_TIMEOUT = 2.0
 DISCARDING_CODES = {"timeout", "toolong", "range"}
 
 THREAD_NAME = "tracker-live port"
-IN_USE = "the port is in use"  # a reason for losing a connection
+IN_USE = "the port is in use"  # reasons for losing a connection
+BYE = "the Tracker changes its USB mode"
 
 _log = logging.getLogger(__name__)
 
@@ -52,6 +55,10 @@ class Reply:
 
 class LinkDown(Exception):
     """There is no usable connection, or it was lost before the reply came."""
+
+
+class LiveOff(LinkDown):
+    """There is a Tracker, but Live mode is switched off in its settings."""
 
 
 class RequestTimeout(Exception):
@@ -300,7 +307,8 @@ class Link:
     The callbacks run on the event loop. The state is "searching" until `on_state` says otherwise,
     and `on_state` is called once per change. Its dict has the fields of the reply to `hello`, and
     is empty for "searching" and "port_in_use", when the port is there, but another program has it. For "bad_limits" it has the `problem`: nothing but `hello` is sent to a device with
-    impossible limits, as to one with another version. `stop` itself reports nothing.
+    impossible limits, as to one with another version. "off" is a Tracker whose Live mode is off in its settings:
+    `hello` is sent again until it is accepted. `stop` itself reports nothing.
     """
 
     def __init__(
@@ -347,7 +355,7 @@ class Link:
         ValueError for a request that breaks the protocol's or the device's limits.
         """
         if self._connection is None:
-            raise LinkDown("not connected to a Tracker")
+            raise LiveOff("Live mode is off") if self._state == "off" else LinkDown("not connected to a Tracker")
         return await self._connection.request(command, *args, body=body, timeout=timeout)
 
     def _new_id(self) -> int:
@@ -386,9 +394,24 @@ class Link:
             except asyncio.CancelledError:  # `stop` returns when the port is closed
                 await asyncio.wait([closing])
                 raise
+        if connection.reason == BYE:
+            await self._gone(path)
+
+    async def _gone(self, path: str) -> None:
+        """Wait until the port has gone away: it is still there for a moment after `bye`, and must not be used."""
+        with suppress(TimeoutError):
+            async with asyncio.timeout(BYE_PATIENCE):
+                while os.path.exists(path):
+                    await asyncio.sleep(0.05)
 
     async def _use(self, connection: _Connection, path: str) -> None:
-        hello = await connection.request("hello", PROTOCOL_VERSION, timeout=REPLY_TIMEOUT)
+        while True:
+            hello = await connection.request("hello", PROTOCOL_VERSION, timeout=REPLY_TIMEOUT)
+            if hello.ok or hello.fields.get("code") != "off":
+                break
+            self._set_state("off")
+            if await self._is_over(connection, path, OFF_INTERVAL):
+                return
         if hello.ok:
             limits, problem = read_limits(hello.fields)
             if not problem:
@@ -402,16 +425,21 @@ class Link:
             self._set_state("version_mismatch", hello.fields)
         else:
             return
-        while True:
-            try:
-                await asyncio.wait_for(connection.lost.wait(), RETRY_INTERVAL)
-                return
-            except TimeoutError:
-                pass
-            if await asyncio.to_thread(self._find_port) not in (None, path):
-                return  # another device
+        while not await self._is_over(connection, path, RETRY_INTERVAL):
+            pass
+
+    async def _is_over(self, connection: _Connection, path: str, seconds: float) -> bool:
+        """After so long, or sooner if it is lost: whether this device is gone, or there is another one."""
+        with suppress(TimeoutError):
+            await asyncio.wait_for(connection.lost.wait(), seconds)
+            return True
+        return await asyncio.to_thread(self._find_port) not in (None, path)
 
     def _event(self, connection: _Connection, message: Message) -> None:
+        if message.name == "bye" and not connection.lost.is_set():  # also before `hello` was accepted
+            self._call(self._on_event, message)
+            connection.lose(BYE)
+            return
         if connection is self._connection:  # not from before `hello`, or after the end
             self._call(self._on_event, message)
 

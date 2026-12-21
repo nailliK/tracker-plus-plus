@@ -11,7 +11,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Literal
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 
 MAX_ID = 2147483647
 
@@ -21,14 +21,16 @@ MOST = 256  # slots and voices
 MOST_BYTES = 65536
 LIMITS = {
     "patterns": (1, MOST), "tracks": (0, MOST), "synths": (0, MOST), "voices": (0, MOST), "body": (64, MOST_BYTES),
+    "voicetotal": (0, MOST),
 }  # fmt: skip
 MOST_CPS = 1000
+MOST_CYCLES = 999999
 MAX_CLOCK = 2**32 - 1  # ms
 
 _KEY = re.compile(rb"[A-Za-z0-9_]+\Z")
 _EVENT_TYPE = re.compile(rb"[a-z][a-z0-9_]*\Z")
 _NUMBER = re.compile(r"[0-9]{1,20}")
-_TEMPO = re.compile(r"[0-9]{1,20}(?:\.[0-9]{1,20})?")
+_DECIMAL = re.compile(r"[0-9]{1,20}(?:\.[0-9]{1,20})?")
 _STEP = re.compile(r"([0-9]+):([0-9a-fA-F]{8}):([0-9]+)-([0-9]+):([0-9]+):([0-9]+)\Z")
 _HEX = b"0123456789abcdefABCDEF"
 _SIMPLE_ESCAPES = {ord('"'): b'"', ord("\\"): b"\\", ord("n"): b"\n"}
@@ -63,23 +65,41 @@ def whole_number(text: str | None, least: int, most: int) -> int | None:
 
 
 def tempo(text: str | None) -> float | None:
-    """Cycles per second, the one number that can have decimals. None if it can't be one."""
-    if text is None or not _TEMPO.fullmatch(text):
+    """Cycles per second. None if it can't be one."""
+    return _decimal(text, MOST_CPS)
+
+
+def cycles(text: str | None) -> float | None:
+    """The Tracker's place in the music, in cycles since Play. None if it can't be one."""
+    return _decimal(text, MOST_CYCLES)
+
+
+def _decimal(text: str | None, most: int) -> float | None:
+    if text is None or not _DECIMAL.fullmatch(text):
         return None
-    return value if (value := float(text)) <= MOST_CPS else None
+    return value if (value := float(text)) <= most else None
 
 
 def read_limits(hello: dict[str, str]) -> tuple[dict[str, int], str]:
-    """The limits in the reply to `hello`, and the first one that is missing or impossible, or ""."""
+    """The limits in the reply to `hello`, and the first field that is missing or impossible, or "".
+
+    `live` is no limit, but as needed: without it nobody knows whether the device takes requests.
+    """
     limits, problem = {}, ""
     for name, bounds in LIMITS.items():
         value = whole_number(hello.get(name), *bounds)
         if value is not None:
             limits[name] = value
         elif not problem:
-            text = hello.get(name, "")
-            problem = f"{name}={text if len(text) <= 12 else text[:11] + '…'}" if name in hello else f"no {name}"
+            problem = _what_is_there(hello, name)
+    if not problem and hello.get("live") not in ("on", "off"):
+        problem = _what_is_there(hello, "live")
     return limits, problem
+
+
+def _what_is_there(hello: dict[str, str], name: str) -> str:
+    text = hello.get(name, "")
+    return f"{name}={text if len(text) <= 12 else text[:11] + '…'}" if name in hello else f"no {name}"
 
 
 def _printable(text: str) -> str:

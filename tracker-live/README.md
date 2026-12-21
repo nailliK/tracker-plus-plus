@@ -92,10 +92,14 @@ its block is out of sight or deleted.
 | `■` | `muted` | none | it goes on silently; `^T` brings it back |
 | `!` | `error` | red | it was refused, or failed; an older version may play on |
 | `·` | | none | there is nothing in this slot |
+| `×` | | none | the project on the Tracker+ has no track for this slot |
 
-In a narrow window, slots with nothing in them are left out, and `…` at the end of the line means that more didn't fit.
-`Slots: unknown` means that no Tracker is connected, or that it hasn't answered yet. In a window of less than 8 lines the
+In a narrow window, slots with nothing in them or without a track are left out, and `…` at the end of the line means that more didn't fit.
+`Slots: unknown` means that no Tracker is connected, that it hasn't answered yet, or that Live mode is off on it. In a window of less than 8 lines the
 line is hidden.
+
+At the top, behind the tempo, `▶` means that the Tracker plays and `■` that it is stopped. The simulated Tracker always
+plays.
 
 When you evaluate, the block flashes green if it was accepted and red if not. Words light up in magenta as they sound.
 After a mistake the cursor goes to it, and the message at the bottom says what is wrong.
@@ -188,6 +192,27 @@ d1 $ n "c'maj e'min" # sound "syn1" # legato 2
 
 Some effects for samples, such as `cutoff` and `crush`, do nothing on a synth. `gain`, `pan`, `room` and `delay` work on
 both.
+
+## On the Tracker+
+
+The firmware for this is still being made, and Live mode can't be started on a Tracker+ yet. The editor is ready for it.
+Two things on the Tracker+ are there already:
+
+1. Put an empty file `/.develop` on the card. It turns on the serial port over USB, which the editor needs. The editor
+   finds the Tracker+ by itself, without `--port`.
+2. Switch on Live mode in Config → Mods.
+
+Live mode itself will be started with a button on one of the More pages of the Pattern screen, which is not built yet.
+While it is off, the editor says `Live mode is off on the Tracker`, and goes on by itself when it is switched on.
+
+The Tracker+ plays your patterns with its own project:
+
+- **Play and Stop are on the Tracker.** While it is stopped you can evaluate as always: patterns wait for Play and are
+  shown as `… queued`.
+- **`d1` plays on track 1, `d2` on track 2** and so on. A slot without a track is shown as `×`.
+- **The synths are the project's.** A `synth` line is refused with `Live mode plays the project's synths; set them up on the Tracker.`
+
+When the Tracker changes its USB mode, the editor says so, lets go of the port, and connects again when it is back.
 
 ## Files and recovery
 

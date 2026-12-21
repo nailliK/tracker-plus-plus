@@ -18,17 +18,22 @@ from typing import Any, Literal
 from tracker_live.background import at_once
 from tracker_live.document import Block, byte_to_char, fnv1a, last_patterns, parse_synth
 from tracker_live.lighting import LEAST_MS
-from tracker_live.link import REPLY_TIMEOUT, LinkDown, Reply, RequestTimeout
+from tracker_live.link import REPLY_TIMEOUT, LinkDown, LiveOff, Reply, RequestTimeout
 from tracker_live.protocol import MAX_CLOCK, MOST, MOST_BYTES, Message, read_limits, tempo, whole_number
+from tracker_live.tracker import Tracker
 
 Marker = Literal["playing", "queued", "edited", "muted", "error"]
+SlotState = Marker | Literal["unavailable"] | None  # of a pattern slot. None: there is nothing in it
 _MOST_URGENT: list[Marker] = ["error", "muted", "queued", "playing", "edited"]  # if a slot has several
 
 NOT_CONNECTED = "Not connected to a Tracker"
 NOT_SENT = "Not sent: the Tracker did not answer"
+LIVE_OFF = "Live mode is off on the Tracker"
+PROJECT_SYNTHS = "Live mode plays the project's synths; set them up on the Tracker."
 SYNTH_TIMEOUT = 10.0  # seconds to wait for a patch to load
 STATUS_PAUSE = 1.0  # seconds between an unanswered `status` after connecting and the next one
 STATUS_PATIENCE = 8.0  # seconds that the later ones wait at most, for a device that is only slow
+LISTS = ("synths", "instruments", "patches", "functions")
 LIST_PAUSE = 1.0  # seconds before a list without an answer is asked for again; twice as long after each failure,
 LIST_PAUSE_MOST = 60.0  # up to this: the device may be busy with the last request, and others wait behind it
 
@@ -158,8 +163,13 @@ def _slot(fields: dict[str, str]) -> Slot:
     )
 
 
-def _versions(slot: Slot) -> dict[int, Marker]:
-    """The hashes of the version that plays and of the one that waits, unless it is the same."""
+def _versions(slot: Slot, stopped: bool) -> dict[int, Marker]:
+    """The hashes of the version that plays and of the one that waits, unless it is the same.
+
+    `stopped`: the Tracker's transport is. Then nothing plays, and the newest version waits for Play.
+    """
+    if stopped:
+        return {h: "queued" for h in [slot.next or slot.hash] if h}
     versions: dict[int, Marker] = {}
     if slot.hash:
         versions[slot.hash] = "playing"
@@ -177,6 +187,8 @@ def _span(body: str, pos: tuple[int, int] | None) -> tuple[int, int] | None:
 
 def _failure(reply: Reply, body: str | None = None) -> Outcome:
     f = reply.fields
+    if f.get("code") == "off":
+        return Outcome(False, LIVE_OFF, unanswered=True)
     span = _span(body, _pos(f)) if body is not None else None
     return Outcome(False, f.get("msg") or f.get("code") or "The Tracker refused it", span)
 
@@ -188,7 +200,12 @@ def _loaded(slot: int, entry: dict[str, str]) -> str:
 
 
 def _refused_load(slot: int, reply: Reply) -> Outcome:
-    message = _failure(reply).message
+    if reply.fields.get("code") == "unsupported":
+        return Outcome(False, PROJECT_SYNTHS)
+    outcome = _failure(reply)
+    if outcome.unanswered:
+        return outcome
+    message = outcome.message
     return Outcome(False, message if message.startswith(f"synth {slot} ") else f"synth {slot}: {message}")
 
 
@@ -215,6 +232,7 @@ class Session:
         self._status_known = False  # whether `slots` is all there is. An event can tell of one slot before that.
         self.library = Library()
         self.limits: dict[str, int] = {}
+        self.tracker = Tracker()
         self.cps: float | None = None
         self._loads: dict[int, list[_Load]] = {}  # in order; one `synth` event ends the oldest armed one
         # Slots that may be loading although no load of ours waits for it: we gave up waiting, or the device said
@@ -230,7 +248,7 @@ class Session:
         self._synth_watchers: list[set[int]] = []  # slots whose event came while `list synths` was asked
         self._status_watchers: list[set[int]] = []  # slots whose event came while `status` was asked
         self._fetching: asyncio.Task[None] | None = None
-        self._fetch_again = False
+        self._to_fetch: set[str] = set()  # lists that `_fetching` still has to ask for
         self._missing: list[str] = []  # the lists that the device did not give when last asked
         self._list_requests: dict[str, int] = {}  # how often each list was asked for: the last one counts
         self._asking_again: asyncio.Task[None] | None = None
@@ -249,13 +267,21 @@ class Session:
 
     # ---- what the device says ------------------------------------------------------------------
 
-    async def sync(self, hello: dict[str, str] | None = None) -> None:
-        """Learn everything, after connecting. Events that come meanwhile are not overwritten.
+    def connected(self, hello: dict[str, str]) -> None:
+        """`hello` was accepted: take in its reply, before any event."""
+        self.limits, _ = read_limits(hello)
+        self.tracker.connected(hello)
 
-        Ends when the `status` is known, or the connection is gone.
+    async def sync(self, hello: dict[str, str] | None = None) -> None:
+        """Learn everything, after connecting or when Live mode was switched on. Events that come meanwhile are
+        not overwritten.
+
+        Ends when the `status` is known, or the connection is gone, or if Live mode is off: nothing is answered then.
         """
         if hello is not None:
-            self.limits, _ = read_limits(hello)
+            self.connected(hello)
+        if not self.tracker.live_on:
+            return
         await asyncio.gather(self._sync_lists(), self._sync_status())
 
     async def _sync_lists(self) -> None:
@@ -280,17 +306,15 @@ class Session:
                 return
             if not self._status_known and epoch == self._epoch:
                 await asyncio.sleep(STATUS_PAUSE)
-            if self._status_known or epoch != self._epoch:  # it may have been asked elsewhere meanwhile
+            # It may have been asked elsewhere meanwhile.
+            if self._status_known or epoch != self._epoch or not self.tracker.live_on:
                 return
             timeout = min(2 * timeout, STATUS_PATIENCE)
 
     def disconnected(self) -> None:
         self._epoch += 1
-        self.slots = {}
-        self._status_known = False
-        self.cps = None
-        self._synths_known = False  # the Tracker may have restarted: what it holds is unknown
-        self._synths_heard = {}
+        self.tracker.disconnected()
+        self._forget()  # the Tracker may have restarted
         waiting = [w.future for ws in self._loads.values() for w in ws]
         waiting += [f for fs in self._observers.values() for f in fs]
         for future in waiting:
@@ -302,12 +326,20 @@ class Session:
         if self._fetching:
             self._fetching.cancel()
             self._fetching = None  # it may take a moment to end: an event must not count on it
-        self._fetch_again = False
+        self._to_fetch = set()
         self._missing = []
         self._asking_again = None
         for task in self._asking:
             task.cancel()
         self._on_change()
+
+    def _forget(self) -> None:
+        """What plays and what the synths hold is unknown."""
+        self.slots = {}
+        self._status_known = False
+        self.cps = None
+        self._synths_known = False
+        self._synths_heard = {}
 
     def on_event(self, m: Message) -> None:
         if m.kind != "event":
@@ -329,7 +361,13 @@ class Session:
         elif m.name == "synth":
             self._synth_event(m)
         elif m.name == "library":
-            self._fetch_soon()
+            self._fetch_soon(*LISTS)
+        elif self.tracker.on_event(m):
+            if m.name == "live" and not self.tracker.live_on:
+                self._forget()
+            self._on_change()
+            if m.name == "tracks":  # also with the same numbers: then a synth has other voices
+                self._fetch_soon("synths")
 
     def _slot_number(self, fields: dict[str, str], kind: Literal["patterns", "synths"]) -> int | None:
         """None if the device has no such slot."""
@@ -378,28 +416,30 @@ class Session:
         task.add_done_callback(self._asking.discard)
         return task
 
-    def _fetch_soon(self) -> None:
-        self._fetch_again = True
+    def _fetch_soon(self, *names: str) -> None:
+        if not self.tracker.live_on:
+            return  # `sync` follows when it is on again
+        self._to_fetch.update(names)
         if self._fetching is None or self._fetching.done():
             self._fetching = asyncio.get_running_loop().create_task(self._fetch_lists())
 
     async def _fetch_lists(self) -> None:
         # One fetch for a burst of events; one more if one comes while fetching, also if this one fails.
-        while self._fetch_again:
-            self._fetch_again = False
+        while self._to_fetch:
+            names = [n for n in LISTS if n in self._to_fetch]
+            self._to_fetch = set()
             try:
-                await self._load_lists()
+                await self._load_lists(names)
                 self._on_change()
             except Exception:
                 _log.exception("the lists were not fetched")
 
-    async def _load_lists(self) -> None:
-        """Ask for all lists. Each is used when its reply comes, whatever becomes of the others.
+    async def _load_lists(self, names: Iterable[str] = LISTS) -> None:
+        """Ask for these lists. Each is used when its reply comes, whatever becomes of the others.
 
         Those that the device didn't give are asked for again later, without waiting for that.
         """
         epoch = self._epoch
-        names = ("synths", "instruments", "patches", "functions")
         results = await asyncio.gather(*(self._load_list(n) for n in names), return_exceptions=True)
         for name, e in zip(names, results):
             if isinstance(e, (LinkDown, RequestTimeout)):
@@ -532,6 +572,7 @@ class Session:
         self._status_known = True
         if (cps := tempo(reply.fields.get("cps"))) is not None:
             self.cps = cps
+        self.tracker.transport(reply.fields)
         self._on_change()
 
     # ---- what the editor asks for --------------------------------------------------------------
@@ -540,6 +581,8 @@ class Session:
         """The outcome of `action`, or why it failed, and whether the Tracker didn't answer in time."""
         try:
             return await action(), False
+        except LiveOff:
+            return Outcome(False, LIVE_OFF, unanswered=True), False
         except LinkDown:
             return Outcome(False, NOT_CONNECTED, unanswered=True), False
         except RequestTimeout:
@@ -717,8 +760,8 @@ class Session:
             outcome, late = await self._attempt(action)
             if outcome is None:
                 return
-            if outcome.message == NOT_CONNECTED:
-                stopped = NOT_CONNECTED
+            if outcome.message in (NOT_CONNECTED, LIVE_OFF):
+                stopped = outcome.message
             elif late:
                 timed_out, stopped = True, stopped or NOT_SENT
             done(b, outcome)
@@ -848,8 +891,8 @@ class Session:
             shown |= {index[key]: marker for key, marker in self._shown(self.slots[number], mine).items()}
         return shown
 
-    def slot_states(self, blocks: list[Block], shown: dict[int, Marker]) -> dict[int, Marker | None]:
-        """The state of every pattern slot, in order. None: there is nothing in it. Empty if not all are known.
+    def slot_states(self, blocks: list[Block], shown: dict[int, Marker]) -> dict[int, SlotState]:
+        """The state of every pattern slot, in order. Empty if not all are known.
 
         `shown`: the markers of `blocks`, by index, also those of rejected blocks. A slot has the most urgent one
         of its blocks. Without any, it has the one that its own block would have if it were in the text.
@@ -860,9 +903,11 @@ class Session:
         for i, marker in shown.items():
             if (number := blocks[i].slot) is not None:  # only patterns have one
                 of_blocks[number] = min(of_blocks.get(number, marker), marker, key=_MOST_URGENT.index)
-        states: dict[int, Marker | None] = {}
+        states: dict[int, SlotState] = {}
         for number in range(1, self.limits.get("patterns", 0) + 1):
-            if number in of_blocks:
+            if not self.tracker.has_track(number):
+                states[number] = "unavailable"
+            elif number in of_blocks:
                 states[number] = of_blocks[number]
             elif slot := self.slots.get(number):
                 states[number] = self._without_marker(number, slot, blocks)
@@ -874,7 +919,7 @@ class Session:
         if slot.muted:
             return "muted"
         if slot.state != "stopped":
-            return next(reversed(_versions(slot).values()), "playing")
+            return next(reversed(_versions(slot, self._waits).values()), "queued" if self._waits else "playing")
         # It failed and there was no version to go back to. With a block, its text is another one by now.
         if slot.error and not any(b.slot == number for b in blocks):
             return "error"
@@ -891,7 +936,7 @@ class Session:
             if mine:
                 shown[id(last.get(slot.hash) or last.get(slot.next) or mine[-1])] = "muted"
         elif slot.state != "stopped":
-            for h, marker in _versions(slot).items():
+            for h, marker in _versions(slot, self._waits).items():
                 if h in last:
                     shown[id(last[h])] = marker
             if not shown and mine:
@@ -907,9 +952,14 @@ class Session:
             return None
         return _span(b.body, slot.error_pos)
 
+    @property
+    def _waits(self) -> bool:
+        """Whether every pattern waits for Play on the Tracker."""
+        return self.tracker.playing is False
+
     def sounds(self, slot: int | None) -> bool:
         """Whether a pattern slot plays and isn't muted."""
-        known = self.slots.get(slot) if slot is not None else None
+        known = self.slots.get(slot) if slot is not None and not self._waits else None
         return known is not None and known.state == "playing" and not known.muted
 
     @property
@@ -918,7 +968,7 @@ class Session:
         return self._status_known
 
     def plays(self) -> bool:
-        """Whether there is music: a pattern that sounds, or that will at the next cycle."""
+        """Whether there is music: a pattern that sounds, or that will at the next cycle or at Play."""
         return any(s.state in ("playing", "queued") and not s.muted for s in self.slots.values())
 
     def lit_spans(self, m: Message, blocks: list[Block]) -> list[tuple[int, int, int]]:

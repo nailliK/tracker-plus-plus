@@ -11,8 +11,9 @@ from desk import until
 from tracker_live import cli
 from tracker_live.complete import ARP_MODES
 from tracker_live.document import last_patterns, split_blocks
+from tracker_live.session import LIVE_OFF, PROJECT_SYNTHS
 from tracker_live.ui.screens import HELP
-from tracker_live.ui.slot_line import NOTHING, STATES, UNKNOWN
+from tracker_live.ui.slot_line import NOTHING, STATES, UNAVAILABLE, UNKNOWN
 
 README = (ROOT / "README.md").read_text()
 FENCED = re.findall(r"^```(\w*)\n(.*?)^```$", README, re.M | re.S)
@@ -145,7 +146,7 @@ async def test_what_is_not_supported_is_refused(desk):
 
 
 async def test_effects_on_a_synth(desk):
-    effects = names_in("Some effects for samples", "\n## Files and recovery")
+    effects = names_in("Some effects for samples", "\n## On the Tracker+")
     assert effects == ["cutoff", "crush", "gain", "pan", "room", "delay"]
     async with desk(text="setcps 2") as d:
         warnings = listen(d)
@@ -167,7 +168,7 @@ def test_the_keys_are_those_of_the_help():
 
 def test_the_signs():
     table = {sign.strip("`"): (marker.strip("`"), colour) for sign, marker, colour, _ in rows("What the screen tells you")}
-    looks = [*STATES.values(), NOTHING]
+    looks = [*STATES.values(), NOTHING, UNAVAILABLE]
     assert table == {x.sign: (x.marker, "none" if x.colour == "default" else x.colour) for x in looks}
     assert f"`{UNKNOWN}`" in README
 
@@ -191,3 +192,9 @@ def test_commands_and_files(capsys):
     assert targets and all(re.search(rf"^{target}\b.*:", makefile, re.M) for target in targets)
     for path in ["LICENSE", "engine/LICENSE", "engine/UPSTREAM.md", "docs/protocol.md", "docs/superpowers/specs", "tests/soak.py"]:
         assert path in README and (ROOT / path).exists()
+
+
+def test_what_it_says_of_the_tracker_plus():
+    section = README.split("\n## On the Tracker+\n")[1].split("\n## ")[0]
+    assert "`/.develop`" in section and "Config → Mods" in section
+    assert LIVE_OFF in section and PROJECT_SYNTHS in section

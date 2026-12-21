@@ -51,14 +51,14 @@ constexpr char kUsage[] =
     "                       track=<N> after its number. Lines on standard input are what its user does:\n"
     "                       play [STEP]   stop   bpm N   tracks 4|8|12|16   voices SYNTH N (0: off)\n"
     "                       live on|off   mod on|off (in Config)   overload   usb-reset\n"
-    "  --proto N            speak version N of the protocol only\n"
+    "  --proto N            speak version N of the protocol only (default 2)\n"
     "  --exit-with-stdin    end when standard input is closed: for a program that starts the simulator\n"
     "                       and holds a pipe to it, so that it goes away with that program\n";
 
 struct Options {
     std::string project, link, notes, failLoad;
     const char* cps = nullptr;
-    int replyDelayMs = 0, dropAfterS = -1, loadMs = 300, proto = -1;  // proto -1: the usual one
+    int replyDelayMs = 0, dropAfterS = -1, loadMs = 300, proto = 2;
     bool noise = false, exitWithStdin = false, trackerPlus = false;
 };
 
@@ -182,7 +182,7 @@ public:
         runtime_.init(&host_, &player_, &server_, project.tracks, profile_);
         runtime_.setSynthBudget(project.budget);
         server_.init(&runtime_, &host_, DeviceInfo{"tracker-sim", "0.1", project.tracks, options.trackerPlus ? project.voiceTotal : 0,
-                                                      options.proto >= 0 ? options.proto : options.trackerPlus ? 2 : 1});
+                                                      options.proto});
     }
 
     // As `setcps` does. False if it takes no such tempo.

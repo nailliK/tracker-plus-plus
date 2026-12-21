@@ -109,6 +109,10 @@ class Desk:
         self.app._show = note
         return said
 
+    def control(self, line):
+        """What the user does on a Tracker+ (--tracker-plus)."""
+        self.sim._process.stdin.write(f"{line}\n".encode())
+
     async def says(self, text):
         await until(lambda: self.app.status_text == text)
 

@@ -512,8 +512,8 @@ async def test_without_a_tracker(tmp_path):
 
 
 async def test_another_protocol_version(desk):
-    async with desk("--proto", "2", text=GOOD, connected=False) as d:
-        await until(lambda: "○ Tracker speaks protocol 2, this editor speaks 1" in d.app.header_text)
+    async with desk("--proto", "1", text=GOOD, connected=False) as d:
+        await until(lambda: "○ Tracker speaks protocol 1, this editor speaks 2" in d.app.header_text)
         await d.press("ctrl+e")
         await d.says("Not connected to a Tracker")
 

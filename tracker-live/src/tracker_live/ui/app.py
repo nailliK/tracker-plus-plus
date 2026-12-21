@@ -30,7 +30,7 @@ from tracker_live.link import Link, LinkDown, LinkState, RequestTimeout
 from tracker_live.message_line import Line, MessageLine
 from tracker_live.notices import SEPARATOR, Notices
 from tracker_live.protocol import PROTOCOL_VERSION, Message
-from tracker_live.session import NOT_CONNECTED, NOT_SENT, Marker, Outcome, Session
+from tracker_live.session import LIVE_OFF, NOT_CONNECTED, NOT_SENT, Marker, Outcome, Session, SlotState
 from tracker_live.ui.browser import Browsing
 from tracker_live.ui.code_area import CodeArea, CodeAreaApp, Replacement
 from tracker_live.ui.filing import Filing
@@ -42,6 +42,7 @@ from tracker_live.ui.slot_line import LEAST_HEIGHT, STATES, SlotLine
 
 KEYS = " ^E Eval  ^A All  ^T Mute  ^K Hush  ^O Save  ^X Exit  ^G Help"
 SEARCHING = "○ Looking for a Tracker…"
+USB_MODE = "The Tracker is changing its USB mode"
 IN_USE = "○ The Tracker's port is in use"
 NOTHING_PLAYS = "Connected again, and nothing plays: ^A evaluates everything again"
 NOTHING_HERE = "Nothing to evaluate here"
@@ -69,6 +70,7 @@ class _Header(Widget):
     unsaved = False
     connection = SEARCHING
     cps: float | None = None
+    playing: bool | None = None  # the Tracker's transport
 
     @property
     def text(self) -> str:
@@ -80,7 +82,12 @@ class _Header(Widget):
 
     @property
     def _state(self) -> str:
-        return self.connection if self.cps is None else f"{self.connection}  {self.cps:g} cps"
+        parts = [self.connection]
+        if self.cps is not None:
+            parts.append(f"{self.cps:g} cps")
+        if self.playing is not None:
+            parts.append("▶" if self.playing else "■")
+        return "  ".join(parts)
 
     def render(self) -> RenderResult:
         with guarded():
@@ -185,6 +192,8 @@ class TrackerLiveApp(CodeAreaApp):
         self._progress_text = ""  # the last thing said of an "evaluate all" that is under way
         self._lighting = Lighting()
         self._lit_timer: Timer | None = None  # only while something is lit
+        self._device = "Tracker"  # what it calls itself
+        self._standing = ""  # what the message line was told of the Tracker, until that is over
         self._played = False  # when the connection was lost; until the Tracker says what plays now
         self._evaluated_before = 0  # `evaluated` when it was there again
         self._refresh_due = False
@@ -280,6 +289,7 @@ class TrackerLiveApp(CodeAreaApp):
         self._header.file_name = self.filing.name
         self._header.unsaved = self.filing.starred
         self._header.cps = self.session.cps
+        self._header.playing = self.session.tracker.playing
         self._header.refresh()
 
     def _refresh_marks(self) -> None:
@@ -313,7 +323,7 @@ class TrackerLiveApp(CodeAreaApp):
 
     def _refresh_slot_line(self, blocks: list[Block], shown: dict[int, Marker]) -> None:
         """`shown`: the markers beside the code, by the index of their block."""
-        states: dict[int, Marker | None] = {}  # after a fault: it must not claim that something plays
+        states: dict[int, SlotState] = {}  # after a fault: it must not claim that something plays
         with guarded():
             states = self.session.slot_states(blocks, shown)
         with guarded():
@@ -363,7 +373,12 @@ class TrackerLiveApp(CodeAreaApp):
 
     @guarded()
     def _on_event(self, message: Message) -> None:
+        was_on = self.session.tracker.live_on
         self.session.on_event(message)
+        if message.name == "bye":
+            self._stand(USB_MODE)
+        elif self.session.tracker.live_on != was_on:
+            self._live_changed()
         if message.name == "lit":
             self.call_later(self._light, message, time.monotonic())
         else:
@@ -376,11 +391,13 @@ class TrackerLiveApp(CodeAreaApp):
     @guarded()
     def _on_link_state(self, state: LinkState, fields: dict[str, str]) -> None:
         if state == "connected":
-            self._header.connection = f"● {fields.get('device', 'Tracker')}"
+            self._device = fields.get("device", "Tracker")
             self._evaluated_before = self.evaluated
-            for task in (self._ask_for_lit, partial(self.session.sync, fields)):
-                with guarded():  # neither depends on the other
-                    self.spawn(task())
+            self.session.connected(fields)
+            self._live_changed()
+        elif state == "off":
+            self._header.connection = f"○ {LIVE_OFF}"
+            self._stand(LIVE_OFF)
         elif state == "version_mismatch":
             self._header.connection = (
                 f"○ Tracker speaks protocol {fields.get('proto', '?')}, this editor speaks {PROTOCOL_VERSION}"
@@ -394,10 +411,29 @@ class TrackerLiveApp(CodeAreaApp):
             with guarded():
                 self.session.disconnected()
             self.call_later(guarded()(self._notices.clear))
+        if state not in ("connected", "off") and self._standing != USB_MODE:
+            self._stand("")
         self._on_session_change()
 
+    def _live_changed(self) -> None:
+        """Connected, or Live mode was switched on or off on the Tracker."""
+        is_on = self.session.tracker.live_on
+        self._header.connection = f"● {self._device if is_on else LIVE_OFF}"
+        self._stand("" if is_on else LIVE_OFF)
+        for task in (self._ask_for_lit, self.session.sync) if is_on else ():
+            with guarded():  # neither depends on the other
+                self.spawn(task())
+
+    def _stand(self, message: str) -> None:
+        """Show how it is with the Tracker, and take back what was said of that before."""
+        before, self._standing = self._standing, message
+        if before and before != message:
+            self._line.take_back(before)
+        if message and before != message:
+            self._show(message)
+
     async def _ask_for_lit(self) -> None:
-        """`lit` events are off after every connect."""
+        """`lit` events are off after every connect, and can't be asked for while Live mode is off."""
         for _ in range(3):
             try:
                 await self.link.request("lit", "on")
@@ -540,9 +576,10 @@ class TrackerLiveApp(CodeAreaApp):
             self._show(f"All: {', '.join(parts)}" if parts else "All ok")
             return
         problems = [outcome.message for _, outcome in failed if outcome.message != NOT_SENT]
-        if NOT_CONNECTED in problems:
-            self._show(NOT_CONNECTED, error=True)
-            return
+        for nobody_takes_it in (NOT_CONNECTED, LIVE_OFF):
+            if nobody_takes_it in problems:
+                self._show(nobody_takes_it, error=True)
+                return
         self._show(
             self._first_of(problems),
             error=True,

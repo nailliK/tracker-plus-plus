@@ -246,7 +246,7 @@ def test_held_up(sim):
 
 def test_default_project(sim):
     c = sim().connect()
-    hello, _ = c.ask("hello", 1)
+    hello, _ = c.ask("hello", 2)
     assert hello.fields["device"] == "tracker-sim" and hello.fields["tracks"] == hello.fields["synths"] == "8"
     instruments = [i.fields for i in c.ask("list", "instruments")[1]]
     assert len(instruments) == 12
@@ -280,7 +280,7 @@ def test_own_project(sim, tmp_path, built):
         'instrument slice 4 "say \\"é\\".wav"\npatch FAT 6 "Big One"\nload 2 "fat/big_one" 5\n'
     )
     c = sim("--project", project).connect()
-    hello, _ = c.ask("hello", 1)
+    hello, _ = c.ask("hello", 2)
     assert (hello.fields["tracks"], hello.fields["synths"]) == ("1", "2")
     assert c.ask("list", "instruments")[1][2].fields["slices"] == "4"
     assert c.ask("list", "synths")[1][0].fields == {
@@ -404,7 +404,7 @@ def test_loading(sim):
 def test_reply_delay(sim):
     c = sim("--reply-delay", 1000).connect()
     before = time.monotonic()
-    c.ask("hello", 1)
+    c.ask("hello", 2)
     assert time.monotonic() - before < 0.9  # a host can still connect
     before = time.monotonic()
     ids = [c.send("eval", body=b'd1 $ s "bd_01"'), c.send("unmute")]
@@ -421,7 +421,7 @@ def test_reply_delay(sim):
     # hello and more in one write: only hello is at once
     c.lines.clear()
     before = time.monotonic()
-    c.serial.write(b"101 hello 1\n102 status\n103 unmute\n")
+    c.serial.write(b"101 hello 2\n102 status\n103 unmute\n")
     ids = [101, 102, 103]
     three = wait_for(lambda: len(r := [x for x in replies() if x[1].kind != "item"]) == 3 and r)
     assert [m.id for _, m in three] == ids
@@ -439,9 +439,9 @@ def test_noise(sim):
 
 
 def test_other_protocol_version(sim):
-    c = sim("--proto", 2).connect()
-    reply, _ = c.ask("hello", 1)
-    assert reply.kind == "err" and (reply.fields["code"], reply.fields["proto"]) == ("version", "2")
+    c = sim("--proto", 1).connect()
+    reply, _ = c.ask("hello", 2)
+    assert reply.kind == "err" and (reply.fields["code"], reply.fields["proto"]) == ("version", "1")
 
 
 @pytest.mark.xdist_group("time")

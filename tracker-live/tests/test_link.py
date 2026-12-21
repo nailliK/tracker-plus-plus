@@ -19,13 +19,13 @@ import serial
 
 from tracker_live import link as link_module
 from tracker_live import simproc
-from tracker_live.link import Link, LinkDown, RequestTimeout, find_tracker
+from tracker_live.link import Link, LinkDown, LiveOff, RequestTimeout, find_tracker
 from tracker_live.simproc import SimError, SimProcess
 
 # Tasks nobody awaited, files left open and exceptions in threads fail the test.
 pytestmark = pytest.mark.filterwarnings("error")
 
-HELLO = 'ok proto=1 device="fake" firmware="1" patterns=16 tracks=8 synths=8 voices=8 body=100'
+HELLO = 'ok proto=2 device="fake" firmware="1" patterns=16 tracks=8 synths=8 voices=8 body=100 voicetotal=0 live=on'
 
 
 async def until(check, seconds=5.0):
@@ -238,15 +238,21 @@ async def test_killed_and_restarted(host, start_sim, sim_port):
 
 
 async def test_other_version(host, start_sim, sim_port):
-    start_sim("--proto", "2")
+    start_sim("--proto", "3")
     h = await host(sim_port, connected=False)
     await until(lambda: h.states)
-    assert h.names == ["version_mismatch"] and h.states[0][1]["proto"] == "2"
+    assert h.names == ["version_mismatch"] and h.states[0][1]["proto"] == "3"
     with pytest.raises(LinkDown):
         await h.request("status")
 
 
 # ---- finding the Tracker ------------------------------------------------------------------------
+
+
+def test_the_tracker_plus_is_found_by_its_usb_id(monkeypatch):
+    plus = SimpleNamespace(device="/dev/cu.usbmodem1", vid=0x16D0, pid=0x1119)
+    monkeypatch.setattr(link_module.list_ports, "comports", lambda: [plus])
+    assert find_tracker() == plus.device
 
 
 def test_find_tracker(monkeypatch):
@@ -628,7 +634,7 @@ async def test_unplugged(host, device, how):
     assert (await h.request("status")).ok
 
 
-@pytest.mark.parametrize("bad", ["patterns=400000000", "patterns=²", "synths=257", "body=zz", "body=0"])
+@pytest.mark.parametrize("bad", ["patterns=400000000", "patterns=²", "synths=257", "body=zz", "body=0", "voicetotal=257", "live=1"])
 async def test_impossible_limits_are_like_a_wrong_version(host, device, bad):
     name = bad.partition("=")[0]
     d = device(hello=re.sub(rf"{name}=\w+", bad, HELLO))
@@ -648,7 +654,7 @@ async def test_impossible_limits_are_like_a_wrong_version(host, device, bad):
 
 
 async def test_right_version_after_wrong_one(host, device):
-    old = device(hello='err code=version proto=2 msg="protocol 2 only"')
+    old = device(hello='err code=version proto=1 msg="protocol 1 only"')
     paths = [old.path]
     h = await host(lambda: paths[0], connected=False)
     await until(lambda: h.states)
@@ -660,13 +666,83 @@ async def test_right_version_after_wrong_one(host, device):
 
 
 async def test_wrong_version_unplugged(host, device):
-    old = device(hello="err code=version proto=2")
+    old = device(hello="err code=version proto=1")
     h = await host(old.path, connected=False)
     await until(lambda: h.states)
     old.unplug()
     device()
     await h.connected(2)
     assert h.names == ["version_mismatch", "searching", "connected"]
+
+
+async def test_live_mode_off_in_the_settings(host, device, monkeypatch):
+    """`hello` goes on being asked, on the same port, until it is accepted."""
+    monkeypatch.setattr(link_module, "OFF_INTERVAL", 0.2)
+    d = device(hello='err code=off msg="Live mode is off in Config > Mods"')
+    h = await host(d.path, connected=False)
+    await until(lambda: len(d.requests) >= 4)
+    assert h.names == ["off"] and set(d.commands()) == {"hello"}
+    assert d.arrivals[3] - d.arrivals[0] >= 0.6
+    with pytest.raises(LiveOff):
+        await h.request("status")
+    d.hello = HELLO
+    await h.connected()
+    assert h.names == ["off", "connected"] and (await h.request("status")).ok
+
+
+@pytest.mark.xdist_group("time")
+async def test_hello_is_sent_every_two_seconds_while_live_mode_is_off(host, device):
+    d = device(hello="err code=off")
+    await host(d.path, connected=False)
+    await until(lambda: d.requests)
+    await asyncio.sleep(4.5)
+    assert d.commands() == ["hello"] * 3
+
+
+@pytest.mark.parametrize("how", ["unplugged", "another one"])
+async def test_a_tracker_whose_live_mode_is_off_goes_away(host, device, how):
+    old = device(hello="err code=off")
+    paths = [old.path]
+    h = await host(lambda: paths[0], connected=False)
+    await until(lambda: h.names == ["off"])
+    if how == "unplugged":
+        old.unplug()
+        device()
+    else:
+        paths[0] = device(name="another").path
+    await h.connected()
+    assert h.names == ["off", "searching", "connected"]
+
+
+@pytest.mark.parametrize("hello", [HELLO, "err code=off"])
+async def test_bye_closes_the_port_at_once(host, device, hello):
+    """And it isn't opened again before it has gone away: the Tracker is still about to change it."""
+    d = device(hello=hello)
+    h = await host(d.path, connected=False)
+    await until(lambda: h.states)
+    await asyncio.sleep(1.1)  # so that the next attempt could come at once
+    before = time.monotonic()
+    d.send("@! bye")
+    await until(lambda: not link_threads(), 1)
+    assert time.monotonic() - before < 0.5
+    assert [e.name for e in h.events] == ["bye"]
+    count = len(d.requests)
+    await asyncio.sleep(1.5)
+    assert len(d.requests) == count and not link_threads()
+    d.unplug()
+    Path(d.path).unlink()
+    await asyncio.sleep(0.3)
+    device()
+    await h.connected()
+    assert h.names[-2:] == ["searching", "connected"]
+
+
+async def test_a_port_that_stays_after_bye_is_opened_again(host, device, monkeypatch):
+    monkeypatch.setattr(link_module, "BYE_PATIENCE", 0.3)
+    d = device()
+    h = await host(d.path)
+    d.send("@! bye")
+    await until(lambda: h.names == ["connected", "searching", "connected"])
 
 
 # ---- SimProcess ---------------------------------------------------------------------------------

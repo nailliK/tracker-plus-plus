@@ -11,9 +11,9 @@ import pytest
 
 from tracker_live.document import Block, fnv1a, split_blocks
 from tracker_live.evaluations import Evaluations
-from tracker_live.link import Link, LinkDown, Reply, RequestTimeout
+from tracker_live.link import Link, LinkDown, LiveOff, Reply, RequestTimeout
 from tracker_live.protocol import LitStep, Message
-from tracker_live.session import Library, Outcome, Session
+from tracker_live.session import LIVE_OFF, PROJECT_SYNTHS, Library, Outcome, Session
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -1930,3 +1930,159 @@ async def test_lit_with_an_impossible_time_lights_nothing(session):
     assert session.lit_spans(lit(0, step), [b])
     for bad in ("²", "9" * 5000, 2**32):
         assert session.lit_spans(lit(bad, step), [b]) == []
+
+
+# ---- a Tracker+ ------------------------------------------------------------------------------------
+
+PLUS = {"patterns": "16", "tracks": "16", "synths": "12", "voices": "8", "body": "4096", "voicetotal": "32", "live": "on"}
+
+
+async def test_what_hello_says_of_a_tracker_plus(session):
+    await session.sync(PLUS)
+    t = session.tracker
+    assert (t.tracks, t.voice_total, t.live_on) == (16, 32, True)
+    session.disconnected()
+    assert (t.tracks, t.voice_total, t.playing, t.cycle) == (None, 0, None, None)
+
+
+async def test_the_transport(fake, session):
+    t = session.tracker
+    assert t.playing is None
+    fake.handlers["status"] = lambda args, body: ok(cps=0.5, play=1, cycle="0.5731")
+    await session.sync(PLUS)
+    assert (t.playing, t.cycle) == (True, 0.5731)
+    before = len(session.changes)
+    session.on_event(event("transport", play=0, cycle=0))
+    assert (t.playing, t.cycle) == (False, 0) and len(session.changes) > before
+    session.on_event(event("transport", play=2, cycle=5))  # means nothing
+    assert (t.playing, t.cycle) == (False, 0)
+    session.on_event(event("transport", play=1, cycle="1e9"))
+    assert (t.playing, t.cycle) == (True, 0)  # as if there were no `cycle`
+
+
+async def test_what_waits_for_play_is_shown_as_waiting(session):
+    a, b = blocks_of('d1 $ s "a"\n\nd1 $ s "b"')
+    await session.sync(PLUS)
+    put(session, 1, hash=fnv1a(a.body))
+    assert session.markers([a, b]) == {0: "playing"} and session.sounds(1)
+    session.on_event(event("transport", play=0, cycle=0))
+    assert session.markers([a, b]) == {0: "queued"} and not session.sounds(1)
+    assert session.slot_states([], {})[1] == "queued"
+    put(session, 1, hash=fnv1a(a.body), next=fnv1a(b.body))
+    assert session.markers([a, b]) == {1: "queued"}  # what will play
+    session.on_event(event("transport", play=1, cycle=0))
+    assert session.markers([a, b]) == {0: "playing", 1: "queued"}
+
+
+async def test_other_tracks_or_voices_the_synths_are_asked_again(fake, session):
+    await session.sync(PLUS)
+    fake.sent.clear()
+    fake.handlers["list"] = lambda args, body: ok(held(1, "pad"))
+    session.on_event(event("tracks", tracks=8, voicetotal=24))
+    assert (session.tracker.tracks, session.tracker.voice_total) == (8, 24)
+    await settle(lambda: session.library.synths == [held(1, "pad")])
+    assert fake.sent == [("list", "synths")]
+    fake.sent.clear()
+    session.on_event(event("tracks", tracks=8, voicetotal=24))  # a synth's voices have changed
+    await settle(lambda: fake.sent == [("list", "synths")])
+    fake.sent.clear()
+    for bad in ({"tracks": 257, "voicetotal": 24}, {"tracks": 4}, {"voicetotal": 1}):
+        session.on_event(event("tracks", **bad))
+    await asyncio.sleep(0.02)
+    assert (session.tracker.tracks, session.tracker.voice_total) == (8, 24) and not fake.sent
+
+
+async def test_a_library_event_while_the_synths_are_asked(fake, session):
+    """Neither fetch swallows the other."""
+    await session.sync(PLUS)
+    fake.sent.clear()
+    gate = asyncio.Event()
+
+    async def slow(args, body):
+        await gate.wait()
+        return ok()
+
+    fake.handlers["list"] = slow
+    session.on_event(event("tracks", tracks=8, voicetotal=24))
+    await settle(lambda: fake.sent)
+    session.on_event(event("library"))
+    session.on_event(event("tracks", tracks=4, voicetotal=24))
+    gate.set()
+    await settle(lambda: session._fetching.done())
+    assert [s[1] for s in fake.sent] == ["synths", "synths", "instruments", "patches", "functions"]
+
+
+async def test_slots_without_a_track(session):
+    await session.sync(PLUS | {"tracks": "8"})
+    put(session, 9, state="stopped", error="the project has 8 tracks", error_hash=5)
+    states = session.slot_states([], {})
+    assert [n for n, state in states.items() if state == "unavailable"] == list(range(9, 17))
+    assert states[8] is None
+    session.on_event(event("tracks", tracks=16, voicetotal=32))
+    assert "unavailable" not in session.slot_states([], {}).values()
+    await session.sync(PLUS | {"tracks": "8", "voicetotal": "0"})  # its patterns share the tracks
+    assert "unavailable" not in session.slot_states([], {}).values()
+
+
+async def test_the_projects_synths(fake, session):
+    fake.handlers["synth"] = lambda args, body: err(code="unsupported", msg="the project's synths play: none can be loaded")
+    synth, pattern = blocks_of('synth 1 "fat/pad"\n\nd1 $ s "syn1"')
+    refused = Outcome(False, "Live mode plays the project's synths; set them up on the Tracker.")
+    assert refused.message == PROJECT_SYNTHS
+    assert await session.eval_block(synth) == refused
+    results = await session.eval_all([synth, pattern])
+    assert [o for _, o in results] == [refused, Outcome(True, "ok")]
+
+
+async def test_nothing_is_asked_while_live_is_off(fake, session, monkeypatch):
+    monkeypatch.setattr("tracker_live.session.STATUS_PAUSE", 0.01)
+    await session.sync(PLUS | {"live": "off"})
+    assert not session.tracker.live_on and fake.sent == [] and not session.status_known
+    session.on_event(event("tracks", tracks=8, voicetotal=32))
+    session.on_event(event("library"))
+    await asyncio.sleep(0.03)
+    assert fake.sent == []
+
+
+async def test_live_is_switched_off_and_on(fake, session, monkeypatch):
+    monkeypatch.setattr("tracker_live.session.STATUS_PAUSE", 0.01)
+    fake.handlers["status"] = lambda args, body: ok({"slot": 1, "state": "playing", "hash": "1"}, cps=1)
+    await session.sync(PLUS)
+    assert session.plays()
+    session.on_event(event("live", on=0))
+    assert not session.tracker.live_on and not session.plays() and session.slot_states([], {}) == {}
+    assert session.cps is None
+    session.on_event(event("live", on=7))
+    assert not session.tracker.live_on
+    session.on_event(event("live", on=1))
+    assert session.tracker.live_on
+    await session.sync()
+    assert session.plays() and session.cps == 1
+
+
+async def test_the_status_is_no_longer_asked_for_when_live_goes_off(fake, session, monkeypatch):
+    monkeypatch.setattr("tracker_live.session.STATUS_PAUSE", 0.01)
+    fake.handlers["status"] = lambda args, body: err(code="off")
+    learning = asyncio.create_task(session.sync(PLUS))
+    await settle(lambda: fake.commands().count("status") >= 2)
+    session.on_event(event("live", on=0))
+    await asyncio.wait_for(learning, 1)
+
+
+@pytest.mark.parametrize("how", ["answered", "no session"])
+async def test_what_is_sent_while_live_is_off(fake, session, how):
+    """It says nothing about the block, and the rest isn't sent."""
+
+    def off(args, body):
+        return err(code="off", msg="Live mode is off in Config > Mods") if how == "answered" else LiveOff("off")
+
+    fake.handlers = dict.fromkeys(("eval", "synth", "mute", "hush", "list", "status"), off)
+    refused = Outcome(False, "Live mode is off on the Tracker")
+    assert refused.message == LIVE_OFF
+    blocks = blocks_of('setcps 1\n\nsynth 1 "pad"\n\nd1 $ s "a"')
+    for outcome in [*[await session.eval_block(b) for b in blocks], await session.hush(), await session.toggle_mute(1)]:
+        assert outcome == refused and outcome.unanswered
+    fake.sent.clear()
+    results = await session.eval_all(blocks)
+    assert [o for _, o in results] == [refused] * 3 and all(o.unanswered for _, o in results)
+    assert fake.commands() == ["eval"]

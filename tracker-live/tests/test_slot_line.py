@@ -98,6 +98,12 @@ def test_whatever_is_left_out_matters_less(seed):
             assert line.endswith("…") and not line[-2:-1].isdigit()
 
 
+def test_slots_without_a_track():
+    line = slot_line(states(4, playing=[1]) | {3: "unavailable", 4: "unavailable"}, 78)
+    assert line.plain == "1▶ 2· 3× 4×"
+    assert slot_line(states(4, playing=[1]) | {3: "unavailable", 4: "unavailable"}, 8).plain == "1▶"
+
+
 def test_nothing_known():
     assert slot_line({}, 78).plain == UNKNOWN and not states_of(UNKNOWN)
     assert [cell_len(slot_line({}, width).plain) for width in (0, 1, 5)] == [0, 1, 5]

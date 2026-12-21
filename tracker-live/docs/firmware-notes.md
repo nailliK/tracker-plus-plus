@@ -41,6 +41,16 @@ from any older note, may be used to plan for them.
   `Server::tracksChanged`, `transportChanged`, `liveChanged` and `bye`, all from the main loop. `midRequest` and `midLine` are for
   sharing the port with the developer console. `LiveHost::liveOn` false makes the server answer `off`. `hello` answered by
   `off`, when the mod is off in Config, is not the server's: the port does that.
+- **What the editor does with version 2** (`src/tracker_live/tracker.py`, `link.py`):
+  - It takes a `voicetotal` above 0 as the sign that `dN` plays on track N, and shows the slots above `tracks` as
+    unavailable. So the Tracker+ must never say 0.
+  - After `err code=off` to `hello` it keeps the port open and sends `hello` again every 2 s. After `live=off` it sends
+    nothing by itself and waits for `@! live on=1`; then it asks for `lit on`, the lists and `status`. So that event must not
+    be lost. If the mod is switched off in Config while an editor is connected, `@! live on=0` should be sent too, and
+    `on=1` only when Live is on again.
+  - After `bye` it closes the port and doesn't open it again until it has gone away, or for 5 s.
+  - It learns the tempo from `status` and `setcps` only. If the tempo is changed on the Tracker, the header shows the old one
+    until the next connection: there is no event for it.
 
 These decisions bind the firmware:
 
