@@ -118,6 +118,18 @@ device check is `build/device/live-gate/TrackerPlus_MT_1.2.0b_live-gate_890708d.
 `4d40776269a036eb4268bcd458da5c7f90fe96c1ad0aa5ef973c0e4b2d1dc9be`). The device checklist is tracker-live's
 `.superpowers/sdd/2026-12-20-live-mode/task-9-checklist.md`.
 
+### On the unit, 2026-12-21
+
+Build `f9acf01` (`modular`; the firmware sources are those of `7fb23c1`), `/.develop` on the card, Live mode On:
+
+* It boots, and `ping` answers `@tracker-dev plus f9acf01`.
+* After a power cycle: `live: selftest ok parts=1020520 stack=21864 events=77 sdram=1280K`, the boot rig's figures
+  exactly. So the PSP stack and the engine's SDRAM work on the real chip.
+* A demo song plays fine with the check passed (the user's report).
+* Not read yet: Config's free heap, max stack and audio CPU. To read at the next device test.
+* The line is sent as soon as the port opens. pyserial clears its input while opening and can lose it: open the port
+  without a flush, or read it from a terminal that doesn't.
+
 ### What ran
 
 Images rebuilt from this branch with NPROC=18 after `make clean`: the full image (`make plus`), the reference
