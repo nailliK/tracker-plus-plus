@@ -66,9 +66,10 @@ These decisions bind the firmware:
 - The scheduler itself takes about 7 KB and the mapper 5 KB, more than upstream, where the interrupt reads them from internal
   memory.
 - The table with the source ranges takes 8 bytes for each node, so 64 KB for the 8192 nodes of a program.
-- `snprintf` with `%g` may call `malloc` in newlib, the C library that is usual on such devices. It is used for `cps` in
-  `engine/live/server.cpp`, and with `%.9g` in `engine/core/engine.cpp`. The code must not use the heap there.
-- On a Mac the deepest stack seen was 21 KB, for a chord with eight patterned modifiers in six groups inside `arp`. There was
+- ~~`snprintf` with `%g` may call `malloc` in newlib.~~ Done: `tc::formatG` (`engine/core/numfmt.cpp`) formats
+  numbers with integers only, and `engine/core` and `engine/live` have no float format left.
+- On a Mac the deepest stack seen was 21 KB, for a chord with eight patterned modifiers in six groups inside `arp`. `tl::kSelfTestPatterns[1]` (`engine/live/selftest.h`) is
+  such a pattern, with wrappers, which used 22.7 KB; the firmware checks it at start-up. There was
   no compiler for the device to measure with.
 
 ## Processor time

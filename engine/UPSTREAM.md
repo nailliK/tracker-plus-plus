@@ -116,3 +116,6 @@ ones, although their headers are unchanged. Every change to a vendored file is l
   divided by zero). An octave too large for an int is no longer read as another one (`c4294967301` was `c5`).
 - `tests/test_core.cpp`: calls `testLive`, `testVoices`, `testRuntime` and `testServer`.
 - Added, not upstream: `tests/test_live.cpp`, `tests/test_voices.cpp`, `tests/test_runtime.cpp`, `tests/blocks_main.cpp` (the `blocks` tool), `Makefile` at the repo root.
+- `core/numfmt.h`, `core/numfmt.cpp`: new, ours. `tc::formatG` is `snprintf("%.*g")` for floats with integer
+  arithmetic only (newlib's may call `malloc`). `core/engine.cpp`: `formatVal` and `formatCtl` use `formatG(.., 9)`
+  instead of `snprintf("%.9g")`. `tests/test_core.cpp`: calls `testNumfmt` (`tests/test_numfmt.cpp`).

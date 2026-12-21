@@ -36,6 +36,7 @@
 
 #include "check.h"
 #include "library.h"
+#include "numfmt.h"
 
 namespace tc {
 
@@ -118,7 +119,7 @@ static const char* valStr(const Program& p, uint16_t id) {
 int formatVal(const Program& p, const Val& v, char* buf, int cap) {
     switch (v.t) {
         case VT::Str: return snprintf(buf, cap, "%s", valStr(p, v.str));
-        case VT::Num: return snprintf(buf, cap, "%.9g", (double)num(v));
+        case VT::Num: return formatG(buf, cap, num(v), 9);
         case VT::Bool: return snprintf(buf, cap, "%s", v.q.n ? "t" : "f");
         default: return snprintf(buf, cap, "?");
     }
@@ -126,7 +127,7 @@ int formatVal(const Program& p, const Val& v, char* buf, int cap) {
 
 int formatCtl(const Program& p, const Ctl& c, char* buf, int cap) {
     if (c.tag == 's') return snprintf(buf, cap, "%s", valStr(p, c.str));
-    return snprintf(buf, cap, "%.9g", (double)c.f);
+    return formatG(buf, cap, c.f, 9);
 }
 
 // ---- values ----------------------------------------------------------------------

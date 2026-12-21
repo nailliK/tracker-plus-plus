@@ -6,10 +6,17 @@
 #include <string.h>
 
 #include "library.h"
+#include "numfmt.h"
 
 namespace tl {
 
 namespace {
+
+// A float in the g format with 6 digits, without the heap: Num(x).s lasts to the end of the statement.
+struct Num {
+    char s[24];
+    explicit Num(float v) { tc::formatG(s, (int)sizeof s, v, 6); }
+};
 
 constexpr uint32_t kBodyMs = 1000;   // a body may stop for this long
 constexpr uint32_t kQuietMs = 200;   // silence that ends SkipAll; a host waits for 250
@@ -352,7 +359,7 @@ void Server::takeBody() {
         line_.start();
         line_.add("@%u ok", (unsigned)id_);
         if (r.slot >= 0) line_.add(" slot=%d hash=%08x", r.slot + 1, (unsigned)r.hash);
-        else line_.add(" cps=%g", (double)r.cps);
+        else line_.add(" cps=%s", Num(r.cps).s);
         return reply();
     }
     if (synthArg_ < 1 || synthArg_ > synths()) {
@@ -410,7 +417,7 @@ void Server::fillReplies() {
         line_.start();
         line_.add("@%u ok", (unsigned)id_);
         if (list_ == List::Status)
-            line_.add(" cps=%g load=%d now=%u", (double)runtime_->cps(), load_, (unsigned)runtime_->nowMs());
+            line_.add(" cps=%s load=%d now=%u", Num(runtime_->cps()).s, load_, (unsigned)runtime_->nowMs());
         list_ = List::None;
         reply();
     }
