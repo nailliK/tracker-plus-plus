@@ -736,7 +736,7 @@ void testPlusEvents() {
     gR.tick(Transport{false, 0, 120});
     SEXPECT(linesOf(drain()).size() == 1, "one transport event");
     gS.transportChanged(false);
-    SEXPECT(drain() == "@! transport play=0 cycle=0\n", "Stop");
+    SEXPECT(drain() == "@! transport play=0 cycle=0 cps=0.5\n", "Stop");
     gS.tracksChanged(8, 24);
     SEXPECT(drain() == "@! tracks tracks=8 voicetotal=24\n", "tracks");
     SEXPECT(has(ask("1 hello 2\n"), " tracks=8 ") && has(ask("1 hello 2\n"), " voicetotal=24 "), "hello has the new ones");
@@ -757,13 +757,44 @@ void testPlusEvents() {
         if (l.rfind("@! tracks ", 0) == 0) tracks = l, early++;
         if (l.rfind("@! live ", 0) == 0) live = l, early++;
     }
-    SEXPECT(transport == "@! transport play=1 cycle=0", "the last transport: [%s]", transport.c_str());
+    SEXPECT(transport == "@! transport play=1 cycle=0 cps=0.5", "the last transport: [%s]", transport.c_str());
     SEXPECT(tracks == "@! tracks tracks=12 voicetotal=32", "the last tracks: [%s]", tracks.c_str());
     SEXPECT(live == "@! live on=0" && early < 9, "the last live: [%s], %d events", live.c_str(), early);
     SEXPECT(drain() == "", "each only once");
     gS.transportChanged(false);
     feed("2 hello 2\n");
     SEXPECT(linesOf(drain()).size() == 1, "a new session has no old events");
+}
+
+// The tempo is turned on the Tracker.
+void testTempoEvent() {
+    startPlus();
+    ask("1 hello 2\n");
+    uint32_t now = 1000;
+    const auto turn = [&](float bpm) {
+        gR.tick(Transport{false, 0, bpm});
+        gS.poll(now += 10);
+        return drain();
+    };
+    SEXPECT(turn(120) == "", "the same tempo");
+    SEXPECT(turn(180) == "@! transport play=0 cycle=0 cps=0.75\n", "another one");
+    std::string got;
+    for (int i = 1; i <= 100; i++) got += turn(180 + (float)i * 0.6f);  // for a second
+    const std::vector<std::string> lines = linesOf(got);
+    SEXPECT(lines.size() >= 3 && lines.size() <= 5, "%zu events in a second", lines.size());
+    for (int i = 0; i < 30; i++) got = turn(240) + got;
+    SEXPECT(linesOf(got).size() <= lines.size() + 1 && has(got, "cps=1\n"), "the last one: [%s]", got.c_str());
+    SEXPECT(turn(240) == "" && turn(240.01f) == "", "no change that shows");
+    gHost.live = false;
+    now += 1000;
+    SEXPECT(turn(120) == "", "not with Live off");
+    gHost.live = true;
+    startPlus();
+    for (int i = 0; i < 400; i++) gS.warn("name", 0, "something or other");
+    now = 5000;
+    gR.tick(Transport{false, 0, 60});
+    gS.poll(now);
+    SEXPECT(count(drain(), "@! transport play=0 cycle=0 cps=0.25") == 1, "later, when there is room");
 }
 
 void testBye() {
@@ -899,6 +930,7 @@ void testServer(int& pass, int& fail) {
     testNewHost();
     testPlus();
     testPlusEvents();
+    testTempoEvent();
     testBye();
     testLiveOff();
     testMidRequest();

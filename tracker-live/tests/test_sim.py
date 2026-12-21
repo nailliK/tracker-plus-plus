@@ -659,7 +659,8 @@ def test_plus_tempo(sim):
     assert c.ask("eval", body=b"setcps 0.75")[0].fields["cps"] == "0.75"
     assert c.ask("eval", body=b"setcps 10")[0].fields["cps"] == "3.33333"  # 800 bpm is the most
     s.control("bpm 60")
-    wait_for(lambda: c.ask("status")[0].fields["cps"] == "0.25")
+    c.wait_event("transport", play="0", cps="0.25")
+    assert c.ask("status")[0].fields["cps"] == "0.25"
     s2, c2, _ = plus(sim, "--cps", "1")
     wait_for(lambda: c2.ask("status")[0].fields["cps"] == "1")  # from the first audio block on
 

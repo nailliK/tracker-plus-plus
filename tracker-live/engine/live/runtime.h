@@ -140,6 +140,7 @@ public:
     // line, 0 while stopped. Else it always plays.
     bool playing() const { return !profile_.follow || sched_.transportPlaying(); }
     float cyclePos() const;
+    bool follows() const { return profile_.follow; }  // the host gives the tempo
     bool loadsSynths() const { return profile_.loadSynths; }
 
 private:

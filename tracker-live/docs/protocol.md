@@ -464,7 +464,7 @@ changing when the version starts).
 | `warn` | `code`, optional `slot`, optional `synth`, `msg` | Something was dropped or ignored |
 | `lit` | `now`, `steps` | Steps sounded (section 7) |
 | `tracks` | `tracks`, `voicetotal` | The project's track count or a synth's voices changed: fetch `list synths` again |
-| `transport` | `play` (`0` or `1`), `cycle` | Each Play and Stop on the device; the fields are as in `status` |
+| `transport` | `play` (`0` or `1`), `cycle`, `cps` | Each Play and Stop on the device, and at most four times a second when its tempo changes; the fields are as in `status` |
 | `live` | `on` (`0` or `1`) | Live mode was switched on or off on the device |
 | `bye` | none | The device changes its USB mode next, and the port goes away. The host closes the port at once and connects again when it is back |
 
@@ -492,7 +492,7 @@ changing when the version starts).
 @! warn code=nopatch slot=1 synth=4 msg="synth 4 has no patch loaded: evaluate synth 4 \"…\""
 @! warn code=overload msg="the Tracker silenced its synths for a moment: they took too long"
 @! tracks tracks=8 voicetotal=32
-@! transport play=1 cycle=0
+@! transport play=1 cycle=0 cps=0.5
 @! live on=0
 @! bye
 ```

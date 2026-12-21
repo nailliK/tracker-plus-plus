@@ -131,6 +131,7 @@ void Server::init(Runtime* runtime, LiveHost* host, const DeviceInfo& info) {
     info_ = info;
     load_ = 0;
     lastPollMs_ = 0;
+    lastTempoMs_ = runtime_->nowMs() - kTempoEveryMs;
     lit_ = false;
     nsteps_ = firstStep_ = 0;
     lastLitMs_ = runtime_->nowMs() - kLitEveryMs;
@@ -155,6 +156,7 @@ void Server::startSession() {
     else events_.clear();
     missedSlots_ = missedSynths_ = failedSynths_ = 0;
     missedLibrary_ = missedTracks_ = missedTransport_ = missedLive_ = false;
+    toldCps_ = runtime_->cps();
     setLit(false);
 }
 
@@ -208,6 +210,7 @@ void Server::endQuiet(uint32_t nowMs) {
 // doesn't take the time until now for quiet or for a body that stopped.
 void Server::poll(uint32_t nowMs) {
     lastPollMs_ = nowMs;
+    checkTempo(nowMs);
     endQuiet(nowMs);
     if (input_ == Input::Body && nowMs - lastInputMs_ >= kBodyMs) {
         error("timeout", "the rest of the text didn't arrive");
@@ -550,8 +553,18 @@ bool Server::pushTracks() {
 
 bool Server::pushTransport() {
     line_.start();
-    line_.add("@! transport play=%d cycle=%s", playing_, Num(playing_ ? cycle(*runtime_) : 0.0f).s);
+    toldCps_ = runtime_->cps();
+    line_.add("@! transport play=%d cycle=%s cps=%s", playing_, Num(playing_ ? cycle(*runtime_) : 0.0f).s, Num(toldCps_).s);
     return pushEvent();
+}
+
+// Follow mode: the tempo is turned on the device, or comes from its clock input.
+void Server::checkTempo(uint32_t nowMs) {
+    if (!runtime_->follows() || !host_->liveOn() || missedTransport_ || nowMs - lastTempoMs_ < kTempoEveryMs) return;
+    const float off = runtime_->cps() - toldCps_;
+    if (off < kLeastCps && off > -kLeastCps) return;
+    lastTempoMs_ = nowMs;
+    if (!pushTransport()) missedTransport_ = true;
 }
 
 bool Server::pushLive() {

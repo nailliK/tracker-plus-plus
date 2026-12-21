@@ -1958,6 +1958,11 @@ async def test_the_transport(fake, session):
     assert (t.playing, t.cycle) == (False, 0)
     session.on_event(event("transport", play=1, cycle="1e9"))
     assert (t.playing, t.cycle) == (True, 0)  # as if there were no `cycle`
+    assert session.cps == 0.5
+    session.on_event(event("transport", play=1, cycle=3, cps="0.75"))  # turned on the Tracker
+    assert session.cps == 0.75
+    session.on_event(event("transport", play=1, cycle=3, cps="fast"))
+    assert session.cps == 0.75
 
 
 async def test_what_waits_for_play_is_shown_as_waiting(session):

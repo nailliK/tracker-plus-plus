@@ -365,6 +365,8 @@ class Session:
         elif self.tracker.on_event(m):
             if m.name == "live" and not self.tracker.live_on:
                 self._forget()
+            if m.name == "transport" and (cps := tempo(f.get("cps"))) is not None:
+                self.cps = cps
             self._on_change()
             if m.name == "tracks":  # also with the same numbers: then a synth has other voices
                 self._fetch_soon("synths")
