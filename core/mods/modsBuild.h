@@ -129,6 +129,13 @@
 #define MT_HAS_ARPFILL 0
 #endif
 
+#ifndef MT_HAS_ACIDFILL
+#define MT_HAS_ACIDFILL MT_MODS
+#elif !MT_MODS
+#undef MT_HAS_ACIDFILL
+#define MT_HAS_ACIDFILL 0
+#endif
+
 #ifndef MT_HAS_WR2
 #define MT_HAS_WR2 MT_MODS
 #elif !MT_MODS

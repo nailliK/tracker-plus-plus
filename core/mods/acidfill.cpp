@@ -1,0 +1,223 @@
+// Modular-Trackular mods. SPDX-License-Identifier: MIT
+//
+// Acid Fill's generator: a port of tools/docs/acidfill_model.py, function by function. Credit for the
+// generator it follows: Skinnerbox, TimeSting (Time & Timbre pack). See docs/mt/ACIDFILL_DESIGN.md.
+// All 16 Density rows are drawn (the random streams advance as in the model) but only the chosen row
+// is kept, so nothing big sits on the stack.
+
+#include "acidfill.h"
+
+#if MT_HAS_ACIDFILL
+
+namespace mods
+{
+namespace acidfill
+{
+
+namespace
+{
+
+constexpr uint8_t kRows = 16;
+constexpr uint8_t kNoteValues = 13;
+constexpr uint8_t kStepValues = 16;
+
+constexpr uint8_t kFirstGates[2] = { 100, 70 };
+constexpr uint8_t kGateB[kRows] = { 11, 12, 14, 16, 18, 19, 22, 24, 26, 28, 30, 32, 35, 37, 40, 42 };
+constexpr uint8_t kGateBySum[3] = { 30, 70, 127 };
+constexpr uint8_t kVelBySum[3] = { 0, 80, 110 };
+
+enum Stream : uint8_t
+{
+    streamNotes,
+    streamVariations,
+    streamVelocity,
+    streamGate,
+    streamOctave,
+    streamCount
+};
+
+uint32_t nextRandom(uint32_t& x)
+{
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    return x;
+}
+
+uint32_t below(uint32_t& x, uint32_t n)
+{
+    return nextRandom(x) % n;
+}
+
+uint32_t seedStart(uint16_t seed)
+{
+    if (seed <= 1)
+    {
+        return 1;
+    }
+    uint32_t x = seed * 0x9E3779B1u;
+    x ^= x >> 16;
+    return x ? x : 1;
+}
+
+uint32_t halfUpDiv(uint32_t a, uint32_t b)
+{
+    return (2 * a + b) / (2 * b);
+}
+
+} // namespace
+
+void generate(const Settings& s, Tables& out, uint8_t* carryOut, uint8_t& carryOutCount)
+{
+    const uint8_t length = s.length;
+    const uint8_t size = length > 16 ? length : 16;
+    const uint8_t density = s.density >= 1 && s.density <= kRows ? s.density : kRows;
+
+    uint32_t rnd[streamCount];
+    const uint32_t base = seedStart(s.seed);
+    for (uint8_t k = 0; k < streamCount; k++)
+    {
+        const uint32_t x = base + k * 0x9E3779B1u;
+        rnd[k] = x ? x : 1;
+    }
+
+    // ---- notes: the line and the zl group's leftovers
+    uint8_t group[kMaxSteps];
+    uint8_t line[kMaxSteps] = {};
+    uint8_t groupCount = 0;
+    auto push = [&](uint8_t v)
+    {
+        group[groupCount++] = v;
+        if (groupCount == size)
+        {
+            for (uint8_t i = 0; i < size; i++)
+            {
+                line[i] = group[i];
+            }
+            groupCount = 0;
+        }
+    };
+    const uint32_t pairs = length <= 16 ? s.type : halfUpDiv(s.type * length, 16);
+    const uint8_t carryCount = s.carryCount <= kMaxCarry ? s.carryCount : kMaxCarry;
+    for (uint8_t i = 0; i < carryCount; i++)
+    {
+        push(s.carry[i]);
+    }
+    for (uint8_t i = 0; i < size; i++)
+    {
+        push(static_cast<uint8_t>(below(rnd[streamNotes], kNoteValues)));
+    }
+    const uint8_t home = static_cast<uint8_t>(below(rnd[streamNotes], kNoteValues));
+    for (uint32_t i = 0; i < pairs; i++)
+    {
+        push(static_cast<uint8_t>(below(rnd[streamNotes], kStepValues) + 1));
+        push(home);
+    }
+    carryOutCount = groupCount;
+    for (uint8_t i = 0; i < groupCount; i++)
+    {
+        carryOut[i] = group[i];
+    }
+
+    // ---- variations: 16 rows, only the Density row is kept
+    const uint32_t subs = length <= 16 ? s.variations : halfUpDiv(s.variations * length, 16);
+    for (uint8_t i = 0; i < length; i++)
+    {
+        out.note[i] = line[i];
+    }
+    for (uint8_t r = 1; r <= kRows; r++)
+    {
+        for (uint32_t i = 0; i < subs; i++)
+        {
+            const uint32_t at = below(rnd[streamVariations], size);
+            const uint8_t v = static_cast<uint8_t>(below(rnd[streamVariations], kNoteValues));
+            if (r == density)
+            {
+                if (at < length)
+                {
+                    out.note[at] = v;
+                }
+            }
+        }
+    }
+
+    // ---- velocity
+    for (uint8_t r = 1; r <= kRows; r++)
+    {
+        const uint32_t t1 = 5 + (r - 1) * 85u / 15;
+        const uint32_t t2 = 10 + (r - 1) * 70u / 15;
+        uint8_t row0 = 0;
+        for (uint8_t i = 0; i < size; i++)
+        {
+            const uint32_t a = below(rnd[streamVelocity], 100) < t2;
+            const uint32_t b = below(rnd[streamVelocity], 100) < t1;
+            if (r == density && i < length)
+            {
+                out.vel[i] = kVelBySum[a + b];
+            }
+        }
+        if (r < kRows && below(rnd[streamVelocity], 10) > 7)
+        {
+            row0 = 0;
+        }
+        else
+        {
+            row0 = kVelBySum[1 + below(rnd[streamVelocity], 2)];
+        }
+        if (r == density)
+        {
+            out.vel[0] = row0;
+        }
+    }
+
+    // ---- gate: one 15-value (size - 1) group runs through all 16 rows
+    {
+        const uint8_t first = kFirstGates[below(rnd[streamGate], 2)];
+        uint8_t gg[kMaxSteps];
+        uint8_t ggCount = 0;
+        for (uint8_t r = 1; r <= kRows; r++)
+        {
+            const uint32_t ga = 5 + r * 45u / 15;
+            const uint32_t gb = kGateB[r - 1];
+            for (uint8_t i = 0; i < size; i++)
+            {
+                const uint32_t a = below(rnd[streamGate], 100) < ga;
+                const uint32_t b = below(rnd[streamGate], 100) < gb;
+                gg[ggCount++] = kGateBySum[a + b];
+                if (ggCount == size - 1)
+                {
+                    if (r == density)
+                    {
+                        out.gate[0] = first;
+                        for (uint8_t k = 0; k < ggCount && k + 1 < length; k++)
+                        {
+                            out.gate[k + 1] = gg[k];
+                        }
+                    }
+                    ggCount = 0;
+                }
+            }
+        }
+    }
+
+    // ---- octave
+    for (uint8_t r = 1; r <= kRows; r++)
+    {
+        const uint32_t t = 10 + r * 20u / 15;
+        for (uint8_t i = 0; i < size; i++)
+        {
+            const int sign = static_cast<int>(below(rnd[streamOctave], 3)) - 1;
+            const int a = below(rnd[streamOctave], 100) < t;
+            const int b = below(rnd[streamOctave], 100) < t;
+            if (r == density && i < length)
+            {
+                out.oct[i] = static_cast<int8_t>(sign * (a + b));
+            }
+        }
+    }
+}
+
+} // namespace acidfill
+} // namespace mods
+
+#endif // MT_HAS_ACIDFILL

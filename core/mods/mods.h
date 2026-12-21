@@ -43,6 +43,7 @@ enum class Mod : uint8_t
     pnemqol = 17,   // device-wide, as templates: PNEM QoL
     arpfill = 18,
     wr2 = 19, // Slice Weighted Random
+    acidfill = 20, // Acid Fill (Pattern button, TimeSting's generator)
     kCount
 };
 
