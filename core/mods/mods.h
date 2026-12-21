@@ -44,6 +44,7 @@ enum class Mod : uint8_t
     arpfill = 18,
     wr2 = 19, // Slice Weighted Random
     acidfill = 20, // Acid Fill (Pattern button, TimeSting's generator)
+    live = 21,     // Live mode: device-wide, as templates; its Config -> Mods switch only. Never renumbered
     kCount
 };
 
@@ -103,6 +104,9 @@ constexpr size_t kBuiltModCount = 0
                                   + 1
 #endif
 #if MT_HAS_ACIDFILL
+                                  + 1
+#endif
+#if MT_HAS_LIVE
                                   + 1
 #endif
   ;
@@ -246,6 +250,9 @@ void onProjectSaved();     // ProjectSave finish (Save and Save As)
 // Project Templates. The File screen shows its button while this is true: the Config -> Mods
 // switch, one for the unit (a project's own switch for it is never read).
 bool templatesOn();
+// Live mode. The Config -> Mods switch, one for the unit (a project's own switch is never read).
+// Off: nothing of it runs and its memory is unused.
+bool liveOn();
 // ProjectSave finish for a copy (Save as Template): the open project's mods.bin into the copy's
 // folder. Without notes the records that follow patterns or the song go as the copy's do:
 // Track Length keeps pattern 1 only, Color Song's record is left out.

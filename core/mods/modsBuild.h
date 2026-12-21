@@ -143,6 +143,17 @@
 #define MT_HAS_WR2 0
 #endif
 
+// Live mode (tracker-live's engine in core/mods/live/). A device-wide switch, as Templates.
+#ifndef MT_HAS_LIVE
+#define MT_HAS_LIVE MT_MODS
+#elif !MT_MODS
+#undef MT_HAS_LIVE
+#define MT_HAS_LIVE 0
+#endif
+// KiB of SDRAM Live mode takes from SAMPLE_MEMORY_SIZE (the plan: at most 2 MB; Task 5 sets the
+// measured figure).
+#define MT_LIVE_SDRAM_KIB 2048
+
 // Twelve synth parts in place of CE's three (moresynths.h). Not a switch: the count is fixed in the build.
 #ifndef MT_HAS_MORESYNTHS
 #define MT_HAS_MORESYNTHS MT_MODS

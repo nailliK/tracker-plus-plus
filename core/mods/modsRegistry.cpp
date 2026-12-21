@@ -26,6 +26,7 @@
 #include "synths/synthsMod.h"
 #include "pnemqol.h"
 #include "templates.h"
+#include "live/live.h"
 #include "tracklen.h"
 #include "visualizer.h"
 
@@ -282,6 +283,20 @@ constexpr std::array<ModDescriptor, kBuiltModCount> kMods{ {
     .init = wr2::init,   // SDRAM isn't zeroed at boot
     .load = wr2::load,   // the screen stores the record itself
     .apply = wr2::apply, // the random seed; groups of empty slots dropped
+    .reset = nullptr,
+    .storeIfEdited = nullptr,
+    .stored = nullptr,
+  },
+#endif
+#if MT_HAS_LIVE
+  {
+    .id = Mod::live,
+    .name = "Live mode",
+    .record = live::kRecord, // Live mode keeps nothing in mods.bin: never written
+    .recordVersion = live::kRecordVersion,
+    .init = nullptr,
+    .load = nullptr,
+    .apply = nullptr,
     .reset = nullptr,
     .storeIfEdited = nullptr,
     .stored = nullptr,

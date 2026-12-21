@@ -23,7 +23,18 @@ CPP_SRCS 	+= $(shell find ./AudioEngine/ -name *.cpp)
 CPP_SRCS 	+= $(shell find ./synth/ -name *.cpp)
 # MT: Modular-Trackular mods (host tests in mods/tests/ are not firmware, and nor are WAVE and
 # PHASE in mods/synths/psyn/: they are .psyn plugins, built by the root Makefile's psyn target)
-CPP_SRCS 	+= $(shell find ./mods/ -name *.cpp -not -path "./mods/tests/*" -not -path "./mods/synths/psyn/*")
+CPP_SRCS 	+= $(shell find ./mods/ -name *.cpp -not -path "./mods/tests/*" -not -path "./mods/synths/psyn/*" -not -path "./mods/live/engine/*")
+# MT: Live mode's engine (copied from tracker-live, core/mods/live/engine/): built only where the mods are,
+# so MT_NO_MODS and Tracker Mini builds stay as plain CE. TC_EVENT_SRC=1 gives it lit steps on ARM (engine.h).
+MT_LIVE_ENGINE :=
+ifeq ($(PLATFORM), IMX)
+ifneq ($(PRODUCT), MINI)
+ifeq ($(findstring MT_NO_MODS,$(CUSTOM_DEFINES)),)
+MT_LIVE_ENGINE := 1
+CPP_SRCS 	+= $(shell find ./mods/live/engine/ -name *.cpp)
+endif
+endif
+endif
 C_SRCS 	 	+= $(shell find ./libs/ -name *.c)
 
 _CPP_OBJS	= $(patsubst ./%.cpp, %.o, $(CPP_SRCS))
@@ -52,6 +63,10 @@ POLYUTIL_DIR ?= ../util
 POLYSYNTH_DIR ?= ../synth
 -include ../version.mk
 DEFINES += $(FW_VERSION_DEFINES) $(CUSTOM_DEFINES)
+ifdef MT_LIVE_ENGINE
+INCLUDES += -I./mods/live/engine/core -I./mods/live/engine/live
+DEFINES += -DTC_EVENT_SRC=1
+endif
 
 ifeq ($(PLATFORM), MK66)
 COMPILER_OPTIONS+=-mcpu=cortex-m4 -mfpu=fpv4-sp-d16 

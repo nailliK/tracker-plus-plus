@@ -1,0 +1,20 @@
+tracker-live: a live-coding editor and engine for the Polyend Tracker
+Copyright (C) 2026 Killian Grant
+
+tracker-live is free software under the GNU General Public License, version 3
+or (at your option) any later version; see the file LICENSE. The parts that
+come from Tracker Cycles have their own additional permission, in
+engine/LICENSE. The author of tracker-live's own code grants the same
+permission for that code, as follows.
+
+
+Additional permission under GNU GPL version 3 section 7
+
+If you modify this Program, or any covered work, by linking or combining it
+with Polyend Tracker Community Edition (or a modified version of that
+software), containing parts covered by the terms of the Polyend Tracker
+Community Edition License (MIT License with Wholesale Commercial Clone
+Restriction), the licensors of this Program grant you additional permission
+to convey the resulting work. Corresponding Source for a non-source form of
+such a combination shall include the source code for the parts of Polyend
+Tracker Community Edition used as well as that of the covered work.

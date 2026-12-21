@@ -63,3 +63,7 @@ Polyend Tracker Community Edition (CE) incorporates or links against the followi
 * **Source**: PNEM CE, [github.com/P-N-E-M/tracker-ce](https://github.com/P-N-E-M/tracker-ce) (PNEMv2), and P-N-E-M's Song Loop for firmware 1.2.0. PNEM QoL ports PNEM CE's Synth Mute, Align mute keys, Track wrap, Navigate within track, 8 track view, Delete note: full row and Transpose in scale.
 * **License**: the Polyend Tracker Community Edition License (`LICENSE`), which PNEM CE keeps unchanged
 * **Credit**: designed and written by P-N-E-M ([github.com/P-N-E-M](https://github.com/P-N-E-M)).
+
+## 11. Live mode (Modular-Trackular Plus mod) and tracker-live's engine
+* **Location**: `core/mods/live/` (`live.{h,cpp}`) and `core/mods/live/engine/`, the engine copied from tracker-live; `core/mods/live/engine/SOURCE` names the tracker-live commit it was copied from.
+* **License**: GPL-3.0-or-later, with both additional permissions: the licence texts are `core/mods/live/engine/LICENSE` and `core/mods/live/engine/COPYING`, and the additional permission is `core/mods/live/engine/ADDITIONAL-PERMISSION`. The rest of the firmware keeps its own licences.

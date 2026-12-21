@@ -11,6 +11,7 @@
 #include "copypattern.h"
 #include "humanize.h"
 #include "legato.h"
+#include "live/live.h"
 #include "visualizer.h"
 #include "masterfx.h"
 #include "modsProject.h"
@@ -188,6 +189,9 @@ const std::vector<Expected> kExpected = {
 #if MT_HAS_WR2
     { Mod::wr2, wr2::kRecord, wr2::kRecordVersion, wr2::init, wr2::load, wr2::apply, nullptr, nullptr, nullptr },
 #endif
+#if MT_HAS_LIVE
+    { Mod::live, live::kRecord, live::kRecordVersion, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr },
+#endif
 };
 
 bool built(Mod id)
@@ -212,6 +216,7 @@ bool built(Mod id)
     case Mod::arpfill: return MT_HAS_ARPFILL != 0;
     case Mod::acidfill: return MT_HAS_ACIDFILL != 0;
     case Mod::wr2: return MT_HAS_WR2 != 0;
+    case Mod::live: return MT_HAS_LIVE != 0;
     default: return false; // not ported, or retired
     }
 }
@@ -337,6 +342,43 @@ void testSettingEdited()
     project::setChangedCallback(nullptr);
 }
 
+const ModDescriptor* findDescriptor(Mod id)
+{
+    for (const ModDescriptor& d : registry::kMods)
+    {
+        if (d.id == id)
+        {
+            return &d;
+        }
+    }
+    return nullptr;
+}
+
+// Live mode: the id is 21 and never renumbered; the switch is the unit's (defaults), as Templates'.
+void testLive()
+{
+    check(static_cast<size_t>(Mod::live) == 21, "Live mode is mod 21");
+#if MT_HAS_LIVE
+    check(findDescriptor(Mod::live) != nullptr, "Live mode has a descriptor");
+    if (findDescriptor(Mod::live) != nullptr)
+    {
+        check(std::string(findDescriptor(Mod::live)->name) == "Live mode", "Live mode's name");
+        check(findDescriptor(Mod::live)->record == 22, "Live mode's record is 22");
+    }
+    defaults[static_cast<size_t>(Mod::live)] = 1;
+    switches[static_cast<size_t>(Mod::live)] = 0;
+    check(liveOn(), "liveOn follows the unit's default, not the project's switch");
+    defaults[static_cast<size_t>(Mod::live)] = 0;
+    switches[static_cast<size_t>(Mod::live)] = 1;
+    check(!liveOn(), "a project's switch doesn't turn Live mode on");
+    defaults[static_cast<size_t>(Mod::live)] = 0;
+    switches[static_cast<size_t>(Mod::live)] = 0;
+#else
+    check(findDescriptor(Mod::live) == nullptr, "no Live mode descriptor when left out");
+    check(!liveOn(), "liveOn is false when left out");
+#endif
+}
+
 void testInit()
 {
     // Color Song's, Copy to New's, Track Length's and the Visualizer's init only clear their state; this checks the walk
@@ -396,6 +438,7 @@ int main()
 {
     testOneDescriptorPerBuiltMod();
     testDescriptors();
+    testLive();
     testInit();
     testWorkspaceLoaded();
     testSettingEdited();

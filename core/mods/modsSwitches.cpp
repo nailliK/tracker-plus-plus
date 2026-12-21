@@ -16,6 +16,16 @@ namespace mods
 std::array<uint8_t, kModCount> switches{};
 std::array<uint8_t, kModCount> defaults{};
 
+// As templatesOn() (mods.cpp), but here so the host tests link it: the unit's switch only.
+bool liveOn()
+{
+#if MT_HAS_LIVE
+    return defaults[static_cast<size_t>(Mod::live)] != 0;
+#else
+    return false;
+#endif
+}
+
 void readSwitches(const Store& store, uint8_t* values, size_t count)
 {
     uint16_t length = 0;

@@ -718,6 +718,14 @@ const strItemTypeListTextWithAction modsSynthsSetup{
 cMenuItem melModsSynths(menuMods, "Synths", modsSynthsDesc, menuTypeItemListTextWithAction, &modsSynthsSetup);
 #endif
 
+#if MT_HAS_LIVE // MT: Config -> Mods -> Live mode: the unit's switch
+const char modsLiveDesc[] = { "Live mode for the unit: live coding from a computer over USB. Off, nothing of it "
+                              "runs and its memory is unused. " };
+const strItemTypeListTextWithAction modsLiveSetup{
+    &mods::defaults[static_cast<size_t>(mods::Mod::live)], 2, onOffStateTexts, mods::defaultsChanged };
+cMenuItem melModsLive(menuMods, "Live mode", modsLiveDesc, menuTypeItemListTextWithAction, &modsLiveSetup);
+#endif
+
 #if MT_HAS_TEMPLATES
 const char modsTemplatesDesc[] = { "Templates on the File screen for every project: New from Template and "
                                    "Save as Template. Templates are kept in /Templates on the card. " };
