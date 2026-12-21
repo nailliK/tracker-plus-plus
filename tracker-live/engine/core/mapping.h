@@ -119,7 +119,9 @@ struct SoundBindings {
 const char* trackerLibIssue(int libId);
 // First issue in block `slot` of `p`: false with err.msg ("tracker mode:
 // 'chop' isn't available on the Tracker") and err.node.
-bool trackerCheck(const Program& p, int slot, Error& err);
+// globalFx false: the controls of the one reverb and delay (size, delaytime,
+// delayfeedback) are refused too.
+bool trackerCheck(const Program& p, int slot, Error& err, bool globalFx = true);
 
 // The `s` name of a sample file: the name without its extension, lower
 // case, characters other than letters, digits and - _ . as _ ("BD 01" -> "bd_01")

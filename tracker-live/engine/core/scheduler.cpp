@@ -297,18 +297,29 @@ bool Scheduler::usesVersion(int i, uint8_t v) const {
 
 void Scheduler::silence(int i) { switchTo(i, 0, 0, launchTime(Launch::Now, 0, nowCycle())); }
 
+void Scheduler::clearSlot(int i, Q now) {
+    Slot& s = slot_[i];
+    truncate(i, INT64_MIN);  // all of it: what is due already may be waiting for the start cap
+    freeRoot(s.expr);
+    freeRoot(s.next);
+    freeRoot(s.fallback);
+    s.pending = s.playedOk = s.silenced = false;
+    s.h = now;
+}
+
+void Scheduler::stop(int i) {
+    idleValid_ = false;
+    clearSlot(i, nowCycle());
+    if (hooks_.lock) hooks_.lock();
+    memset(off_[i], 0, sizeof off_[i]);
+    nOff_[i] = 0;
+    if (hooks_.unlock) hooks_.unlock();
+}
+
 void Scheduler::hush() {
     idleValid_ = false;
     const Q nowC = nowCycle();
-    for (int i = 0; i < kSlots; i++) {
-        Slot& s = slot_[i];
-        truncate(i, INT64_MIN);  // all of it: what is due already may be waiting for the start cap
-        freeRoot(s.expr);
-        freeRoot(s.next);
-        freeRoot(s.fallback);
-        s.pending = s.playedOk = s.silenced = false;
-        s.h = nowC;
-    }
+    for (int i = 0; i < kSlots; i++) clearSlot(i, nowC);
     hushReq_ = hushReq_ + 1;
 }
 
@@ -596,6 +607,10 @@ void Scheduler::tick(Voice& v) {
             const Entry& e = r.e[h & (kRingSize - 1)];
             int32_t late = (int32_t)(b - e.block);
             if (late < 0) break;
+            if (e.kind == EntryKind::Control) {
+                h++;
+                continue;
+            }
             const bool sample = e.kind != EntryKind::Synth;
             const bool waited = !sample && (int32_t)(capTail_[i] - h) > 0;  // behind capped samples
             if ((uint32_t)late > lateBlocks_ && !waited) {
@@ -612,7 +627,7 @@ void Scheduler::tick(Voice& v) {
                 for (uint32_t at = h + 1; at != t && k <= players_ && !cut; at++) {
                     const Entry& later = r.e[at & (kRingSize - 1)];
                     if ((int32_t)(b - later.block) < 0) break;
-                    if (later.kind == EntryKind::Synth) continue;
+                    if (later.kind != EntryKind::Note) continue;
                     const int v = later.voices && later.voices < players_ ? later.voices : players_;
                     cut = k++ >= v;
                 }

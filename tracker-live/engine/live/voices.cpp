@@ -7,9 +7,11 @@ namespace {
 constexpr int kNoteMask = 0xFF;
 }
 
-void VoicePool::init(int tracks, int synths, VoiceSink* sink) {
+void VoicePool::init(int tracks, int synths, VoiceSink* sink, bool directTracks, int trackNotes) {
     sink_ = sink;
-    tracks_ = tracks < 0 ? 0 : tracks > kMaxTracks ? kMaxTracks : tracks;
+    tracks_ = clampTracks(tracks);
+    direct_ = directTracks;
+    trackNotes_ = trackNotes < 1 ? 1 : trackNotes > kTrackNotes ? kTrackNotes : trackNotes;
     synths_ = synths < 0 ? 0 : synths > kMaxSynths ? kMaxSynths : synths;
     budget_ = 0;
     seq_ = 0;
@@ -23,6 +25,15 @@ void VoicePool::init(int tracks, int synths, VoiceSink* sink) {
     for (int s = 0; s < kMaxSynths; s++) {
         voices_[s] = kDefaultSynthVoices < kMaxPerTarget ? kDefaultSynthVoices : kMaxPerTarget;
         count_[s] = 0;
+    }
+}
+
+void VoicePool::setTracks(int tracks) {
+    tracks_ = clampTracks(tracks);
+    for (int p = 0; p < kPlaces; p++) {
+        if (!note_[p].active) continue;
+        const bool gone = p < kTrackPlaces ? p / kTrackNotes >= tracks_ : direct_ && note_[p].slot >= tracks_;
+        if (gone) stopNote(p);
     }
 }
 
@@ -89,9 +100,10 @@ uint16_t VoicePool::begin(int place, int slot, const tc::Entry& e) {
     return (uint16_t)(n.gen << 8 | (place + 1));
 }
 
-// The pattern's own track; else the one it used last if free; else a free track, preferring one
+// With direct tracks, track N of pattern N. Else the pattern's own track; else the one it used last if free; else a free track, preferring one
 // that no other pattern used last, then the one unused for longest; else -1.
 int VoicePool::chooseTrack(int slot) const {
+    if (direct_) return slot;
     for (int t = 0; t < tracks_; t++)
         if (track_[t].owner == slot) return t;
     const int prev = last_[slot];
@@ -121,7 +133,7 @@ uint16_t VoicePool::startSample(int slot, const tc::Entry& e) {
         sink_->dropped(loser, 't');
     }
     // this start keeps at most voices - 1 others ringing, the oldest go first
-    const int keep = (e.voices == 0 || e.voices > kTrackNotes ? kTrackNotes : e.voices) - 1;
+    const int keep = (e.voices == 0 || e.voices > trackNotes_ ? trackNotes_ : e.voices) - 1;
     for (;;) {
         int ringing = 0;
         for (int j = 0; j < kTrackNotes; j++) ringing += note_[trackPlace(t, j)].active;
@@ -178,6 +190,7 @@ uint16_t VoicePool::startSynth(int slot, const tc::Entry& e) {
 uint16_t VoicePool::noteOn(int slot, const tc::Entry& e, uint32_t late) {
     (void)late;
     if (!sink_ || slot < 0 || slot >= tc::kSlots) return 0;
+    if (direct_ && slot >= tracks_) return 0;
     if (e.kind == tc::EntryKind::Note) return tracks_ > 0 ? startSample(slot, e) : 0;
     if (e.kind == tc::EntryKind::Synth) return e.chan < synths_ ? startSynth(slot, e) : 0;
     return 0;

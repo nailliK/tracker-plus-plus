@@ -36,8 +36,12 @@ public:
     static constexpr int kDefaultSynthVoices = 4;
 
     // Counts are clamped to the maximums. Forgets every note without stopping it; tags from before
-    // don't work afterwards.
-    void init(int tracks, int synths, VoiceSink* sink);
+    // don't work afterwards. directTracks: a sample of pattern s plays on track s and nowhere else, and
+    // patterns at or above the track count don't play. trackNotes: samples that ring on a track.
+    void init(int tracks, int synths, VoiceSink* sink, bool directTracks = false, int trackNotes = kTrackNotes);
+    // The track count changed. Notes on tracks that are gone stop (not reported); with directTracks
+    // the synth notes of their patterns too.
+    void setTracks(int tracks);
     // Voices of a synth slot, 1..kMaxPerTarget. The oldest notes above it are stopped (not reported).
     void setSynthVoices(int synth, int voices);
     int synthVoices(int synth) const { return synth >= 0 && synth < kMaxSynths ? voices_[synth] : 0; }
@@ -76,6 +80,7 @@ private:
         uint64_t lastUse; // seq_ when a note last started or ended here
     };
 
+    static int clampTracks(int n) { return n < 0 ? 0 : n > kMaxTracks ? kMaxTracks : n; }
     static int trackPlace(int t, int j) { return t * kTrackNotes + j; }
     static int synthPlace(int s, int j) { return kTrackPlaces + s * kMaxPerTarget + j; }
     void stopNote(int place);                  // ends the note in `place` (no report); calls stop()
@@ -90,6 +95,8 @@ private:
 
     VoiceSink* sink_ = nullptr;
     int tracks_ = 0, synths_ = 0, budget_ = 0;
+    int trackNotes_ = kTrackNotes;
+    bool direct_ = false;
     uint64_t seq_ = 0;
     uint32_t nextId_ = 1;
     Note note_[kPlaces] = {};

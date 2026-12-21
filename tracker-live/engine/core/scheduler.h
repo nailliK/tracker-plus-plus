@@ -26,8 +26,9 @@ constexpr int kMaxPendingOffs = 16;      // synth notes per slot (chords)
 static_assert(kMaxChordNotes <= kMaxPendingOffs, "the largest chord has room");
 constexpr int kMaxSampleOffs = 4;        // samples per slot, apart from those: at least its players
 
-// Note: a sample; Synth: a synth note. Any slot can hold both. Control is
-// never made here (upstream: MIDI messages without a note).
+// Note: a sample; Synth: a synth note. Any slot can hold both. Control:
+// ignored, plays nothing and cuts nothing (a mapper's commit() makes them to
+// take a note out; upstream: MIDI messages without a note).
 enum class EntryKind : uint8_t { Note = 0, Control = 1, Synth = 2 };
 
 // One trigger, 48 bytes. The control mapping (step 4c, mapping.h) fills
@@ -222,6 +223,9 @@ public:
     // After silence (or evaluating an empty block) and hush nothing from
     // before comes back, whatever fails later.
     void silence(int slot);           // `dN silence`, switching like evaluate
+    // This slot stops now, and forgets its patterns; no note of it starts after
+    // this. Its sounding notes get no noteOff: the caller ends them.
+    void stop(int slot);
     void hush();                      // stop everything now; no note from before it starts after it
     // Cycles per second (exact). Takes effect at the window boundary after
     // everything already queued (<= lookahead + one window from now).
@@ -320,6 +324,7 @@ private:
     bool halveWindow(Q s, Q& e) const;
     bool queryWindow(int slot, Q s, Q e);
     void fail(int slot, const Error& err);
+    void clearSlot(int slot, Q now);
     void setIdle();
 
     Program* live_;

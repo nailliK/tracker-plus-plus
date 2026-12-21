@@ -125,3 +125,7 @@ ones, although their headers are unchanged. Every change to a vendored file is l
   numbers beyond 32 bits and negatives.
 - `core/engine.cpp` `fnInfo()`: the 256-entry table (2 KB of `.data`, as `key` starts at -1) is raw storage with
   `TC_FNINFO_ATTR` (default empty), set on first use, like `TC_ENGINE_ARENA_ATTR`. Upstream has `static FnInfo table[256]`.
+- The Tracker+ profile (`live/profile.h`): `core/mapping.h`, `core/mapping.cpp`: `trackerCheck` takes `globalFx`; false refuses
+  `size`, `delaytime` and `delayfeedback` (`isGlobalFx`). `core/scheduler.h`, `core/scheduler.cpp`: `stop(slot)` ends one slot now
+  (`clearSlot`, shared with `hush`), and `tick` skips `EntryKind::Control` entries, which a mapper's `commit` makes to take a
+  note out. `tests/test_core.cpp`: calls `testProfile` (`tests/test_profile.cpp`).

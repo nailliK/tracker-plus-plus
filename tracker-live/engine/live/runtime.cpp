@@ -14,9 +14,6 @@ namespace tl {
 
 namespace {
 
-constexpr int64_t kRateNum = 750000, kRateDen = 17;  // sample rate: the device's MK66, the scheduler's default
-// A version whose last note was due longer ago than this has none left in the rings.
-constexpr int32_t kSettledBlocks = (int32_t)(kRateNum / kRateDen / 2 / tc::kBlockSamples);  // 500 ms
 constexpr uint32_t kWarnEveryMs = 1000;
 // Faster than this is a mistake (beats per minute, say), and would take all the processor has.
 constexpr float kMaxCps = 50.0f;
@@ -81,11 +78,15 @@ __attribute__((format(printf, 2, 3))) LoadResult refuse(const char* code, const 
 
 // ---- set up ----------------------------------------------------------------------------
 
-void Runtime::init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int tracks, tc::SchedulerHooks hooks) {
+void Runtime::init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int tracks, const Profile& profile,
+                   tc::SchedulerHooks hooks) {
     host_ = host;
     sink_ = sink;
     events_ = events;
     hooks_ = hooks;
+    profile_ = profile;
+    tracks_ = tracks;
+    settledBlocks_ = (int32_t)(profile.rateNum / profile.rateDen / 2 / tc::kBlockSamples);  // 500 ms
     lit_ = false;
     lastSerial_ = 0;
     names_.r = mapper_.r = gate_.r = drops_.r = this;
@@ -96,13 +97,13 @@ void Runtime::init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int t
     edit_.clear();
     edit_.setRanges(editRanges_);
 
-    mapper_.init(&names_, (float)kRateNum / (float)kRateDen);
+    mapper_.init(&names_, (float)profile.rateNum / (float)profile.rateDen);
     sched_.init(&live_, queryBuf_, kQueryEvents, &mapper_, entries_, hooks);
-    sched_.setSampleRate(kRateNum, kRateDen);
-    sched_.setSlotPlayers(VoicePool::kTrackNotes);
+    sched_.setSampleRate(profile.rateNum, profile.rateDen);
+    sched_.setSlotPlayers(profile.trackNotes);
     sched_.setLitStorage(litSrc_, litRing_);
 
-    pool_.init(tracks, synths(), &drops_);
+    pool_.init(tracks, synths(), &drops_, profile.directTracks, profile.trackNotes);
     loading_ = 0;
     uint32_t silent = 0;
     for (int s = 0; s < synths(); s++) {
@@ -122,8 +123,8 @@ int Runtime::synths() const {
     return n < VoicePool::kMaxSynths ? n : VoicePool::kMaxSynths;
 }
 
-uint32_t Runtime::blockMs(uint32_t block) {
-    return (uint32_t)((uint64_t)block * (tc::kBlockSamples * 1000 * kRateDen / 2000) / (kRateNum / 2000));
+uint32_t Runtime::blockMs(uint32_t block) const {
+    return (uint32_t)((uint64_t)block * (uint64_t)(tc::kBlockSamples * 1000 * profile_.rateDen) / (uint64_t)profile_.rateNum);
 }
 
 float Runtime::cps() const {
@@ -184,8 +185,13 @@ EvalResult Runtime::evalCps(tc::SrcRange statement) {
 
 EvalResult Runtime::evalPattern(const char* text, int len, tc::SrcRange statement) {
     const int slot = edit_.blockSlot(edit_.blockAt(0));
+    if (profile_.directTracks && slot >= tracks_) {
+        char msg[64];
+        snprintf(msg, sizeof msg, "the project has %d tracks: d%d can't play", tracks_, slot + 1);
+        return reject("range", statement, msg);
+    }
     tc::Error err;
-    if (!tc::trackerCheck(edit_, slot, err)) return rejectNode("check", err, statement);
+    if (!tc::trackerCheck(edit_, slot, err, profile_.globalFx)) return rejectNode("check", err, statement);
     queue();  // a trial takes a while: what plays needs its notes first
     if (!sched_.trial(edit_, slot, err)) return rejectNode("play", err, statement);
 
@@ -216,7 +222,7 @@ int Runtime::freeVersion(int slot) const {
     for (int i = 0; i < kVersions; i++) {
         if (sched_.usesVersion(slot, (uint8_t)i)) continue;
         if (unused < 0 || v[i].serial < v[unused].serial) unused = i;
-        if ((int32_t)(sched_.block() - v[i].lastOnset) <= kSettledBlocks) continue;
+        if ((int32_t)(sched_.block() - v[i].lastOnset) <= settledBlocks_) continue;
         if (settled < 0 || v[i].serial < v[settled].serial) settled = i;
     }
     return settled >= 0 ? settled : unused;
@@ -362,6 +368,18 @@ void Runtime::Mapper::begin(int slot, uint8_t number) {
 }
 
 void Runtime::Mapper::commit(int slot, tc::Entry* e, int n) {
+    if (r->profile_.trackNotes == 1) {  // of samples that start together the first one plays
+        const tc::Entry* last = nullptr;
+        for (int i = 0; i < n; i++) {
+            if (e[i].kind != tc::EntryKind::Note) continue;
+            if (last && last->block == e[i].block && last->offset == e[i].offset) {
+                e[i].kind = tc::EntryKind::Control;
+                r->note("ignored", slot, "a sample track plays one note at a time");
+            } else {
+                last = &e[i];
+            }
+        }
+    }
     Version& v = r->slot_[slot].versions[version];
     if (n > 0 && (int32_t)(e[n - 1].block - v.lastOnset) > 0) v.lastOnset = e[n - 1].block;
 }
@@ -445,7 +463,26 @@ void Runtime::loadDone(int slot, bool ok, const char* err) {
     events_->synthChanged(slot, ok, ok ? nullptr : err ? err : "the patch didn't load");
 }
 
+void Runtime::setTracks(int tracks) {
+    tracks_ = tracks;
+    for (int i = tracks < 0 ? 0 : tracks; profile_.directTracks && i < tc::kSlots; i++) {
+        const SlotStatus was = status(i);
+        if (was.state == SlotStatus::Stopped) continue;
+        sched_.stop(i);
+        Slot& s = slot_[i];
+        s.serial = s.hash = 0;
+        s.nstarts = 0;
+        s.fail.set = true;
+        s.fail.hash = was.hash ? was.hash : was.next;
+        s.fail.pos = kNowhere;
+        snprintf(s.fail.msg, sizeof s.fail.msg, "the project has %d tracks now", tracks);
+    }
+    Lock lock(hooks_);
+    pool_.setTracks(tracks);
+}
+
 void Runtime::setSynthBudget(int notes) {
+    if (!profile_.synthBudget) return;
     Lock lock(hooks_);
     pool_.setSynthBudget(notes);
 }
@@ -537,6 +574,10 @@ bool Runtime::Mapper::map(const tc::Program& p, int slot, const tc::Event& e, fl
     if (w.noSound != noSound) r->note("ignored", slot, "a note without a sound: add s");
     if (w.droppedMods != mods) r->note("ignored", slot, "too many controls on one note");
     if (w.filterClash != filters) r->note("ignored", slot, "more than one filter on a note");
+    if (plays && out.kind == tc::EntryKind::Note && r->profile_.directTracks && slot >= r->profile_.sampleTracks) {
+        r->note("ignored", slot, "track %d is a MIDI track: it can't play samples", slot + 1);
+        return false;
+    }
     return plays;
 }
 

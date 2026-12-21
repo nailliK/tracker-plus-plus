@@ -5,7 +5,7 @@
 // heap, no OS, no exceptions.
 //
 // Two sides, as in the scheduler:
-//   audio interrupt: tick(), once per block of tc::kBlockSamples at 750000/17 Hz
+//   audio interrupt: tick(), once per block of tc::kBlockSamples at the profile's rate
 //   main loop:       everything else. Not reentrant: a LiveHost, VoiceSink or RuntimeEvents callback
 //                    may read (status(), cps(), nowMs()) but not change anything.
 //
@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "mapping.h"
+#include "profile.h"
 #include "scheduler.h"
 #include "tree.h"
 #include "voices.h"
@@ -83,7 +84,7 @@ public:
     virtual void lit(int slot, uint32_t hash, tc::SrcRange r, uint32_t atMs, uint32_t durMs) = 0;
 };
 
-// About 1 MB (1,005,392 bytes on a 64-bit host; see the assert below): too big for a device's fast
+// About 1 MB (1,005,440 bytes on a 64-bit host; see the assert below): too big for a device's fast
 // memory. Most of it is read on the main loop only, but tick() works in sched_ and pool_ (12 KB)
 // in every audio block, and those should be in fast memory; the entries and lit steps it reads once
 // per note may be slow. They are members here, so a device that places the whole object in slow
@@ -96,7 +97,7 @@ public:
     // `hooks` keep the interrupt out (device: disable / enable IRQs; they are never nested).
     // tick() may run once this has returned. Synths the host has loaded already are used as they are.
     void init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int tracks,
-              tc::SchedulerHooks hooks = tc::SchedulerHooks{nullptr, nullptr});
+              const Profile& profile = kSimProfile, tc::SchedulerHooks hooks = tc::SchedulerHooks{nullptr, nullptr});
 
     // Exactly one statement. A rejected one changes nothing.
     EvalResult eval(const char* text, int len);
@@ -109,7 +110,10 @@ public:
     // `name`: a patch name, or engine/name, shortened or not.
     LoadResult loadSynth(int slot, int voices, const char* name, int len);
     void loadDone(int slot, bool ok, const char* err);
-    void setSynthBudget(int notes);  // VoicePool::setSynthBudget
+    void setSynthBudget(int notes);  // VoicePool::setSynthBudget; nothing if the profile has no budget
+    // The project's track count changed. With direct tracks, the slots without a track stop at once,
+    // with an error in their status.
+    void setTracks(int tracks);
     void finished(uint32_t id);      // VoicePool::finished; main loop
 
     void instrumentsChanged();
@@ -216,7 +220,7 @@ private:
         Lock& operator=(const Lock&) = delete;
     };
 
-    static uint32_t blockMs(uint32_t block);
+    uint32_t blockMs(uint32_t block) const;
     int synths() const;
     int64_t nowSample() const { return (int64_t)sched_.block() * tc::kBlockSamples; }
 
@@ -246,6 +250,9 @@ private:
     VoiceSink* sink_ = nullptr;
     RuntimeEvents* events_ = nullptr;
     tc::SchedulerHooks hooks_{nullptr, nullptr};
+    Profile profile_ = kSimProfile;
+    int tracks_ = 0;
+    int32_t settledBlocks_ = 0;  // a version whose last note was due longer ago has none left in the rings
     bool lit_ = false;
     uint32_t lastSerial_ = 0;
 

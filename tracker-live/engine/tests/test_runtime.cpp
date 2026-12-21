@@ -177,7 +177,7 @@ struct Rec : tl::VoiceSink, tl::RuntimeEvents {
 void startHost(int tracks = 8) {  // keeps what the host has
     gRec = Rec();
     gZero = 0;
-    gR.init(&gHost, &gRec, &gRec, tracks, SchedulerHooks{lockHook, unlockHook});
+    gR.init(&gHost, &gRec, &gRec, tracks, tl::kSimProfile, SchedulerHooks{lockHook, unlockHook});
 }
 void start(int tracks = 8) {
     gHost.reset();
