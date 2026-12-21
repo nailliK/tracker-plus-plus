@@ -158,7 +158,28 @@ def sound_pattern() -> bytes:
     return bytes(data)
 
 
+HEADER_SIZE_AT = 12   # the header's u16 size field (after id, type, firmware, version)
+PROJECT_V16_SIZE = ce.PROJECT_SIZE - 4
+PROJECT_V16_VALUES_END = 0x80C   # file offset where version 17 added recorderGainUsb; the name starts here in 16
+
+
+def project_v16_to_v17(source: bytes) -> bytes:
+    """A version 16 project.mt (2,320 B) as the firmware loads it: the same bytes up to the end of
+    strMtValues, then the fields version 17 added (core/FileManager/mtFileManagerOldVersionRecovery.cpp:
+    recoveryProjectVersion16 sets recorderGainUsb = 0, and 17 sets maxTracksMode to its default, which
+    a version 17 file holds as a padding byte, 0), and the name, path and CRC after them, 4 B later.
+    The header says version 17 and the new size. The CRC is not recomputed (the caller zeroes it)."""
+    if len(source) != PROJECT_V16_SIZE or source[:2] != b"MT" or source[ce.HEADER_VERSION] != 16:
+        raise ce.Refused(f"project.mt: {len(source)} bytes. Not a version 16 project ({PROJECT_V16_SIZE} bytes).")
+    mt = bytearray(source[:PROJECT_V16_VALUES_END] + bytes(4) + source[PROJECT_V16_VALUES_END:])
+    mt[ce.HEADER_VERSION:ce.HEADER_VERSION + 4] = bytes((ce.PROJECT_VERSION,)) * 4
+    struct.pack_into("<H", mt, HEADER_SIZE_AT, ce.PROJECT_SIZE)
+    return bytes(mt)
+
+
 def project_file(source: bytes, name: str, voices=VOICES, tempo=None, engine=None) -> bytes:
+    if len(source) == PROJECT_V16_SIZE and source[ce.HEADER_VERSION:ce.HEADER_VERSION + 1] == b"\x10":
+        source = project_v16_to_v17(source)
     mt = bytearray(source)
     if len(mt) != ce.PROJECT_SIZE or mt[:2] != b"MT" or mt[ce.HEADER_VERSION] != ce.PROJECT_VERSION:
         raise ce.Refused(f"project.mt: {len(mt)} bytes. I only know version {ce.PROJECT_VERSION} "
