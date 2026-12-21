@@ -259,7 +259,95 @@ one device test, with `/.develop` on the card and today's firmware beside it for
 4. Open a project and play it for a minute with Live mode On, then Off. No crackle, no hang.
 
 A `FAILED` line, a hang or no boot: stop, and read the lockup record (`/mfx_log.txt`) only on the diagnostic build.
-The full list for the user is tracker-live's `.superpowers/sdd/2026-12-20-live-mode/task-9-checklist.md`.
+
+## The Live mode set
+
+`python tools/emu/make_live_test_projects.py "<project>" build/device/live` writes the four projects and
+`build/device/live/patterns/LV1.tidal` to `LV4.tidal`, the code to open in the editor at each step (`^O`), with the
+names of that project's samples and, in comments, what to listen for. Copy the four `LV...` folders into the card's
+`Projects` folder; the pattern files stay on the computer. The emulator opens each project through CE's Open, checks
+its tracks, samples and synth voices, and plays its file (`test_live.py`'s `projects`; LV2 for 20 cycles, no note
+dropped). Figures from the emulator are in [LIVE_PLAN.md](LIVE_PLAN.md), "Cost".
+
+| Project | Tracks | Samples | Synths | What it isolates |
+|---|---|---|---|---|
+| `LV1 one pattern` | 16 | 4 | 1 to 3 at 4 voices | Live mode itself, at its lightest |
+| `LV4 8 tracks` | 8 | 4 | 1 to 3 at 4 voices | A project of 8 tracks: d9 is refused |
+| `LV2 sixteen patterns` | 16 | 8 | 1 to 4 at 8 voices (32) | Every track playing; 16 notes starting at once on the bar line |
+| `LV3 synth chords at the total` | 16 | 4 | all 12, 3 voices each for 1 to 8, 2 for 9 to 12 (32) | All 32 voices of the Tracker+ held at once |
+
+**Firmware.** Two files, made from the same code:
+- `build/device/live/TrackerPlus_MT_live.ptf`, the normal firmware: every step below. The editor needs it: the
+  diagnostic firmware has no USB serial port (the lockup recorder leaves the console out), so the editor can't reach
+  Live mode there.
+- `build/device/live/TrackerPlus_MT_live_diag.ptf`, the diagnostic one (lockup recorder): step 0, and after any stop.
+  If the unit hangs or stops at a step, flash it, open the same project, set Live mode On in Config, play the
+  project's song for a minute without the editor, and send `/mfx_log.txt`. It tells whether the song's own load
+  stops the unit, without Live's notes.
+
+**Before you start.** An empty `/.develop` file on the card (it turns on the USB port for the editor, and Config's
+figures). What to look at, at every step:
+- **Config**, at the bottom: `free heap` and `max stack`, and the audio CPU `min`, `max`, `avg`, `last`. Pressing Play
+  in Config starts the audio reading afresh, so press Play there (or Stop and Play) once the patterns run, wait 10
+  seconds, and write down `max`. Live mode keeps playing while Config is open.
+- **The Live screen**: `Load` and `Memory` at the top, and each row's state.
+- **The editor**: a red mark or a `warn` line (`load`, `voices`, `overload`) under the code.
+
+Lightest first. **Stop at the first problem**: a crackle or dropout, a hang, a screen that freezes, the Live screen or
+the editor saying Live mode stopped, a missing beat on a bar line, or Config's `max` at 100 %. Write down what you
+saw and the figures, and send them.
+
+0. **Diagnostic firmware, no editor.** Flash `TrackerPlus_MT_live_diag.ptf`. Config → Mods → Live mode: On. Switch off
+   and on. Open `LV2 sixteen patterns`, play its song for a minute, Stop. Write down Config's free heap, max stack
+   and `max`. Stop if: no boot, a hang, or the next start shows a lockup in `/mfx_log.txt`.
+1. **Start-up with 12 synths.** Flash `TrackerPlus_MT_live.ptf`. Config → Mods → Live mode stays On (the switch is
+   kept on the card). Open `LV3 synth chords at the total`, so that it is the project the Tracker opens at start, and
+   switch off and on. At start Live mode checks itself once, with this project's 12 synths loaded; until now only the
+   emulator has run that. Look: it starts to the Pattern screen with LV3 open, and the editor connects (it shows
+   the Tracker, with Live Off). Then read Config's free heap, max stack and audio CPU (`max` after Play in
+   Config, the song playing for 10 seconds): the first reading of them with Live mode in the firmware. Stop if: a
+   freeze at start (then `docs/mods/live.md`'s "If the Tracker freezes at start"), or the editor says Live mode
+   failed.
+2. **LV1, one pattern.** Open `LV1 one pattern`, press Play, open the Live screen (button page 4, `Live`) and turn Live
+   On (Live itself is Off after every power-on and every project open). In the editor open `LV1.tidal`, put the
+   cursor on `d1` and press `^E`. Listen: two sounds in turn, four notes a bar, in time with the Tracker. Look: Load
+   on the Live screen; Config's free heap, max stack and `max` with Live playing. Then `^K`: the song comes back.
+   Stop if: notes come late or not at all, or the song doesn't come back.
+3. **LV1, with pads held.** `^E` on `d1` again. Hold pad 1 on track 1 for two bars, then let go. Listen: the pad's
+   note sounds the whole time you hold it, and Live's notes on track 1 go on after you let go. Do the same with a note
+   from a MIDI keyboard if you have one. Stop if: the pad's note is cut by Live, or stays on after you let go.
+4. **LV1, an external MIDI clock** (only if you have a clock source, a drum machine or a computer). Config → MIDI →
+   `Clock in`: your source. Start the source. Listen: Live's notes follow its tempo, on its beats; change its tempo
+   and they follow; stop it and they stop, start it and the first bar comes in time. Set `Clock in` back after.
+   Stop if: notes drift away from the source's beats, or the first bar after a start is late.
+5. **LV1, export after Live.** Play Live's `d1` for a few bars, press Stop, turn Live Off. Export the song from the
+   Project screen as you normally do. Listen to the file on the computer: it is the song alone, with none of Live's
+   notes, and it starts clean. Stop if: Live's notes are in the file, a note hangs at its start, or the export hangs.
+6. **LV1, the editor let go (USB bye).** With `d1` playing and the editor connected, put the Tracker into USB Storage
+   Mode as you do to copy files, then leave it. Look: the editor says it lost the Tracker, and connects again by itself
+   within a few seconds after; the Tracker doesn't freeze. `^E` on `d1` works again. Stop if: the Tracker freezes, or
+   the editor never connects again (unplug and plug the cable once before you call it a problem).
+7. **LV4, 8 tracks.** Open `LV4 8 tracks`, Play, Live On, open `LV4.tidal`, put the cursor on each block in turn and
+   press `^E`. Listen: four samples and synth 1 on tracks 1 to 5. The `d9` block is refused: "the project has 8
+   tracks: d9 can't play". The Live screen shows 8 rows. Stop if: anything plays from d9, or the screen shows 16 rows.
+8. **LV2, sixteen patterns, and the 16 notes at once.** Open `LV2 sixteen patterns`, Play, Live On, open `LV2.tidal`,
+   `^A`. All 16 rows play. 19 notes (chords among them) start together on every bar line: the heaviest moment for
+   Live mode. The emulator puts that block at 17.9 % of an audio block with CE's own note-ons (16 single notes: 11.4 %),
+   above the 15.6 % that the song's own 16 notes at once take; only this step can say what that is on the unit. Look: Config's `max` with the patterns playing for 10 seconds (after Play in
+   Config), then `^K`, the song alone for 10 seconds, and `max` again: the two should be close; write both down. Load
+   on the Live screen; free heap and max stack. Listen: no dropout on the bar lines, no beat missing. Then press Stop
+   and Play quickly on the Tracker a few times: the first bar must come in whole each time. Stop if: a dropout, a
+   missing first beat after Stop and Play, a `load` or `overload` warning in the editor, or `max` at 100 %.
+   Then `^A` again and let the 16 patterns play for 5 minutes, the longest step: afterwards read Config's free heap,
+   max stack and audio CPU again (`max` after Play in Config), and compare them with step 1's.
+9. **LV3, synth chords at the total.** Open `LV3 synth chords at the total`, Play, Live On, open `LV3.tidal`, `^A`.
+   All 12 synths hold a chord, 32 voices at once, the Tracker+'s most. Look: Config's `max` with all voices sounding
+   (the CPU reading CLAUDE.md asks for), Load, free heap, max stack. Listen: every chord whole, none cut short.
+   If the synths cut out for a moment, that is the Tracker's own protection when the synths take too long (it
+   silences them for about 0.1 s): write down `max` and which engines the project has, and stop. Stop if: a hang, or
+   `max` at 100 %.
+
+After the last step, turn Live mode Off in Config and play any project for a minute: it must sound as before.
 
 ## What a firmware comes with
 

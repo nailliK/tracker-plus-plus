@@ -107,6 +107,48 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
   Start-up line: `live: selftest ok parts=1020520 stack=21864 events=77 sdram=1280K`, or
   `live: selftest FAILED <reason>`: `stack overflow`, `pattern N: <the engine's text>` (cut to 56 B) or
   `no notes queued`. The check's fake clock plays at most 4,096 blocks (0 for a cps not above 0).
+* With 16 patterns playing (Task 21, `cost16` and `downbeat` in test_live.py; `cost16` on the images the release tier ran,
+  `downbeat` on the final ones): the project `LV2 sixteen patterns` (make_live_test_projects.py; synths 1 to 4 at 8
+  voices) and its `LV2.tidal`, 8 sample patterns and 8 synth patterns, chords among them, 19 notes starting together on
+  each bar line; 276 BPM (a bar in 300 blocks), 4 bars, 266 notes. Instructions of the image's own code: the closed
+  synth engines are left out, as everywhere here. Times are at 528 MHz and one instruction a cycle; shares of a block
+  at 4.0 cycles an instruction (test_bundle_cost.py's rule from device readings), as in Task 17's figures.
+  * The longest main-loop pass (`TrackerImpl::update`, all of it, Live's pass inside): 331,391 (0.63 ms); median 16,490.
+  * `live::update()`, Live's pass: longest 308,877 (0.58 ms, budget 2 ms), median 15,284; its `Runtime::queue`
+    longest 294,166.
+  * Live's part of an audio block (`audioBlock`: the clock and the notes): with CE's own note-ons median 3,536,
+    longest 68,231 = 17.9 % of a block (the bar line's 19 notes), average 0.99 %; Live's own work without CE's note-ons
+    longest 17,047 = 4.5 % (the gate is 5 %), average 0.82 %. Task 17's 11.4 % was 16 single notes; 19 notes with
+    chords on synths cost more than the song's own 16 notes at once (15.6 %). The device's Profiler decides
+    (DEVICE_TEST_LADDER.md, the Live mode set, step 8).
+  * `eval` of the start-up check's patterns as `d16`, while the 16 play: pattern 0 `Runtime::eval` 407,309,
+    `Scheduler::trial` 355,378; pattern 1 (the deepest) `Runtime::eval` 7,655,999 (about 14.5 ms, in the main loop),
+    `Scheduler::trial` 7,430,126 of it. (The start-up check's 14.35M is the same pattern with its first cycles queued
+    on the check's fake clock.)
+  * The queue that `eval()` and `silence()` run with no time limit (the review's deferred minor (9)): `Runtime::queue`
+    inside `eval` 10,016 instructions, `Runtime::silence` whole 10,588; right after a Stop and Play, when every ring
+    is empty, 10,030 and 10,796. So it stays near 10,000 instructions (19 us): the rings hold a short window, and the
+    time an `eval` takes is the parse and the trial, not the queue.
+  * The downbeat after a quick Stop and Play (Task 11's ruling: the rings are filled afresh by the main loop after a
+    Play), LV2's bar line of 19 notes, the main loop's next pass k blocks after Play. With passes while it is stopped
+    (any Stop and Play pressed on the unit: each is its own pass), all 19 play on time for every k up to 58 ms: the
+    rings are filled while stopped. With no pass between Stop and Play (both in one pass: MIDI Stop and Start, or Play
+    while playing), the notes wait for the pass: k = 3 (8.7 ms) and 6 (17.4 ms), all 19 come k blocks late; k = 7
+    (20.3 ms), 17 come late and 2 are lost; k = 10 (29 ms) and 20 (58 ms), the whole downbeat is lost (the first note
+    comes at block 19 and 37, the next step), and the host's drop count stays 0 (they are past the 20 ms the engine
+    allows, so never queued). So Task 11's ruling holds: one main-loop pass of silence, and past 20 ms the first beat
+    is gone. A pass that long comes with an `eval` of a deep pattern (14.5 ms above, 28 ms at start-up) or a card load.
+    Not changed here; the ladder's step 8 presses Stop and Play quickly on the unit.
+  * Live's stack (PSP) high-water: 21,928 B of 32,768 (the start-up check at power-on included); the main stack
+    8,124 B (ceiling 12,288 B), as without Live.
+  * The playing of LV2 for 20 cycles at 480 BPM (`projects`): 1,577 notes, none dropped, no load warning.
+* Live mode Off, in the song's sequencer (the release tier's `cost`, test_bundle_cost.py, the worst-case project):
+  the mods' extra in the worst block is 14,464 instructions, against 14,048 on the image before Live mode (9f01f95,
+  built and run the same way here), so Live adds 416 to the worst block and 362 on average (1,859 against 1,497):
+  `silencesSong()`, read for each track at each tick of the song. About 0.1 % of a block. The job fails either way
+  (its limit is 3,800; the 14,048 is the other mods').
+* Memory of the final image (mem_budget.py, `TrackerPlus_MT_full`): flash 14,801,712 B free, ITCM 31,552, OCRAM 2,940,
+  SDRAM 347,728 (floor 262,144), DTCM 4,192 (floor 4,096); sample pool 54,067,200 B.
 
 ## The stack on the PSP
 
@@ -150,8 +192,8 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
 The gate firmware: `live` at `7fb23c1` (firmware sources unchanged since; the build ran at `890708d`, which only
 adds test-project tooling), release build with Live mode compiled in, switch Off by default. The `.ptf` for the
 device check is `build/device/live-gate/TrackerPlus_MT_1.2.0b_live-gate_890708d.ptf` (4,953,315 B, sha256
-`4d40776269a036eb4268bcd458da5c7f90fe96c1ad0aa5ef973c0e4b2d1dc9be`). The device checklist is tracker-live's
-`.superpowers/sdd/2026-12-20-live-mode/task-9-checklist.md`.
+`4d40776269a036eb4268bcd458da5c7f90fe96c1ad0aa5ef973c0e4b2d1dc9be`). The device steps are DEVICE_TEST_LADDER.md's
+"Live mode gate".
 
 ### On the unit, 2026-12-21
 
@@ -260,3 +302,50 @@ are the baseline's; a later task or the user decides on them.
 `memory.log` has no `LOW`. Start-up line on the rig: `live: selftest ok parts=1020520 stack=21864 events=77 sdram=1280K`.
 The instruction counts of the start-up check (`Runtime::eval` 1,203,289 and 14,353,761; `update()` at most 270,232 a
 call; `tick()` at most 1,003 a block) are in "Cost".
+
+## Task 21: the release tier, what ran, what didn't
+
+Images built from scratch from `modular` at 5c79744 (img.sh: the diagnostic with `-DMT_LOCKUP_RECORDER=1`, the live-test
+image with `-DMT_LIVE_TEST_HOOKS`, the full image), then `tools/run_tests.py <full> TrackerPlus_ref_full.axf --tier
+release --diag <diagnostic> --project test-project` at the runner's own parallelism (12 jobs here), through a wrapper
+that skips the jobs whose inputs are not on this Mac. Skipped, 5 of 132: `sai start`, `masterfx pack`, `masterfx cost`
+(TrackerPlus_MT_d9a6795.axf), `dco6 level a` (dco6_level_a.axf), `synthfx` (TrackerPlus_MT_p1.axf), `masterfx guards`
+(build/device/masterfx_card). Run: 127; pass 94, fail 33. Every failure is one of the baseline's above, with the same
+failing lines and counts, except `cost`, whose number moved:
+
+| job | this run | baseline |
+|---|---|---|
+| humanize, swing, colorsong, resample, tracklen, copypattern | crash; pc in `Synth::getInstrumentTypeName` (via `mods::onWorkspaceLoaded`), copypattern's at a bad pc after it | the same (rigs never run `Synth::init`) |
+| legato 3, arpfill 6, synthfx page 14, masterfx ui 2, masterfx ducks 4 | same counts and lines | same |
+| synthfx pack | not an ELF | same |
+| templates | `IndexError` | same |
+| resample instruments 23, sound 5, trk record 5, preempt 1; slicethru 1 | same | same |
+| power-on sound engines 8, dco6 1, songloop 1 | same | same |
+| boot synthfx, preempt synthfx | `Synth FX isn't in play` | same |
+| arpfill keys 1,668, keys 2 1,546, keys playing 1,108 | same | same |
+| sim boot held mods and reference, sim songstop none / colorsong / copytonew, junk diff held mods | `Unmodelled: UsbImpl` | same |
+| cost | the mods add 14,464 to the worst block | 14,048: the image before Live mode (9f01f95), built and run here, gives 14,048 again; the 416 more are Live mode's song check with the switch Off ("Cost") |
+
+The new jobs of this task, run alone on the same images (they were added after the tier began): `live projects`
+passes on the final images (each project opened through CE's Open; LV4 at 8 tracks refuses d9), `live cost16`
+passes (its figures are in "Cost"), `live downbeat` passes on the final images.
+
+After the tier, this task changed no code that runs: comments in live.h and modsRegistry.cpp, an `// MT:` marker in
+DevConsole.cpp, and `USB_SerialIsOn` moved behind `ENABLE_DEV_CONSOLE` in composite.c. Rebuilt, the full and live-test
+images differ from the tested ones only in the order of `USB_SerialIsOn` and `USB_PollFromFault` (40 bytes); the
+diagnostic image has every symbol at the same address and size (only the linker's veneers are in another order). The
+`MT_NO_MODS` image built with and without the composite.c change: every symbol at the same address and size, the bytes
+differ in the veneers' order only (2,031 B); two builds of the same tree are identical byte for byte.
+
+What did not run, and the risk:
+* No clock: every figure is instructions. The Load on the Live screen, the Profiler's audio CPU and Config's heap and
+  stack are the device's (DEVICE_TEST_LADDER.md, "The Live mode set").
+* No USB in the rigs: the port's requests go through the test image's hooks or the rig's model of virtual_com.c; the
+  USB bye and reconnection are the ladder's step 6.
+* No real SDRAM cache timing: the engine's block, its buffers and the port's rings are in SDRAM, whose latency and
+  cache misses the emulator doesn't have. A pass that is 0.6 ms here can take longer on the unit.
+* The closed synth engines' cost is not measured here (they are a black box): LV2's and LV3's voices are the ladder's
+  steps 8 and 9, with the Profiler. 19 notes at once cost 17.9 % of a block with CE's note-ons in the emulator, more than
+  the song's 16 notes at once; the Profiler decides whether that matters.
+* An external MIDI clock, pads and a MIDI keyboard on the unit, an export, USB Storage Mode with the editor connected,
+  and a power-on with 12 synths loaded: the ladder's steps 1 to 6; the rigs cover each in instructions only.

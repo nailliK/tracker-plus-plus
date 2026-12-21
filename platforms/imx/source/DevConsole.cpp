@@ -6,7 +6,7 @@
 #include "TimeControl.h"
 #include "config.h"
 #include "fsl_common.h"
-#include <cr_section_macros.h>
+#include <cr_section_macros.h> // MT: __NOINIT, the console's buffers in SDRAM
 
 #include <cstdio>
 #include <cstring>

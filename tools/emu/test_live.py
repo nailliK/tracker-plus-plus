@@ -94,6 +94,14 @@ screen, screen_states, screen_leave, screen_failed, screen_full: Live mode's scr
   an engine that has stopped; 16 rows with the widest names against the frame's limit, and a project of 8 tracks.
   Pictures go to build/test_out/live_screens. screen_states also checks that the screen's own code calls nothing that
   takes the heap.
+projects (Task 21): the device ladder's projects (make_live_test_projects.py) opened through CE's Open: track mode,
+  samples and synth voices as written; each one's pattern file evaluated (LV4's d9 refused) and played, LV2's 16 patterns
+  for 20 cycles, with no note dropped and no load warning.
+cost16 (Task 21): LV2's 16 patterns: the longest main-loop pass, Live's part of an audio block, update()'s longest call,
+  eval and trial of the self-test patterns, the queue of eval() and silence(), the PSP and main stack's high-water
+  (LIVE_PLAN.md's Cost).
+downbeat (Task 21): LV2's 16 patterns, Stop and Play with the main loop's next pass up to 58 ms late: what becomes of the
+  first bar's notes.
 overflow: a stack overflow inside update(): State::failed, every note stopped, the song heard again, one log line,
   no hang, and Live can't be turned on again.
 
@@ -2850,13 +2858,231 @@ def port_failed(axf: Path, project: Path) -> None:
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
 
 
+# -- Task 21: the device ladder's projects, and the figures with 16 patterns ---------------------------
+
+def tidal_blocks(text: str) -> list[str]:
+    """A .tidal file's blocks as the editor's Ctrl+A sends them: each begins with dN or setcps and ends at a blank line
+    or the next one; comment lines between blocks are left out."""
+    blocks: list[list[str]] = []
+    open_ = False
+    for line in text.splitlines():
+        if re.match(r"(d\d+|setcps)\b", line):
+            blocks.append([line])
+            open_ = True
+        elif not line.strip():
+            open_ = False
+        elif open_:
+            blocks[-1].append(line)
+    return ["\n".join(b) for b in blocks]
+
+
+def ladder(project: Path) -> tuple[dict[str, Path], Path]:
+    """The ladder's projects and pattern files (make_live_test_projects.py), made afresh from the given one."""
+    import make_live_test_projects
+    parent = Path(tempfile.mkdtemp(prefix="live-ladder-"))
+    return make_live_test_projects.make_all(project, parent), parent / "patterns"
+
+
+def loads(lines: list[str]) -> list[str]:
+    return [ln for ln in lines if " code=load" in ln or " code=overload" in ln]
+
+
+def projects(axf: Path, project: Path) -> None:
+    """Each project of the ladder opened through CE's Open: its track mode, samples and synths as written, and its
+    pattern file evaluated and played (LV2's 16 patterns for 20 cycles) with no note dropped and no load warning."""
+    import make_live_test_projects as mk
+    made, patterns = ladder(project)
+    for name, folder in made.items():
+        voices, mode, count = mk.PROJECTS[name]
+        tracks = (mode + 1) * 4
+        q = LiveRig(axf, folder)
+        q.lists.refill()                                    # the file lists' names, as replaced_while_on
+        check(q.r.open_project(PROJECT) != 0, f"{name}: File > Open starts")
+        q.quiet()
+        check(q.set_live(True), f"{name}: Live on")
+        hello = q.ask("hello 2")
+        check(f" tracks={tracks} " in hello + " " and f" voicetotal={mk.TOTAL_VOICES}" in hello,
+              f"{name}: {tracks} tracks, voicetotal {mk.TOTAL_VOICES} ({hello})")
+        listed = q.ask("list synths")
+        got = [int(v) for v in re.findall(r" voices=(\d+)", listed)]
+        check(got == [v for v in voices if v], f"{name}: the synths that are on, with their voices {list(voices)} ({got})")
+        words = mk.sample_words(folder)
+        names = re.findall(r' name="([^"]*)"', q.ask("list instruments"))
+        check(len(words) == count and names == words, f"{name}: {count} samples, named as the pattern file has them "
+              f"({names}, {words})")
+        text = (patterns / f"{name.split()[0]}.tidal").read_text()
+        blocks = tidal_blocks(text)
+        check(all(len(w) <= mk.WORD for b in blocks for t in re.findall(r'"([^"]*)"', b) for w in re.findall(r"[\w.-]+", t)),
+              f"{name}: every word of the pattern file is at most {mk.WORD} characters")
+        q.set_bpm(480.0)                                    # a bar in 172 blocks
+        q.play_from(0)
+        q.step(5)
+        q.received()
+        for b in blocks:
+            reply = q.ask("eval", b)
+            refused = name == mk.LV4 and b.startswith("d9 ")
+            want = f"code=range" if refused else " ok"
+            check(want in reply and (not refused or "the project has 8 tracks: d9 can't play" in reply),
+                  f"{name}: {b.splitlines()[0]} -> {reply}")
+        before = q.counts()
+        cycles = 20 if name == mk.LV2 else 4
+        q.step(172 * cycles + 10)
+        after = q.counts()
+        lines = q.received()
+        played = after["starts"] - before["starts"]
+        print(f"{name}: {len(blocks)} blocks, {cycles} cycles, {played} notes, counts {after}")
+        check(played >= cycles * len([b for b in blocks if not b.startswith("d9 ") or name != mk.LV4]),
+              f"{name}: the patterns play ({played} notes)")
+        check(after["drops"] == before["drops"], f"{name}: no note dropped ({after['drops'] - before['drops']})")
+        check(not loads(lines), f"{name}: no load warning ({loads(lines)[:2]})")
+        warned = [ln for ln in lines if " warn " in ln and "code=ignored" not in ln]
+        check(not warned or name == mk.LV2, f"{name}: no warning but `ignored` ({warned[:2]})")
+        check(not q.r.failures, f"{name}: no rig failures ({q.r.failures[:1]})")
+        check(q.r.max_stack() <= STACK_CEILING, f"{name}: main stack {q.r.max_stack()} B <= {STACK_CEILING} B")
+
+
+def cost16(axf: Path, project: Path) -> None:
+    """LV2 with its 16 patterns: the figures of LIVE_PLAN.md's Cost, in instructions (the closed engines left out)."""
+    import make_live_test_projects as mk
+    made, patterns = ladder(project)
+    q = LiveRig(axf, made[mk.LV2])
+    m = q.m
+    blocks = tidal_blocks((patterns / "LV2.tidal").read_text())
+    check(q.set_live(True), "Live on")
+    q.ask("hello 2")
+    total = [0]
+    cache: dict = {}
+    hook_open_blocks(q.r, lambda uc, address, size, user: total.__setitem__(0, total[0] + thumb_count(m, address, size, cache)))
+    live, update = Cost(q, "_ZN4mods4live10audioBlockEv"), Cost(q, "_ZN4mods4live6updateEv")
+    ev, trial = Cost(q, "_ZN2tl7Runtime4evalEPKci"), Cost(q, "_ZN2tc9Scheduler5trialERKNS_7ProgramEiRNS_5ErrorE")
+    queue, silence = Cost(q, "_ZN2tl7Runtime5queueEPFmvEm"), Cost(q, "_ZN2tl7Runtime7silenceEi")
+    passes: list[int] = []
+
+    def step(n: int) -> None:
+        for _ in range(n):
+            before = total[0]
+            q.r.loop()
+            passes.append(total[0] - before)
+            q.interrupt()
+
+    q.set_bpm(276.0)                                        # a bar in 300 blocks
+    q.play_from(0)
+    step(5)
+    for b in blocks:
+        check(" ok" in q.ask("eval", b), f"{b.splitlines()[0]}")
+    step(20)
+    for c in (live, update, queue):
+        c.clear()
+    passes.clear()
+    q.starts.clear()
+    step(300 * 4)                                           # 4 bars
+    n = lambda c: max(c.all)                                # noqa: E731
+    print(f"16 patterns, 4 bars, {len(q.starts)} notes")
+    print(f"  main-loop pass: longest {max(passes):,} instructions, median {sorted(passes)[len(passes) // 2]:,}")
+    print(f"  Live's part of an audio block (audioBlock): {live.text()}")
+    print(f"  live::update(): longest {n(update):,}, median {sorted(update.all)[len(update.all) // 2]:,}")
+    print(f"  Runtime::queue in update(): longest {n(queue):,}")
+    longest_pass, block_all, block_own, longest_update = max(passes), max(live.all), max(live.own), n(update)
+    check(block_own <= 0.05 * BLOCK_CYCLES / CYCLES_PER_INSTRUCTION, f"Live's own part of a block {block_own:,} <= 5 %")
+    check(longest_update <= 2000 * CLOCK_MHZ, f"update() {longest_update:,} <= its 2 ms budget at {CLOCK_MHZ} MHz")
+
+    # eval and trial of each self-test pattern while the 16 play, and the queue of eval() and silence(), which has no
+    # time limit: steady, and right after a Stop and Play (every ring empty, so the most it queues at once)
+    for i, text in enumerate(SELFTEST_PATTERNS):
+        for c in (ev, trial):
+            c.clear()
+        reply = q.ask("eval", text.replace("d1 $", "d16 $", 1))
+        check(" ok" in reply, f"self-test pattern {i} on d16 ({reply})")
+        print(f"  self-test pattern {i}: Runtime::eval {max(ev.all):,} instructions, Scheduler::trial {max(trial.all):,}")
+        step(20)
+    check(" ok" in q.ask("eval", blocks[-1]), "d16 back")
+    step(20)
+    queued = {}
+    for when in ("steady", "after Stop and Play"):
+        if when != "steady":
+            q.stop()
+            q.play_from(0)
+        queue.clear()
+        silence.clear()
+        q.ask("eval", blocks[0])
+        in_eval = max(queue.all)
+        q.ask("silence 2")
+        queued[when] = (in_eval, max(silence.all))
+        print(f"  {when}: Runtime::queue in eval {in_eval:,} instructions, Runtime::silence {max(silence.all):,}")
+        q.ask("eval", blocks[1])
+        step(20)
+
+    psp = m.call(m.addr("_ZN4mods4live14stackHighWaterEv"))
+    print(f"  PSP high-water {psp:,} B of {STACK:,}; main stack {q.r.max_stack():,} B (ceiling {STACK_CEILING:,})")
+    check(0 < psp < STACK, f"Live's stack {psp:,} B < {STACK:,} B")
+    check(q.r.max_stack() <= STACK_CEILING, f"main stack {q.r.max_stack()} B <= {STACK_CEILING} B")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def downbeat(axf: Path, project: Path) -> None:
+    """LV2's 16 patterns: Stop and Play, then the main loop's next pass k blocks late (a long pass). The rings are filled
+    afresh by the main loop after a Play (Task 11's epoch), so a pass that comes late may lose the first bar's notes.
+    Two ways: Stop, passes while stopped, Play; and Stop and Play with no pass between (one block)."""
+    import make_live_test_projects as mk
+    made, patterns = ladder(project)
+    q = LiveRig(axf, made[mk.LV2])
+    check(q.set_live(True), "Live on")
+    q.ask("hello 2")
+    q.set_bpm(276.0)
+    q.play_from(0)
+    q.step(5)
+    for b in tidal_blocks((patterns / "LV2.tidal").read_text()):
+        check(" ok" in q.ask("eval", b), f"{b.splitlines()[0]}")
+    q.step(320)
+    q.stop()
+    q.step(5)
+    q.play_from(0)
+    began = q.block
+    q.starts.clear()
+    q.step(40)
+    whole = len([s for s in q.starts if s.block - began <= 1])
+    print(f"the downbeat with no late pass: {whole} notes in its first 2 blocks")
+    q.step(300)
+    for how in ("no pass between Stop and Play", "passes while stopped"):
+        for k in (0, 3, 6, 7, 10, 20):
+            q.stop()
+            if how == "passes while stopped":
+                q.step(3)
+            else:
+                q.interrupt()
+            q.play_from(0)
+            began, drops = q.block, q.counts()["drops"]
+            q.starts.clear()
+            for _ in range(k):
+                q.interrupt()
+            q.step(40)
+            first = [s.block - began for s in q.starts]
+            dropped = q.counts()["drops"] - drops
+            on_time = sum(1 for b in first if b <= 1)
+            late = sum(1 for b in first if 1 < b <= k + 1)
+            print(f"  {how}, next pass {k} blocks ({k * 128 / 44.1:.1f} ms) late: {on_time} of the downbeat's {whole} on time, "
+                  f"{late} late, {dropped} dropped, first at block {min(first) if first else None}")
+            if how == "passes while stopped":
+                check(on_time == whole and not dropped, f"{how}, {k} blocks: the downbeat whole and on time")
+            q.step(300)
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+SELFTEST_PATTERNS = (
+    'd1 $ every 2 (fast 2) $ s "bd*2 [sn bd] sn"',
+    "d1 $ every 2 (fast 2) $ every 3 rev $ off 0.25 (|+ n 12) $ arp \"<up down>\" $ "
+    "n \"c'<maj min>'<[4 5] 6>'[i ii]'<o [o o]>'<d1 d2>'[5 <6 7>]'<i i>'<3 [4 5]>\" "
+    "# s \"bd\" # gain \"<1 0.5>\"",
+)                                                           # tl::kSelfTestPatterns (engine/live/selftest.h)
+
+
 SECTIONS = ("memory", "selftest", "stack", "console", "fault", "switch", "silence", "open_while_on",
             "new_while_on", "update_budget", "overflow", "clock", "clock_play", "midi_start", "ext_clock", "ext_slower", "ext_faster", "ext_ramp", "ext_stall",
             "overload", "interrupt_cost", "preempt",
             "export", "export_stopped", "pads", "pads_midi", "notes", "fine_tune", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
             "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
             "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_reset", "port_failed", "screen",
-            "screen_states", "screen_leave", "screen_failed", "screen_full")
+            "screen_states", "screen_leave", "screen_failed", "screen_full", "projects", "cost16", "downbeat")
 
 
 BUTTON = range(8)               # interfaceButton0-7, under the screen

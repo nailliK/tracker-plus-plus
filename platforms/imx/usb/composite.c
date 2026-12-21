@@ -604,14 +604,15 @@ void USB_Task()
  *
  * @return None.
  */
-/* The serial port is on (/.develop): DevConsole_Fault serves USB only then. */
-bool USB_SerialIsOn(void)
-{
-    return g_UsbState.isSerialEnabled;
-}
-
 void USB_PollFromFault(void)
 {
     USB_DeviceEhciIsrFunction(g_composite.deviceHandle);
     USB_Task();
 }
+
+#ifdef ENABLE_DEV_CONSOLE // MT: the serial port is on (/.develop): DevConsole_Fault serves USB only then
+bool USB_SerialIsOn(void)
+{
+    return g_UsbState.isSerialEnabled;
+}
+#endif

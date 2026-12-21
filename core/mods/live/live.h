@@ -40,8 +40,9 @@ inline bool wantsUpdate() { return false; }
 inline void reset() {}
 inline bool setLive(bool) { return false; }
 #else
-// Boot, before mods.cfg is read: zeroes the mod's DTCM state only and touches no SDRAM. The engine is made
-// later, in the main loop, by memory::construct() (liveMemory.h).
+// Boot, before mods.cfg is read (mods::init, from TrackerImpl::init, after main's SEMC_Init): zeroes the mod's DTCM
+// state, and port::init() sets up the port's state in SDRAM (thePort, MT_SDRAM). The engine is made later, in the
+// main loop, by memory::construct() (liveMemory.h).
 void init();
 
 // Main loop, every pass, from mods::update() while wantsUpdate(): the switch is On (Live on or off: the editor is

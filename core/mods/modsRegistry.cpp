@@ -294,7 +294,7 @@ constexpr std::array<ModDescriptor, kBuiltModCount> kMods{ {
     .name = "Live mode",
     .record = live::kRecord, // Live mode keeps nothing in mods.bin: never written
     .recordVersion = live::kRecordVersion,
-    .init = live::init, // forgets its objects (DTCM); SDRAM is not touched
+    .init = live::init, // forgets its objects (DTCM); sets up the port's state (SDRAM)
     .load = nullptr,
     .apply = nullptr,
     .reset = live::reset, // Live is off after every project load

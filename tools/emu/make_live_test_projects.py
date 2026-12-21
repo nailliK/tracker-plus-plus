@@ -1,14 +1,23 @@
 #!/usr/bin/env python3
 # Modular-Trackular mods. SPDX-License-Identifier: MIT
-"""Live mode's test projects (docs/mt/LIVE_PLAN.md).
+"""Live mode's test projects for the device ladder (docs/mt/LIVE_PLAN.md, DEVICE_TEST_LADDER.md "The Live mode set").
 
     python tools/emu/make_live_test_projects.py "<project>" "<out folder>"
 
-From a project (read only), writes into "<out folder>":
+From a project (read only), writes into "<out folder>" (each project's patterns are the source's; samples are copies of the
+source's with a name that a pattern can give, the shortest first; synths 4 to 12 get the patch and engine of synth 1, 2 or
+3 in turn, in mods.bin's record and as Workspace patch files):
 
-- "LV1": 16 tracks; 4 samples, copies of the source's: 1 a one-shot, 2 a sliced one, 3 a loop, 4 a one-shot
-  (the shortest of each kind with a name that a pattern can give); synths 1 to 3 on with 4 voices each, their engines and
-  patches the source's, synth 4 and up at 0 voices. The patterns are the source's.
+- "LV1 one pattern": 16 tracks; 4 samples: 1 a one-shot, 2 a sliced one, 3 a loop, 4 a one-shot; synths 1 to 3 at 4
+  voices, 4 and up at 0.
+- "LV2 sixteen patterns": 16 tracks; 8 samples (LV1's four, then the next shortest); synths 1 to 4 at 8 voices (32,
+  the Tracker+'s total), the rest at 0.
+- "LV3 synth chords at the total": 16 tracks; LV1's samples; all 12 synths on, 3 voices each for 1 to 8 and 2 for 9 to
+  12: 32, the total (my-settings.h's MY_TOTAL_VOICES, what `hello` reports as voicetotal).
+- "LV4 8 tracks": LV1 with the project's track mode at 8 tracks.
+
+and "<out folder>/patterns/LV1.tidal" to "LV4.tidal": what the person evaluates in the editor at each rung, with the
+names of that project's samples, and what to listen for in comments.
 """
 from __future__ import annotations
 
@@ -22,13 +31,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_masterfx_test_project as mfx  # noqa: E402
 from make_masterfx_test_project import ce  # noqa: E402
 
-VOICES = (4, 4, 4)
 SYNTHS = 12
+TOTAL_VOICES = 32                               # my-settings.h's MY_TOTAL_VOICES: hello's voicetotal
 MORESYNTHS_RECORD, MORESYNTHS_VERSION = 239, 2  # core/mods/moresynths.h: synths 4 to 12, 64 B each
-MAX_TRACKS_MODE = 0x80D                         # strMtValues::maxTracksMode; 3 = 16 tracks
+MAX_TRACKS_MODE = 0x80D                         # strMtValues::maxTracksMode: (mode + 1) * 4 tracks
+TRACKS_16, TRACKS_8 = 3, 1
+TRACKS_VERSION = 18                             # PROJECT_FILE_VERSION since maxTracksMode (recoveryProjectVersion17)
 PLAY_MODE = ce.INSTRUMENT + 60                  # strInstrument::playMode
 WORD = 15                                       # the mini-notation's longest word: what a pattern can name
 ONE_SHOT, LOOPS, SLICES = 0, (1, 2, 3), (4, 5)  # single shot; loops; slice and beat slice
+
+LV1 = "LV1 one pattern"
+LV2 = "LV2 sixteen patterns"
+LV3 = "LV3 synth chords at the total"
+LV4 = "LV4 8 tracks"
+PROJECTS = {  # name: (voices of synths 1 to 12, track mode, samples)
+    LV1: ((4, 4, 4) + (0,) * 9, TRACKS_16, 4),
+    LV2: ((8, 8, 8, 8) + (0,) * 8, TRACKS_16, 8),
+    LV3: ((3,) * 8 + (2,) * 4, TRACKS_16, 4),
+    LV4: ((4, 4, 4) + (0,) * 9, TRACKS_8, 4),
+}
+assert sum(PROJECTS[LV3][0]) == sum(PROJECTS[LV2][0]) == TOTAL_VOICES
 
 
 def mods_file(records) -> bytes:
@@ -36,9 +59,19 @@ def mods_file(records) -> bytes:
     return mfx.MODS_MAGIC + struct.pack("<HHI", 1, len(payload), zlib.crc32(payload)) + payload
 
 
-def samples(folder: Path) -> list[Path]:
-    """The instruments LV1 keeps, in their order there."""
-    files = sorted((f for f in folder.glob("*.pti") if len(f.stem.split(" ", 1)[1]) <= WORD),
+def word(name: str) -> str:
+    """A sample's name as a pattern gives it (tracker-live protocol.md section 8)."""
+    if "." in name[1:]:
+        name = name[:name.rindex(".")]
+    out = "".join(c.lower() if c.isascii() and c.isalpha() else c if c.isascii() and (c.isdigit() or c in "-_.") else "_"
+                  for c in name.encode("utf-8").decode("latin-1"))
+    return out[:WORD]
+
+
+def samples(folder: Path, count: int = 4) -> list[Path]:
+    """The instruments a project keeps, in their order there: a one-shot, a sliced one, a loop, a one-shot, then the
+    next shortest."""
+    files = sorted((f for f in folder.glob("*.pti") if len(f.stem.split(" ", 1)[1].encode()) <= WORD),
                    key=lambda p: (p.stat().st_size, p.name))
     mode = {f: f.read_bytes()[PLAY_MODE] for f in files}
     shots = [f for f in files if mode[f] == ONE_SHOT]
@@ -46,16 +79,28 @@ def samples(folder: Path) -> list[Path]:
     loops = [f for f in files if mode[f] in LOOPS]
     if len(shots) < 2 or not sliced or not loops:
         raise ce.Refused(f"{folder}: I need two one-shots, a sliced sample and a loop.")
-    return [shots[0], sliced[0], loops[0], shots[1]]
+    kept = [shots[0], sliced[0], loops[0], shots[1]]
+    names = {word(f.stem.split(" ", 1)[1]) for f in kept}
+    for f in files:
+        if len(kept) == count:
+            break
+        if f not in kept and word(f.stem.split(" ", 1)[1]) not in names:
+            kept.append(f)
+            names.add(word(f.stem.split(" ", 1)[1]))
+    if len(kept) < count:
+        raise ce.Refused(f"{folder}: I need {count} samples with names of at most {WORD} characters.")
+    return kept
 
 
-def make_lv1(source: Path, parent: Path) -> Path:
-    out = parent / "LV1"
+def make(source: Path, parent: Path, name: str) -> Path:
+    voices, mode, count = PROJECTS[name]
+    out = parent / name
     if out.exists():
         raise ce.Refused(f"{out} already exists, and I won't write over it.")
-    project = bytearray(mfx.project_file((source / "project.mt").read_bytes(), "LV1", VOICES))
-    project[MAX_TRACKS_MODE] = 3
-    kept = samples(source / "instruments")
+    project = bytearray(mfx.project_file((source / "project.mt").read_bytes(), name, voices[:3]))
+    project[MAX_TRACKS_MODE] = mode
+    project[ce.HEADER_VERSION] = TRACKS_VERSION  # a 17 would have its track mode set to 16 at the open
+    kept = samples(source / "instruments", count)
     parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(source, out)
     (out / "project.mt").write_bytes(project)
@@ -63,16 +108,92 @@ def make_lv1(source: Path, parent: Path) -> Path:
         f.unlink()
     for i, f in enumerate(kept, 1):
         shutil.copyfile(f, out / "instruments" / f"{i} {f.stem.split(' ', 1)[1]}.pti")
-    part = bytearray(project[ce.SLOT_RECORDS:ce.SLOT_RECORDS + ce.SLOT_RECORD_SIZE])
-    struct.pack_into("<i", part, mfx.SLOT_VOICES, 0)
+    parts = b""
+    for slot in range(3, SYNTHS):
+        like = slot % 3                         # synth 4 is synth 1's sound, 5 is 2's, ...
+        part = bytearray(project[ce.SLOT_RECORDS + like * ce.SLOT_RECORD_SIZE:][:ce.SLOT_RECORD_SIZE])
+        struct.pack_into("<i", part, mfx.SLOT_VOICES, voices[slot])
+        parts += bytes(part)
+        if voices[slot] and (source / f"{like}.patch").exists():
+            shutil.copyfile(source / f"{like}.patch", out / f"{slot}.patch")
     old = out / "mods.bin"
     records = [r for r in mfx.store_records(old.read_bytes() if old.exists() else b"") if r[0] != MORESYNTHS_RECORD]
-    old.write_bytes(mods_file(records + [(MORESYNTHS_RECORD, MORESYNTHS_VERSION, bytes(part) * (SYNTHS - 3))]))
+    old.write_bytes(mods_file(records + [(MORESYNTHS_RECORD, MORESYNTHS_VERSION, parts)]))
     return out
 
 
+def make_lv1(source: Path, parent: Path) -> Path:
+    return make(Path(source), Path(parent), LV1)
+
+
+def sample_words(project: Path) -> list[str]:
+    """The written project's samples, as patterns name them, by instrument number."""
+    files = sorted((project / "instruments").glob("*.pti"), key=lambda f: int(f.stem.split(" ", 1)[0]))
+    return [word(f.stem.split(" ", 1)[1]) for f in files]
+
+
+def tidal(name: str, s: list[str]) -> str:
+    """The code for a rung, on the written project's sample names s (s[0] is instrument 1)."""
+    if name == LV1:
+        return f"""-- LV1 one pattern: one pattern on track 1. Press Play on the Tracker, then evaluate (Ctrl+E).
+-- Listen for: {s[0]} and {s[3]} in turn, four notes a bar, in time with the Tracker's own tempo,
+-- from the next bar line on. Ctrl+K stops it; the song comes back.
+
+d1 $ s "{s[0]} {s[3]} {s[0]} {s[3]}"
+"""
+    if name == LV2:
+        lines = ["-- LV2 sixteen patterns: every track plays. Press Play, then Ctrl+A (evaluate all).",
+                 "-- Listen for: samples on tracks 1 to 8, synths 1 to 4 on tracks 9 to 16. Most start a note together",
+                 "-- on every bar line (the heaviest moment for Live mode): no dropout, no missing beat there.",
+                 "-- The Live screen's Load and the Profiler's audio CPU are read here.", ""]
+        beats = ("{0}*4", "{0}*8", "~ {0}", "{0}*16", "{0} ~ {0} {0}", "{0}*8", "[~ {0}]*2", "{0}*2")
+        for i in range(8):
+            lines.append(f'd{i + 1} $ s "{beats[i].format(s[i])}"')
+            lines.append("")
+        chords = ('"c\'maj e\'min"', '"0 7 12 7"', '"c\'min7"', '"0 3 5 7 10 12 10 7"')
+        for i in range(8):
+            synth = i % 4 + 1
+            n = chords[i % 4] if i < 4 else '"<0 5>*4"'
+            lines.append(f'd{i + 9} $ n {n} # s "syn{synth}"')
+            lines.append("")
+        return "\n".join(lines)
+    if name == LV3:
+        lines = ["-- LV3 synth chords at the total: 12 synths hold chords that use all 32 voices at once.",
+                 "-- Press Play, then Ctrl+A. Listen for: one long chord a bar from every synth, none cut short,",
+                 "-- no dropout when they all change on the bar line. The Profiler's audio CPU is read here,",
+                 "-- with all 32 voices sounding.", ""]
+        for slot in range(12):
+            chord = "c'maj" if slot < 8 else "c'five"
+            lines.append(f'd{slot + 1} $ n "{chord}" # s "syn{slot + 1}"')   # tracks 1 to 8 take synths too
+            lines.append("")
+        return "\n".join(lines)
+    if name == LV4:
+        return f"""-- LV4 8 tracks: the project has 8 tracks, so d1 to d8 play and d9 is refused.
+-- Press Play, then evaluate each block (Ctrl+E). Listen for: the four samples and synth 1 on tracks 1 to 5.
+-- The d9 block must be refused with "the project has 8 tracks: d9 can't play".
+
+d1 $ s "{s[0]}*4"
+
+d2 $ s "~ {s[3]}"
+
+d3 $ s "{s[1]}*8"
+
+d4 $ s "{s[2]}"
+
+d5 $ n "0 3 7 10" # s "syn1"
+
+d9 $ s "syn1*4"
+"""
+    raise KeyError(name)
+
+
 def make_all(source: Path, parent: Path) -> dict[str, Path]:
-    return {"LV1": make_lv1(Path(source), Path(parent))}
+    source, parent = Path(source), Path(parent)
+    out = {name: make(source, parent, name) for name in PROJECTS}
+    (parent / "patterns").mkdir(exist_ok=True)
+    for name, folder in out.items():
+        (parent / "patterns" / f"{name.split()[0]}.tidal").write_text(tidal(name, sample_words(folder)))
+    return out
 
 
 def main() -> int:

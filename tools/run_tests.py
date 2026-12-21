@@ -232,7 +232,9 @@ def jobs_for(args, projects):
                         "notes", "fine_tune", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
                         "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
                         "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_reset", "port_failed",
-                        "screen", "screen_states", "screen_leave", "screen_failed", "screen_full"):
+                        "screen", "screen_states", "screen_leave", "screen_failed", "screen_full",
+                        # the device ladder's projects (Task 21) and the figures with 16 patterns
+                        "projects", "cost16", "downbeat"):
             jobs.append(live_job(f"live {section.replace('_', ' ')}", section, project=Path(args.project)))
         # page 4 of the Pattern screen's buttons: the mods' sixth button, and Live's own place
         for name, part in (("pattern page 4", "mods"), ("live pattern page 4", "live")):

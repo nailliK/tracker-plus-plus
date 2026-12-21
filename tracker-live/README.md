@@ -33,10 +33,11 @@ would sound. Now change the `4` to an `8` and press `^E` again. `^K` stops every
 | `uv run tracker-live set1.tidal` | play on a Tracker+ in Live mode, which it finds by itself |
 | `uv run tracker-live --port PATH set1.tidal` | use this serial port |
 
-To start it in the folder where your sets are, say where tracker-live is, with the path of this folder:
+To start it in the folder where your sets are, say where tracker-live is, with the path of this folder: the
+`tracker-live` folder of the firmware's repository. If you cloned the repository into your home folder as `mtplus`:
 
 ```sh
-uv run --project ~/tracker-live tracker-live --sim set1.tidal
+uv run --project ~/mtplus/tracker-live tracker-live --sim set1.tidal
 ```
 
 ## Blocks
