@@ -188,8 +188,10 @@ EvalResult Runtime::evalCps(tc::SrcRange statement) {
     const tc::Q q = !(f >= kMinCps && f <= kMaxCps) ? tc::Q{0, 1} : v.exact ? v.q : tc::qmake(llroundf(f * 100000.0f), 100000);
     if (q.n <= 0) return reject("check", pos, "setcps takes 0.01 to 50 cycles per second");
     if (profile_.follow && host_->externalClock()) return reject("unsupported", pos, "the tempo comes from an external clock");
-    if (profile_.follow)
-        return EvalResult{true, -1, 0, host_->setTempo((float)q.n / (float)q.d * 240.0f) / 240.0f, nullptr, kNowhere, {0}};
+    if (profile_.follow) {
+        sched_.expectTempo(host_->setTempo((float)q.n / (float)q.d * 240.0f));
+        return EvalResult{true, -1, 0, cps(), nullptr, kNowhere, {0}};
+    }
     sched_.setCps(q);
     return EvalResult{true, -1, 0, cps(), nullptr, kNowhere, {0}};
 }

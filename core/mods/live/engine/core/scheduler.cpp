@@ -158,6 +158,7 @@ void Scheduler::restart() {
         truncate(i, INT64_MIN);
         Slot& s = slot_[i];
         s.heard = s.heard || sampleAt(s.trig) < end;
+        if (!s.heard) s.playedOk = false;  // it was queued only
         s.h = s.trig = s.fallbackTrig = at;
         if (s.pending) s.at = at;
     }
@@ -312,6 +313,7 @@ bool Scheduler::evaluate(const Program& edit, int i, Error& err, uint16_t* liveR
         }
     }
     if (liveRoot) *liveRoot = copy;
+    if (epoch_ != ready_) restart();  // a Stop since the last update(): the slot as it is now
     switchTo(i, copy, version, launchTime(l, k, nowCycle()));
     return true;
 }
@@ -350,7 +352,10 @@ bool Scheduler::usesVersion(int i, uint8_t v) const {
     return (s.expr && s.version == v) || (s.next && s.nextVersion == v) || (s.fallback && s.fallbackVersion == v);
 }
 
-void Scheduler::silence(int i) { switchTo(i, 0, 0, launchTime(Launch::Now, 0, nowCycle())); }
+void Scheduler::silence(int i) {
+    if (epoch_ != ready_) restart();
+    switchTo(i, 0, 0, launchTime(Launch::Now, 0, nowCycle()));
+}
 
 void Scheduler::clearSlot(int i, Q now) {
     Slot& s = slot_[i];

@@ -43,6 +43,7 @@ public:
 
     // Something of the device itself changed: queue the event.
     void tracksChanged(int tracks, int voiceTotal);  // also a synth's voices
+    void libraryChanged();                          // an instrument, its name or its sample: Runtime::instrumentsChanged() too
     void transportChanged(bool playing);             // Play or Stop
     void liveChanged(bool on);
     void bye();  // USB goes away: sent before everything that waits
@@ -62,6 +63,8 @@ private:
     static constexpr int kEventBytes = 4 * kMaxLine;
     static constexpr int kSteps = 64;  // two lines full
     static constexpr int kMaxWords = 6;
+    static constexpr uint32_t kTempoEveryMs = 250;
+    static constexpr float kLeastCps = 0.0002f;  // 0.05 bpm
 
     // One line being made. Fields that don't fit are cut, never the end of the line.
     class Line {
@@ -148,6 +151,7 @@ private:
     bool pushLibrary();
     bool pushTracks();
     bool pushTransport();
+    void checkTempo(uint32_t nowMs);
     bool pushLive();
     void fillEvents();
     void pushLit();
@@ -159,6 +163,8 @@ private:
 
     Input input_ = Input::Request;
     uint32_t lastInputMs_ = 0, lastPollMs_ = 0;
+    uint32_t lastTempoMs_ = 0;
+    float toldCps_ = 0;  // in the last `transport` event, or at the start of the session
     char request_[kMaxLine];
     int requestLen_ = 0;
     char body_[Runtime::kMaxBody];

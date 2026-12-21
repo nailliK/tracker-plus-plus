@@ -141,6 +141,7 @@ void pass(void* arg)
         p.runtime.synthsChanged();
         p.runtime.setTracks(job.tracks);
         p.server.tracksChanged(job.tracks, job.voiceTotal);
+        p.server.libraryChanged();
     }
     p.runtime.update(microsNow, kUpdateBudgetUs);
 #if defined(MT_LIVE_TEST_HOOKS)
