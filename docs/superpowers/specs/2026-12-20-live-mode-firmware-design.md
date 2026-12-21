@@ -284,10 +284,11 @@ The protocol version goes up by one; the editor and simulator change with it.
    pulled cable; an hour of playing.
 
 mtplus's own rules apply throughout: its CLAUDE.md (interrupt, memory, display, tests, merging into
-`modular`, releases), and `tools/run_tests.py --tier release` before every device test. The work happens in a
-separate working copy of the firmware (a git worktree on a short-lived `live` branch from `modular`), because
-another session commits to `modular` in the main folder at the same time. It goes into `modular` by the
-merge steps in mtplus's CLAUDE.md, like any other mod, when it is ready.
+`modular`, releases), and `tools/run_tests.py --tier release` before every device test. Another session works in
+the firmware's folder, and Live mode must not interfere with it (user, 2026-12-20): the work happens in a
+separate clone of the firmware outside that folder, on a `live` branch from `modular`, with its own build
+output and test runs, never touching the main folder, its git data or its build. When Live mode is ready, the
+user decides when and how it goes into `modular`, by the merge steps in mtplus's CLAUDE.md.
 
 ## Risks
 
