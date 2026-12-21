@@ -615,6 +615,8 @@ How the device plays what `eval` accepts.
   `warn code=ignored`. Synths play chords on any track.
 - `size`, `delaytime` and `delayfeedback` are refused with `err code=check`: they would
   change the project's one reverb and delay.
+- On a synth, `pan`, `room`, `delay` and the macros are ignored with `warn code=ignored`:
+  they would change the synth's own settings in the project. `gain` works.
 - When the project gets fewer tracks, the slots above stop at once, with an `err` in
   their status.
 
