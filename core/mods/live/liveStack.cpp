@@ -141,7 +141,7 @@ namespace
 {
 
 // The project as the check sees it: instruments bd and sn, no synths. Counts the notes it is given.
-// DTCM .data, vtable pointer included: constant-initialised, so no static constructor runs for it.
+// A local of runPattern, so on Live mode's stack: 128 B of DTCM less than a global (the dev console took 512 B).
 struct StubHost final : tl::LiveHost, tl::VoiceSink, tl::RuntimeEvents
 {
     tl::SynthState none;
@@ -169,8 +169,6 @@ struct StubHost final : tl::LiveHost, tl::VoiceSink, tl::RuntimeEvents
     void lit(int, uint32_t, tc::SrcRange, uint32_t, uint32_t) override {}
 };
 
-StubHost stubHost;
-
 constexpr int kTracks = 8;
 constexpr int kCycles = 4;
 constexpr float kRate = 750000.0f / 17.0f; // the engine's sample rate (runtime.cpp's kRateNum / kRateDen)
@@ -186,7 +184,44 @@ struct Job
     int pattern;
     bool ok;
     uint32_t evalUs, updateUs;
+    uint32_t notes;
+    char msg[sizeof(SelfTestReport::reason)]; // why not ok
 };
+
+// "pattern N: " then the engine's text on one line (control characters become spaces), cut to fit.
+void setReason(char* out, size_t size, int pattern, const char* text)
+{
+    size_t n = 0;
+    const char* head = "pattern ";
+    for (; *head && n + 1 < size; head++)
+    {
+        out[n++] = *head;
+    }
+    if (n + 1 < size)
+    {
+        out[n++] = static_cast<char>('1' + pattern); // the patterns are numbered from 1 (at most 9)
+    }
+    for (const char* tail = ": "; *tail && n + 1 < size; tail++)
+    {
+        out[n++] = *tail;
+    }
+    for (; *text && n + 1 < size; text++)
+    {
+        const unsigned char c = static_cast<unsigned char>(*text);
+        out[n++] = (c < 0x20 || c > 0x7e) ? ' ' : static_cast<char>(c);
+    }
+    out[n] = '\0';
+}
+
+void setText(char* out, size_t size, const char* text)
+{
+    size_t n = 0;
+    for (; *text && n + 1 < size; text++)
+    {
+        out[n++] = *text;
+    }
+    out[n] = '\0';
+}
 
 // On Live mode's stack: Parts made (the first time), the runtime set up afresh, one pattern
 // evaluated, then kCycles of its cycles played on a fake clock: tick() here stands for the audio
@@ -194,19 +229,33 @@ struct Job
 void runPattern(void* arg)
 {
     Job& job = *static_cast<Job*>(arg);
+    StubHost stubHost;
     Parts* parts = memory::construct();
     tl::Runtime& rt = parts->runtime;
     rt.init(&stubHost, &stubHost, &stubHost, kTracks);
     const char* text = tl::kSelfTestPatterns[job.pattern];
+#if defined(MT_LIVE_TEST_HOOKS)
+    if (testBadPattern && job.pattern == 0)
+    {
+        text = "d1 $ s \"bd*2 [sn";
+    }
+#endif
     const uint32_t t0 = microsNow();
     const tl::EvalResult r = rt.eval(text, static_cast<int>(strlen(text)));
     job.evalUs = microsNow() - t0;
     job.ok = r.ok;
     if (!r.ok)
     {
+        setReason(job.msg, sizeof(job.msg), job.pattern, r.msg);
         return;
     }
-    const int blocks = static_cast<int>(static_cast<float>(kCycles) / rt.cps() * kRate / tc::kBlockSamples) + 1;
+    const int blocks = selfTestBlocks(rt.cps());
+    if (blocks == 0)
+    {
+        job.ok = false;
+        setReason(job.msg, sizeof(job.msg), job.pattern, "tempo is not above 0");
+        return;
+    }
     for (int b = 0; b < blocks; b++)
     {
         if (b % kTicksPerUpdate == 0)
@@ -220,19 +269,30 @@ void runPattern(void* arg)
     }
     rt.update();
     rt.hush();
+    job.notes = stubHost.notes;
 }
 
 } // namespace
 
+int selfTestBlocks(float cps)
+{
+    if (!(cps > 0.0f)) // 0, negative and NaN
+    {
+        return 0;
+    }
+    const float blocks = static_cast<float>(kCycles) / cps * kRate / tc::kBlockSamples + 1.0f;
+    return blocks < static_cast<float>(kMaxSelfTestBlocks) ? static_cast<int>(blocks) : kMaxSelfTestBlocks;
+}
+
 bool selfTest(SelfTestReport& out)
 {
     SelfTestReport r = {};
+    uint32_t notes = 0;
     r.partsBytes = sizeof(Parts);
-    stubHost.notes = 0;
     bool ok = true;
     for (int i = 0; i < tl::kSelfTestPatternCount; i++)
     {
-        Job job = {i, false, 0, 0};
+        Job job = {i, false, 0, 0, 0, {}};
         if (painted && !stopped)
         {
             const size_t before = scan();
@@ -245,8 +305,14 @@ bool selfTest(SelfTestReport& out)
         {
             r.stackOverflow = 1;
             ok = false;
+            setText(r.reason, sizeof(r.reason), "stack overflow");
             break;
         }
+        if (!job.ok && ok)
+        {
+            setText(r.reason, sizeof(r.reason), job.msg); // the first one that failed
+        }
+        notes += job.notes;
         ok = ok && job.ok;
         r.evalUs = job.evalUs > r.evalUs ? job.evalUs : r.evalUs;
         r.updateUs = job.updateUs > r.updateUs ? job.updateUs : r.updateUs;
@@ -256,8 +322,12 @@ bool selfTest(SelfTestReport& out)
         }
     }
     r.stackHighWater = static_cast<uint32_t>(stackHighWater());
-    r.queryEvents = stubHost.notes;
-    ok = ok && r.queryEvents > 0;
+    r.queryEvents = notes;
+    if (ok && r.queryEvents == 0)
+    {
+        ok = false;
+        setText(r.reason, sizeof(r.reason), "no notes queued");
+    }
     r.ok = ok ? 1 : 0;
     r.magic = 0x4C495645; // "LIVE"
     out = r;
@@ -294,6 +364,13 @@ void deepEntry(void* arg)
 StackResult testDeepCall(uint32_t depth)
 {
     return callOnStack(deepEntry, reinterpret_cast<void*>(static_cast<uintptr_t>(depth)));
+}
+
+volatile uint8_t testBadPattern; // DTCM, test image only
+
+int testBlocks(float cps)
+{
+    return selfTestBlocks(cps);
 }
 #endif
 

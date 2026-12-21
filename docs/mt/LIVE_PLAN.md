@@ -13,8 +13,8 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
   `MT_LIVE_SDRAM_KIB` = 1,280 KiB (modsBuild.h), in two parts, each rounded up to 64 KB:
   * the block, `mods::live::memory::block` (liveMemory.h), `MT_LIVE_BLOCK_KIB` = 1,088 KiB
     (1,114,112 B). Layout `[guard 4,096 B][stack 32,768 B][Parts]`. `sizeof(Parts)` on ARM is
-    1,020,464 B (`Runtime` 1,004,424 B, `Server` 16,008 B, the report 32 B); on a 64-bit Mac `Runtime`
-    is 1,005,392 B. 1,020,464 + 36,864 = 1,057,328 B, rounded up to 64 KB = 1,088 KiB. The engine is
+    1,020,520 B (`Runtime` 1,004,424 B, `Server` 16,008 B, the report 88 B); on a 64-bit Mac `Runtime`
+    is 1,005,392 B. 1,020,520 + 36,864 = 1,057,384 B, rounded up to 64 KB = 1,088 KiB. The engine is
     made there by placement new on the first `construct()` (main loop), never by a static constructor.
   * the engine's own buffers, 173,176 B (192 KiB): the event arena 61,440 B, the control pool
     65,536 B, the parameter stack 8,192 B, the checker 35,960 B and the function table 2,048 B. They
@@ -26,7 +26,7 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
   written (test_live.py).
 * DTCM: 96 B more (memory.log: 4,832 B free before Task 6, 4,736 B after; floor 4,096 B). The
   engine's small state (its pointers, counters, the function table's init flag) and the mod's own:
-  the stub host of the start-up check (128 B, constant-initialised, in `.data`), the per-pattern
+  the per-pattern
   stack figures (8 B), `made`, the stack's paint and stop flags and peak, the check's flag. Some of
   this was in the build already (`--gc-sections` kept parts of the engine before), so the net is
   smaller than the sum.
@@ -36,9 +36,9 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
 * Stack: the engine runs on its own 32 KB (liveStack.h), so the main stack is not deeper with Live
   mode On: 8,124 B in the boot rig with the start-up check run, as with it Off (ceiling 12,288 B).
   The start-up check's figures on ARM (boot rig, tools/emu/test_live.py):
-  * pattern 0 (`d1 $ every 2 (fast 2) $ s "bd*2 [sn bd] sn"`): deepest 9,344 B of the 32 KB;
+  * pattern 0 (`d1 $ every 2 (fast 2) $ s "bd*2 [sn bd] sn"`): deepest 9,472 B of the 32 KB;
     `Runtime::eval` 1,203,289 instructions.
-  * pattern 1 (the deep chord inside `arp`): deepest 21,736 B; `Runtime::eval` 14,353,761
+  * pattern 1 (the deep chord inside `arp`): deepest 21,864 B; `Runtime::eval` 14,353,761
     instructions; `Runtime::update()` at most 270,232 instructions a call (16 blocks a call).
   * Both evaluate and play (report `ok` 1, 77 notes queued). The engine before tracker-live 4f83c25
     printed numbers with `%lld`, which newlib-nano prints as `ld`; the start-up check found it.
@@ -46,6 +46,25 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
   * Instructions, not time: the rig has no clock. At 528 MHz and about one instruction a cycle
     pattern 1's eval would be about 27 ms; the report's `evalUs` and `updateUs` are the device's
     reading (0 in the rig).
+  * A one-time stall: the check runs in the first `live::update()` after boot with the switch On, or
+    when the switch is turned On. Pattern 1's `Runtime::eval` alone is about 14.35M instructions
+    (about 27 ms or more at 528 MHz), and the 4 cycles of both patterns add `update()` and `tick()` work
+    on top. The main loop stalls that once: audio (the interrupt) is unaffected, SD streaming may be
+    delayed that once. Not repeated until the next power-on or switching Off and On again.
+* The serial port in release builds (Task 7): `-DENABLE_DEV_CONSOLE` is on in the Tracker+ mods builds
+  (platforms/imx/makefile and core/makefile; not with `MT_NO_MODS`, so the plain-CE reference has none).
+  The port is still turned on only by `/.develop`; without it the USB descriptors are as before
+  (the serial interface is added only when `isSerialEnabled` is set, which only `/.develop` does).
+  Cost against Task 6's build: flash 3,324 B more (free 14,836,468 B to 14,833,144 B); DTCM 512 B
+  (free 4,736 B to 4,224 B, floor 4,096 B): the USB serial send buffer `s_currSendBuf`, which the
+  linker now keeps, and the ring's indices; SDRAM 4,224 B (the output ring `txBuffer` 4,096 B, the
+  line buffer 96 B and the firmware name 32 B, in `.noinit` EXTERNAL_RAM; free 357,592 B to 353,368 B).
+  The lockup recorder build (`MT_LOCKUP_RECORDER`) leaves the console out (makefiles): its own fault handlers
+  (BusFault and the others) would be replaced by the console's, and test_lockup_recorder failed that way; with
+  the console in it had 4,072 B of DTCM free, under the floor. live.cpp has a weak do-nothing `DevConsole_Printf` for it.
+  Start-up line: `live: selftest ok parts=1020520 stack=21864 events=77 sdram=1280K`, or
+  `live: selftest FAILED <reason>`: `stack overflow`, `pattern N: <the engine's text>` (cut to 56 B) or
+  `no notes queued`. The check's fake clock plays at most 4,096 blocks (0 for a cps not above 0).
 
 ## The stack on the PSP
 
@@ -80,6 +99,6 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
   block at 0x83e35c40; its copy of a pattern while a paste waits), then Copy Pattern's `job`, Acid
   Fill's `settingsBytes` and `mtFxItems`: a pending paste would be corrupted first. The linker picks
   the order, so another build can put something else there. The deepest engine stack measured is
-  21,736 B of the 32 KB (start-up pattern 1, its interrupts' 104-byte frames included), 11 KB short
+  21,864 B of the 32 KB (start-up pattern 1, its interrupts' 104-byte frames included), 11 KB short
   of the guard, so an overflow needs a pattern far deeper than the deepest known one, plus 4 KB.
   An MPU region on the guard would catch it at the first write; not done.

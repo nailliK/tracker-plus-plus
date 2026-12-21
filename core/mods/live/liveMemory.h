@@ -37,6 +37,7 @@ struct SelfTestReport
     uint32_t queryEvents;
     uint32_t evalUs;
     uint32_t updateUs;
+    char reason[56]; // why it failed, one line of plain text (empty when ok); the engine's own text for a rejected pattern
 };
 
 // The engine as one object (the host and the clock join it in later tasks).

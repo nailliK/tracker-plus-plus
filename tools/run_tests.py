@@ -127,8 +127,8 @@ def jobs_for(args, projects):
         Job("static init", e / "test_static_init.py", mods, inputs=[mods]),
         # Live mode: its memory block in SDRAM (placement new, taken from sample memory), the switch Off leaves it
         # alone; its own stack on the PSP (with the MT_LIVE_TEST_HOOKS image, when built) and the start-up check
-        Job("live", e / "test_live.py", mods, *([LIVETEST] if LIVETEST.exists() else []),
-            inputs=[mods, *([LIVETEST] if LIVETEST.exists() else [])]),
+        Job("live", e / "test_live.py", mods, *([LIVETEST] if LIVETEST.exists() else []), "--ref", ref,
+            inputs=[mods, ref, *([LIVETEST] if LIVETEST.exists() else [])]),
         # the unit's own start up to SDRAM's set-up, with all RAM junk: nothing may touch SDRAM before it
         # (the boot, play and simulator rigs all start this way too: machine.py's power-on mode)
         Job("power on", e / "test_power_on.py", mods, inputs=[mods]),

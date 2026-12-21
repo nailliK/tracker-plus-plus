@@ -31,17 +31,30 @@ selftest (Task 6): with Live mode On at power-on, the first main-loop pass runs 
   and switched On after boot: the next pass runs the check, counted in instructions (Runtime::eval,
   Runtime::update, Runtime::tick), the figures LIVE_PLAN.md's Cost gives.
 
-    python tools/emu/test_live.py <mods.axf> [livetest.axf]
+console (Task 7): the dev console's serial port is in release builds (still turned on only by /.develop), its
+  output ring is in SDRAM, and Live mode's start-up check writes one log line to it.
+  - DevConsole_RxBytes is in the mods image and not in the MT_NO_MODS reference image (plain CE).
+  - txBuffer is in the .noinit SDRAM region (EXTERNAL_RAM), not DTCM; DTCM keeps tools/mem_budget.py's floor.
+  - With Live mode On at power-on the console's text starts "live: selftest ok parts=<bytes> stack=<n> events=<n>
+    sdram=<MT_LIVE_SDRAM_KIB>K", the figures the report holds, whole line, nothing else of Live mode's.
+  - With Live mode Off the console holds no Live text.
+  - Test image: a stack overflow before the check gives "live: selftest FAILED stack overflow"; a pattern the
+    engine rejects gives "FAILED pattern 1: <the engine's text>" cut to one line; the report holds the same reason.
+  - The check's block count for the fake clock is clamped (0 for a cps that is 0, negative or NaN; at most 4,096).
+
+    python tools/emu/test_live.py <mods.axf> [livetest.axf] [--ref reference.axf]
 """
 from __future__ import annotations
 
+import re
 import struct
+import subprocess
 import sys
 import zlib
 from pathlib import Path
 
 from unicorn import UC_HOOK_BLOCK, UC_HOOK_CODE, UC_HOOK_MEM_WRITE
-from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_SP
+from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_S0, UC_ARM_REG_SP
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from boot_rig import STACK_CEILING, BootRig  # noqa: E402
@@ -53,7 +66,7 @@ SDRAM = (0x80000000, 0x84000000)
 PSYN_RAM_POOL_SIZE = 6 * 1024 * 1024
 GUARD, STACK = 4096, 32 * 1024
 MAGIC = 0x4C495645                # "LIVE"
-REPORT = "<IBBxxIIIII"            # SelfTestReport (liveMemory.h)
+REPORT = "<IBBxxIIIII56s"         # SelfTestReport (liveMemory.h)
 STACK_RESULT = {0: "ok", 1: "overflow", 2: "stopped"}
 BLOCKS = 300
 failures: list[str] = []
@@ -107,10 +120,16 @@ def boot(axf: Path, live_on: bool, blocks: int = BLOCKS):
 
 
 def main() -> int:
-    if len(sys.argv) not in (2, 3):
+    args = sys.argv[1:]
+    ref = None
+    if "--ref" in args:
+        i = args.index("--ref")
+        ref = Path(args[i + 1])
+        del args[i:i + 2]
+    if len(args) not in (1, 2):
         print(__doc__)
         return 2
-    axf = Path(sys.argv[1])
+    axf = Path(args[0])
 
     # -- memory --------------------------------------------------------------------------------
     r, writes, sym = boot(axf, live_on=False)
@@ -164,10 +183,11 @@ def main() -> int:
     check(not r.failures, f"no rig failures with it On ({r.failures[:1]})")
 
     selftest(axf, r, writes, sym)
-    if len(sys.argv) == 3:
-        stack(Path(sys.argv[2]))
+    if len(args) == 2:
+        stack(Path(args[1]))
     else:
         print("SKIP stack: no test image (MT_LIVE_TEST_HOOKS) given")
+    console(axf, Path(args[1]) if len(args) == 2 else None, ref)
 
     print(f"{len(failures)} failures")
     return 1 if failures else 0
@@ -177,8 +197,11 @@ def report(m) -> dict:
     """SelfTestReport, in Parts after the guard and the stack (kSizes gives its place)."""
     sizes = struct.unpack("<4I", m.read(m.addr("_ZN4mods4live6memory6kSizesE"), 16))
     at = m.addr("_ZN4mods4live6memory5blockE") + GUARD + STACK + sizes[3]
-    names = ("magic", "ok", "stackOverflow", "partsBytes", "stackHighWater", "queryEvents", "evalUs", "updateUs")
-    return dict(zip(names, struct.unpack(REPORT, m.read(at, struct.calcsize(REPORT)))))
+    names = ("magic", "ok", "stackOverflow", "partsBytes", "stackHighWater", "queryEvents", "evalUs", "updateUs",
+             "reason")
+    rep = dict(zip(names, struct.unpack(REPORT, m.read(at, struct.calcsize(REPORT)))))
+    rep["reason"] = rep["reason"].split(b"\0")[0].decode("ascii", "replace")
+    return rep
 
 
 def pattern_stacks(m) -> list[int]:
@@ -304,6 +327,118 @@ def stack(axf: Path) -> None:
     check(r.max_stack() == msp, f"the main stack's high-water mark unchanged by these calls ({msp} -> {r.max_stack()})")
     check(m.uc.reg_read(UC_ARM_REG_SP) == STACK_TOP - 0x100, "back on the MSP after the calls")
     check(not r.failures, f"no rig failures ({r.failures[:1]})")
+
+
+HDR = "live: selftest "
+
+
+def has_symbol(path: Path, name: str) -> bool:
+    """name is in the image's symbol table (nm, so a function that --gc-sections dropped is not)."""
+    from machine import Machine
+    return name in Machine(path).elf.symbols
+
+
+def console_text(m) -> str:
+    """What the dev console's ring holds: nothing reads it on the rig (no host on the serial port), so it is
+    from the first byte up to txHead."""
+    head = m.r32(m.addr("_ZN12_GLOBAL__N_16txHeadE"))
+    tail = m.r32(m.addr("_ZN12_GLOBAL__N_16txTailE"))
+    size = 4096
+    buf = m.read(m.addr("_ZN12_GLOBAL__N_18txBufferE"), size)
+    return bytes(buf[(tail + i) % size] for i in range(min(head - tail, size))).decode("ascii", "replace")
+
+
+def live_lines(text: str) -> list[str]:
+    return [ln for ln in text.split("\n") if ln.startswith("live:")]
+
+
+def console(axf: Path, livetest: Path | None, ref: Path | None) -> None:
+    from machine import Machine
+    # -- console: in the build, not in the reference ----------------------------------------------
+    syms = Machine(axf).elf.symbols
+    check("DevConsole_RxBytes" in syms, "DevConsole_RxBytes is in the mods image: the console is compiled in")
+    tx = syms.get("_ZN12_GLOBAL__N_18txBufferE")
+    check(tx is not None, "txBuffer is in the image")
+    if ref is not None:
+        check(not has_symbol(ref, "DevConsole_RxBytes"), "the MT_NO_MODS reference image has no console (plain CE)")
+    else:
+        print("SKIP reference: no --ref given")
+    if tx is None:
+        return
+    m = Machine(axf)
+    sec = next((n for n, (a, z) in m.elf.sections.items() if a <= tx.addr < a + z), "")
+    check(SDRAM[0] <= tx.addr and tx.addr + tx.size <= SDRAM[1] and sec.startswith(".noinit") and "RAM4" in sec,
+          f"txBuffer is {tx.size} B in the .noinit SDRAM region, EXTERNAL_RAM ({tx.addr:#010x}, {sec!r})")
+    budget = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve().parents[1] / "mem_budget.py"), str(axf)],
+                            capture_output=True, text=True)
+    row = next((ln for ln in budget.stdout.splitlines() if ln.startswith("DTCM")), "")
+    gap = re.findall(r"\d[\d,]*", row)
+    free = int(gap[1].replace(",", "")) if len(gap) > 1 else -1
+    check(budget.returncode == 0 and free >= 4096, f"DTCM free {free} B >= mem_budget's floor 4,096 ({row.strip()})")
+
+    # -- console: the start-up line -----------------------------------------------------------------
+    r, _w, _s = boot(axf, live_on=True, blocks=3)
+    rep = report(r.m)
+    text = console_text(r.m)
+    print("console (On at power-on):", repr(text))
+    lines = live_lines(text)
+    check(len(lines) == 1 and text.endswith("\n"), f"one whole Live line ({len(lines)})")
+    want = (f"{HDR}ok parts={rep['partsBytes']} stack={rep['stackHighWater']} events={rep['queryEvents']} "
+            f"sdram=1280K")
+    check(bool(lines) and lines[0] == want, f"the line is the report's figures: {lines[:1]} == {want!r}")
+    check(rep["reason"] == "", f"the report has no reason ({rep['reason']!r})")
+    r, _w, _s = boot(axf, live_on=False, blocks=3)
+    check(not live_lines(console_text(r.m)), "Live mode Off: no Live text on the console")
+    r.m.write(r.m.addr("_ZN4mods8defaultsE") + LIVE, b"\x01")
+    r.loop()
+    check(len(live_lines(console_text(r.m))) == 1, "switched On after boot: the check writes its line then")
+    r.loop()
+    r.loop()
+    check(len(live_lines(console_text(r.m))) == 1, "and only once")
+    check(not r.failures, f"no rig failures ({r.failures[:1]})")
+
+    if livetest is None:
+        print("SKIP console failure paths: no test image (MT_LIVE_TEST_HOOKS) given")
+        return
+    # -- console: the failure lines (test image) -----------------------------------------------------
+    r, _w, _s = boot(livetest, live_on=False, blocks=3)
+    m = r.m
+    res = STACK_RESULT.get(m.call(m.addr("_ZN4mods4live12testDeepCallEm"), 34, max_insns=20_000_000) & 0xFF, "?")
+    check(res == "overflow", f"the stack overflowed first ({res})")
+    m.write(m.addr("_ZN4mods8defaultsE") + LIVE, b"\x01")
+    r.loop()
+    lines = live_lines(console_text(m))
+    print("console (after an overflow):", lines)
+    check(lines == [HDR + "FAILED stack overflow"], f"overflow: {lines}")
+    rep = report(m)
+    check(rep["ok"] == 0 and rep["stackOverflow"] == 1 and rep["reason"] == "stack overflow", f"its report: {rep}")
+
+    r, _w, _s = boot(livetest, live_on=False, blocks=3)
+    m = r.m
+    m.write(m.addr("_ZN4mods4live14testBadPatternE"), b"\x01")
+    m.write(m.addr("_ZN4mods8defaultsE") + LIVE, b"\x01")
+    r.loop()
+    lines = live_lines(console_text(m))
+    print("console (a pattern the engine rejects):", lines)
+    ok = len(lines) == 1 and lines[0].startswith(HDR + "FAILED pattern 1: ") and len(lines[0]) > len(HDR + "FAILED pattern 1: ")
+    check(ok, f"rejected pattern: {lines}")
+    check(bool(lines) and len(lines[0]) <= 100 and "\n" not in lines[0], "the line fits on one line")
+    rep = report(m)
+    check(rep["ok"] == 0 and rep["stackOverflow"] == 0 and rep["reason"].startswith("pattern 1: "), f"its report: {rep}")
+    check(not r.failures, f"no rig failures ({r.failures[:1]})")
+
+    # -- the fake clock's block count ---------------------------------------------------------------
+    r, _w, _s = boot(livetest, live_on=False, blocks=3)
+    m = r.m
+    fn = m.addr("_ZN4mods4live10testBlocksEf")
+
+    def blocks(x: float) -> int:
+        m.uc.reg_write(UC_ARM_REG_S0, struct.unpack("<I", struct.pack("<f", x))[0])
+        return m.call(fn) & 0xFFFFFFFF
+
+    check(blocks(0.0) == 0 and blocks(-1.0) == 0 and blocks(float("nan")) == 0, "cps 0, negative or NaN: no blocks")
+    check(blocks(1e-30) == 4096 and blocks(1e-6) == 4096, f"cps near 0 is clamped to 4,096 ({blocks(1e-30)})")
+    check(abs(blocks(0.5625) - 4 / 0.5625 * 750000 / 17 / 128) <= 2, f"a normal cps is unchanged ({blocks(0.5625)})")
 
 
 if __name__ == "__main__":

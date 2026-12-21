@@ -44,9 +44,18 @@ void resetStack();
 // The start-up check (live.cpp): Parts made, the engine run on its stack with each self-test pattern.
 bool selfTest(SelfTestReport& out);
 
+// How many audio blocks the check plays on its fake clock for kCycles cycles at this tempo: 0 for a cps that
+// is not above 0 (or NaN), at most kMaxSelfTestBlocks, so a tiny cps can't make it run for ever.
+constexpr int kMaxSelfTestBlocks = 4096;
+int selfTestBlocks(float cps);
+
 #if defined(MT_LIVE_TEST_HOOKS)
 // Test image only (test_live.py): recurses depth times with 1 KB frames on Live mode's stack.
 StackResult testDeepCall(uint32_t depth);
+// Set to 1: the check evaluates a pattern the engine rejects in place of the first one.
+extern volatile uint8_t testBadPattern;
+// selfTestBlocks, for the rig (a float argument).
+int testBlocks(float cps);
 #endif
 
 } // namespace live

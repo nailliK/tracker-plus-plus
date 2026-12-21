@@ -154,9 +154,11 @@ Tracker+ and Tracker Mini (`PLATFORM_IMX`) can expose a USB serial port that car
 
 It is **off unless you ask for it twice**: the code is only compiled in with a build flag, and the port is only enumerated when the SD card is marked for development. A normal build on a normal card is unaffected.
 
+In this fork (Modular-Trackular) the Tracker+ mods build has the flag on by default (`platforms/imx/makefile` and `core/makefile` add `-DENABLE_DEV_CONSOLE` for `PRODUCT=PLUS` unless `CUSTOM_DEFINES` has `MT_NO_MODS`), so release builds carry the console and only `/.develop` on the card turns the port on. Without that file the USB device is the one CE's release builds present: the serial interface is added to the configuration descriptor only when `/.develop` set it. Builds with `MT_NO_MODS` and Tracker Mini stay as plain CE (Mini still takes the flag from `CUSTOM_DEFINES`). The output ring (`txBuffer`, 4 KB) is in SDRAM (`__NOINIT(EXTERNAL_RAM)`), as are the command line buffer and the pending firmware name; written only after `DevConsole_Init`, which runs after `SEMC_Init`.
+
 | Switch | Where | Effect |
 | :--- | :--- | :--- |
-| `ENABLE_DEV_CONSOLE` | Build flag | Compiles the console ([`platforms/imx/source/DevConsole.cpp`](../platforms/imx/source/DevConsole.cpp)) and its `SRAM_DTC` ring buffer ([`docs/memory_map.md`](memory_map.md#5-subsystem--asset-capacity-reference)). Without it the console is replaced by empty inline stubs. |
+| `ENABLE_DEV_CONSOLE` | Build flag | Compiles the console ([`platforms/imx/source/DevConsole.cpp`](../platforms/imx/source/DevConsole.cpp)) and its ring buffer, in SDRAM ([`docs/memory_map.md`](memory_map.md#5-subsystem--asset-capacity-reference)). On by default in this fork's Tracker+ mods builds. Without it the console is replaced by empty inline stubs. |
 | `ENABLE_LOG` | Build flag | Compiles the `LOG()` / `LOGF()` call sites ([`core/source/log.h`](../core/source/log.h)) at the normal `-O2` optimization level. `DEBUG=1` also enables them, but additionally switches to `-Og` and changes boot behavior. |
 | `/.develop` | Empty file in the SD card root | Develop mode (`interfaceGlobals.devMode`). With `ENABLE_DEV_CONSOLE`, the firmware adds the serial port to its USB configuration shortly after boot. Also shows the diagnostics on the Config screen. |
 

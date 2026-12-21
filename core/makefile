@@ -92,6 +92,16 @@ ifeq ($(PRODUCT), MINI)
 DEFINES+=-DTRACKER_MINI
 else ifeq ($(PRODUCT), ORIGINAL)
 else ifeq ($(PRODUCT), PLUS)
+# MT: the dev console's serial port is in mods builds (Tracker.cpp and mtActions.cpp read this; the same line is
+# in platforms/imx/makefile, which compiles DevConsole.cpp). Still turned on only by /.develop.
+ifeq ($(PLATFORM), IMX)
+ifeq ($(findstring MT_NO_MODS,$(CUSTOM_DEFINES)),)
+ifeq ($(findstring MT_LOCKUP_RECORDER,$(CUSTOM_DEFINES)),)
+# (the lockup recorder build has its own fault handlers, which the console's would replace)
+DEFINES += -DENABLE_DEV_CONSOLE
+endif
+endif
+endif
 else 
 $(error Invalid PRODUCT value $(PRODUCT))
 endif

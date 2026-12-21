@@ -6,6 +6,7 @@
 #include "TimeControl.h"
 #include "config.h"
 #include "fsl_common.h"
+#include <cr_section_macros.h>
 
 #include <cstdio>
 #include <cstring>
@@ -47,7 +48,9 @@ enum class PendingAction
     kReboot,
 };
 
-uint8_t txBuffer[kTxBufferSize];
+// MT: in SDRAM, not DTCM (4 KB of the free DTCM). Raw bytes: SDRAM works only after main's SEMC_Init, and
+// nothing writes this ring before DevConsole_Init (after it); head and tail stay in DTCM and start at 0.
+__NOINIT(EXTERNAL_RAM) uint8_t txBuffer[kTxBufferSize];
 // Free-running indices: head is advanced by writers under an interrupt lock,
 // tail only by the single reader in the main loop.
 volatile uint32_t txHead = 0;
@@ -55,7 +58,7 @@ volatile uint32_t txTail = 0;
 volatile uint32_t txDroppedBytes = 0;
 volatile uint8_t txLastByte = '\n';
 
-char lineBuffer[kLineBufferSize];
+__NOINIT(EXTERNAL_RAM) char lineBuffer[kLineBufferSize]; // MT: SDRAM too (written before read, after DevConsole_Init)
 size_t lineLength = 0;
 bool lineOverflow = false;
 
@@ -81,7 +84,7 @@ bool faulted = false;
 PlatformImpl* devPlatform = nullptr;
 PendingAction pendingAction = PendingAction::kNone;
 uint32_t pendingSinceMs = 0;
-char pendingFirmwareName[kMaxFirmwareNameLength + 1];
+__NOINIT(EXTERNAL_RAM) char pendingFirmwareName[kMaxFirmwareNameLength + 1]; // MT: SDRAM, set before use
 
 void pushLocked(const uint8_t* data, size_t length)
 {
