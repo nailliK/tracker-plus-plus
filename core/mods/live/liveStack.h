@@ -1,0 +1,57 @@
+// Modular-Trackular mods. SPDX-License-Identifier: GPL-3.0-or-later WITH additional permissions
+// (see core/mods/live/engine/ADDITIONAL-PERMISSION)
+//
+// Live mode's own stack: every engine call from the main loop runs on 32 KB in SDRAM (liveMemory.h's
+// block), switched with the process stack pointer (PSP). Interrupts keep using the main stack (MSP):
+// the CPU stacks an interrupt's frame (up to 104 B with the FPU's) on the PSP, then runs the handler
+// on the MSP. Below the stack lies a 4 KB guard; it and the stack are painted with 0xA5 at first use
+// and the guard is checked after each call. A touched guard stops the engine for good: the call
+// returns overflow, and every later one stopped, without running anything.
+
+#ifndef MODS_LIVE_LIVESTACK_H_
+#define MODS_LIVE_LIVESTACK_H_
+
+#include "modsBuild.h"
+
+#if MT_HAS_LIVE && !defined(MT_HOST_TEST)
+
+#include <cstddef>
+#include <cstdint>
+
+#include "liveMemory.h"
+
+namespace mods
+{
+namespace live
+{
+
+enum class StackResult : uint8_t
+{
+    ok,
+    overflow, // the guard was written: the engine is stopped from now on
+    stopped,  // an earlier call overflowed: fn was not called
+};
+
+// Main loop only (never from an interrupt, never nested): fn(arg) on Live mode's stack.
+StackResult callOnStack(void (*fn)(void*), void* arg);
+
+// Bytes of the 32 KB stack ever written (the paint scanned up from the bottom); 0 before the first call.
+size_t stackHighWater();
+
+// Boot: forgets the paint and a stop (DTCM only).
+void resetStack();
+
+// The start-up check (live.cpp): Parts made, the engine run on its stack with each self-test pattern.
+bool selfTest(SelfTestReport& out);
+
+#if defined(MT_LIVE_TEST_HOOKS)
+// Test image only (test_live.py): recurses depth times with 1 KB frames on Live mode's stack.
+StackResult testDeepCall(uint32_t depth);
+#endif
+
+} // namespace live
+} // namespace mods
+
+#endif // MT_HAS_LIVE && !MT_HOST_TEST
+
+#endif /* MODS_LIVE_LIVESTACK_H_ */

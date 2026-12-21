@@ -25,10 +25,16 @@ constexpr uint8_t kRecordVersion = 0;
 
 // Boot, before mods.cfg is read. Touches no SDRAM: the engine is made later, in the main loop, by
 // memory::construct() (liveMemory.h).
+// Zeroes the mod's DTCM state only.
+// update(): main loop, from mods::update() while the switch is On. For now it runs the engine's
+// start-up check once (liveStack.h's selfTest): in the first pass after boot with the switch On, or
+// the first after it is turned On.
 #if defined(MT_HOST_TEST)
 inline void init() {} // the host tests have no engine
+inline void update() {}
 #else
 void init();
+void update();
 #endif
 
 } // namespace live

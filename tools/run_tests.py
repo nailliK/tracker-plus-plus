@@ -35,6 +35,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EMU = ROOT / "tools" / "emu"
+LIVETEST = ROOT / "build" / "emu" / "TrackerPlus_MT_livetest.axf"   # MT_LIVE_TEST_HOOKS: test_live.py's stack section
 sys.path.insert(0, str(EMU))
 import cpu_limit  # noqa: E402
 CACHE = ROOT / "build" / "test_cache.json"
@@ -124,8 +125,10 @@ def jobs_for(args, projects):
         Job("step0", e / "test_step0.py", mods, inputs=[mods]),
         # no static constructor may touch SDRAM, and no data or bss section may be in it
         Job("static init", e / "test_static_init.py", mods, inputs=[mods]),
-        # Live mode: its memory block in SDRAM (placement new, taken from sample memory), the switch Off leaves it alone
-        Job("live", e / "test_live.py", mods, inputs=[mods]),
+        # Live mode: its memory block in SDRAM (placement new, taken from sample memory), the switch Off leaves it
+        # alone; its own stack on the PSP (with the MT_LIVE_TEST_HOOKS image, when built) and the start-up check
+        Job("live", e / "test_live.py", mods, *([LIVETEST] if LIVETEST.exists() else []),
+            inputs=[mods, *([LIVETEST] if LIVETEST.exists() else [])]),
         # the unit's own start up to SDRAM's set-up, with all RAM junk: nothing may touch SDRAM before it
         # (the boot, play and simulator rigs all start this way too: machine.py's power-on mode)
         Job("power on", e / "test_power_on.py", mods, inputs=[mods]),

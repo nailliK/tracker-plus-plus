@@ -7,14 +7,30 @@ memory (Task 5): the engine's memory is one raw block in SDRAM, taken from sampl
   - mods::live::memory::block is in SDRAM, in the .noinit region (EXTERNAL_RAM), not in a data or bss
     section, and nothing before main touches SDRAM (the boot rig's power-on mode stops a run that does).
   - sizeof(Parts) + the 4 KB guard + the 32 KB stack fit in the block, and the block is at most 2 MB.
-  - SAMPLE_MEMORY_SIZE is the baseline's minus the block. The baseline is the mods build's formula
-    without Live mode, ((60 * 1024 - 64 - 96 - 32 - 1024) * 1024) - 6 MiB, which is what the build
-    without MT_HAS_LIVE has (core/source/mtStructs.h).
-  - Live mode Off in Mods/mods.cfg (and nothing calling construct() yet, whatever the switch): after
-    boot and 300 blocks not one byte of the block was written, and its switch (what mods::liveOn() reads, an
-    inline read) is Off. With it On, it reads On and the boot is as clean.
+  - The engine's own buffers (arena, control pool, parameter stack, checker) are in SDRAM's .noinit too.
+  - SAMPLE_MEMORY_SIZE is the baseline's minus the block and those buffers (rounded up to 64 KB), at most
+    2 MB. The baseline is the mods build's formula without Live mode, ((60 * 1024 - 64 - 96 - 32 - 1024) *
+    1024) - 6 MiB, which is what the build without MT_HAS_LIVE has (core/source/mtStructs.h).
+  - Live mode Off in Mods/mods.cfg: after boot and 300 blocks not one byte of the block was written, and
+    its switch (what mods::liveOn() reads, an inline read) is Off. With it On, it reads On, and only the
+    start-up check (selftest, below) writes the block.
 
-    python tools/emu/test_live.py <mods.axf>
+stack (Task 6, the test image only: MT_LIVE_TEST_HOOKS): Live mode's own 32 KB stack on the PSP.
+  - mods::live::testDeepCall(depth) recurses depth times with 1 KB frames through callOnStack: 20 is ok
+    and its high-water mark is 20 to 32 KB; 34 runs into the guard and returns overflow (caught, not
+    hung); after that a call returns stopped without running.
+  - The main stack's high-water mark is the boot's: the calls don't use the MSP beyond a few words.
+  - With the audio interrupt fired inside the call (the boot rig's preempt, modelling the CPU: its frame
+    on the PSP, the handler on the MSP), the handler runs on the main stack and the call finishes ok.
+
+selftest (Task 6): with Live mode On at power-on, the first main-loop pass runs the engine's start-up
+  check: Parts made in the block, both tl::kSelfTestPatterns evaluated and played 4 cycles on the PSP.
+  The report (magic "LIVE", ok, no overflow, notes queued, high-water mark under 32 KB) is read from
+  Parts, and the main stack's high-water mark stays under the boot rig's ceiling. Then Off at power-on
+  and switched On after boot: the next pass runs the check, counted in instructions (Runtime::eval,
+  Runtime::update, Runtime::tick), the figures LIVE_PLAN.md's Cost gives.
+
+    python tools/emu/test_live.py <mods.axf> [livetest.axf]
 """
 from __future__ import annotations
 
@@ -23,16 +39,21 @@ import sys
 import zlib
 from pathlib import Path
 
-from unicorn import UC_HOOK_MEM_WRITE
+from unicorn import UC_HOOK_BLOCK, UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_SP
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from boot_rig import BootRig  # noqa: E402
+from boot_rig import STACK_CEILING, BootRig  # noqa: E402
+from machine import STACK_TOP  # noqa: E402
 
 LIVE = 21                       # mods::Mod::live
 MOD_COUNT = 22                  # Mod::kCount
 SDRAM = (0x80000000, 0x84000000)
 PSYN_RAM_POOL_SIZE = 6 * 1024 * 1024
 GUARD, STACK = 4096, 32 * 1024
+MAGIC = 0x4C495645                # "LIVE"
+REPORT = "<IBBxxIIIII"            # SelfTestReport (liveMemory.h)
+STACK_RESULT = {0: "ok", 1: "overflow", 2: "stopped"}
 BLOCKS = 300
 failures: list[str] = []
 
@@ -55,7 +76,7 @@ def baseline_sample_memory_size() -> int:
     return ((60 * 1024 - 64 - 96 - 32 - 1024) * 1024) - PSYN_RAM_POOL_SIZE
 
 
-def boot(axf: Path, live_on: bool):
+def boot(axf: Path, live_on: bool, blocks: int = BLOCKS):
     """Power-on start with Mods/mods.cfg on the card, then boot and BLOCKS audio blocks, with every write to
     the block counted (the hook is on from the first instruction, ResetISR's constructors included)."""
     writes: list[int] = []
@@ -76,7 +97,7 @@ def boot(axf: Path, live_on: bool):
     r.sd.dirs.add("Mods")
     r.sd.files["Mods/mods.cfg"] = mods_cfg(live_on)
     r.boot()
-    for _ in range(BLOCKS):
+    for _ in range(blocks):
         r.loop()
         r.interrupt()
     if sym and bytes(r.m.read(sym.addr, sym.size)) != before:
@@ -85,7 +106,7 @@ def boot(axf: Path, live_on: bool):
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         print(__doc__)
         return 2
     axf = Path(sys.argv[1])
@@ -113,8 +134,21 @@ def main() -> int:
     check(block % (64 * 1024) == 0, "the block is a whole number of 64 KB")
     check(parts + GUARD + STACK + 64 * 1024 > block, "the block is no more than 64 KB over what it needs")
 
-    check(sample == baseline_sample_memory_size() - block,
-          f"SAMPLE_MEMORY_SIZE is the baseline's {baseline_sample_memory_size()} minus the block ({sample})")
+    # the engine's own buffers (core/makefile's TC_ENGINE_ARENA_ATTR, TC_CHECKER_ATTR): in SDRAM's .noinit too
+    engine = [y for n, y in m.elf.symbols.items() if n.startswith("_ZN2tc") and y.size and SDRAM[0] <= y.addr < SDRAM[1]]
+    buffers = sum(y.size for y in engine)
+    rounded = -(-buffers // (64 * 1024)) * 64 * 1024
+    print(f"engine buffers in SDRAM: {buffers} B ({', '.join(sorted(y.name for y in engine))}), {rounded // 1024} KiB")
+    check(len(engine) == 4, f"the arena, control pool, parameter stack and checker are in SDRAM ({len(engine)})")
+    for y in engine:
+        sec = next((n for n, (a, z) in m.elf.sections.items() if a <= y.addr < a + z), "")
+        check(sec.startswith(".noinit") and "RAM4" in sec, f"{y.name} is in the .noinit SDRAM region ({sec!r})")
+    dtcm = [n for n, y in m.elf.symbols.items() if n in ("_ZN2tcL9gArenaRawE", "_ZN2tcL8gCtlPoolE") and y.addr < SDRAM[0]]
+    check(not dtcm, f"none of them in DTCM ({dtcm})")
+    taken = baseline_sample_memory_size() - sample
+    check(taken == block + rounded, f"SAMPLE_MEMORY_SIZE is the baseline's {baseline_sample_memory_size()} minus the "
+          f"block and the engine's buffers rounded up to 64 KB ({sample}: {taken // 1024} KiB taken)")
+    check(taken <= 2 * 1024 * 1024, f"Live mode takes at most 2 MB of sample memory ({taken})")
 
     live = m.r8(m.addr("_ZN4mods8defaultsE") + LIVE)
     check(live == 0, "Live mode Off in mods.cfg: its switch reads Off")
@@ -122,13 +156,151 @@ def main() -> int:
           f"({len(writes)} writes, first {writes[:1] and hex(writes[0])})")
     check(not r.failures, f"no rig failures ({r.failures[:1]})")
 
-    r, writes, sym = boot(axf, live_on=True)
+    r, writes, sym = boot(axf, live_on=True, blocks=3)
     check(r.m.r8(r.m.addr("_ZN4mods8defaultsE") + LIVE) == 1, "Live mode On in mods.cfg: its switch reads On (mods::liveOn())")
-    check(not writes, f"switch On, nothing calls construct() yet: the block is untouched ({len(writes)} writes)")
     check(not r.failures, f"no rig failures with it On ({r.failures[:1]})")
+
+    selftest(axf, r, writes, sym)
+    if len(sys.argv) == 3:
+        stack(Path(sys.argv[2]))
+    else:
+        print("SKIP stack: no test image (MT_LIVE_TEST_HOOKS) given")
 
     print(f"{len(failures)} failures")
     return 1 if failures else 0
+
+
+def report(m) -> dict:
+    """SelfTestReport, in Parts after the guard and the stack (kSizes gives its place)."""
+    sizes = struct.unpack("<4I", m.read(m.addr("_ZN4mods4live6memory6kSizesE"), 16))
+    at = m.addr("_ZN4mods4live6memory5blockE") + GUARD + STACK + sizes[3]
+    names = ("magic", "ok", "stackOverflow", "partsBytes", "stackHighWater", "queryEvents", "evalUs", "updateUs")
+    return dict(zip(names, struct.unpack(REPORT, m.read(at, struct.calcsize(REPORT)))))
+
+
+def pattern_stacks(m) -> list[int]:
+    return list(struct.unpack("<2I", m.read(m.addr("_ZN4mods4live13selfTestStackE"), 8)))
+
+
+def selftest(axf: Path, r, writes, sym) -> None:
+    # -- selftest: On at power-on -------------------------------------------------------------
+    m = r.m
+    rep = report(m)
+    print("report (On at power-on):", rep, "per pattern stack", pattern_stacks(m))
+    check(rep["magic"] == MAGIC, f"the start-up check ran in the first passes: magic {rep['magic']:#x}")
+    check(rep["ok"] == 1 and rep["stackOverflow"] == 0, "both start-up patterns evaluated and played, no overflow")
+    check(rep["queryEvents"] > 0, f"the patterns queued notes ({rep['queryEvents']})")
+    check(0 < rep["stackHighWater"] < STACK, f"its stack's high-water mark is under 32 KB ({rep['stackHighWater']})")
+    check(rep["partsBytes"] == struct.unpack("<I", m.read(m.addr("_ZN4mods4live6memory6kSizesE"), 4))[0],
+          "the report's partsBytes is sizeof(Parts)")
+    check(any(w >= 0 for w in writes), f"switch On: the check wrote the block ({len(writes)} writes)")
+    check(r.max_stack() <= STACK_CEILING, f"main stack {r.max_stack()} B <= the boot rig's ceiling {STACK_CEILING} B")
+
+    # -- selftest: Off at power-on, switched On after boot, counted in instructions ---------------
+    r, writes, sym = boot(axf, live_on=False, blocks=3)
+    m = r.m
+    check(not writes, "Off: three passes after boot wrote nothing in the block")
+    counts = count_engine(m)
+    m.write(m.addr("_ZN4mods8defaultsE") + LIVE, b"\x01")       # the switch turned On in Config
+    r.loop()
+    rep = report(m)
+    print("report (switched On after boot):", rep, "per pattern stack", pattern_stacks(m))
+    check(rep["magic"] == MAGIC and rep["ok"] == 1, "switched On after boot: the next pass ran the check, ok")
+    for name, c in counts.items():
+        print(f"instructions {name}: calls {c['calls']}, max {c['max']:,}, each {c['each'][:4]}")
+    check(len(counts["eval"]["each"]) == 2, f"Runtime::eval ran once for each pattern ({counts['eval']['each']})")
+    check(r.max_stack() <= STACK_CEILING, f"main stack {r.max_stack()} B <= {STACK_CEILING} B")
+    check(not r.failures, f"no rig failures ({r.failures[:1]})")
+
+
+def thumb_count(m, address: int, size: int, cache: dict) -> int:
+    """Instructions in a Thumb block: a halfword whose top five bits are 11101, 11110 or 11111 starts a
+    32-bit instruction."""
+    n = cache.get((address, size))
+    if n is None:
+        code = m.uc.mem_read(address, size)
+        n, i = 0, 0
+        while i + 1 < size:
+            hw = code[i] | code[i + 1] << 8
+            i += 4 if (hw >> 11) in (0b11101, 0b11110, 0b11111) else 2
+            n += 1
+        cache[(address, size)] = n
+    return n
+
+
+def count_engine(m) -> dict:
+    """Instructions inside each call of Runtime::eval, update and tick (and everything they call), from
+    here on: a code hook at each entry notes its return address, a block hook counts until it comes back."""
+    funcs = {"eval": "_ZN2tl7Runtime4evalEPKci", "update": "_ZN2tl7Runtime6updateEv", "tick": "_ZN2tl7Runtime4tickEv"}
+    counts = {k: {"calls": 0, "max": 0, "each": []} for k in funcs}
+    state = {"name": None, "ret": 0, "n": 0}
+    cache: dict = {}
+
+    def enter(uc, address, size, name):
+        if state["name"] is None:
+            state.update(name=name, ret=uc.reg_read(UC_ARM_REG_LR) & ~1, n=0)
+
+    def block(uc, address, size, user):
+        if state["name"] is None:
+            return
+        if address == state["ret"]:
+            c = counts[state["name"]]
+            c["calls"] += 1
+            c["max"] = max(c["max"], state["n"])
+            c["each"].append(state["n"])
+            state["name"] = None
+            return
+        state["n"] += thumb_count(m, address, size, cache)
+
+    for name, sym in funcs.items():
+        a = m.addr(sym) & ~1
+        m.uc.hook_add(UC_HOOK_CODE, enter, name, begin=a, end=a)
+    m.uc.hook_add(UC_HOOK_BLOCK, block)
+    return counts
+
+
+def stack(axf: Path) -> None:
+    # -- stack (the test image) ---------------------------------------------------------------
+    r, _writes, sym = boot(axf, live_on=False, blocks=3)
+    m = r.m
+    deep = m.addr("_ZN4mods4live12testDeepCallEm")
+    high = m.addr("_ZN4mods4live14stackHighWaterEv")
+
+    def call(depth: int) -> str:
+        return STACK_RESULT.get(m.call(deep, depth, max_insns=20_000_000) & 0xFF, "?")
+
+    msp = r.max_stack()
+    res = call(20)
+    hw = m.call(high)
+    check(res == "ok" and 20_000 <= hw <= STACK, f"depth 20: {res}, high-water mark {hw} B (20,000 to 32,768)")
+    check(r.max_stack() == msp, f"the main stack's high-water mark is the boot's ({msp} -> {r.max_stack()})")
+
+    # the audio interrupt fired inside the call: its frame on the PSP, the handler on the MSP
+    lo, hi = m.stack_bounds()
+    sps = []
+    isr = m.addr("_ZN11TrackerImpl18updateAudioBuffersEPvS0_i") & ~1
+    h = m.uc.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: sps.append(uc.reg_read(UC_ARM_REG_SP)), begin=isr, end=isr)
+    r.psp_frames = []
+    fired = r.call_preempted(deep, (20,), 2_000, 6_000)
+    m.uc.hook_del(h)
+    res = STACK_RESULT.get(r.preempt_last & 0xFF, "?")
+    block = (sym.addr, sym.addr + GUARD + STACK)
+    check(res == "ok" and fired > 0, f"preempted: the call finished ok with {fired} interrupts inside it")
+    # (those that fire before the switch, or after it, stack theirs on the MSP as before)
+    check(len(r.psp_frames) >= 5 and all(block[0] + GUARD <= f < block[1] for f in r.psp_frames),
+          f"the interrupts taken inside fn stacked their frames on Live mode's stack ({len(r.psp_frames)} of {fired})")
+    check(sps and all(lo <= sp < hi for sp in sps), f"the handler ran on the main stack each time "
+          f"({[hex(x) for x in sps[:3]]}, MSP {lo:#x}..{hi:#x})")
+    check(r.max_stack() <= STACK_CEILING, f"main stack {r.max_stack()} B <= {STACK_CEILING} B with the interrupts")
+
+    msp = r.max_stack()
+    res = call(34)
+    check(res == "overflow", f"depth 34 runs into the guard: {res} (caught, not hung)")
+    res = call(1)
+    check(res == "stopped", f"then depth 1: {res} (never runs again)")
+    check(r.max_stack() == msp, f"the main stack's high-water mark unchanged by these calls ({msp} -> {r.max_stack()})")
+    check(m.uc.reg_read(UC_ARM_REG_SP) == STACK_TOP - 0x100, "back on the MSP after the calls")
+    check(not r.failures, f"no rig failures ({r.failures[:1]})")
 
 
 if __name__ == "__main__":

@@ -25,7 +25,7 @@ namespace mods
 namespace live
 {
 
-// What the firmware found when it evaluated the self-test patterns at start-up (Task 6 fills it).
+// What the firmware found when it evaluated the self-test patterns at start-up (liveStack.cpp's selfTest).
 // The values the host and the console read back; magic is 0x4C495645 ("LIVE") once written.
 struct SelfTestReport
 {
@@ -65,12 +65,13 @@ uint8_t* stackBase();
 uint8_t* stackTop();
 
 // What the build holds, for the rig to read in the image (flash): sizeof(Parts), the block's length,
-// SAMPLE_MEMORY_SIZE as this build has it.
+// SAMPLE_MEMORY_SIZE as this build has it, and where the report is in Parts.
 struct Sizes
 {
     uint32_t partsBytes;
     uint32_t blockBytes;
     uint32_t sampleMemoryBytes;
+    uint32_t reportOffset;
 };
 extern const Sizes kSizes;
 

@@ -14,6 +14,7 @@
 
 #include "colorsong.h"
 #include "copypattern.h"
+#include "live/live.h"
 #include "lockupRecorder.h"
 #include "masterfx.h"
 #include "masterfx/masterfxPlugins.h"
@@ -260,6 +261,12 @@ void update()
 #endif
 #if MT_HAS_ACIDFILL
     acidfill::update(lentNow); // the preview's rewrite
+#endif
+#if MT_HAS_LIVE
+    if (liveOn())
+    {
+        live::update(); // the engine on its own stack; needs no card
+    }
 #endif
     if (lentNow)
     {

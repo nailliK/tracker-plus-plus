@@ -17,7 +17,9 @@ import sys
 from pathlib import Path
 
 from unicorn import UcError
-from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_BASEPRI, UC_ARM_REG_PC, UC_ARM_REG_PRIMASK, UC_ARM_REG_R0, UC_ARM_REG_SP
+from unicorn.arm_const import (UC_ARM_REG_BASEPRI, UC_ARM_REG_CONTROL, UC_ARM_REG_LR, UC_ARM_REG_MSP, UC_ARM_REG_PC,
+                               UC_ARM_REG_PRIMASK, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
+                               UC_ARM_REG_R12, UC_ARM_REG_SP, UC_ARM_REG_XPSR)
 
 sys.path.insert(0, str(Path(__file__).parent))
 from machine import SCRATCH, STACK_TOP, STUB_RET  # noqa: E402
@@ -39,6 +41,8 @@ class BootRig(SoundRig):
     masked = 0
     in_interrupt = False
     interrupt_allocs = 0
+    psp_frames: list = []        # where each interrupt taken on the PSP stacked its frame (take_interrupt)
+    preempt_last = 0
 
     def _fake_timer(self):
         """Timer's real slots: millis, micros, delay, clockCycles, clockCyclesPerUs, then the MIDI clock."""
@@ -207,11 +211,17 @@ class BootRig(SoundRig):
     def loop_preempted(self, shortest, longest):
         """A main loop with the audio interrupt firing in the middle of it, every shortest to longest
         instructions, on the same stack as a device takes it. Returns how many fired."""
+        return self.call_preempted(self.m.addr("_ZN11TrackerImpl6updateEv"), (self.tracker,), shortest, longest)
+
+    def call_preempted(self, func, args, shortest, longest, stack=STACK_TOP - 0x100):
+        """func(*args) from the main loop, with the audio interrupt firing every shortest to longest
+        instructions. Returns how many fired (self.preempt_last: the last return value, r0)."""
         m, uc = self.m, self.m.uc
-        uc.reg_write(UC_ARM_REG_R0, self.tracker)
-        uc.reg_write(UC_ARM_REG_SP, STACK_TOP - 0x100)
+        for reg, v in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3), args):
+            uc.reg_write(reg, v & 0xFFFFFFFF)
+        uc.reg_write(UC_ARM_REG_SP, stack)
         uc.reg_write(UC_ARM_REG_LR, STUB_RET | 1)
-        pc = m.addr("_ZN11TrackerImpl6updateEv") | 1
+        pc = func | 1
         fired = 0
         while True:
             try:
@@ -220,6 +230,7 @@ class BootRig(SoundRig):
                 raise RuntimeError(f"emulation stopped at pc={uc.reg_read(UC_ARM_REG_PC):#010x}: {e}") from e
             now = uc.reg_read(UC_ARM_REG_PC)
             if now == STUB_RET:
+                self.preempt_last = uc.reg_read(UC_ARM_REG_R0)
                 return fired
             pc = now | 1
             # A device takes it only when the firmware lets it: AudioNoInterrupts masks it in the NVIC,
@@ -227,11 +238,30 @@ class BootRig(SoundRig):
             if self.audio_masked or uc.reg_read(UC_ARM_REG_PRIMASK) or uc.reg_read(UC_ARM_REG_BASEPRI):
                 self.masked += 1
                 continue
-            state = uc.context_save()
-            # the frame the CPU stacks, with the FP registers, and 8-byte aligned
-            self.interrupt(stack=(uc.reg_read(UC_ARM_REG_SP) - 0x68) & ~7)
-            uc.context_restore(state)
+            self.take_interrupt()
             fired += 1
+
+    def take_interrupt(self):
+        """The audio interrupt where the main loop stands, as the CPU takes one: the frame (104 B, with the
+        FP registers, 8-byte aligned) goes on the stack the thread is using, which is the process stack
+        (PSP) while CONTROL.SPSEL is set (Live mode's own stack, liveStack.cpp), and the handler always
+        runs on the main stack (MSP). The frame's bytes are written, as the hardware writes them, so a
+        frame pushed into Live mode's guard shows. Then everything is as before, as after the return."""
+        uc = self.m.uc
+        state = uc.context_save()
+        control = uc.reg_read(UC_ARM_REG_CONTROL)
+        thread_sp = uc.reg_read(UC_ARM_REG_SP)
+        frame = (thread_sp - 0x68) & ~7
+        regs = [uc.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
+                                         UC_ARM_REG_R12, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_XPSR)]
+        self.m.write(frame, struct.pack("<8I", *[v & 0xFFFFFFFF for v in regs]) + bytes(0x68 - 32))
+        if control & 2:
+            self.psp_frames.append(frame)
+            uc.reg_write(UC_ARM_REG_CONTROL, control & ~2)      # handler mode: always the MSP
+            self.interrupt(stack=uc.reg_read(UC_ARM_REG_MSP) & ~7)
+        else:
+            self.interrupt(stack=frame)
+        uc.context_restore(state)
 
     def max_stack(self):
         """The stack's high-water mark since the reset: ResetISR filled it with the watermark (machine.py's
