@@ -10,6 +10,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "DevConsoleLivePort.h" // MT: Live mode shares the port
+
 #ifdef ENABLE_DEV_CONSOLE
 
 #ifdef __cplusplus
@@ -27,6 +29,11 @@ extern "C"
     // For the USB CDC task, main loop only.
     size_t DevConsole_TxRead(uint8_t* destination, size_t maxLength);
     void DevConsole_RxBytes(const uint8_t* data, size_t length);
+
+    // MT: for Live mode (DevConsoleLivePort.h). Without it they do nothing, and RxReady is always true.
+    bool DevConsole_RxReady(void);        // CDC task: room for the packet that waits
+    void DevConsole_HostOpen(bool open);  // USB interrupt: a program on the computer opened or closed the port
+    void DevConsole_UsbLeaving(void);     // main loop: the USB device goes away next
 
 #ifdef __cplusplus
 }

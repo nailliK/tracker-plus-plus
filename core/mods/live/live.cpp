@@ -12,6 +12,7 @@
 #include "interruptsControl.h"
 #include "liveClock.h"
 #include "liveMemory.h"
+#include "livePort.h"
 #include "liveStack.h"
 #include "mtSequencer.h"
 
@@ -60,10 +61,11 @@ void init()
     gState = State::off;
     gSilenceSong = false;
     resetClock();
+    port::init();
 #if defined(MT_LIVE_TEST_HOOKS)
     // The test image's hooks, which only the rig calls: their addresses keep them past --gc-sections.
     asm volatile("" : : "r"(&testDeepCall), "r"(&stackHighWater), "r"(&testBlocks), "r"(&testBadPattern),
-                 "r"(&testDeepUpdate), "r"(&testReceive), "r"(&testSend), "r"(&lastUpdateUs));
+                 "r"(&testDeepUpdate), "r"(&testReceive), "r"(&testSend), "r"(&lastUpdateUs), "r"(&port::hostConnected));
 #endif
 }
 
@@ -91,6 +93,7 @@ void resetSongSteps()
 // Live mode stops until the next power-on. The engine's state can't be trusted: the host stops the notes.
 void fail()
 {
+    port::serverFailed(gState == State::on);
     gState = State::failed;
     if (Parts* parts = memory::parts())
     {
@@ -177,6 +180,7 @@ void pass(void* arg)
         p.server.tracksChanged(job.tracks, job.voiceTotal);
         p.server.libraryChanged();
     }
+    port::receive(); // first: a reply goes out before its events
     tellTransport(p.server, job.clock);
     if (job.clock.overload && p.runtime.nowMs() - p.overloadToldMs >= kOverloadEveryMs)
     {
@@ -186,6 +190,7 @@ void pass(void* arg)
     p.host.pollFinished(p.runtime);
     p.host.warnIgnored(p.server, p.runtime.nowMs());
     p.runtime.update(microsNow, kUpdateBudgetUs);
+    port::send();
 #if defined(MT_LIVE_TEST_HOOKS)
     if (const uint8_t depth = testDeepUpdate)
     {
@@ -261,8 +266,21 @@ void noteTime(UpdateTimes& t, uint32_t now, uint32_t us)
 
 } // namespace
 
+bool wantsUpdate()
+{
+    return liveOn() || port::finishing();
+}
+
 void update()
 {
+    if (!liveOn())
+    {
+        if (port::finishing())
+        {
+            run([](void*) { port::finish(); }, nullptr);
+        }
+        return;
+    }
     if (!prepare())
     {
         return;
@@ -282,6 +300,7 @@ void update()
         const uint32_t now = microsNow();
         noteTime(job.parts->times, now, now - started);
     }
+    port::afterPass();
 }
 
 bool setLive(bool on)

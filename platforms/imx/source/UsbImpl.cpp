@@ -1,5 +1,8 @@
 #include <UsbImpl.h>
 #include "UsbDebugLog.h"
+#ifdef ENABLE_DEV_CONSOLE // MT: Live mode's editor lets go of the port
+#include "DevConsole.h"
+#endif
 
 extern "C" void USB_Init();
 extern "C" void USB_Task();
@@ -14,6 +17,9 @@ void UsbImpl::init()
 void UsbImpl::reset(void)
 {
     UsbDebugLog_Printf("USB_IMPL reset requested\n");
+#ifdef ENABLE_DEV_CONSOLE // MT
+    DevConsole_UsbLeaving();
+#endif
     g_UsbState.isResetRequested = true;
 }
 

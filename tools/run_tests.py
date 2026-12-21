@@ -227,7 +227,7 @@ def jobs_for(args, projects):
                         # the host's notes, on LV1 (make_live_test_projects.py)
                         "notes", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
                         "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
-                        "carried_roll", "tempo_effect", "library_once"):
+                        "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_failed"):
             jobs.append(live_job(f"live {section.replace('_', ' ')}", section, project=Path(args.project)))
         jobs.append(Job("send leak", e / "test_send_leak.py", mods, ref, projects["held"],
                         inputs=[mods, ref, projects["held"]]))

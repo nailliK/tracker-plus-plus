@@ -36,6 +36,7 @@ constexpr uint32_t kUpdateBudgetUs = 2000;
 #if defined(MT_HOST_TEST)
 inline void init() {} // the host tests have no engine
 inline void update() {}
+inline bool wantsUpdate() { return false; }
 inline void reset() {}
 inline bool setLive(bool) { return false; }
 #else
@@ -43,10 +44,11 @@ inline bool setLive(bool) { return false; }
 // later, in the main loop, by memory::construct() (liveMemory.h).
 void init();
 
-// Main loop, every pass, from mods::update() while the switch is On (Live on or off: the editor is answered
-// either way). The first pass with the switch On runs the engine's start-up check (liveStack.h's selfTest),
+// Main loop, every pass, from mods::update() while wantsUpdate(): the switch is On (Live on or off: the editor is
+// answered either way), or has just gone Off and the editor hasn't been told yet (livePort.h). The first pass with the switch On runs the engine's start-up check (liveStack.h's selfTest),
 // once per boot. The engine's work runs on Live mode's own stack; an overflow there stops Live mode.
 void update();
+bool wantsUpdate();
 
 // The registry's reset, when a Workspace has loaded: Live is off after every power-on and project load.
 // (mods::onProjectLeaving turns it off before the old project's data goes.)

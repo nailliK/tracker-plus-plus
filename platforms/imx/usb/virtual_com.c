@@ -287,6 +287,9 @@ usb_status_t USB_DeviceCdcVcomCallback(class_handle_t handle, uint32_t event, vo
                 if (1 == g_deviceComposite->cdcVcom.attach)
                 {
                     g_deviceComposite->cdcVcom.startTransactions = 1;
+#ifdef ENABLE_DEV_CONSOLE /* MT: Live mode shares the port */
+                    DevConsole_HostOpen(true);
+#endif
                 }
             }
             else
@@ -295,6 +298,9 @@ usb_status_t USB_DeviceCdcVcomCallback(class_handle_t handle, uint32_t event, vo
                 if (1 == g_deviceComposite->cdcVcom.attach)
                 {
                     g_deviceComposite->cdcVcom.startTransactions = 0;
+#ifdef ENABLE_DEV_CONSOLE /* MT */
+                    DevConsole_HostOpen(false);
+#endif
                 }
             }
         }
@@ -324,7 +330,11 @@ void USB_DeviceCdcVcomTask(void)
         /* User Code */
         /* endpoint callback length is USB_CANCELLED_TRANSFER_LENGTH (0xFFFFFFFFU) when transfer is
          * canceled */
-        if ((0 != s_recvSize) && (USB_CANCELLED_TRANSFER_LENGTH != s_recvSize))
+        if ((0 != s_recvSize) && (USB_CANCELLED_TRANSFER_LENGTH != s_recvSize)
+#ifdef ENABLE_DEV_CONSOLE /* MT: Live mode can make the computer wait */
+            && DevConsole_RxReady()
+#endif
+        )
         {
             /* The serial manager never installs an RX callback here (debug console input is
              * disabled), so received bytes go straight to the development console. */
@@ -380,6 +390,9 @@ usb_status_t USB_DeviceCdcVcomSetConfigure(class_handle_t handle, uint8_t config
     if (USB_COMPOSITE_CONFIGURE_INDEX == configure)
     {
         g_deviceComposite->cdcVcom.attach = 1;
+#ifdef ENABLE_DEV_CONSOLE /* MT: nobody has opened the port of the new connection yet */
+        DevConsole_HostOpen(false);
+#endif
         s_sendBusy = 0;
         /* Schedule buffer for receive */
         USB_DeviceCdcAcmRecv(g_deviceComposite->cdcVcom.cdcAcmHandle,

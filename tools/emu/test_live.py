@@ -76,6 +76,10 @@ library_once: an import or delete of many instruments gives the editor one libra
 colours_live, colours_song: compared as sound, sample by sample: the song's effects left on a track against Live's notes,
   and Live's controls, held note and release against the song after Live off.
 export: also cuts Live's held sample and synth releases before the first rendered block.
+port, port_off, port_failed: the USB serial port with a computer on it (virtual_com.c's task and callback run, the USB
+  stack under them is the test's): requests answered by the server, or by the port itself (the switch Off, the engine
+  stopped); every other line by the console as before; whole lines only; a computer that doesn't read; an editor that quits
+  in the middle of a request; `live on=0` after the switch went Off; bye before a USB reset.
 overflow: a stack overflow inside update(): State::failed, every note stopped, the song heard again, one log line,
   no hang, and Live can't be turned on again.
 
@@ -2124,11 +2128,338 @@ def library_once(axf: Path, project: Path) -> None:
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
 
 
+# -- Task 19: the serial port, shared with the console --------------------------------------------------
+
+ACM_IN, ACM_NOTIFY = 6, 5               # USB_CDC_VCOM_DIC_BULK_IN_ENDPOINT and _CIC_INTERRUPT_IN_ENDPOINT
+CONFIG_OFF = 'err code=off msg="Live mode is off in Config > Mods"'
+STOPPED = 'err code=off msg="Live mode has stopped: switch the Tracker off and on again"'
+
+
+class Computer:
+    """A computer on the USB serial port. The firmware's own CDC task and callback run (virtual_com.c); the USB
+    stack under them is this: a packet of at most 512 bytes each way at a time, each sent once the one before is done."""
+
+    def __init__(self, q: LiveRig):
+        self.q, m = q, q.m
+        self.reading = True             # the program reads what comes
+        self.armed = False              # the firmware can take a packet
+        self.packets: list[bytes] = []  # to send
+        self.text = b""                 # what came
+        self.seen = 0
+        self.resets: list[int] = []     # len(text) at each USB_DeviceReset
+        self.events = {n: gdb_int(q, f"kUSB_DeviceCdcEvent{n}") for n in ("SendResponse", "RecvResponse", "SetControlLineState")}
+        self.recv_buffer = m.addr("_ZL12s_currRecvBuf") if "_ZL12s_currRecvBuf" in m.elf.symbols else m.addr("s_currRecvBuf")
+        self.callback, self.task = m.addr("USB_DeviceCdcVcomCallback"), m.addr("_ZN7UsbImpl6updateEv")
+        self.param, self.scratch = m.alloc(32, 8), m.alloc(64, 8)
+        m.stub_function(m.addr("USB_DeviceCdcAcmSend"), self._send)
+        m.stub_function(m.addr("USB_DeviceCdcAcmRecv"), self._recv)
+        m.stub_function(m.addr("USB_DeviceTaskFunction") if "USB_DeviceTaskFunction" in m.elf.symbols
+                        else m.addr("USB_DeviceEhciTaskFunction"), lambda mm: 0)
+        m.stub_function(m.addr("USB_DeviceReset"), self._reset)
+        m.uc.ctl_flush_tb()
+        m.call(m.addr("_Z15DevConsole_InitP12PlatformImpl"), q.r.platform)
+        m.call(m.addr("USB_DeviceCdcVcomInit"), m.addr("g_composite"))
+        self.pong = "@tracker-dev plus " + m.cstr(m.r32(m.addr("_ZN12PlatformImpl10systemInfoE")))
+        self.connect()
+
+    def _send(self, mm) -> int:
+        if mm.arg(1) == ACM_IN and mm.arg(3):
+            self.in_flight = bytes(mm.read(mm.arg(2), mm.arg(3)))
+        return 0
+
+    def _recv(self, mm) -> int:
+        self.armed = True
+        return 0
+
+    def _reset(self, mm) -> int:
+        self.resets.append(len(self.text))
+        return 0
+
+    def _event(self, name: str) -> None:
+        self.q.m.call(self.callback, 0, self.events[name], self.param)
+
+    def connect(self) -> None:
+        """The USB device is set up, after a start or a reset."""
+        self.in_flight = None
+        self.q.m.call(self.q.m.addr("USB_DeviceCdcVcomSetConfigure"), 0, 1)
+
+    def dtr(self, on: bool) -> None:
+        m = self.q.m
+        m.write(self.param, struct.pack("<IIHHB", self.scratch, self.scratch + 4, 0, 3 if on else 0, 1))
+        self._event("SetControlLineState")
+
+    def open(self) -> None:
+        self.packets.clear()
+        self.text, self.seen = b"", 0
+        self.dtr(True)
+        self.dtr(True)                  # pyserial sets DTR, then RTS: two of them
+
+    def close(self) -> None:
+        self.dtr(False)
+
+    def write(self, data: bytes | str) -> None:
+        data = data.encode() if isinstance(data, str) else data
+        self.packets += [data[i:i + 512] for i in range(0, len(data), 512)]
+
+    def step(self, passes: int = 1) -> None:
+        """Main-loop passes as main() has them: the USB, then the Tracker; and the audio interrupt."""
+        m = self.q.m
+        for _ in range(passes):
+            if self.in_flight is not None and self.reading:
+                self.text += self.in_flight
+                length, self.in_flight = len(self.in_flight), None
+                m.write(self.param, struct.pack("<III", 0, length, 0))
+                self._event("SendResponse")
+            if self.armed and self.packets:
+                packet = self.packets.pop(0)
+                self.armed = False
+                m.write(self.recv_buffer, packet)
+                m.write(self.param, struct.pack("<III", 0, len(packet), 0))
+                self._event("RecvResponse")
+            m.call(self.task, m.addr("g_UsbState"), max_insns=100_000_000)
+            self.q.step()
+
+    def lines(self, passes: int = 6) -> list[str]:
+        """The whole lines that came since the last call, after a few passes."""
+        self.step(passes)
+        end = self.text.rfind(b"\n") + 1
+        got, self.seen = self.text[self.seen:end], max(self.seen, end)
+        return got.decode("utf-8", "replace").splitlines()
+
+    def ask(self, words: str, body: str | None = None, passes: int = 6) -> list[str]:
+        self.q.id += 1
+        self.write(f"{self.q.id} {words}" + ("\n" if body is None else f" {len(body)}\n{body}"))
+        return self.lines(passes)
+
+    def usb_reset(self) -> None:
+        self.q.m.call(self.q.m.addr("_ZN7UsbImpl5resetEv"), self.q.m.addr("g_UsbState"))
+
+
+def answered(lines: list[str], ident: int) -> list[str]:
+    return [ln for ln in lines if ln.startswith(f"@{ident} ")]
+
+
+def port(axf: Path, project: Path) -> None:
+    """The switch On: requests go to the server and every other line to the console; whole lines only come back."""
+    q = LiveRig(axf, project)
+    m = q.m
+    pc = Computer(q)
+    pc.open()
+    first = pc.lines()
+    check(any(ln.startswith("live: selftest ok") for ln in first), f"the log so far, as before ({first[-1:]})")
+    pc.write("ping\n")
+    got = pc.lines()
+    check(got == [pc.pong], f"ping, and nothing of Live mode's for a terminal ({got})")
+    pc.write("help\nstorage maybe\nwhat\n" + "x" * 200 + "\n")
+    got = pc.lines()
+    check(got == ["@ok commands: ping, storage on|off, flash <name>, reboot, help", "@err usage: storage on|off",
+                  "@err unknown command: what", "@err line too long"], f"the console's other answers ({got})")
+    connected = m.addr("_ZN4mods4live4port13hostConnectedEv")
+    check(m.call(connected) & 0xFF == 0, "a terminal isn't an editor")
+    got = pc.ask("hello 2")
+    check(len(got) == 1 and " ok proto=2 " in got[0] and "live=off" in got[0], f"hello ({got})")
+    check(m.call(connected) & 0xFF == 1, "now an editor is connected")
+    got = pc.ask("eval", 'd1 $ s "syn1*4"')
+    check(got == [f'@{q.id} err code=off msg="Live mode is off on the Tracker"'], f"an eval with Live off ({got})")
+
+    check(q.set_live(True), "Live on")
+    check("@! live on=1" in pc.lines(), "the event live on=1 comes by itself")
+    got = pc.ask("eval", 'd1 $ s "syn1*4"')
+    check(got and re.fullmatch(rf"@{q.id} ok slot=1 hash=[0-9a-f]{{8}}", got[0]) is not None and got[1].startswith("@! slot slot=1 "),
+          f"an eval: its reply, then its events ({got})")
+    # a body of 3,000 bytes with lines like commands in it, and a ping right behind it
+    q.id += 1
+    body = 'd2 $ s "syn1"\n' + "-- 7 hush\nping\n".replace("ping", "-- ping") * 170
+    pc.write(f"{q.id} eval {len(body)}\n{body}ping\n")
+    got = pc.lines(12)
+    check(len(answered(got, q.id)) == 1 and " ok slot=2" in answered(got, q.id)[0] and got.count(pc.pong) == 1,
+          f"a body of {len(body)} bytes over many packets, then ping ({got})")
+
+    # the lists, longer than every buffer, with log text written all the while, also from the interrupt's side
+    log = m.addr("DevConsole_Printf")
+    text = m.put_str("log %d and ")
+    rest = m.put_str("its end\n")
+    q.id += 1
+    pc.write(f"{q.id} list functions\n")
+    whole = []
+    for i in range(60):
+        m.call(log, text, i)
+        whole += pc.lines(1)
+        m.call(log, rest)
+    whole += pc.lines(60)
+    items = [ln for ln in whole if ln.startswith(f"@{q.id} item name=")]
+    logs = [ln for ln in whole if ln.startswith("log ")]
+    others = [ln for ln in whole if ln not in items and ln not in logs and not ln.startswith("@! ")]
+    check(len(items) > 100 and others == [f"@{q.id} ok"], f"a list of {len(items)} items, every line whole ({others[:3]})")
+    check(logs == [f"log {i} and its end" for i in range(60)], f"60 log lines written in halves, each whole ({logs[:2]})")
+
+    # nobody reads: the music goes on, the computer has to wait, and nothing is lost
+    q.play()
+    pc.reading = False
+    before = len(q.starts)
+    first_id = q.id + 1
+    for _ in range(300):
+        q.id += 1
+        pc.write(f"{q.id} status\n")
+    pc.packets = [b"".join(pc.packets)[i:i + 512] for i in range(0, len(b"".join(pc.packets)), 512)]
+    pc.step(700)
+    check(len(pc.packets) > 0, f"the computer's writes wait ({len(pc.packets)} packets)")
+    check(len(q.starts) > before, "the patterns play on")
+    pc.reading = True
+    got = pc.lines(900)
+    ends = [ln.split(" ")[0] for ln in got if re.match(r"@\d+ ok", ln)]
+    check(ends == [f"@{i}" for i in range(first_id, q.id + 1)], f"then all 300 are answered, in order ({len(ends)})")
+
+    # a body stops: a time limit, and quiet, both in real milliseconds
+    q.id += 1
+    pc.write(f"{q.id} eval 50\nd1 $")
+    got = pc.lines(330)                                     # 0.96 s
+    check(not answered(got, q.id), "a body may stop for a second")
+    got = pc.lines(40)
+    check("err code=timeout" in "".join(answered(got, q.id)), f"then it is given up ({answered(got, q.id)})")
+    pc.step(100)
+    check(" ok " in pc.ask("status")[-1], "and the next request is answered")
+
+    # Review Focus 3: the editor quits in the middle of a body
+    pc.write("90 eval 50\nd1 $ s")
+    pc.step(3)
+    pc.close()
+    pc.step(3)
+    check(m.call(connected) & 0xFF == 0, "closed: no editor")
+    pc.open()
+    pc.write("ping\n")
+    got = pc.lines()
+    check(got == [pc.pong], f"half a body, then a terminal: ping goes to the console ({got})")
+    pc.close()
+    pc.open()
+    got = pc.ask("hello 2")
+    check(len(got) == 1 and "live=on" in got[0], f"and the next editor's hello is answered ({got})")
+    got = pc.ask("status")
+    check(any(ln.startswith(f"@{q.id} item slot=1 ") for ln in got), "with the patterns still there")
+
+    # bye, before the reset that waits for the port to be closed
+    lines = len(pc.text)
+    pc.usb_reset()
+    got = pc.lines(4)
+    check("@! bye" in got and not pc.resets, f"bye, and the reset waits ({got})")
+    pc.close()
+    pc.step(2)
+    check(len(pc.resets) == 1 and b"@! bye\n" in pc.text[lines:pc.resets[0]], "the port closed: the reset, after bye")
+    pc.connect()
+    pc.open()
+    pc.write("ping\n")
+    got = pc.lines()
+    check(got == [pc.pong], f"after it no bye is left for the next program ({got})")
+    pc.usb_reset()
+    check("@! bye" not in pc.lines(4), "a terminal, as a script that turns storage on, gets no bye")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+    check(q.r.max_stack() <= STACK_CEILING, f"main stack {q.r.max_stack()} B <= {STACK_CEILING} B")
+
+
+def port_off(axf: Path, project: Path) -> None:
+    """The switch Off: the port answers by itself, nothing of the engine runs, and the console is as it was."""
+    q = LiveRig(axf, project, live_on=False)
+    m = q.m
+    block = m.sym("_ZN4mods4live6memory5blockE")
+    was = bytes(m.read(block.addr, block.size))
+    pc = Computer(q)
+    pc.open()
+    first = pc.lines()
+    check(not [ln for ln in first if ln.startswith("@") or "live" in ln], f"Off: nothing of Live mode's ({first[-2:]})")
+    pc.write("ping\n")
+    check(pc.lines(2) == [pc.pong], "ping")
+    check(pc.ask("hello 2", passes=2) == [f"@{q.id} {CONFIG_OFF}"], "hello: err code=off")
+    q.id += 1
+    pc.write(f"{q.id} ev")
+    pc.step()
+    pc.write("al 18\nd1 $ s")
+    pc.step()
+    pc.write(' "x"\n9 hush\nping\n')
+    got = pc.lines(3)
+    check(got == [f"@{q.id} {CONFIG_OFF}", pc.pong], f"an eval over three reads, a request in its body: "
+          f"one answer, then the console ({got})")
+    pc.usb_reset()
+    check("@! bye" in pc.lines(4), "the editor that waits gets bye too")
+    pc.close()
+    pc.step(2)
+    pc.connect()
+    check(bytes(m.read(block.addr, block.size)) == was, "not one byte of Live mode's memory was written")
+
+    # On, Live on, a pattern; then Off in Config, half a request under way
+    q.switch(True)
+    pc.open()
+    pc.ask("hello 2", passes=8)
+    check(q.set_live(True) and "@! live on=1" in pc.lines(), "switched On, Live on")
+    check(" ok slot=1" in "".join(pc.ask("eval", 'd1 $ s "syn1*4"')), "a pattern")
+    pc.lines()
+    q.id += 2
+    pc.write(f"{q.id - 1} list functions\n{q.id} eval 13\nd1 $ s")
+    pc.step(2)
+    q.switch(False)
+    check(q.state() == OFF, "switched Off in Config")
+    pc.write(' "syn1"')
+    got = pc.lines(80)
+    check(got.count("@! live on=0") == 1, f"the editor is told, though nothing of Live mode runs any more ({got[-2:]})")
+    check(answered(got, q.id - 1)[-1:] == [f"@{q.id - 1} ok"], "the list it asked for before came to its end")
+    check(answered(got, q.id) == [f"@{q.id} {CONFIG_OFF}"], f"and the request that was under way was answered ({answered(got, q.id)})")
+    wants = m.addr("_ZN4mods4live11wantsUpdateEv")
+    check(m.call(wants) & 0xFF == 0, "then no pass of Live mode runs")
+    check(pc.ask("status") == [f"@{q.id} {CONFIG_OFF}"], "a request: err code=off")
+    q.switch(True)
+    pc.step(3)
+    got = pc.ask("hello 2")
+    check(any("live=off" in ln for ln in answered(got, q.id)), f"On again: the server answers ({got})")
+    check(q.set_live(True) and "@! live on=1" in pc.lines(), "and Live on is told")
+    check("slot=1" not in " ".join(pc.ask("status")), "no pattern of before")
+
+    # Off with the port closed: done at once
+    pc.close()
+    pc.step(2)
+    q.switch(False)
+    pc.step(2)
+    check(m.call(wants) & 0xFF == 0, "Off with the port closed: no pass runs")
+    pc.open()
+    pc.write("ping\n")
+    got = pc.lines()
+    check(got == [pc.pong], f"and the next program gets nothing of it ({got})")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+    check(q.r.max_stack() <= STACK_CEILING, f"main stack {q.r.max_stack()} B <= {STACK_CEILING} B")
+
+
+def port_failed(axf: Path, project: Path) -> None:
+    """After a stack overflow, and after a fault, the port still answers."""
+    q = LiveRig(axf, project)
+    m = q.m
+    pc = Computer(q)
+    pc.open()
+    pc.ask("hello 2")
+    check(q.set_live(True), "Live on")
+    pc.ask("eval", 'd1 $ s "syn1*8"')
+    pc.lines()
+    m.write(m.addr("_ZN4mods4live14testDeepUpdateE"), bytes((34,)))
+    got = pc.lines()
+    check(q.state() == FAILED, "a stack overflow")
+    check("@! live on=0" in got and "live: stopped: its stack overflowed" in got, f"the editor is told, and the log ({got})")
+    for words, body in (("status", None), ("eval", "d1 $ silence"), ("hello 2", None)):
+        got = pc.ask(words, body, passes=2)
+        check(got == [f"@{q.id} {STOPPED}"], f"{words}: answered at once ({got})")
+    pc.write("ping\n")
+    check(pc.lines() == [pc.pong], "the console too")
+
+    # a fault: the console's report, polled from its handler, also with a line of Live mode's cut
+    pc.write("5 hello 2\n")
+    m.write(m.addr("_ZN12_GLOBAL__N_17faultedE"), b"\x01")
+    pc.write("ping\n")
+    got = pc.lines(3)
+    check(any(ln.startswith("@fault ") for ln in got) and not answered(got, 5), f"after a fault every line gets the report ({got})")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
 SECTIONS = ("memory", "selftest", "stack", "console", "fault", "switch", "silence", "open_while_on",
             "new_while_on", "update_budget", "overflow", "clock", "clock_play", "midi_start", "overload", "interrupt_cost", "preempt",
             "export", "notes", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
             "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
-            "carried_roll", "tempo_effect", "library_once")
+            "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_failed")
 
 
 def main() -> int:

@@ -263,7 +263,7 @@ void update()
     acidfill::update(lentNow); // the preview's rewrite
 #endif
 #if MT_HAS_LIVE
-    if (liveOn())
+    if (live::wantsUpdate())
     {
         live::update(); // the engine on its own stack; needs no card
     }

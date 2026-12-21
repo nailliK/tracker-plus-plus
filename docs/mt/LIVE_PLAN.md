@@ -75,6 +75,10 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
 * The song back after Live (the review of Task 16): a nudged note that waits, an arp and a roll are reset on every
   track when Live goes on and off; `setcps` ends a Tempo effect of the song, and changes nothing during an export; an
   import or delete of many instruments is one `library` event, at its end. No RAM, 248 B of flash.
+* The serial port shared with the console (Task 19, `livePort.*`, `DevConsole.*`): flash 12,864 B; SDRAM 4,224 B (the
+  bytes that wait for the server, 1,024 B, and for the computer, 2,048 B, a console line, `.noinit`); DTCM 8 B
+  (4,208 B to 4,200 B free, floor 4,096 B); ITCM the same. The server is read, polled and sent in Live mode's pass, on
+  its own stack, and takes no new request once 2 ms of the pass are gone.
 * The serial port in release builds (Task 7): `-DENABLE_DEV_CONSOLE` is on in the Tracker+ mods builds
   (platforms/imx/makefile and core/makefile; not with `MT_NO_MODS`, so the plain-CE reference has none).
   The port is still turned on only by `/.develop`; without it the USB descriptors are as before

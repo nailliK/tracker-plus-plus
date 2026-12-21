@@ -83,6 +83,7 @@ const uint32_t* faultFrame = nullptr;
 bool faulted = false;
 
 PlatformImpl* devPlatform = nullptr;
+const DevConsoleLivePort* livePort = nullptr; // MT: DevConsoleLivePort.h
 PendingAction pendingAction = PendingAction::kNone;
 uint32_t pendingSinceMs = 0;
 __NOINIT(EXTERNAL_RAM) char pendingFirmwareName[kMaxFirmwareNameLength + 1]; // MT: SDRAM, set before use
@@ -406,7 +407,8 @@ extern "C" void DevConsole_Printf(const char* format, ...)
     va_end(args);
 }
 
-extern "C" size_t DevConsole_TxRead(uint8_t* destination, size_t maxLength)
+// MT: CE's DevConsole_TxRead
+static size_t consoleTxRead(uint8_t* destination, size_t maxLength)
 {
     uint32_t tail = txTail;
     uint32_t available = txHead - tail;
@@ -442,7 +444,64 @@ extern "C" size_t DevConsole_TxRead(uint8_t* destination, size_t maxLength)
     return count;
 }
 
+// MT: with a live port it mixes its lines with the console's. After a fault nothing of it runs any more.
+extern "C" size_t DevConsole_TxRead(uint8_t* destination, size_t maxLength)
+{
+    if (livePort != nullptr)
+    {
+        if (!faulted)
+        {
+            return livePort->tx(destination, maxLength, consoleTxRead);
+        }
+        const bool cutLine = livePort->txMidLine();
+        livePort = nullptr;
+        if (cutLine)
+        {
+            destination[0] = '\n';
+            return 1;
+        }
+    }
+    return consoleTxRead(destination, maxLength);
+}
+
 extern "C" void DevConsole_RxBytes(const uint8_t* data, size_t length)
+{
+    if (livePort != nullptr && !faulted)
+    {
+        livePort->rx(data, length);
+        return;
+    }
+    DevConsole_ConsoleRx(data, length);
+}
+
+extern "C" bool DevConsole_RxReady(void)
+{
+    return livePort == nullptr || faulted || livePort->rxReady();
+}
+
+extern "C" void DevConsole_HostOpen(bool open)
+{
+    if (livePort != nullptr)
+    {
+        livePort->hostOpen(open);
+    }
+}
+
+extern "C" void DevConsole_UsbLeaving(void)
+{
+    if (livePort != nullptr)
+    {
+        livePort->bye();
+    }
+}
+
+extern "C" void DevConsole_SetLivePort(const DevConsoleLivePort* port)
+{
+    livePort = port;
+}
+
+// MT: CE's DevConsole_RxBytes
+extern "C" void DevConsole_ConsoleRx(const uint8_t* data, size_t length)
 {
     if (devPlatform == nullptr)
     {

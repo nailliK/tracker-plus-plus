@@ -196,6 +196,8 @@ The port is a plain CDC-ACM serial port (baud rate is irrelevant). The host send
 
 Anything else answers `@err unknown command: ...`; an over-long line answers `@err line too long`.
 
+**Shared with Live mode (this fork).** A line that starts with a digit is a request to Live mode, with a body after some of them ([`tracker-live/docs/protocol.md`](../tracker-live/docs/protocol.md)); every other line is a console command, as above. Live mode's replies start with `@` and the request's number, its events with `@!`. Events go only to a program that has sent a request since it opened the port, so a terminal or a deployment script sees the console alone. With **Config > Mods > Live mode** off, a request answers `@<number> err code=off`. A log line that waits for its line break is ended after 250 ms, so that it can't hold up a reply. The routing and the queues are in `core/mods/live/livePort.*` (tests: `core/mods/tests/test_live_port.cpp`, and the `port` sections of `tools/emu/test_live.py`); `DevConsole.cpp` hands it the bytes through `core/include/DevConsoleLivePort.h`. Builds without Live mode have the console alone.
+
 A scripted deployment is therefore:
 
 1. `ping`, to find the device and note the running build.
