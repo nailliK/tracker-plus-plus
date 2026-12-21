@@ -131,7 +131,7 @@ One Tracker row = one step. The row rate is whatever the pattern uses.
 
 | TimeSting | Tracker step |
 |---|---|
-| Velocity 0 | Empty; an **OFF** on the first rest after a note, unless that note's gate is 127 (then the note holds through, as on a 303) |
+| Velocity 0 | Empty; an **OFF** on the first rest after a note; after a gate-127 note the first rest holds (as on a 303) and the second consecutive rest gets the OFF; the line wraps for OFFs, so a note still sounding at the line's end is ended by a rest at the start |
 | Note | Note = scale note + octave + Pitch, on the instrument in use (`lastUsedInstrument`) |
 | Velocity 80 / 110 | **Volume** FX (`FX_TYPE_VOLUME`), keeping the 80 : 110 ratio |
 | Gate 30 / 70 / 100 | **Gate** FX (`FX_TYPE_GATE_LENGTH`) with the matching length |

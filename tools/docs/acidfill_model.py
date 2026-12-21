@@ -347,37 +347,46 @@ def rotate(xs: list[int], shift: int) -> list[int]:
 def steps(tables: Tables, root: int, scale_mask: int, pitch: int, shift: int) -> list[Step]:
     """The line as Tracker steps (the spec's "How it becomes Tracker steps"):
 
-    - a rest is empty, but the first rest after a note is an OFF, unless that note's gate is 127 (it holds);
+    - a rest is empty, but the first rest after a note is an OFF; a gate-127 note holds through that first rest
+      and the second consecutive rest gets the OFF;
     - a note gets Volume FX (110 -> 100, 80 -> 73) and, unless its gate is 127, Gate FX (gate_fx_for);
     - after a note with gate 127, the next step's note glides into it (Glide FX), or, when it is the same
       Tracker note, is a tie: the step is left empty and the held note goes on, with the tied step's gate
       deciding what happens after it;
     - a note needing Volume, Gate and Glide drops Gate (a step has two FX slots).
 
-    The line doesn't wrap: its first step never glides or ties from its last.
+    The line wraps for OFFs only: the state at the end of the (rotated) line primes the start, so a rest at
+    step 0 (or 1, after a held gate-127 note) ends a note still sounding from the line's end. The first step
+    never glides or ties from the last: the first play-through has no preceding note.
     """
     n = len(tables.notes)
     notes_, vel, gate_, oct_ = (rotate(t, shift) for t in (tables.notes, tables.vel, tables.gate, tables.oct))
     out: list[Step] = []
-    sounding = False    # a note (or a tie) is held from the step before
+    sounding = False    # a note (or a tie) is still sounding, unended
     held_note = -1
     held_gate = 0
-    for i in range(n):
+    rests = 0           # consecutive rests since that note
+    for p in range(2):  # pass 0 only primes the state from the line's end; pass 1 writes the steps
+      for i in range(n):
         st = Step()
         if vel[i] == 0:
-            if sounding and held_gate != 127:
+            if sounding and not (held_gate == 127 and rests == 0):
                 st.note = NOTE_OFF
                 sounding = False
-            # after gate 127 the note holds through the rests (no OFF), but only the very next step can
+            rests += 1
+            # after gate 127 the note holds through the first rest (no OFF), but only the very next step can
             # glide or tie into it
             held_note = -1
-            out.append(st)
+            if p:
+                out.append(st)
             continue
         note = note_for(notes_[i], oct_[i], root, scale_mask, pitch)
         from_127 = sounding and held_gate == 127 and held_note >= 0
+        rests = 0
         if from_127 and note == held_note:
-            out.append(st)              # a tie: empty
-            held_gate = gate_[i]
+            held_gate = gate_[i]        # a tie: empty
+            if p:
+                out.append(st)
             continue
         st.note = note
         st.volume = VOLUME_FX[vel[i]]
@@ -385,5 +394,7 @@ def steps(tables: Tables, root: int, scale_mask: int, pitch: int, shift: int) ->
         if gate_[i] != 127 and not st.glide:    # Volume is always there: with Glide, Gate is the one dropped
             st.gate = gate_fx_for(gate_[i])
         sounding, held_note, held_gate = True, note, gate_[i]
-        out.append(st)
+        if p:
+            out.append(st)
+      held_note = -1
     return out

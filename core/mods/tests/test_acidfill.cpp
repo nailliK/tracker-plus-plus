@@ -208,13 +208,51 @@ void testNamed()
         check(is(o[0], 36, 100, 60, false), "Volume 100, Gate 60");
         check(is(o[1], 36, 100, 86, false), "Gate 100 is 86");
     }
-    // gate 127 holds through the rests: no OFF
+    // gate 127 holds through the first rest only: the second consecutive rest is the OFF
     {
-        const Hand h[] = { { 0, 80, 127, 0 }, { 0, 0, 30, 0 }, { 0, 0, 30, 0 } };
-        run(h, 3, o);
+        const Hand h[] = { { 0, 80, 127, 0 }, { 0, 0, 30, 0 }, { 0, 0, 30, 0 }, { 0, 0, 30, 0 } };
+        run(h, 4, o);
         check(is(o[0], 36, 73, -1, false), "gate 127: no Gate FX");
-        check(is(o[1], kNoteEmpty, -1, -1, false) && is(o[2], kNoteEmpty, -1, -1, false),
-              "hold through a rest after gate 127");
+        check(is(o[1], kNoteEmpty, -1, -1, false), "hold through the first rest after gate 127");
+        check(is(o[2], kNoteOff, -1, -1, false), "OFF on the second rest after gate 127");
+        check(is(o[3], kNoteEmpty, -1, -1, false), "the third rest stays empty");
+    }
+    // wrap: a glided note on the last step is ended by a rest on step 0
+    {
+        const Hand h[] = { { 0, 0, 30, 0 }, { 0, 0, 30, 0 }, { 5, 110, 70, 0 } };
+        run(h, 3, o);
+        check(is(o[0], kNoteOff, -1, -1, false), "wrap: OFF on step 0 after a short last-step note");
+        check(is(o[1], kNoteEmpty, -1, -1, false), "wrap: step 1 stays empty");
+        check(is(o[2], 41, 100, 60, false), "wrap: the note itself is unchanged");
+    }
+    {
+        const Hand h[] = { { 0, 0, 30, 0 }, { 0, 110, 127, 0 }, { 5, 110, 70, 0 } };
+        run(h, 3, o);
+        check(is(o[2], 41, 100, -1, true), "wrap: glided last note");
+        check(is(o[0], kNoteOff, -1, -1, false), "wrap: OFF on step 0 after a glided last note");
+    }
+    // wrap: a gate-127 last note holds through step 0, step 1 gets the OFF
+    {
+        const Hand h[] = { { 0, 0, 30, 0 }, { 0, 0, 30, 0 }, { 0, 110, 127, 0 } };
+        run(h, 3, o);
+        check(is(o[0], kNoteEmpty, -1, -1, false), "wrap: step 0 holds after a gate-127 last note");
+        check(is(o[1], kNoteOff, -1, -1, false), "wrap: step 1 is the OFF");
+    }
+    // wrap: a short last note already has its OFF inside the line: nothing changes at step 0
+    {
+        const Hand h[] = { { 0, 0, 30, 0 }, { 0, 110, 70, 0 }, { 0, 0, 30, 0 } };
+        run(h, 3, o);
+        check(is(o[2], kNoteOff, -1, -1, false), "OFF inside the line");
+        check(is(o[0], kNoteEmpty, -1, -1, false), "wrap: nothing at step 0 once the note was ended");
+    }
+    // wrap: never a glide or tie into step 0
+    {
+        const Hand h[] = { { 5, 110, 70, 0 }, { 0, 110, 127, 0 } };
+        run(h, 2, o);
+        check(is(o[0], 41, 100, 60, false), "wrap: step 0 is a plain note, no glide");
+        const Hand g[] = { { 0, 110, 70, 0 }, { 0, 110, 127, 0 } };
+        run(g, 2, o);
+        check(is(o[0], 36, 100, 60, false), "wrap: step 0 is not a tie");
     }
     // gate 127 into a new pitch: Glide
     {

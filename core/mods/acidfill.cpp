@@ -303,43 +303,61 @@ void steps(const Tables& t, const Settings& s, uint8_t root, uint16_t scaleMask,
         return;
     }
     const int shift = s.shift % n;
-    bool sounding = false; // a note (or a tie) is held from the step before
+    bool sounding = false; // a note (or a tie) is still sounding, unended
     int heldNote = -1;
     int heldGate = 0;
-    for (int i = 0; i < n; i++)
+    int rests = 0; // consecutive rests since that note
+    // Pass 0 only primes the state from the end of the (rotated) line, so the wrap ends a note that is still
+    // sounding there; pass 1 writes the steps. The wrap never glides or ties into step 0 (heldNote is reset).
+    for (int pass = 0; pass < 2; pass++)
     {
-        const int src = (i - shift + n) % n; // Shift moves the tables later, within the line
-        Step st = { kNoteEmpty, -1, -1, false };
-        if (t.vel[src] == 0)
+        for (int i = 0; i < n; i++)
         {
-            if (sounding && heldGate != 127)
+            const int src = (i - shift + n) % n; // Shift moves the tables later, within the line
+            Step st = { kNoteEmpty, -1, -1, false };
+            if (t.vel[src] == 0)
             {
-                st.note = kNoteOff;
-                sounding = false;
+                if (sounding && !(heldGate == 127 && rests == 0))
+                {
+                    st.note = kNoteOff;
+                    sounding = false;
+                }
+                rests++;
+                heldNote = -1; // after gate 127 the note holds through the first rest, but only the very next step can glide or tie
+                if (pass)
+                {
+                    out[i] = st;
+                }
+                continue;
             }
-            heldNote = -1; // after gate 127 the note holds, but only the very next step can glide or tie
-            out[i] = st;
-            continue;
+            const int note = noteFor(t.note[src], t.oct[src], root, scaleMask, s.pitch);
+            const bool from127 = sounding && heldGate == 127 && heldNote >= 0;
+            rests = 0;
+            if (from127 && note == heldNote)
+            {
+                heldGate = t.gate[src]; // a tie: the step stays empty
+                if (pass)
+                {
+                    out[i] = st;
+                }
+                continue;
+            }
+            st.note = static_cast<int8_t>(note);
+            st.volume = t.vel[src] == 110 ? 100 : 73;
+            st.glide = from127;
+            if (t.gate[src] != 127 && !st.glide)
+            {
+                st.gate = static_cast<int8_t>(gateFxFor(t.gate[src]));
+            }
+            sounding = true;
+            heldNote = note;
+            heldGate = t.gate[src];
+            if (pass)
+            {
+                out[i] = st;
+            }
         }
-        const int note = noteFor(t.note[src], t.oct[src], root, scaleMask, s.pitch);
-        const bool from127 = sounding && heldGate == 127 && heldNote >= 0;
-        if (from127 && note == heldNote)
-        {
-            heldGate = t.gate[src]; // a tie: the step stays empty
-            out[i] = st;
-            continue;
-        }
-        st.note = static_cast<int8_t>(note);
-        st.volume = t.vel[src] == 110 ? 100 : 73;
-        st.glide = from127;
-        if (t.gate[src] != 127 && !st.glide)
-        {
-            st.gate = static_cast<int8_t>(gateFxFor(t.gate[src]));
-        }
-        sounding = true;
-        heldNote = note;
-        heldGate = t.gate[src];
-        out[i] = st;
+        heldNote = -1;
     }
 }
 
