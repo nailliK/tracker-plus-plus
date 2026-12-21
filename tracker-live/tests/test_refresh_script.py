@@ -13,7 +13,7 @@ def run(target, check=True):
 
 
 def head(*fmt):
-    return subprocess.run(["git", "log", "-1", *fmt], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run(["git", "log", "-1", *fmt, "--", "."], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
 
 
 def names(folder):

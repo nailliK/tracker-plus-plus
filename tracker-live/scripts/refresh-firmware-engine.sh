@@ -13,14 +13,15 @@ target=$1
 [ -d "$target/core/mods" ] || { echo "$target has no core/mods/" >&2; exit 1; }
 
 if [ "${TL_REFRESH_ALLOW_DIRTY:-}" != 1 ]; then
-    if [ -n "$(git -C "$here" status --porcelain)" ]; then
+    if [ -n "$(git -C "$here" status --porcelain -- .)" ]; then
         echo "tracker-live has uncommitted changes; commit them first" >&2
         exit 1
     fi
 fi
 
-hash=$(git -C "$here" rev-parse HEAD)
-date=$(git -C "$here" log -1 --format=%cI)
+# tracker-live is a folder of the firmware repo: name the last commit that changed it, not the repo's head.
+hash=$(git -C "$here" log -1 --format=%H -- .)
+date=$(git -C "$here" log -1 --format=%cI -- .)
 
 dest=$target/core/mods/live/engine
 rm -rf "$dest/core" "$dest/live"
