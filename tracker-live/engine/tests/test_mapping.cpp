@@ -318,10 +318,10 @@ void testSynth() {
     gMap.init(&gHost, kFs);
     std::vector<Out> v = mapCode(8, "n \"0 7\" # s \"syn2\"");
     MEXPECT(v.size() == 2 && v[0].ok && v[0].e.kind == EntryKind::Synth && v[0].e.chan == 1 && v[0].e.note == 60 &&
-                v[1].e.note == 67 && v[0].e.vel == 127 && v[0].e.dur == (uint32_t)(kSpc / 2),
-            "d9 basic (velocity 1 = 127)");
+                v[1].e.note == 67 && v[0].e.vel == 100 && v[0].e.dur == (uint32_t)(kSpc / 2),
+            "d9 basic (velocity 1 = 100)");
     Out o = one(11, "note 3 # s \"syn6\" # velocity 0.5 # legato 0.5");
-    MEXPECT(o.ok && o.e.chan == 5 && o.e.note == 63 && o.e.vel == 64 && o.e.dur == (uint32_t)(kSpc / 2),
+    MEXPECT(o.ok && o.e.chan == 5 && o.e.note == 63 && o.e.vel == 50 && o.e.dur == (uint32_t)(kSpc / 2),
             "d12: chan %d note %d vel %d dur %u", o.e.chan, o.e.note, o.e.vel, o.e.dur);
     o = one(8, "n 0 # s \"lead\" # gain 2");
     MEXPECT(o.e.chan == 1 && o.e.vel == 127, "synth vel clamp: %d", o.e.vel);

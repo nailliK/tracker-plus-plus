@@ -136,7 +136,7 @@ def test_5_steps_light_up_in_time(built, terminal, tmp_path):  # noqa: F811
     sounded, lit, seen = [], [], len(t.output)
     end = time.monotonic() + 40
     while len(lit) < 24:
-        assert time.monotonic() < end, (len(sounded), len(lit))
+        assert time.monotonic() < end, (len(sounded), len(lit), t.output[-1500:])
         t.read(0.001)
         now = time.monotonic()
         for at, name, _ in logged(tmp_path / "notes", 1)[len(sounded):]:

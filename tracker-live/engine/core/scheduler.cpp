@@ -648,14 +648,14 @@ int Scheduler::update(uint32_t (*clockUs)(), uint32_t budgetUs) {
 // ---- interrupt ---------------------------------------------------------------
 
 void Scheduler::tick(Voice& v) {
-    play(v, Now{block_, 0, 0, 0});
+    play(v, Now{block_, 0, 0, 0, 0});
     block_ = block_ + 1;
 }
 
 void Scheduler::tickFollow(Voice& v, const Transport& t) {
-    const float bpm = t.bpm > 1.0f ? t.bpm : 1.0f;
-    const float step = bpm * stepPerBpm_;
-    followCps_ = bpm / 240.0f;
+    if (t.bpm > 1.0f) followCps_ = t.bpm / 240.0f;
+    const float step = followCps_ * 240.0f * stepPerBpm_;
+    float span = step;
     const bool was = tick_ != kStopped;
     int32_t start = -1;  // of a new epoch, if there is one
     if (!t.playing) {
@@ -671,9 +671,16 @@ void Scheduler::tickFollow(Voice& v, const Transport& t) {
         if (jump || (!was && t.ticks >= kTicksPerCycle)) start = t.ticks < 0 ? 0 : t.ticks - t.ticks % kTicksPerCycle;
         if (jump) endTick_ = tick_;
         // up to the first bar line the host's swing can start anywhere: go by it in every block
-        if (!was || jump || t.ticks < 0 || bar != bar_) {
+        if (!was || jump || (t.pulse <= 0 && (t.ticks < 0 || bar != bar_))) {
             tick_ = t.ticks;
             frac_ = 0;
+        } else if (t.pulse > 0 && t.ticks != host_) {  // a pulse: what lies before it is due in this block too
+            const float behind = (float)(t.ticks - tick_) - frac_;
+            if (behind > 0) span += behind;
+        }
+        if (t.pulse > 0) {
+            const float most = (float)(t.ticks - tick_ + t.pulse) - frac_;  // what the next pulse brings waits for it
+            if (span > most) span = most > 0 ? most : 0;
         }
         bar_ = bar;
         host_ = t.ticks;
@@ -688,9 +695,9 @@ void Scheduler::tickFollow(Voice& v, const Transport& t) {
             v.allOff();
         }
     }
-    play(v, Now{block_, tick_, frac_, step});
+    play(v, Now{block_, tick_, frac_, step, span});
     if (t.playing) {
-        const float to = frac_ + step;
+        const float to = frac_ + span;
         const int32_t whole = (int32_t)to;
         tick_ = tick_ + whole;
         frac_ = to - (float)whole;
@@ -702,14 +709,14 @@ void Scheduler::tickFollow(Voice& v, const Transport& t) {
 int32_t Scheduler::lateBy(const Now& n, uint32_t at) const {
     if (!follow_) return (int32_t)(n.block - at);
     const float ahead = (float)(int32_t)(at - (uint32_t)n.tick) - n.frac;
-    if (ahead >= n.step) return -1;
+    if (ahead >= n.span) return -1;
     return ahead >= 0 ? 0 : 1 + (int32_t)(-ahead / n.step);
 }
 
 // Follow mode: the sample of the block a tick is at, 0 for one before it.
 uint8_t Scheduler::offsetIn(const Now& n, uint32_t tick) {
     const float ahead = (float)(int32_t)(tick - (uint32_t)n.tick) - n.frac;
-    const int at = ahead > 0 ? (int)(ahead * kBlockSamples / n.step) : 0;
+    const int at = ahead > 0 ? (int)(ahead * kBlockSamples / n.span) : 0;
     return (uint8_t)(at < kBlockSamples ? at : kBlockSamples - 1);
 }
 

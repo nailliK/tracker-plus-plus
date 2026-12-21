@@ -132,3 +132,7 @@ ones, although their headers are unchanged. Every change to a vendored file is l
 - Follow mode: `core/scheduler.h`, `core/scheduler.cpp`: `Transport`, `setFollow`, `tickFollow`; times on the main loop are ticks
   of the host's sequencer, `play` (was the body of `tick`) turns them into samples, and `restart` begins again after Stop or a
   jump. `core/mapping.h`: `setRate`. `Mapper::restarted`. `tests/test_core.cpp`: calls `testFollow` (`tests/test_follow.cpp`).
+- An external clock: `core/scheduler.h`, `core/scheduler.cpp`: `Transport::pulse`; `tickFollow` goes by every pulse and waits for the
+  next one (`Now::span`, the ticks a block plays), and keeps the last tempo while the host has none.
+- `core/mapping.cpp`: a synth note without gain or velocity has velocity 100 (`kSynthVelocity`), as a step in the Tracker's song;
+  upstream's MIDI notes have 127.

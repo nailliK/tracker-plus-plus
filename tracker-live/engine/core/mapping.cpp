@@ -23,6 +23,7 @@ namespace {
 constexpr int kSampleNote0 = 60;   // Tracker C5 = the sample's own pitch
 constexpr int kMaxSampleNote = 120;
 constexpr float kDefaultAmp = 0.4f;
+constexpr float kSynthVelocity = 100;  // of a synth note without gain or velocity: that of a step in the Tracker's own song
 constexpr int kMinBits = 4;        // Tracker BIT_DEPTH_MIN
 constexpr int kMaxBits = 16;
 constexpr int kMaxEnvMs = 10000;   // Tracker ATTACK_MAX / RELEASE_MAX
@@ -466,8 +467,7 @@ bool TrackerMapper::map(const Program& p, int slot, const Event& e, float, float
         out.kind = EntryKind::Synth;
         out.chan = (uint8_t)sound.index;
         out.note = (uint8_t)clampi(60 + (int)lroundf(note + n), 0, 127);
-        // velocity 1 (the default) = 127
-        out.vel = (uint8_t)(hasVolume ? clampi((int)lroundf(127.0f * ratio), 0, 127) : 127);
+        out.vel = (uint8_t)(hasVolume ? clampi((int)lroundf(kSynthVelocity * ratio), 0, 127) : (int)kSynthVelocity);
         float len = hasLegato ? lenSamples * legato : hasSustain ? sustain * fs_ : lenSamples;
         out.dur = len > 1.0f ? (uint32_t)len : 1;
         if (hasPan) m.set(TMod::Pan, percent(pan));

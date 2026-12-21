@@ -1451,7 +1451,7 @@ void testSynthNames() {
     resetMap();
     for (const auto& c : {std::make_pair(0, "s \"syn4\""), std::make_pair(11, "s \"glass_pad\""), std::make_pair(8, "s \"Syn4\"")}) {
         const std::vector<Entry> v = mapped(c.first, c.second);
-        LEXPECT(v.size() == 1 && v[0].kind == EntryKind::Synth && v[0].chan == 3 && v[0].note == 60 && v[0].vel == 127 &&
+        LEXPECT(v.size() == 1 && v[0].kind == EntryKind::Synth && v[0].chan == 3 && v[0].note == 60 && v[0].vel == 100 &&
                     v[0].nmods == 0 && v[0].dur == (uint32_t)kCycle,
                 "d%d $ %s: %zu entries", c.first + 1, c.second, v.size());
     }
@@ -1573,7 +1573,7 @@ void testSynthControls() {
     const struct {
         const char* code;
         int vel;
-    } vols[] = {{"gain 1", 127}, {"gain 0.9", 83}, {"gain 2", 127}, {"gain 0", 0}, {"velocity 0.5", 64}, {"amp 0.2", 64}, {"amp 0.4", 127}};
+    } vols[] = {{"gain 1", 100}, {"gain 0.9", 66}, {"gain 2", 127}, {"gain 0", 0}, {"velocity 0.5", 50}, {"amp 0.2", 50}, {"amp 0.4", 100}};
     for (const auto& c : vols) {
         v = mapped(0, std::string("s \"syn4\" # ") + c.code);
         LEXPECT(v.size() == 1 && v[0].vel == c.vel, "%s: vel %d, want %d", c.code, v.empty() ? -1 : v[0].vel, c.vel);

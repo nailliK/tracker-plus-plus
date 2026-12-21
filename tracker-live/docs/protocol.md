@@ -617,6 +617,7 @@ How the device plays what `eval` accepts.
   change the project's one reverb and delay.
 - On a synth, `pan`, `room`, `delay` and the macros are ignored with `warn code=ignored`:
   they would change the synth's own settings in the project. `gain` works.
+  A synth note without `gain` or `velocity` has velocity 100, as a step in the song.
 - When the project gets fewer tracks, the slots above stop at once, with an `err` in
   their status.
 

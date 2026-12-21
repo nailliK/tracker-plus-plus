@@ -332,6 +332,105 @@ void testBarLine() {
     FEXPECT(gRec.notes.size() == 1 && gRec.notes[0].note == 62, "a jump of the song: %zu notes", gRec.notes.size());
 }
 
+// An external clock: 24 pulses a beat, each counted at once. What the engine gets is where the last pulse is,
+// and a tempo that CE measures over two beats, 0 until it can. The notes are to be where the pulses are.
+struct Master {
+    double bpm = 120, next = 0;   // seconds to the next pulse
+    int pulses = 0;
+    std::vector<double> gaps;     // the last 48
+    double measured() const {
+        if (gaps.size() < 2) return 0;
+        double sum = 0;
+        for (double g : gaps) sum += g;
+        return 2.5 * (double)gaps.size() / sum;
+    }
+    // One audio block. The note of tick 0 is due with the first pulse.
+    void block(bool sends, bool mainLoop = true) {
+        const double length = kBlockSamples / 44100.0;
+        if (sends)
+            for (next -= length; next < 0; next += 2.5 / bpm) {
+                pulses++;
+                gaps.push_back(2.5 / bpm);
+                if (gaps.size() > 48) gaps.erase(gaps.begin());
+            }
+        if (mainLoop) gR.update();
+        gSeq.pos = 96.0 * (pulses - 1);  // for the notes' times: the song is here
+        gR.tick(Transport{true, 96 * (pulses - 1), (float)measured(), 96});
+    }
+};
+
+// Every note of a 16th comes with its own pulse: `late` and `early` in ticks.
+void onPulses(const char* what, size_t least) {
+    double worst = 0;
+    size_t want = 0;
+    for (const Played& n : gRec.notes) {
+        const double off = n.tick - 576.0 * (double)want++;
+        if (fabs(off) > fabs(worst)) worst = off;
+    }
+    // Rec adds the place in the block, at the sequencer's nominal tempo: under one block
+    FEXPECT(gRec.notes.size() >= least && worst > -1 && worst < 40, "%s: %zu notes, up to %.0f ticks off", what, gRec.notes.size(), worst);
+}
+
+void testExternalClock() {
+    const auto begin = [] {
+        start();
+        gR.tick(Transport{false, 0, 0, 96});  // no clock yet
+        good("d1 $ s \"bd*16\"");
+        blocks(1);
+    };
+    {
+        begin();
+        Master m;
+        for (int i = 0; i < 40; i++) m.block(false);
+        FEXPECT(gRec.notes.empty(), "nothing before the first pulse");
+        while (m.pulses < 96 * 3) m.block(true);
+        onPulses("from the first pulse on", 48);
+    }
+    for (double to : {100.0, 130.0, 60.0, 240.0}) {
+        begin();
+        Master m;
+        while (m.pulses < 96) m.block(true);
+        m.bpm = to;
+        while (m.pulses < 96 * 4) m.block(true);
+        char what[40];
+        snprintf(what, sizeof what, "120 to %.0f", to);
+        onPulses(what, 64);
+    }
+    {
+        begin();
+        Master m;
+        while (m.pulses < 96) m.block(true);
+        while (m.pulses < 96 * 5) {
+            m.bpm = 120 - 20.0 * (m.pulses - 96) / (96 * 4);
+            m.block(true);
+        }
+        onPulses("a ramp", 80);
+    }
+    {
+        begin();
+        Master m;
+        while (m.pulses < 100) m.block(true);
+        const size_t before = gRec.notes.size();
+        for (int i = 0; i < 700; i++) m.block(false);  // 2 s without a pulse
+        FEXPECT(gRec.notes.size() == before, "the clock stands still: %zu notes more", gRec.notes.size() - before);
+        while (m.pulses < 96 * 3) m.block(true);
+        onPulses("after a pause", 48);
+    }
+    {  // between the pulses the notes go by the tempo: five in a beat
+        begin();
+        good("d1 $ s \"bd*20\"");
+        Master m;
+        while (m.pulses < 96 * 2) m.block(true);
+        size_t inside = 0;
+        for (const Played& n : gRec.notes) inside += fabs(n.tick - 460.8 * (double)(&n - gRec.notes.data())) < 100;
+        FEXPECT(gRec.notes.size() == 40 && inside == 40, "%zu of %zu within a pulse", inside, gRec.notes.size());
+    }
+    start();
+    gR.tick(Transport{false, 0, 90, 96});
+    gR.tick(Transport{false, 0, 0, 96});
+    FEXPECT(gR.cps() == 0.375f, "the last known tempo: %f", (double)gR.cps());
+}
+
 // ---- evaluating ------------------------------------------------------------------------------
 
 void testEval() {
@@ -572,6 +671,7 @@ void testFollow(int& pass, int& fail) {
     testPlayAgain();
     testBarLine();
     testEval();
+    testExternalClock();
     testGoingBack();
     testJumps();
     testSetcps();
