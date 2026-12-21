@@ -76,24 +76,38 @@ RANxOM, RANDxM, RANDOx, AANDxO, ACNxOM, ACxEOM, AxEEOM, xACEOM, AxCEEM, AAxIEM, 
 **Density** 1-16, **Note Variations** 0-16, **Length** 2-16 (here 1-128, see below), **Pitch** -24 to +24, **Shift Left /
 Right** (rotate). Fixed: 16 steps.
 
-On **Generate**, it builds four tables of 16 rows (one per Density value) x 16 steps:
+On **Generate**, it builds four tables of 16 rows (one per Density value, rows 1-16) x 16 steps.
+Max facts used below: `random N` gives 0..N-1; `uzi` counts from 1 and sends its index (right
+outlet) before its bang; `scale a b c d` with int arguments is `int(c + (x-a)*(d-c)/(b-a))`, with an
+exponent e it is `c + (d-c)*((x-a)/(b-a))**e` as a float, truncated by the `< 50` inlet it feeds; a
+test `random 100 < t` is true with odds t/100; a `zl group N` collects values and outputs every N,
+keeping the rest for later.
 
-- **Notes:** 16 random values 0-12. Then one more random value N (0-12), and Generation Type decides
-  how many random steps get N, so toward ACID the line repeats a home note. **The exact mechanism
-  must be confirmed** (see Open questions): the `pack i i` pairs (random step 1-16, N) go into the
-  same `zl group 16` as the notes, which reads as if the pairs themselves can end up in the note list
-  and carry over to the next Generate. Then **Note Variations** (`p variations`): every row starts
-  from the same 16 notes, and gets Note-Variations-many substitutions of a random step with a random
-  note 0-12, so each Density value has a slightly different melody.
-- **Velocity:** per row r (1-16) and step, two tests, `random 100 < scale(r, 1..16 -> 5..90)` and
-  `random 100 < scale(r, 1..16 -> 10..80)`; their sum 0/1/2 gives 0 (rest) / 80 / 110 (accent).
-  Step 1 of each row is then set to a rest 30% of the time (`random 10 > 7`), else 80 or 110; row
-  16's step 1 is always 80 or 110.
-- **Gate:** per row, steps 2-16 get two tests with `scale(row, 0..15 -> 5..50)` and
-  `scale(row, 0..15 -> 10..40, exponent 1.2)`; the sum gives 30 / 70 / 127. Step 1's gate is 100 or
-  70, picked once per Generate.
-- **Octave:** per step, `(random 3 - 1) x (two tests, each random 100 < scale(row, 0..15 -> 10..30))`,
-  so -2 to +2 octaves, more and bigger jumps at higher Density.
+- **Notes:** Generate puts 16 values `random 13` (0-12) into a `zl group 16`, which outputs them as
+  the line. It then draws one home note `N = random 13`, and `Type` times (Generation Type 0-15; 0
+  means none) puts the pair `(random 16 + 1, N)` into the **same** group. Every 16 values the group
+  outputs and that becomes the line; what's left stays for the next Generate. So the line is the
+  last full 16 values out of the group, and from Type 8 up it alternates a step number (1-16, used as
+  a note value) and N. This was confirmed against the user's 16 clips (see Open questions). The
+  leftover values (0-15) are state that persists between Generates.
+- **Note Variations** (`p variations`): every row starts as a copy of that line; each row then gets
+  Note-Variations-many substitutions of step `random 16 + 1` with note `random 13`.
+- **Velocity:** row r (1-16): thresholds `t1 = scale(r, 1,16 -> 5,90)` and `t2 = scale(r, 1,16 ->
+  10,80)`; per step two tests, their sum 0/1/2 gives 0 (rest) / 80 / 110 (accent). Then step 1: rows
+  1-15 get a rest when `random 10 > 7` (20%), else 80 or 110 (`random 2`); row 16's step 1 is always
+  80 or 110.
+- **Gate:** one first-step gate, 100 or 70 (`random 2`), for the whole Generate. Then rows 1-16 in
+  turn, per row thresholds `ga = scale(r, 0,15 -> 5,50)` and `gb = scale(r, 0,15 -> 10,40, exp
+  1.2)`, 16 values per row from two tests summed (0/1/2 -> 30/70/127) go into a `zl group 15`; each
+  time it outputs 15 values, the row being built at that moment is stored as [first-step gate, those
+  15]. So 16 values a row feed a 15-value group: leftovers move into the next row (the `zl group`
+  carry again), and one may be left after row 16.
+- **Octave:** row r: `t = scale(r, 0,15 -> 10,30)`; per step `(random 3 - 1) x (two tests each
+  random 100 < t)`, so -2 to +2 octaves.
+
+The device's trigger and fan-out order sometimes combines a test with the previous step's test (a
+one-step lag) or applies a row's variations to the row before. These don't change any step's odds;
+the port ignores them (ruled in the build ledger).
 
 Output per step (MIDIOUT): pitch = note + 36 + 12 x octave + Pitch, clipped to 0-127; velocity from
 the table (0 = no note); length = (gate + 5) / 127 x 2 x the `gate_time` value, which defaults to
@@ -103,12 +117,13 @@ the table (0 = no note); length = (gate + 5) / 127 x 2 x the `gate_time` value, 
 rotates.
 
 **Any length (the user's requirement, beyond TimeSting).** The tables are as long as Length, from 1
-to the Tracker's maximum pattern length (128); Length starts at the selected region's length. Every
-step uses the same per-row odds as TimeSting's steps 2-16; step 1's rules stay on step 1 only.
-Generation Type and Note Variations scale with Length: the number of home-note steps and of
-substitutions is TimeSting's count x Length / 16 (rounded), so a long line has the same share of
-them as a 16-step one. With Length 16 the result is TimeSting's exactly; a shorter Length uses
-TimeSting's own counts.
+to the Tracker's maximum pattern length (128); Length starts at the selected region's length.
+Lines up to 16 steps are TimeSting's: generate 16 and use the first Length. Longer lines: L =
+Length; the note group and the random notes are L long, Type adds round(Type x L / 16) pairs, the
+gate group is L - 1 long, Note Variations makes round(Variations x L / 16) substitutions at
+`random L + 1`; every step uses the same per-row odds; step 1's rules stay on step 1. The step
+numbers in the Type pairs stay `random 16 + 1` whatever L is, so they stay in TimeSting's pitch
+range.
 
 ## How it becomes Tracker steps
 
@@ -128,7 +143,8 @@ play only on synth or MIDI instruments with Polyphony 1 and a legato Glide Mode 
 rules); on samples, G is CE's own glide.
 
 **Scale:** TimeSting's 13 note values (0-12, an octave including its top) map to the scale's notes
-from the root up to the root an octave higher. With Chromatic, that is TimeSting exactly. **Pitch**
+from the root up to the root an octave higher; the step-number values 13-16 continue up the scale
+(in Chromatic, semitones 13-16 above the root). With Chromatic, that is TimeSting exactly. **Pitch**
 moves in scale steps when the scale isn't Chromatic, so the line stays in key, and in semitones
 when it is. Register: note value 0 = the root in octave 2 (TimeSting's +36 is C2).
 
