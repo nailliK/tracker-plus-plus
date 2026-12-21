@@ -54,9 +54,9 @@ open counts as Cancel.
 - **Accents** are a **Volume** FX (`73` for a normal note, `100` for an accent; TimeSting's 80 and
   110).
 - **Short notes** get a **Gate** FX. A short note before a rest also gets a note OFF after it.
-- **Slides** are a **Glide** FX on a note whose gate is 127 and that moves to a new pitch. A tie (the
-  same pitch again) is an empty step, so the note holds.
-- A step has two FX slots. A slide that also needs a Volume drops the Gate.
+- **Slides**: a note that follows a gate-127 note and has a different pitch gets a **Glide** FX. If
+  the pitch is the same, it is a tie: an empty step, so the note holds.
+- A step has two FX slots. A slide has no Gate, since its two slots hold Glide and Volume.
 
 ## Slides on a synth
 
