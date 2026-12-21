@@ -8,6 +8,7 @@ MT_TEST_CPUS=<n> changes the number. Use it only when the user has said to go ov
 """
 import ctypes
 import os
+import sys
 
 
 def allowed():
@@ -18,8 +19,15 @@ def allowed():
 
 
 def apply():
-    """Hold this process and whatever it starts to those CPUs. Stops the test if it can't."""
+    """Hold this process and whatever it starts to those CPUs. Stops the test if it can't.
+
+    On macOS there is no affinity call, so this does nothing there.
+    """
     n = allowed()
+    if sys.platform == "darwin":
+        # macOS has no CPU-affinity call: apply() does nothing here, and the only limit is the
+        # runner's job cap, run_tests.py's thread pool of allowed() single-threaded jobs.
+        return
     if hasattr(os, "sched_setaffinity"):
         os.sched_setaffinity(0, set(sorted(os.sched_getaffinity(0))[:n]))
         return
