@@ -1,16 +1,25 @@
-# tracker-live protocol, version 1
+# tracker-live protocol, version 2
 
 This document is normative. The editor (Python) and the device (the simulator
-`tracker-sim` first, the Tracker+ firmware later) are written from it
+`tracker-sim`, and Live mode in the Tracker+ firmware) are written from it
 separately. Where this text and either implementation disagree, this text wins.
 
 The words MUST, SHOULD and MAY are used in their usual sense.
+
+New since version 1: a device that plays its own project (the Tracker+) says
+its tracks, voices and transport (`voicetotal`, `live`, `play`, `cycle`, the
+events `tracks`, `transport`, `live` and `bye`, the errors `off` and
+`unsupported`, the warning `overload`). Bodies, limits, ids and all other rules
+are those of version 1.
 
 ## 1. Transport
 
 - USB CDC serial, 8 bits, no framing beyond the lines below. The baud rate is
   irrelevant for USB and is not specified.
-- The real device has the USB ID `16D0:1118` or `16D0:1119`.
+- The Tracker+ has the USB ID `16D0:1119`, the Tracker Mini `16D0:1118`.
+- The Tracker+ has its serial port only while a file `/.develop` is on its card.
+  Its developer console shares the port: it answers lines that don't start with
+  a digit, with lines that start with `@` but don't follow section 4.
 - The host sends requests; the device sends replies and events. Everything is
   UTF-8 text lines ending in LF (byte 0x0A). A reader MUST also accept CRLF and
   strip the CR. Writers send LF only.
@@ -71,11 +80,12 @@ has: they are far above that, and a device says in `hello` what it has.
 | Number | Bounds |
 |---|---|
 | `patterns` in `hello` | 1 to 256 |
-| `tracks`, `synths`, `voices` in `hello` | 0 to 256 |
+| `tracks`, `synths`, `voices`, `voicetotal` in `hello`; `tracks`, `voicetotal` in `tracks` | 0 to 256 |
 | `body` in `hello` | 64 to 65536 (a device of this version says 4096 at most, see section 1) |
 | `slot` of a pattern, of a synth | 1 to 256, and at most `patterns` or `synths` |
 | `voices` in lists and events | 0 to 256 |
 | `cps` | 0 to 1000, digits with or without a decimal point, no exponent |
+| `cycle` | 0 to 999999, digits with or without a decimal point, no exponent |
 | `pos`, and the ranges in `lit` | 0 to 65536 |
 | `now`, `AT`, `DUR` | 0 to 4294967295 (2^32 - 1) |
 
@@ -86,7 +96,8 @@ number, or is out of bounds:
   which number is wrong and sends nothing but `hello`.
 - In an `item`: it leaves out that item and uses the rest of the list.
 - In a `slot` or `synth` event: it ignores the event. In `lit`: that step.
-- `cps` and `pos`: it goes on as if the field weren't there.
+- In a `tracks` event: it ignores the event.
+- `cps`, `cycle` and `pos`: it goes on as if the field weren't there.
 
 ## 3. Requests
 
@@ -110,14 +121,14 @@ id      = 1..2147483647 (decimal)
 
 | Request | Reply |
 |---|---|
-| `hello 1` | `ok` with limits (4.1) |
+| `hello 2` | `ok` with limits (4.1) |
 | `list instruments` / `synths` / `patches` / `functions` | `item` lines, then `ok` |
 | `eval LEN` + body | `ok slot=N hash=H` (a pattern) or `ok cps=C` (`setcps`) |
 | `silence N` | `ok` |
 | `mute N on`, `mute N off`, `unmute` | `ok` |
 | `hush` | `ok` |
 | `synth N VOICES LEN` + body | `ok`, then later a `synth` event |
-| `status` | `item` per non-empty slot, then `ok cps=.. load=.. now=..` |
+| `status` | `item` per non-empty slot, then `ok cps=.. load=.. now=.. play=.. cycle=..` |
 | `lit on`, `lit off` | `ok` |
 
 `N` for patterns is a pattern slot, 1 to `patterns` (`d1` is slot 1). For
@@ -146,7 +157,7 @@ reply = "@" id SP ("ok" / "item" / "err") *(SP field) LF
 ### 4.1 hello
 
 Request: `hello VERSION`, VERSION being the host's protocol version (this
-document: 1).
+document: 2).
 
 Reply fields:
 
@@ -156,10 +167,12 @@ Reply fields:
 | `device` | Quoted. Product name |
 | `firmware` | Quoted. Firmware or simulator version |
 | `patterns` | Number of pattern slots (`d1` to `dN`) |
-| `tracks` | Number of sample tracks |
+| `tracks` | Number of sample tracks; on the Tracker+ the project's track count (4, 8, 12 or 16), see section 8.1 |
 | `synths` | Number of synth slots |
 | `voices` | Most voices any one synth slot can have |
 | `body` | Largest body in bytes this device accepts |
+| `voicetotal` | Most synth voices that sound at once over all synths; 0 if there is no fixed total |
+| `live` | `on`, or `off` while Live mode is switched off on the device: see `off` in section 4.7 |
 
 If the device does not speak the host's version it replies
 `err code=version proto=N msg="..."`; the host then does not send anything but
@@ -174,10 +187,10 @@ another program has opened the port also forgets unanswered requests, replies
 not sent yet and half a request from before.
 
 ```
-> 1 hello 1
-< @1 ok proto=1 device="Polyend Tracker+" firmware="0.3.1" patterns=16 tracks=8 synths=8 voices=8 body=4096
-> 2 hello 2
-< @2 err code=version proto=1 msg="protocol 1 only"
+> 1 hello 2
+< @1 ok proto=2 device="Polyend Tracker+" firmware="1.2.0b" patterns=16 tracks=16 synths=12 voices=8 body=4096 voicetotal=32 live=on
+> 2 hello 1
+< @2 err code=version proto=2 msg="protocol 2 only"
 ```
 
 ### 4.2 list
@@ -202,7 +215,7 @@ order. An empty list is just `ok`.
 | `engine` | Quoted. Engine name |
 | `patch` | Quoted. Patch's own name |
 | `name` | Quoted. The `s` name used in patterns |
-| `voices` | Voices the slot has now |
+| `voices` | Voices the slot has now; on the Tracker+ those the project gives it |
 
 `list patches`: every patch on the card.
 
@@ -256,7 +269,13 @@ Names for `s` follow the shortening rules in section 8.
   digits. Until the start, the old version keeps playing and the slot reports
   `next=H`: it becomes `queued` if it was stopped, or stays `playing`.
 - `setcps` accepted: `ok cps=C` with the tempo now in force, in cycles per second.
-  It takes 0.01 to 50; anything else is `err code=check`.
+  It takes 0.01 to 50; anything else is `err code=check`. A device that plays its
+  own project sets the project's tempo. That has limits of its own (the Tracker+:
+  40 to 800 BPM, with 4 beats a cycle, so 0.1667 to 3.3333), and `C` can therefore be another
+  number than the one asked for. While the device follows an external clock it
+  is `err code=unsupported`.
+- On a device where `dN` plays on track N (section 8.1), a pattern for a track the
+  project doesn't have is `err code=range`.
 - Rejected: `err` with `pos=A:B` when the place is known. The device keeps
   what was playing. A pattern that is accepted but later fails to sound is
   covered in section 5 (`slot` event).
@@ -321,6 +340,9 @@ The second `silence 4` changes nothing, so it sends no event.
 `synth N VOICES LEN`, body = a patch name (shortened name, or `engine/name`,
 section 8). `VOICES` 1 to `voices`, or 0.
 
+A device that plays the synths of its project (the Tracker+) loads none: it reads
+the body and answers every `synth` with `err code=unsupported`.
+
 - 0 keeps the slot's current voice count; for a slot that has none yet it gives
   4, or the engine's maximum if lower.
 - Any other number is loaded exactly or refused with `range`, also if it is only
@@ -363,12 +385,16 @@ mute or the error. After a device restart every slot is empty and unmuted, and
 | `pos` | Optional, with `err`. `A:B`, a byte range in the body identified by `errhash` |
 
 The final `ok` carries: `cps` (tempo), `load` (processor load, whole percent,
-0 to 100) and `now` (device clock, ms, see section 7).
+0 to 100), `now` (device clock, ms, see section 7), `play` (`1` while the device's
+transport runs, else `0`; a device without one says `1`) and `cycle` (cycles since the
+first bar line after Play, with up to 6 digits; `0` while stopped and before that
+line). While `play=0`, patterns wait: they are `queued`, or stay `playing` if they
+played before.
 
 ```
 > 40 status
 < @40 item slot=4 state=playing hash=9c1f02aa next=00000000 muted=0
-< @40 ok cps=0.55 load=12 now=1042
+< @40 ok cps=0.55 load=12 now=1042 play=1 cycle=0.5731
 ```
 
 ### 4.7 Errors
@@ -390,13 +416,24 @@ A is the first byte, B is one past the last (so `A <= B <= length`).
 | `version` | Protocol version not supported (the reply carries `proto`) |
 | `timeout` | A request body did not arrive in time |
 | `toolong` | A line or body is over its limit |
+| `off` | Live mode is switched off on the device. Every request but `hello` gets it while `live=off`. `hello` itself gets it where Live mode is off in the device's settings; the host then asks again from time to time |
+| `unsupported` | This device can't do it: `synth` where the project's synths are played, `setcps` with an external clock |
 | `unknown` | Unknown command or list name, unknown keyword, or the wrong number of arguments |
 
 An error never stops what is playing.
 
 For `eval` and `synth` the length is checked first. If it is good, the device
 reads the body before it reports anything else, such as `range` for a synth slot
-that does not exist, so the next request is read from the right place.
+that does not exist, so the next request is read from the right place. This also
+goes for `off`.
+
+```
+> 41 status
+< @41 err code=off msg="Live mode is off on the Tracker"
+> 42 synth 1 4 9
+> glass_pad
+< @42 err code=unsupported msg="the project's synths play: none can be loaded"
+```
 
 ## 5. Events
 
@@ -425,6 +462,10 @@ changing when the version starts).
 | `library` | none | Instruments or synths changed: fetch the lists again |
 | `warn` | `code`, optional `slot`, optional `synth`, `msg` | Something was dropped or ignored |
 | `lit` | `now`, `steps` | Steps sounded (section 7) |
+| `tracks` | `tracks`, `voicetotal` | The project's track count or a synth's voices changed: fetch `list synths` again |
+| `transport` | `play` (`0` or `1`), `cycle` | Each Play and Stop on the device; the fields are as in `status` |
+| `live` | `on` (`0` or `1`) | Live mode was switched on or off on the device |
+| `bye` | none | The device changes its USB mode next, and the port goes away. The host closes the port at once and connects again when it is back |
 
 - `slot`: `slot` is the pattern slot; the other fields are as in `status`. When a
   pattern fails while playing, the device goes back to the last version that
@@ -435,7 +476,8 @@ changing when the version starts).
   synth slot without a patch, so the note was skipped; `synth` is its number),
   `ignored` (a control or note ignored), `tracks` (no free sample track, one was
   taken over), `voices` (a synth dropped a note), `load` (processor time ran short and notes
-  were dropped). `slot`, if present, is the pattern slot (or the synth slot for
+  were dropped), `overload` (the device silenced its synths for a moment, as they took
+  too long). `slot`, if present, is the pattern slot (or the synth slot for
   `voices`). A `warn` with the same code, slot and message is sent at most once
   a second. `nopatch` is not sent any more once a patch is loaded or loading
   there, so the host can take it off the screen at the `synth` event with `ok=1`.
@@ -447,6 +489,11 @@ changing when the version starts).
 @! library
 @! warn code=voices slot=4 msg="synth 4 ran out of voices (6), so older notes were cut off"
 @! warn code=nopatch slot=1 synth=4 msg="synth 4 has no patch loaded: evaluate synth 4 \"…\""
+@! warn code=overload msg="the Tracker silenced its synths for a moment: they took too long"
+@! tracks tracks=8 voicetotal=32
+@! transport play=1 cycle=0
+@! live on=0
+@! bye
 ```
 
 ## 6. Priority and loss
@@ -465,6 +512,9 @@ only writes will find its writes blocked). When it has no room for an event:
 - `synth` and `library`: sent later in the same way; `err` may then be a general
   text.
 - `warn`: may be lost.
+- `tracks`, `transport` and `live`: one event with how things are at that time.
+- `bye` always has room. It goes before everything that waits, replies too, but
+  after the rest of a line that has begun.
 
 ## 7. Lit steps and the clock
 
@@ -555,6 +605,17 @@ How the device plays what `eval` accepts.
   last resort takes the track with the oldest note and sends
   `warn code=tracks`. `eval` is never refused for lack of tracks.
 
+**Tracks of a project (the Tracker+)**
+- `dN` plays on track N of the project and no other, so there is no borrowing and no
+  `warn code=tracks`. Tracks 1 to 8 play samples and synths, those above only synths: a sample
+  there is left out, with `warn code=ignored`.
+- A track plays one sample at a time. Of a chord of samples the first note plays, with
+  `warn code=ignored`. Synths play chords on any track.
+- `size`, `delaytime` and `delayfeedback` are refused with `err code=check`: they would
+  change the project's one reverb and delay.
+- When the project gets fewer tracks, the slots above stop at once, with an `err` in
+  their status.
+
 **Restart**
 - After the device restarts, every slot is stopped and unmuted and every synth
   slot is empty. Nothing is re-evaluated by the device.
@@ -586,8 +647,8 @@ How the device plays what `eval` accepts.
 ## 10. Example session
 
 ```
-> 1 hello 1
-< @1 ok proto=1 device="tracker-sim" firmware="0.1" patterns=16 tracks=8 synths=8 voices=8 body=4096
+> 1 hello 2
+< @1 ok proto=2 device="tracker-sim" firmware="0.1" patterns=16 tracks=8 synths=8 voices=8 body=4096 voicetotal=0 live=on
 > 2 lit on
 < @2 ok
 > 3 eval 13
