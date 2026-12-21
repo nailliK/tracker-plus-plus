@@ -52,6 +52,24 @@ struct Tables
 // note group's leftovers after it (carryOut has kMaxCarry room) for the next Generate.
 void generate(const Settings& s, Tables& out, uint8_t* carryOut, uint8_t& carryOutCount);
 
+constexpr int8_t kNoteEmpty = -1;  // STEP_NOTE_EMPTY
+constexpr int8_t kNoteOff = -4;    // STEP_NOTE_OFF_DEFAULT
+
+// One Tracker step: note (0-127, kNoteEmpty or kNoteOff), the Volume FX and Gate Length FX values (-1: none)
+// and whether the step has a Glide FX.
+struct Step
+{
+    int8_t note;
+    int8_t volume;
+    int8_t gate;
+    bool glide;
+};
+
+// The tables as Tracker steps (the design's "How it becomes Tracker steps"): s.length steps into out. The scale
+// is its 12-bit mask (bit 0 = the root, core/source/scales.h's scaleDef); root is the project's root note
+// (only root % 12 counts); s.pitch moves in scale steps, s.shift rotates the tables first.
+void steps(const Tables& t, const Settings& s, uint8_t root, uint16_t scaleMask, Step* out);
+
 } // namespace acidfill
 } // namespace mods
 

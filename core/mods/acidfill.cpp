@@ -217,6 +217,117 @@ void generate(const Settings& s, Tables& out, uint8_t* carryOut, uint8_t& carryO
     }
 }
 
+namespace
+{
+
+constexpr int kBaseNote = 36;  // note value 0 is the root in octave 2 (the model's BASE_NOTE)
+constexpr int kNoteMax = 127;  // STEP_NOTE_MAX
+constexpr int kMicro = 48;     // micro-steps in a step
+
+int floorDiv(int a, int b)
+{
+    int q = a / b;
+    if ((a % b != 0) && ((a < 0) != (b < 0)))
+    {
+        q--;
+    }
+    return q;
+}
+
+// round(a / b), halves up, a >= 0, b > 0
+int halfUpDiv(int a, int b)
+{
+    return (2 * a + b) / (2 * b);
+}
+
+int noteFor(int value, int octave, int root, uint16_t mask, int pitch)
+{
+    uint8_t scaleNotes[12];
+    int n = 0;
+    for (int i = 0; i < 12; i++)
+    {
+        if (mask >> i & 1)
+        {
+            scaleNotes[n++] = static_cast<uint8_t>(i);
+        }
+    }
+    if (n == 0)
+    {
+        scaleNotes[n++] = 0; // an empty scale: the root only
+    }
+    int degree = value <= 12 ? halfUpDiv(value * n, 12) : n + value - 12;
+    degree += pitch;
+    const int octs = floorDiv(degree, n);
+    const int note = kBaseNote + root % 12 + 12 * octs + scaleNotes[degree - octs * n] + 12 * octave;
+    return note < 0 ? 0 : (note > kNoteMax ? kNoteMax : note);
+}
+
+// CE's Gate Length FX: a note ends v * 47 / 100 micro-steps after it starts. TimeSting plays (g + 5) / 127 of a step.
+int gateFxFor(int g)
+{
+    int want = halfUpDiv((g + 5) * kMicro, 127);
+    if (want > kMicro - 1)
+    {
+        want = kMicro - 1;
+    }
+    int v = 0;
+    while (v * 47 / 100 < want)
+    {
+        v++;
+    }
+    return v;
+}
+
+} // namespace
+
+void steps(const Tables& t, const Settings& s, uint8_t root, uint16_t scaleMask, Step* out)
+{
+    const int n = s.length;
+    if (n < 1 || n > kMaxSteps)
+    {
+        return;
+    }
+    const int shift = s.shift % n;
+    bool sounding = false; // a note (or a tie) is held from the step before
+    int heldNote = -1;
+    int heldGate = 0;
+    for (int i = 0; i < n; i++)
+    {
+        const int src = (i - shift + n) % n; // Shift moves the tables later, within the line
+        Step st = { kNoteEmpty, -1, -1, false };
+        if (t.vel[src] == 0)
+        {
+            if (sounding && heldGate != 127)
+            {
+                st.note = kNoteOff;
+                sounding = false;
+            }
+            heldNote = -1; // after gate 127 the note holds, but only the very next step can glide or tie
+            out[i] = st;
+            continue;
+        }
+        const int note = noteFor(t.note[src], t.oct[src], root, scaleMask, s.pitch);
+        const bool from127 = sounding && heldGate == 127 && heldNote >= 0;
+        if (from127 && note == heldNote)
+        {
+            heldGate = t.gate[src]; // a tie: the step stays empty
+            out[i] = st;
+            continue;
+        }
+        st.note = static_cast<int8_t>(note);
+        st.volume = t.vel[src] == 110 ? 100 : 73;
+        st.glide = from127;
+        if (t.gate[src] != 127 && !st.glide)
+        {
+            st.gate = static_cast<int8_t>(gateFxFor(t.gate[src]));
+        }
+        sounding = true;
+        heldNote = note;
+        heldGate = t.gate[src];
+        out[i] = st;
+    }
+}
+
 } // namespace acidfill
 } // namespace mods
 
