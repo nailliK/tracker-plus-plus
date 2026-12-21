@@ -14,15 +14,20 @@
 #define MODS_ACIDFILL_H_
 
 #include "mods.h"
+#include "modsStore.h"
 
 #if MT_HAS_ACIDFILL
 
+#include <cstddef>
 #include <cstdint>
 
 namespace mods
 {
 namespace acidfill
 {
+
+constexpr uint8_t kRecord = static_cast<uint8_t>(Mod::acidfill) + 1;
+constexpr uint8_t kRecordVersion = 1;
 
 constexpr uint8_t kMaxSteps = 128;               // the Tracker's longest pattern
 constexpr uint8_t kMaxCarry = kMaxSteps - 1;     // the notes' group never holds a full line
@@ -69,6 +74,36 @@ struct Step
 // is its 12-bit mask (bit 0 = the root, core/source/scales.h's scaleDef); root is the project's root note
 // (only root % 12 counts); s.pitch moves in scale steps, s.shift rotates the tables first.
 void steps(const Tables& t, const Settings& s, uint8_t root, uint16_t scaleMask, Step* out);
+
+// ---- the project's settings: in mods.bin under kRecord ------------------------------------------
+
+// The record: seed (u16, low first), Type, Density, Variations, Length, Pitch, Shift, the carry's count, then
+// that many carry values. The size is 9 + carryCount, at most kRecordSize.
+constexpr size_t kRecordSize = 9 + kMaxCarry;
+size_t encode(const Settings& s, uint8_t* out); // out: kRecordSize bytes. Returns how many are used
+// False, and s left alone, for a short or long record or a carry count over kMaxCarry. Every value is put in
+// its range (Type 0-15, Density 1-16, Variations 0-16, Length 1-128, Pitch -24..24, Shift 0..Length-1, carry
+// values 0-16): the card's data isn't trusted, and generate() and steps() don't clamp.
+bool decode(const uint8_t* data, size_t length, Settings& s);
+
+// The open project's. A union so that it starts as zeros, in .bss (as arpfill's): init() sets the defaults.
+union SettingsStore
+{
+    uint8_t zero[sizeof(Settings)];
+    Settings settings;
+    constexpr SettingsStore() : zero{} {}
+};
+extern SettingsStore settingsStore;
+inline Settings& current() { return settingsStore.settings; }
+void init(); // at boot, before any project is loaded
+
+void load(const Store& store); // the project's record into current(): the defaults if it has none or a damaged one
+bool storeIfEdited(Store& store);
+
+// The project's root note and scale, for the fill (it reads them then; they aren't in the record).
+void setProjectKey(uint8_t root, uint8_t scale);
+uint8_t projectRoot();
+uint8_t projectScale();
 
 } // namespace acidfill
 } // namespace mods

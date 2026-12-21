@@ -9,6 +9,7 @@
 
 #include "modsRegistry.h"
 
+#include "acidfill.h"
 #include "arpfill.h"
 #include "colorsong.h"
 #include "copypattern.h"
@@ -255,6 +256,20 @@ constexpr std::array<ModDescriptor, kBuiltModCount> kMods{ {
     .apply = nullptr,
     .reset = nullptr,
     .storeIfEdited = arpfill::storeIfEdited,
+    .stored = nullptr,
+  },
+#endif
+#if MT_HAS_ACIDFILL
+  {
+    .id = Mod::acidfill,
+    .name = "Acid Fill",
+    .record = acidfill::kRecord,
+    .recordVersion = acidfill::kRecordVersion,
+    .init = acidfill::init,
+    .load = acidfill::load,
+    .apply = nullptr,
+    .reset = nullptr,
+    .storeIfEdited = acidfill::storeIfEdited,
     .stored = nullptr,
   },
 #endif

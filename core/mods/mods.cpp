@@ -9,6 +9,7 @@
 
 #include "mods.h"
 
+#include "acidfill.h"
 #include "arpfill.h"
 
 #include "colorsong.h"
@@ -492,6 +493,9 @@ void onWorkspaceLoaded()
     // Arp Fill's defaults for a project without its record take the project's key
     arpfill::setProjectKey(mtProject.values.padBoardRootNote, mtProject.values.padBoardScale);
     arpfill::cardChanged();
+#endif
+#if MT_HAS_ACIDFILL
+    acidfill::setProjectKey(mtProject.values.padBoardRootNote, mtProject.values.padBoardScale);
 #endif
 #if MT_HAS_MORESYNTHS
     for (int part = moresynths::load(projectStore, currentProjectFolder(path) == nullptr); part < kSynthParts; part++)

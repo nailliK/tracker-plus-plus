@@ -16,6 +16,7 @@
 #include "modsProject.h"
 #include "modsStore.h"
 #include "pnemqol.h"
+#include "acidfill.h"
 #include "arpfill.h"
 #include "resample.h"
 #include "songloop.h"
@@ -180,6 +181,10 @@ const std::vector<Expected> kExpected = {
     { Mod::arpfill, arpfill::kRecord, arpfill::kRecordVersion, arpfill::init, arpfill::load, nullptr, nullptr,
       arpfill::storeIfEdited, nullptr },
 #endif
+#if MT_HAS_ACIDFILL
+    { Mod::acidfill, acidfill::kRecord, acidfill::kRecordVersion, acidfill::init, acidfill::load, nullptr, nullptr,
+      acidfill::storeIfEdited, nullptr },
+#endif
 #if MT_HAS_WR2
     { Mod::wr2, wr2::kRecord, wr2::kRecordVersion, wr2::init, wr2::load, wr2::apply, nullptr, nullptr, nullptr },
 #endif
@@ -205,6 +210,7 @@ bool built(Mod id)
     case Mod::visualizer: return MT_HAS_VISUALIZER != 0;
     case Mod::pnemqol: return MT_HAS_PNEMQOL != 0;
     case Mod::arpfill: return MT_HAS_ARPFILL != 0;
+    case Mod::acidfill: return MT_HAS_ACIDFILL != 0;
     case Mod::wr2: return MT_HAS_WR2 != 0;
     default: return false; // not ported, or retired
     }

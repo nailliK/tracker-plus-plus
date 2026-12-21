@@ -13,6 +13,7 @@
 #include "mods.h"     // MT:
 #include "pnemqol.h"  // MT:
 #include "arpfill.h"  // MT:
+#include "acidfill.h" // MT:
 #include "wr2.h"      // MT:
 #include "swing.h"    // MT:
 
@@ -91,6 +92,14 @@ const char projectArpfillDesc[] = { "Arp Fill for this project: a button on the 
 const strItemTypeListTextWithAction projectArpfillSetup{
     &mods::switches[static_cast<size_t>(mods::Mod::arpfill)], 2, onOffStateTexts, mods::projectSwitchChanged };
 cMenuItem melProjectArpfill(menuProjectMods, "Arp Fill", projectArpfillDesc, menuTypeItemListTextWithAction, &projectArpfillSetup);
+#endif
+
+#if MT_HAS_ACIDFILL // MT: Project Settings -> Mods -> Acid Fill
+const char projectAcidfillDesc[] = { "Acid Fill for this project: a Pattern screen button that fills the track or "
+                                     "selection with a TimeSting-style acid line, previewed as you set it. " };
+const strItemTypeListTextWithAction projectAcidfillSetup{
+    &mods::switches[static_cast<size_t>(mods::Mod::acidfill)], 2, onOffStateTexts, mods::projectSwitchChanged };
+cMenuItem melProjectAcidfill(menuProjectMods, "Acid Fill", projectAcidfillDesc, menuTypeItemListTextWithAction, &projectAcidfillSetup);
 #endif
 
 #if MT_HAS_COLORSONG
@@ -538,6 +547,16 @@ cMenuItem melModsCount(menuMods,
 
 // Each item is the mod's default for new projects; a project's own switch is in
 // Project Settings -> Mods.
+#if MT_HAS_ACIDFILL // MT: Config -> Mods -> Acid Fill: the default for new projects
+cMenuGroup menuModsAcidfill(menuMods, "Acid Fill");
+const char modsAcidfillDesc[] = { "Whether new projects start with Acid Fill on. Each project has its own "
+                                  "switch in Project Settings > Mods. Acid Fill: a Pattern button that fills "
+                                  "the track or selection with an acid line. " };
+const strItemTypeListTextWithAction modsAcidfillSetup{
+    &mods::defaults[static_cast<size_t>(mods::Mod::acidfill)], 2, onOffStateTexts, mods::defaultsChanged };
+cMenuItem melModsAcidfill(menuModsAcidfill, "Acid Fill", modsAcidfillDesc, menuTypeItemListTextWithAction, &modsAcidfillSetup);
+#endif
+
 #if MT_HAS_ARPFILL // MT: Config -> Mods -> Arp Fill: the default for new projects, then Time names
 cMenuGroup menuModsArpfill(menuMods, "Arp Fill");
 const char modsArpfillDesc[] = { "Whether new projects start with Arp Fill on. Each project has its own "

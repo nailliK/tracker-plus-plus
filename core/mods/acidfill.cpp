@@ -9,10 +9,15 @@
 
 #if MT_HAS_ACIDFILL
 
+#include <cstring>
+#include <new>
+
 namespace mods
 {
 namespace acidfill
 {
+
+SettingsStore settingsStore;
 
 namespace
 {
@@ -326,6 +331,105 @@ void steps(const Tables& t, const Settings& s, uint8_t root, uint16_t scaleMask,
         heldGate = t.gate[src];
         out[i] = st;
     }
+}
+
+// ---- the project's settings --------------------------------------------------------------------
+
+namespace
+{
+uint8_t keyRoot = 0;
+uint8_t keyScale = 1;
+
+template <typename T> T clampTo(int v, int lo, int hi)
+{
+    return static_cast<T>(v < lo ? lo : (v > hi ? hi : v));
+}
+
+Settings readSettings(const Store& store)
+{
+    uint16_t length = 0;
+    uint8_t version = 0;
+    const uint8_t* data = store.find(kRecord, &version, &length);
+    Settings s;
+    if (data == nullptr || version != kRecordVersion || !decode(data, length, s))
+    {
+        s = Settings{};
+    }
+    return s;
+}
+} // namespace
+
+void setProjectKey(uint8_t root, uint8_t scale)
+{
+    keyRoot = root % 12;
+    keyScale = scale;
+}
+
+uint8_t projectRoot() { return keyRoot; }
+uint8_t projectScale() { return keyScale; }
+
+size_t encode(const Settings& s, uint8_t* out)
+{
+    const uint8_t count = s.carryCount <= kMaxCarry ? s.carryCount : kMaxCarry;
+    out[0] = static_cast<uint8_t>(s.seed & 0xFF);
+    out[1] = static_cast<uint8_t>(s.seed >> 8);
+    out[2] = s.type;
+    out[3] = s.density;
+    out[4] = s.variations;
+    out[5] = s.length;
+    out[6] = static_cast<uint8_t>(s.pitch);
+    out[7] = s.shift;
+    out[8] = count;
+    for (uint8_t i = 0; i < count; i++)
+    {
+        out[9 + i] = s.carry[i];
+    }
+    return 9u + count;
+}
+
+bool decode(const uint8_t* data, size_t length, Settings& s)
+{
+    if (data == nullptr || length < 9 || data[8] > kMaxCarry || length != 9u + data[8])
+    {
+        return false;
+    }
+    Settings d;
+    d.seed = static_cast<uint16_t>(data[0] | (data[1] << 8));
+    d.type = clampTo<uint8_t>(data[2], 0, 15);
+    d.density = clampTo<uint8_t>(data[3], 1, 16);
+    d.variations = clampTo<uint8_t>(data[4], 0, 16);
+    d.length = clampTo<uint8_t>(data[5], 1, kMaxSteps);
+    d.pitch = clampTo<int8_t>(static_cast<int8_t>(data[6]), -24, 24);
+    d.shift = clampTo<uint8_t>(data[7], 0, d.length - 1);
+    d.carryCount = data[8];
+    for (uint8_t i = 0; i < d.carryCount; i++)
+    {
+        d.carry[i] = clampTo<uint8_t>(data[9 + i], 0, 16);
+    }
+    s = d;
+    return true;
+}
+
+void init()
+{
+    new (&settingsStore.settings) Settings;
+}
+
+void load(const Store& store)
+{
+    current() = readSettings(store);
+}
+
+bool storeIfEdited(Store& store)
+{
+    uint8_t now[kRecordSize];
+    uint8_t held[kRecordSize];
+    const size_t n = encode(current(), now);
+    if (encode(readSettings(store), held) == n && memcmp(now, held, n) == 0)
+    {
+        return false;
+    }
+    return store.put(kRecord, kRecordVersion, now, static_cast<uint16_t>(n));
 }
 
 } // namespace acidfill

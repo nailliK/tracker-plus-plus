@@ -5,6 +5,7 @@
 // Tracker steps, plus named cases built from hand-made tables. Build and run with `make -C core/mods/tests`.
 
 #include "acidfill.h"
+#include "modsStore.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -353,6 +354,98 @@ void testEdges()
     }
 }
 
+void testRecord()
+{
+    using mods::Store;
+    check(kRecord == static_cast<uint8_t>(mods::Mod::acidfill) + 1, "record id");
+
+    Settings s;
+    s.seed = 0xBEEF;
+    s.type = 9;
+    s.density = 5;
+    s.variations = 3;
+    s.length = 100;
+    s.pitch = -7;
+    s.shift = 99;
+    s.carryCount = kMaxCarry;
+    for (uint8_t i = 0; i < kMaxCarry; i++)
+    {
+        s.carry[i] = i % 17;
+    }
+    uint8_t buf[kRecordSize];
+    const size_t n = encode(s, buf);
+    check(n <= kRecordSize, "encode fits kRecordSize");
+    Settings d;
+    check(decode(buf, n, d), "decode ok");
+    check(d.seed == s.seed && d.type == 9 && d.density == 5 && d.variations == 3 && d.length == 100 &&
+              d.pitch == -7 && d.shift == 99 && d.carryCount == kMaxCarry && memcmp(d.carry, s.carry, kMaxCarry) == 0,
+          "round trip");
+
+    Settings e; // no carry: the shortest record
+    const size_t m = encode(e, buf);
+    check(m < n && decode(buf, m, d) && d.carryCount == 0, "empty carry round trip");
+
+    // short, long, and unknown data leave the defaults
+    Settings keep;
+    keep.seed = 77;
+    Settings t = keep;
+    check(!decode(buf, 3, t) && t.seed == 77, "short data rejected, settings untouched");
+    check(!decode(buf, 0, t) && !decode(nullptr, 5, t), "empty rejected");
+    encode(s, buf);
+    check(!decode(buf, n - 1, t) && t.seed == 77, "truncated carry rejected");
+    check(!decode(buf, n + 1, t), "extra bytes rejected");
+
+    // every field clamps into range
+    uint8_t bad[kRecordSize];
+    memset(bad, 0xFF, sizeof(bad));
+    bad[0] = 1;
+    bad[1] = 2;
+    bad[8] = 0;
+    Settings c;
+    check(decode(bad, 9, c), "damaged but whole record decodes");
+    check(c.type <= 15 && c.density >= 1 && c.density <= 16 && c.variations <= 16 && c.length >= 1 &&
+              c.length <= 128 && c.pitch >= -24 && c.pitch <= 24 && c.shift < c.length && c.carryCount == 0,
+          "clamped (0xFF fields)");
+    memset(bad, 0, sizeof(bad));
+    Settings z;
+    check(decode(bad, 9, z) && z.density >= 1 && z.length >= 1 && z.shift < z.length, "clamped (zero fields)");
+    // carryCount over 127 is rejected (its size can't match); carry values clamp
+    encode(s, bad);
+    memset(bad + n - kMaxCarry, 0xFF, kMaxCarry);
+    Settings v;
+    bool ok = decode(bad, n, v);
+    bool all = ok;
+    for (uint8_t i = 0; ok && i < v.carryCount; i++)
+    {
+        all = all && v.carry[i] <= 16;
+    }
+    check(ok && all, "carry values clamped to 0-16");
+
+    // the store
+    uint8_t mem[512];
+    Store store(mem, sizeof(mem), "TEST");
+    store.clear();
+    current() = Settings{};
+    current().seed = 4242;
+    current().carryCount = 3;
+    current().carry[2] = 11;
+    check(storeIfEdited(store), "edited: stored");
+    check(!storeIfEdited(store), "unchanged: not stored again");
+    current() = Settings{};
+    load(store);
+    check(current().seed == 4242 && current().carryCount == 3 && current().carry[2] == 11, "load reads it back");
+    Store empty(mem, sizeof(mem), "TEST");
+    empty.clear();
+    load(empty);
+    check(current().seed == 0 && current().length == 16 && current().carryCount == 0, "no record: defaults");
+    store.put(kRecord, 9, buf, static_cast<uint16_t>(n)); // unknown version
+    load(store);
+    check(current().seed == 0, "unknown version: defaults");
+    setProjectKey(5, 3);
+    init();
+    check(current().length == 16, "init sets defaults");
+}
+
 } // namespace
 
 int main()
@@ -360,6 +453,7 @@ int main()
     testVectors();
     testEdges();
     testNamed();
+    testRecord();
     printf("%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
