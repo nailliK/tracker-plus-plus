@@ -29,6 +29,8 @@ extern "C"
         void (*hostOpen)(bool open);
         // Main loop. The USB device goes away next.
         void (*bye)(void);
+        // Interrupt (USB). The bus was configured afresh: a packet that waited for room is gone, nobody has the port.
+        void (*busReset)(void);
     };
 
     void DevConsole_SetLivePort(const struct DevConsoleLivePort* port);

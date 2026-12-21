@@ -519,6 +519,103 @@ void testHandOver()
          "a stopped engine: its line ended, live on=0, and its request and the next answered");
 }
 
+// Review of 21e96e9 and 86d37a8: the port reads what came before it gives up on a body; a bus reset; the limits.
+void testReview()
+{
+    // the switch Off, half a body, then the main loop busy for 1.5 s while the rest arrives: read, not a timeout
+    Rig r(kOff);
+    r.rx("7 eval 11\nd1 $ ");
+    r.now += 1500;
+    r.rx("s \"x\"\n8 hush\n");
+    same(r.all(), off(7) + off(8), "a body that came during a long pause is read first");
+    r.now += 300;
+    r.rx("9 hush\n");
+    same(r.all(), off(9), "and the next request is answered");
+    // the same with the server on again, the request the port's own
+    Rig s(kOff);
+    s.rx("1 a\n6 eval 11\nd1 $ ");
+    s.all();
+    s.alone = nullptr;
+    s.now += 1500;
+    s.rx("s \"x\"\n7 c\n");
+    s.pass();
+    same(s.all(), "@6 err code=off msg=\"Live mode is off on the Tracker\"\n@7 ok\n",
+         "the server on again: the port's half request read to its end first, the next served");
+    // a body that has really stopped is still given up, with the server on
+    Rig t(kOff);
+    t.rx("6 eval 12\nd1");
+    t.alone = nullptr;
+    t.now += 1000;
+    t.pass();
+    same(t.all(), "@6 err code=timeout msg=\"the rest of the text didn't arrive\"\n", "a body that stopped, the server on");
+
+    // the bus is configured afresh while a packet waits for room: the USB side drops it, so the next isn't dropped
+    Rig p;
+    p.server.room = 0;
+    p.rx("1 a\n" + std::string(600, '9'));
+    check(!p.port.rxReady(), "a packet waits");
+    p.port.busReset();
+    check(!p.port.hostConnected(), "after a bus reset nobody has the port");
+    p.port.hostOpen(true);
+    p.server.room = 5;
+    p.rx("2 hello 2\n");
+    p.pass();
+    same(p.server.got, "2 hello 2\n", "the new program's first packet isn't dropped");
+
+    // eval has 3 words and synth 5: with more, no body
+    const auto answer = [](const std::string& text) {
+        Rig a(kOff);
+        a.rx(text);
+        return a.all();
+    };
+    same(answer("7 eval 3 4\n8 hush\n"), off(7) + off(8), "eval with 4 words has no body");
+    same(answer("7 synth 1 4 7 2\n8 hush\n"), off(7) + off(8), "synth with 6 words has no body");
+    // the limits: a line of 1,024 bytes with its LF, a body of 4,096
+    same(answer("6 " + std::string(1021, 'x') + "\n7 hush\n"), off(6) + off(7), "a line of 1,024 bytes");
+    same(answer("6 " + std::string(1022, 'x') + "\n7 hush\n"), "@6 err code=toolong msg=\"the line is too long\"\n",
+         "a line of 1,025 bytes");
+    same(answer("7 eval 4096\n" + std::string(4096, 'x') + "8 hush\n"), off(7) + off(8), "a body of 4,096 bytes");
+    same(answer("7 eval 4097\n" + std::string(4097, 'x') + "8 hush\n"), "@7 err code=toolong msg=\"the text is too long\"\n",
+         "a body of 4,097 bytes");
+
+    // a refusal waits for the end of a line that the server has begun
+    Rig h(kOff);
+    h.rx("1 a\n6 eval 6\nd1 ");
+    h.all();
+    h.alone = nullptr;
+    h.pass(); // the server hears of the program (FakeServer::connected empties its output)
+    h.server.output = "@! slot half";
+    h.pass();
+    h.rx("$ x7 c\n");
+    h.server.output = " a line\n";
+    h.pass();
+    h.pass();
+    same(h.all(), "@! slot half a line\n@6 err code=off msg=\"Live mode is off on the Tracker\"\n@7 ok\n",
+         "a refusal after the server's line, not inside it");
+
+    // the console's note about dropped bytes is never cut: the log is asked with room for it (DevConsole.cpp)
+    Writer w;
+    w.reset();
+    Fifo<256> fifo;
+    fifo.clear();
+    fifo.push("@1 ok\n");
+    static bool told;
+    told = false;
+    const auto dropped = [](uint8_t* out, size_t cap) -> size_t {
+        if (told)
+        {
+            return 0;
+        }
+        told = true; // as consoleTxRead: the count is taken, and the note written only if it fits
+        const int n = snprintf(reinterpret_cast<char*>(out), cap, "\n@log dropped %lu bytes\n", 4294967295ul);
+        return n > 0 && static_cast<size_t>(n) < cap ? n : 0;
+    };
+    uint8_t out[511];
+    std::string text(reinterpret_cast<char*>(out), w.write(out, 6 + 20, fifo, dropped, 0));
+    text += std::string(reinterpret_cast<char*>(out), w.write(out, sizeof(out), fifo, dropped, 0));
+    same(text, "@1 ok\n\n@log dropped 4294967295 bytes\n", "the console's note about dropped bytes, whole");
+}
+
 } // namespace
 
 int main()
@@ -529,6 +626,7 @@ int main()
     testReopened();
     testAlone();
     testHandOver();
+    testReview();
     printf("%d checks, %d failed\n", checks, failures);
     return failures != 0 ? 1 : 0;
 }

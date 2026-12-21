@@ -390,8 +390,10 @@ usb_status_t USB_DeviceCdcVcomSetConfigure(class_handle_t handle, uint8_t config
     if (USB_COMPOSITE_CONFIGURE_INDEX == configure)
     {
         g_deviceComposite->cdcVcom.attach = 1;
-#ifdef ENABLE_DEV_CONSOLE /* MT: nobody has opened the port of the new connection yet */
-        DevConsole_HostOpen(false);
+#ifdef ENABLE_DEV_CONSOLE /* MT: nobody has opened the port of the new connection yet, and a packet that waited
+                            for Live mode's room is the old one's: forgotten, not read later as the new one's */
+        s_recvSize = 0;
+        DevConsole_BusReset();
 #endif
         s_sendBusy = 0;
         /* Schedule buffer for receive */

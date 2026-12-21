@@ -223,6 +223,8 @@ class Port
 
     // -- the USB interrupt --
     void hostOpen(bool open);
+    // The bus was configured afresh: the packet that waited for room is dropped by the USB side, nobody has the port.
+    void busReset();
 
     // -- main loop: DevConsole --
     // alone: the server doesn't run, the port answers by itself; reason: what it says then.
@@ -260,7 +262,6 @@ class Port
                 {
                     return;
                 }
-                refuse(refuser.poll(nowMs), kLiveOff);
                 if (refuser.midRequest())
                 {
                     in.pop();
@@ -297,6 +298,11 @@ class Port
                     return;
                 }
             }
+        }
+        // all of it read first, as tl::Server does (server.poll() after this): a body that stopped
+        if (refusing && canAnswer())
+        {
+            refuse(refuser.poll(nowMs), kLiveOff);
         }
     }
     template <class Server>

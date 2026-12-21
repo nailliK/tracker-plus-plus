@@ -16,7 +16,6 @@
 
 #include "FT812.h"
 #include "Platform.h"
-#include "Synth.h"
 #include "Tracker.h"
 #include "core/interface.h"
 #include "core/interfaceDefs.h"
@@ -137,7 +136,7 @@ Row rowOf(const Parts* parts, int slot)
     return s.state == tl::SlotStatus::Playing && sequencer.isPlay() ? Row::playing : Row::waiting;
 }
 
-void sourceName(char* out, size_t size, uint8_t source)
+void sourceName(char* out, size_t size, const Host& host, uint8_t source)
 {
     if (source == Host::kNoSource || source >= Host::kFirstSynth + kSynthInstrumentsCount)
     {
@@ -145,8 +144,11 @@ void sourceName(char* out, size_t size, uint8_t source)
     }
     if (source >= Host::kFirstSynth)
     {
-        // as CE's title bar has it
-        snprintf(out, size, "%s", newFileManager.getSynth()->getSynthName(source - Host::kFirstSynth).c_str());
+        // as CE's title bar has it (Synth::getSynthName, whose std::string takes the heap for a name of 16 characters
+        // or more), from the host's copy of the project's synths
+        const int part = source - Host::kFirstSynth;
+        const tl::SynthState& synth = host.synth(part);
+        snprintf(out, size, "Synth %d (%s)", part + 1, synth.loaded ? synth.engine : "Off");
         return;
     }
     const int i = source - Host::kFirstSample;
@@ -164,7 +166,7 @@ void read(Shown& s)
         s.row[i] = rowOf(parts, i);
         if (parts != nullptr && s.row[i] != Row::empty && s.row[i] != Row::noTrack)
         {
-            sourceName(s.source[i], sizeof(s.source[i]), parts->host.lastSource(i));
+            sourceName(s.source[i], sizeof(s.source[i]), parts->host, parts->host.lastSource(i));
         }
     }
     s.editor = port::hostConnected();

@@ -231,7 +231,7 @@ def jobs_for(args, projects):
                         # the host's notes, on LV1 (make_live_test_projects.py)
                         "notes", "fine_tune", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
                         "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
-                        "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_failed",
+                        "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_reset", "port_failed",
                         "screen", "screen_states", "screen_leave", "screen_failed", "screen_full"):
             jobs.append(live_job(f"live {section.replace('_', ' ')}", section, project=Path(args.project)))
         # page 4 of the Pattern screen's buttons: the mods' sixth button, and Live's own place

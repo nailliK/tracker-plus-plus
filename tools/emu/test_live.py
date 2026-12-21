@@ -87,11 +87,13 @@ ext_clock, ext_slower, ext_faster, ext_ramp, ext_stall: an external MIDI clock (
 port, port_off, port_failed: the USB serial port with a computer on it (virtual_com.c's task and callback run, the USB
   stack under them is the test's): requests answered by the server, or by the port itself (the switch Off, the engine
   stopped); every other line by the console as before; whole lines only; a computer that doesn't read; an editor that quits
-  in the middle of a request; `live on=0` after the switch went Off; bye before a USB reset.
+  in the middle of a request; `live on=0` after the switch went Off; bye before a USB reset. port_reset: the bus configured
+  afresh while a packet waits for room: the new program's first request is answered.
 screen, screen_states, screen_leave, screen_failed, screen_full: Live mode's screen as CE's display code draws it
   (screen_rig.py): Off, On with an editor and every state a row has; another screen and back, the button twice, Play and Stop, Back, the switch Off;
   an engine that has stopped; 16 rows with the widest names against the frame's limit, and a project of 8 tracks.
-  Pictures go to build/test_out/live_screens.
+  Pictures go to build/test_out/live_screens. screen_states also checks that the screen's own code calls nothing that
+  takes the heap.
 overflow: a stack overflow inside update(): State::failed, every note stopped, the song heard again, one log line,
   no hang, and Live can't be turned on again.
 
@@ -2724,6 +2726,31 @@ def port(axf: Path, project: Path) -> None:
     check(q.r.max_stack() <= STACK_CEILING, f"main stack {q.r.max_stack()} B <= {STACK_CEILING} B")
 
 
+def port_reset(axf: Path, project: Path) -> None:
+    """The bus is configured afresh (USB_DeviceCdcVcomSetConfigure) while a packet waits for room in the port: it is the
+    old program's and is forgotten there, and the new program's first request is answered."""
+    q = LiveRig(axf, project)
+    pc = Computer(q)
+    pc.open()
+    check(any(" ok" in ln for ln in pc.ask("hello 2")), "an editor")
+    pc.reading = False                                      # it stops reading: the replies fill the port, then its input
+    pc.write("".join(f"{q.id + i} list instruments\n" for i in range(1, 200)))
+    q.id += 199
+    waited = 0
+    for _ in range(400):
+        pc.step()
+        waited = waited + 1 if pc.packets and not pc.armed else 0
+        if waited > 20:
+            break
+    check(waited > 20, f"a packet waits for room ({len(pc.packets)} to send)")
+    pc.connect()                                            # a bus reset: configured afresh
+    pc.reading = True
+    pc.open()
+    got = pc.ask("hello 2", passes=20)
+    check(any(ln.startswith(f"@{q.id} ok") for ln in got), f"the new program's hello is answered ({[ln for ln in got if ln.startswith('@')][-3:]})")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
 def port_off(axf: Path, project: Path) -> None:
     """The switch Off: the port answers by itself, nothing of the engine runs, and the console is as it was."""
     q = LiveRig(axf, project, live_on=False)
@@ -2828,7 +2855,7 @@ SECTIONS = ("memory", "selftest", "stack", "console", "fault", "switch", "silenc
             "overload", "interrupt_cost", "preempt",
             "export", "export_stopped", "pads", "pads_midi", "notes", "fine_tune", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
             "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
-            "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_failed", "screen",
+            "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_reset", "port_failed", "screen",
             "screen_states", "screen_leave", "screen_failed", "screen_full")
 
 
@@ -2963,7 +2990,28 @@ def screen(axf: Path, project: Path) -> None:
     s.end()
 
 
+HEAP = ("malloc", "_malloc_r", "realloc", "_realloc_r", "calloc", "_calloc_r", "_Znwj", "_Znaj")
+
+
+def screen_calls(axf: Path) -> set[str]:
+    """Every function that the Live screen's own code (mods::live::screen) calls or jumps to, by name."""
+    nm = subprocess.run([str(TOOLCHAIN / "arm-none-eabi-nm"), "-S", str(axf)], capture_output=True, text=True, check=True).stdout
+    called = set()
+    for ln in nm.splitlines():
+        parts = ln.split()
+        if len(parts) != 4 or not parts[3].startswith("_ZN4mods4live6screen") or parts[2].lower() != "t":
+            continue
+        start, size = int(parts[0], 16), int(parts[1], 16)
+        dump = subprocess.run([str(TOOLCHAIN / "arm-none-eabi-objdump"), "-d", f"--start-address={start & ~1}",
+                               f"--stop-address={(start & ~1) + size}", str(axf)], capture_output=True, text=True).stdout
+        called |= set(re.findall(r"\tb(?:l|\.w|)\s+[0-9a-f]+ <([^>+]+)", dump))
+    return called
+
+
 def screen_states(axf: Path, project: Path) -> None:
+    calls = screen_calls(axf)
+    bad = sorted(c for c in calls if c in HEAP or "getSynthName" in c or "basic_string" in c)
+    check(calls and not bad, f"the screen's code calls nothing that takes the heap, nor Synth::getSynthName ({bad})")
     s = Screen(axf, project)
     q, r = s.q, s.r
     pc = s.editor()

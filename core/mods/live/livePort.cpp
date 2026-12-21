@@ -311,6 +311,13 @@ void Port::hostOpen(bool open)
     isOpen = open;
 }
 
+void Port::busReset()
+{
+    held = false;
+    dropNext = false; // the packet it meant is gone already
+    isOpen = false;
+}
+
 void Port::syncOpened()
 {
     if (seenOpens == opens)
@@ -411,15 +418,15 @@ void Port::serveAlone(uint32_t nowMs, const char* reason)
     }
     while (canAnswer())
     {
-        const uint32_t late = refuser.poll(nowMs);
-        if (late != 0)
+        if (in.empty()) // what came is read first, as tl::Server does: a body that arrived late isn't a timeout
         {
+            const uint32_t late = refuser.poll(nowMs);
+            if (late == 0)
+            {
+                return;
+            }
             refuse(late, reason);
             continue;
-        }
-        if (in.empty())
-        {
-            return;
         }
         const uint8_t byte = in.front();
         in.pop();
@@ -526,7 +533,12 @@ void onBye()
     thePort.bye();
 }
 
-const DevConsoleLivePort kHooks = { onRx, onRxReady, onTx, onTxMidLine, onHostOpen, onBye };
+void onBusReset()
+{
+    thePort.busReset();
+}
+
+const DevConsoleLivePort kHooks = { onRx, onRxReady, onTx, onTxMidLine, onHostOpen, onBye, onBusReset };
 
 uint32_t passStartedUs; // DTCM, 4 bytes
 

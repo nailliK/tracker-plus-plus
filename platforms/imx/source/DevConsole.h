@@ -34,6 +34,7 @@ extern "C"
     bool DevConsole_RxReady(void);        // CDC task: room for the packet that waits
     void DevConsole_HostOpen(bool open);  // USB interrupt: a program on the computer opened or closed the port
     void DevConsole_UsbLeaving(void);     // main loop: the USB device goes away next
+    void DevConsole_BusReset(void);       // USB interrupt: configured afresh, the packet that waited is dropped
 
 #ifdef __cplusplus
 }

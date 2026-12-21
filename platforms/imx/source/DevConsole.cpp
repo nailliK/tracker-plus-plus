@@ -487,6 +487,14 @@ extern "C" void DevConsole_HostOpen(bool open)
     }
 }
 
+extern "C" void DevConsole_BusReset(void)
+{
+    if (livePort != nullptr)
+    {
+        livePort->busReset();
+    }
+}
+
 extern "C" void DevConsole_UsbLeaving(void)
 {
     if (livePort != nullptr)
