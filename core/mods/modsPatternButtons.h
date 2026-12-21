@@ -1,7 +1,7 @@
 // Modular-Trackular mods. SPDX-License-Identifier: MIT
 //
-// Mods' buttons on the Pattern screen. Page 3 of the bottom bar has free buttons; the
-// buttons of the mods that are on take them in list order, so a button's place depends
+// Mods' buttons on the Pattern screen. Page 3 of the bottom bar has free buttons, and a
+// page 4 holds the overflow; the buttons of the mods that are on take them in list order, so a button's place depends
 // on which mods are on. They work in edit mode, like the other editing buttons, and are
 // greyed out otherwise. A button with a hold function works in every mode, like Name.
 
@@ -27,6 +27,9 @@ struct PatternButton
 // Page 3's free buttons: CE binds 0 and 1 (Name) and 7 (More).
 constexpr uint8_t kPatternButtonFirst = 2;
 constexpr uint8_t kPatternButtonSlots = 5;
+// Page 4's: the buttons past page 3's five, from button 0 up to CE's More. The page exists only when
+// there is one.
+constexpr uint8_t kPatternOverflowSlots = 7;
 
 // The n-th button of the list whose mod is on, or nullptr past the last. An entry with
 // neither function is skipped, so a list is never empty in a build without its mods.
@@ -48,6 +51,12 @@ inline const PatternButton* nthPatternButton(const PatternButton* list, size_t c
 
 // The Pattern screen's list (fPatternEdit.cpp): nthPatternButton of it.
 const PatternButton* patternEditorButton(size_t n);
+
+// The n-th button after page 3's five: page 4's, or nullptr.
+inline const PatternButton* patternEditorOverflowButton(size_t n)
+{
+    return patternEditorButton(kPatternButtonSlots + n);
+}
 
 } // namespace mods
 

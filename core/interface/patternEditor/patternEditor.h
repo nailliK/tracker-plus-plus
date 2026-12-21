@@ -6,6 +6,14 @@
 
 #include "mtKeyboardManager.h"
 #include "mtSequencer.h"
+#include "mods.h" // MT:
+
+#if MT_MODS // MT:
+namespace mods
+{
+struct PatternButton;
+}
+#endif
 
 uint8_t isMultiSelection();
 uint8_t isMultiSelectionOnOneLine();
@@ -350,17 +358,22 @@ class cPatternEditor : public ModuleBase
 
     //--------------------------------------------------------
     // powiekszona funkcjolanosc przyciskow pod ekranem - 2 strony
-    const uint8_t actionButtonsPagesCount = 3;
+    uint8_t actionButtonsPagesCount() const; // CE's 3; a fourth when the mods' buttons overflow page 3 (MT)
     uint8_t actualActionButtonsPage = 0;
 
     void setActionButtonPage1Funct();
     void setActionButtonPage2Funct();
     void setActionButtonPage3Funct();
+    void setActionButtonPage4Funct(); // MT: the mods' overflow buttons
     void refreshActualActionButtonPage();
 
     void showActionButtonPage1Labels();
     void showActionButtonPage2Labels();
     void showActionButtonPage3Labels();
+    void showActionButtonPage4Labels(); // MT
+#if MT_MODS
+    void showModButton(uint8_t index, const mods::PatternButton* button); // MT
+#endif
 
     //--------------------------------------------------------
     // title bar

@@ -5703,6 +5703,12 @@ void cPatternEditor::setActionButtonPage2Funct()
     ip->setButtonObj(interfaceButton7, buttonPress, functNextActionButtonPage);
 }
 
+#if MT_HAS_ACIDFILL // MT:
+static void functAcidFill()
+{
+}
+#endif
+
 #if MT_MODS // MT: the mods' buttons, in the order they take page 3's free buttons
 static const mods::PatternButton modPatternButtons[] = {
 #if MT_HAS_HUMANIZE
@@ -5719,6 +5725,9 @@ static const mods::PatternButton modPatternButtons[] = {
 #endif
 #if MT_HAS_ARPFILL
     { mods::Mod::arpfill, "Arp Fill", functArpFill },
+#endif
+#if MT_HAS_ACIDFILL // MT: Acid Fill's screen comes with Task 6; until then the button does nothing
+    { mods::Mod::acidfill, "Acid Fill", functAcidFill },
 #endif
     { mods::Mod::kCount, nullptr, nullptr },
 };
@@ -5761,10 +5770,55 @@ void cPatternEditor::setActionButtonPage3Funct()
     ip->setButtonObj(interfaceButton7, buttonPress, functNextActionButtonPage);
 }
 
+#if MT_MODS // MT: page 4, the mods' buttons past page 3's five; it exists only when there is one
+void cPatternEditor::setActionButtonPage4Funct()
+{
+    ip->clearButtonsRange(interfaceButton0, interfaceButton6);
+
+    for (uint8_t i = 0; i < mods::kPatternOverflowSlots; i++)
+    {
+        const mods::PatternButton* button = mods::patternEditorOverflowButton(i);
+        if (button == nullptr)
+        {
+            break;
+        }
+        if (button->hold != nullptr)
+        {
+            ip->setButtonObj(interfaceButton0 + i, button->hold);
+        }
+        else if (editMode)
+        {
+            ip->setButtonObj(interfaceButton0 + i, buttonPress, button->press);
+        }
+    }
+
+    ip->setButtonObj(interfaceButton7, buttonPress, functNextActionButtonPage);
+}
+#endif
+
+uint8_t cPatternEditor::actionButtonsPagesCount() const
+{
+#if MT_MODS // MT: a fourth page when a mod's button doesn't fit page 3
+    if (mods::patternEditorOverflowButton(0) != nullptr)
+    {
+        return 4;
+    }
+#endif
+    return 3;
+}
+
 // odsiwez przypisanie akcji oraz grafike przyciskow pod ekranem
 void cPatternEditor::refreshActualActionButtonPage()
 {
     ip->clearButtonsRange(interfaceButton0, interfaceButton7);
+
+#if MT_MODS // MT: the dots show the pages there are, and a page a mod's switch took away is left
+    labelDataMore.dotIndicator.count = actionButtonsPagesCount();
+    if (actualActionButtonsPage >= actionButtonsPagesCount())
+    {
+        actualActionButtonsPage = 0;
+    }
+#endif
 
     switch (actualActionButtonsPage)
     {
@@ -5786,6 +5840,14 @@ void cPatternEditor::refreshActualActionButtonPage()
             showActionButtonPage3Labels();
             break;
         }
+#if MT_MODS // MT:
+        case 3:
+        {
+            setActionButtonPage4Funct();
+            showActionButtonPage4Labels();
+            break;
+        }
+#endif
         default: break;
     }
 }
@@ -5827,7 +5889,7 @@ static void functNextActionButtonPage()
     }
 
     PTE->actualActionButtonsPage++;
-    if (PTE->actualActionButtonsPage > PTE->actionButtonsPagesCount - 1)
+    if (PTE->actualActionButtonsPage > PTE->actionButtonsPagesCount() - 1)
     {
         PTE->actualActionButtonsPage = 0;
     }

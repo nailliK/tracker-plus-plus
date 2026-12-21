@@ -1619,6 +1619,30 @@ void cPatternEditor::showActionButtonPage2Labels()
     display.synchronizeRefresh();
 }
 
+#if MT_MODS // MT: one mod's button on label[index]
+void cPatternEditor::showModButton(uint8_t index, const mods::PatternButton* button)
+{
+    display.setControlText(label[index], button->text);
+    display.setControlColors(label[index],
+                             editMode || button->hold != nullptr
+                               ? display.getTheme().activeButtonLabelsColors
+                               : display.getTheme().inactiveButtonLabelsColors);
+    display.setControlData(label[index], button->hold != nullptr ? &labelDataGreen : &labelDataRed);
+    display.setControlValue(label[index], button->text2 != nullptr ? 1 : 0);
+    if (button->text2 != nullptr)
+    {
+        display.setControlText2(label[index], button->text2());
+    }
+    display.setControlStyle(label[index],
+                            controlStyleCenterX | controlStyleCenterY | controlStyleFont3 |
+                              controlStyleShow |
+                              (display.getTheme().patternEditorBottomButtonsLines
+                                 ? controlStyleSpecialFx
+                                 : 0));
+    display.refreshControl(label[index]);
+}
+#endif
+
 void cPatternEditor::showActionButtonPage3Labels()
 {
     display.setControlText(label[0], "Pattern");
@@ -1678,25 +1702,7 @@ void cPatternEditor::showActionButtonPage3Labels()
         {
             break;
         }
-        const uint8_t index = mods::kPatternButtonFirst + i;
-        display.setControlText(label[index], button->text);
-        display.setControlColors(label[index],
-                                 editMode || button->hold != nullptr
-                                   ? display.getTheme().activeButtonLabelsColors
-                                   : display.getTheme().inactiveButtonLabelsColors);
-        display.setControlData(label[index], button->hold != nullptr ? &labelDataGreen : &labelDataRed);
-        display.setControlValue(label[index], button->text2 != nullptr ? 1 : 0);
-        if (button->text2 != nullptr)
-        {
-            display.setControlText2(label[index], button->text2());
-        }
-        display.setControlStyle(label[index],
-                                controlStyleCenterX | controlStyleCenterY | controlStyleFont3 |
-                                  controlStyleShow |
-                                  (display.getTheme().patternEditorBottomButtonsLines
-                                     ? controlStyleSpecialFx
-                                     : 0));
-        display.refreshControl(label[index]);
+        showModButton(mods::kPatternButtonFirst + i, button);
     }
 #endif
 
@@ -1704,6 +1710,46 @@ void cPatternEditor::showActionButtonPage3Labels()
 
     display.synchronizeRefresh();
 }
+
+#if MT_MODS // MT: page 4, the mods' buttons past page 3's five
+void cPatternEditor::showActionButtonPage4Labels()
+{
+    for (uint8_t i = 0; i < 7; i++)
+    {
+        display.setControlText(label[i], "");
+        display.setControlText2(label[i], "");
+    }
+    display.setControlText(label[7], "More");
+    display.setControlText2(label[7], "");
+    display.setControlColors(label[7], display.getTheme().moreButtonColors);
+    display.setControlData(label[7], &labelDataMore);
+
+    for (uint8_t i = 0; i < 8; i++)
+    {
+        display.setControlValue(label[i], 1);
+        display.setControlStyle(label[i],
+                                controlStyleCenterX | controlStyleCenterY | controlStyleFont3 |
+                                  controlStyleShow | (i == 7 ? controlStyleSpecialFx2 : 0));
+        display.setControlStyle2(label[i],
+                                 controlStyleCenterX | controlStyleCenterY | controlStyleFont3);
+        display.refreshControl(label[i]);
+    }
+
+    for (uint8_t i = 0; i < mods::kPatternOverflowSlots; i++)
+    {
+        const mods::PatternButton* button = mods::patternEditorOverflowButton(i);
+        if (button == nullptr)
+        {
+            break;
+        }
+        showModButton(i, button);
+    }
+
+    labelDataMore.dotIndicator.current = 3;
+
+    display.synchronizeRefresh();
+}
+#endif
 
 void cPatternEditor::showTitleBar()
 {
