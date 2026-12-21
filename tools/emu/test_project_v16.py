@@ -1,5 +1,6 @@
-"""The project maker takes a version 16 project.mt (2,320 B) and makes it version 17 (2,324 B) the way
-the firmware's own recovery does. Needs only Python.
+"""The project maker takes a version 16 project.mt (2,320 B) and makes
+a clean version 17 one (2,324 B) (the fields the firmware's recovery steps set; not what its loader does with the
+2,320 B file, which keeps the size and drops the name). Needs only Python.
 
     python tools/emu/test_project_v16.py [project]
 
@@ -67,7 +68,6 @@ def main() -> int:
         mt = (Path(sys.argv[1]) / "project.mt").read_bytes()
         if len(mt) == mfx.PROJECT_V16_SIZE and mt[ce.HEADER_VERSION] == 16:
             check_conversion(mt, "the given project")
-    if len(sys.argv) > 1:
         import tempfile
         import make_slicethru_test_projects as slicethru
         import make_template_test_projects as templates

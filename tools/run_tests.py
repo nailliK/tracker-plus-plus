@@ -232,7 +232,7 @@ def jobs_for(args, projects):
                         inputs=[mods, Path(args.project)]))
         # A project's own synth patches, opened and copied by CE's code with its backslash paths
         synths = ROOT / "build" / "Synths"
-        # the project maker takes a version 16 project.mt (the user's Beat Slice project) as the firmware loads it
+        # the project maker takes a version 16 project.mt (the user's Beat Slice project), made into a clean version 17 one
         jobs.append(Job("project v16", e / "test_project_v16.py", args.project, inputs=[Path(args.project)]))
         jobs.append(Job("project patches", e / "test_project_patches.py", mods, args.project, synths,
                         inputs=[mods, Path(args.project), synths]))

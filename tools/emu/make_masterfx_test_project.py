@@ -164,11 +164,17 @@ PROJECT_V16_VALUES_END = 0x80C   # file offset where version 17 added recorderGa
 
 
 def project_v16_to_v17(source: bytes) -> bytes:
-    """A version 16 project.mt (2,320 B) as the firmware loads it: the same bytes up to the end of
-    strMtValues, then the fields version 17 added (core/FileManager/mtFileManagerOldVersionRecovery.cpp:
-    recoveryProjectVersion16 sets recorderGainUsb = 0, and 17 sets maxTracksMode to its default, which
-    a version 17 file holds as a padding byte, 0), and the name, path and CRC after them, 4 B later.
-    The header says version 17 and the new size. The CRC is not recomputed (the caller zeroes it)."""
+    """A version 16 project.mt (2,320 B) as a clean version 17 one (2,324 B): the same bytes up to the end
+    of strMtValues, then the fields version 17 added at the values the firmware's recovery steps set
+    (core/FileManager/mtFileManagerOldVersionRecovery.cpp: recoveryProjectVersion16 sets recorderGainUsb = 0,
+    17 sets maxTracksMode to its default, which a version 17 file holds as a padding byte, 0), and the name,
+    path and CRC after them, 4 B later. The header says version 17 and the new size.
+    This is not what a load of the 2,320 B file does: cFileManager::loadProjectFileFormFileStruct reads the
+    file as it is into the larger struct, runs the recovery steps, and because the header's size is not
+    sizeof(strProjectFile) drops the stored name and path ("Unsaved Project", projectNotSavedFlag = 3).
+    Here the name and path are kept (0x810) and the file is the size the loader expects. The makers set the
+    name themselves and clear the CRC (0 = none), and no rig reads the unsaved flag from these projects, so
+    the difference doesn't reach a test. The CRC is not recomputed (the caller zeroes it)."""
     if len(source) != PROJECT_V16_SIZE or source[:2] != b"MT" or source[ce.HEADER_VERSION] != 16:
         raise ce.Refused(f"project.mt: {len(source)} bytes. Not a version 16 project ({PROJECT_V16_SIZE} bytes).")
     mt = bytearray(source[:PROJECT_V16_VALUES_END] + bytes(4) + source[PROJECT_V16_VALUES_END:])

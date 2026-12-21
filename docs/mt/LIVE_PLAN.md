@@ -128,13 +128,17 @@ project, read only), `--jobs 18 --no-cache`, through a wrapper that skips jobs w
 synthfx hang: the d9a6795/p1 images, sy9's sources and the masterfx/synthfx packs and cards are not on this Mac).
 
 The release tier's `boot`/`preempt` jobs need a real project, and `test-project`'s `project.mt` is file version 16
-(2,320 B); the project maker only took version 17 (2,324 B). It now converts a 16 as the firmware loads one
-(`project_v16_to_v17` in `tools/emu/make_masterfx_test_project.py`; `tools/emu/test_project_v16.py`, job `project v16`):
-`recoveryProjectVersion16` sets `recorderGainUsb` = 0 and 17 sets `maxTracksMode` to its default, so 4 bytes
-go in at file offset 0x80C (the end of `strMtValues`, where the 16 already had the project name), the header says
-17 and size 0x914, the name, path and CRC follow 4 B later, and the maker clears the CRC as before. The slice and
-template makers read the source's `project.mt` themselves and use the same conversion. `test-project` itself is
-never written.
+(2,320 B); the project maker only took version 17 (2,324 B). It now makes a clean version 17 file from a 16
+(`project_v16_to_v17` in `tools/emu/make_masterfx_test_project.py`; `tools/emu/test_project_v16.py`, job `project v16`),
+with the fields the firmware's recovery steps set: `recoveryProjectVersion16` sets `recorderGainUsb` = 0 and 17 sets
+`maxTracksMode` to its default, so 4 bytes (0) go in at file offset 0x80C (the end of `strMtValues`, where the 16
+already had the project name), the header says 17 and size 0x914, the name, path and CRC follow 4 B later, and the
+maker clears the CRC as before. This is not what the firmware does with the 2,320 B file: its loader reads the file
+as it is into the larger struct, runs the recovery steps, and since the header's size is not `sizeof(strProjectFile)`
+discards the stored name and path ("Unsaved Project", `projectNotSavedFlag` = 3). The makers set the name themselves
+and clear the CRC, and no rig reads the unsaved flag from these projects, so the difference does not reach a test; a
+real v16 load on the unit is the device's to show. The slice and template makers read the source's `project.mt` themselves
+and use the same conversion. `test-project` itself is never written.
 
 ### The comparison with `modular`
 
