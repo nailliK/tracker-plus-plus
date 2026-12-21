@@ -2074,6 +2074,14 @@ async def test_the_status_is_no_longer_asked_for_when_live_goes_off(fake, sessio
     await asyncio.wait_for(learning, 1)
 
 
+async def test_a_stopped_live_mode_says_so(fake, session):
+    """The Tracker's own reason, when it is more than the switch: a restart is needed."""
+    stopped = "Live mode has stopped: switch the Tracker off and on again"
+    fake.handlers["eval"] = lambda args, body: err(code="off", msg=stopped)
+    outcome = await session.eval_block(blocks_of('d1 $ s "a"')[0])
+    assert outcome.message == stopped and not outcome.ok and outcome.unanswered
+
+
 @pytest.mark.parametrize("how", ["answered", "no session"])
 async def test_what_is_sent_while_live_is_off(fake, session, how):
     """It says nothing about the block, and the rest isn't sent."""

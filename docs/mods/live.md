@@ -75,7 +75,8 @@ On the right:
 - **Editor connected** or **No editor**.
 - **Tempo**, and a triangle while the Tracker plays or a square while it's stopped.
 - **Memory** and **Load**: how full Live mode's working memory gets, and how much of the Tracker's
-  time it takes. They show `--` while Live is Off. If Load stays high, use fewer or simpler patterns.
+  time its turns take. Load counts the song's sound work during those turns too, so a busy song
+  makes it read higher. They show `--` while Live is Off. If Load stays high, use fewer or simpler patterns.
 
 If Live can't be turned on, a message says so:
 
@@ -86,8 +87,9 @@ If Live can't be turned on, a message says so:
 ## What it plays
 
 - **Samples** play on tracks 1 to 8, one sound at a time on each track, as in a pattern. In the
-  editor a sample's name is its file name, cut to 15 characters. The editor lists them all.
-- **Synths** play as `syn1`, `syn2` and so on. Pick their patches and voices on the Tracker, as
+  editor a sample's name is its file name without the extension, in small letters, cut to 15
+  characters, with `_` for spaces and signs. The editor lists them all.
+- **Synths** play as `syn1`, `syn2` and so on, or by their patch's name, written the same way as a sample's. Pick their patches and voices on the Tracker, as
   usual: the editor can't change them. A synth without voices is silent.
 - **Chords** need the MIDI tracks, 9 to 16, so a project of 12 or 16 tracks, and a synth with enough
   voices.

@@ -187,8 +187,9 @@ def _span(body: str, pos: tuple[int, int] | None) -> tuple[int, int] | None:
 
 def _failure(reply: Reply, body: str | None = None) -> Outcome:
     f = reply.fields
-    if f.get("code") == "off":
-        return Outcome(False, LIVE_OFF, unanswered=True)
+    if f.get("code") == "off":  # the Tracker's own reason only when it is more than the switch
+        stopped = f.get("msg", "")
+        return Outcome(False, stopped if "stopped" in stopped else LIVE_OFF, unanswered=True)
     span = _span(body, _pos(f)) if body is not None else None
     return Outcome(False, f.get("msg") or f.get("code") or "The Tracker refused it", span)
 
