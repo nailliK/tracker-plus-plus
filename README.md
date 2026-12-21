@@ -230,6 +230,8 @@ uv run python tests/soak.py     # random use for 10 minutes, with checks
 
 GPL-3.0-or-later, see `LICENSE`. The parts from Tracker Cycles have an additional permission, see `engine/LICENSE`.
 
+tracker-live's own code has the same additional permission, granted by its author, Killian Grant: it may be linked with Polyend Tracker CE's code and the result conveyed. See `ADDITIONAL-PERMISSION`.
+
 - The pattern engine is that of [Tracker Cycles](https://github.com/CyopStudio/tracker-cycles) by CyopStudio and
   contributors, which brings Tidal patterns to the Tracker. It is based on Polyend's Tracker Community Edition.
 - The pattern language is that of [TidalCycles](https://tidalcycles.org). How chords, their modifiers and `arp` behave here
