@@ -671,6 +671,9 @@ void playerEngine::handleInitFxNoteOnAmpEnvelope()
             playMemPtr[channel]->envelopeRelease(currentSeqModValues.ampRelease);
         }
     }
+#if MT_HAS_LIVE // MT: a Live note's own attack and release
+    modsLiveAmpEnvelope();
+#endif
 
     if (mtProject.instrument[currentInstrument_idx].envelope[envAmp].enable)
     {

@@ -29,6 +29,7 @@ void play(bool stopped)
                            !sequencer.isSetInternalClock() && !sequencer.isPlayingSelection(),
                            sequencer.getSeqTimer(), sequencer.getActualPos() };
     const int32_t ticks = gClock.block(now);
+    parts->host.muteBlock();
     parts->runtime.tick(tc::Transport{ now.playing, ticks, sequencer.getCurrentTempo() });
 }
 
@@ -65,6 +66,7 @@ void stopForExport()
         disableAudioInterrupt();
         play(true);
         enableAudioInterrupt();
+        memory::parts()->host.allNotesOff(true); // the releases too: nothing of Live's rings into the file
     }
 }
 

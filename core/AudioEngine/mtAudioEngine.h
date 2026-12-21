@@ -10,6 +10,9 @@
 #include "MixerAndFxs.h"
 #include "Platform.h"
 #include "modsBuild.h" // MT:
+#if MT_HAS_LIVE
+#include "live/livePlayer.h" // MT: Live mode's notes
+#endif
 #include "SdStream.h"
 #include "SynthVoice.h"
 #include "padToBeatNoteConverter.h"
@@ -282,6 +285,14 @@ class playerEngine
                    uint8_t fx1_val,
                    uint8_t fx2_id,
                    uint8_t fx2_val); // tylko ten note on do nut w sequencerze
+#if MT_HAS_LIVE // MT: Live mode's notes (core/mods/live/livePlayer.cpp)
+    bool modsLiveNoteOn(uint8_t instrument, int8_t note, int8_t volume, const mods::live::SampleControls& c,
+                        mods::live::SampleTrack& track);
+    bool modsLiveSounds();
+    void modsLiveRestore(mods::live::SampleTrack& track);
+    void modsLiveClear();
+    void modsLiveAmpEnvelope();
+#endif
     void noteOff(int8_t option = -4);
     void setStepVelocity(int8_t velocity);
     uint8_t getMostSignificantVolume();

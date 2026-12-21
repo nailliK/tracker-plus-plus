@@ -11,8 +11,12 @@
 #include "Synth.h"
 #include "ampLogarythmicValues.h"
 #include "fileManager.h"
+#include "interruptsControl.h"
 #include "live.h"
+#include "liveMemory.h"
 #include "mapping.h"
+#include "mtAudioEngine.h"
+#include "mtMidi.h"
 #include "mtSequencer.h"
 
 namespace mods
@@ -24,6 +28,21 @@ namespace
 {
 
 constexpr int kMaxVolumeStep = 100; // ampLogValues[0..100], rising
+constexpr uint32_t kWarnEveryMs = 1000;
+
+// Tidal's names of the controls that a note may ask for in vain: all of a synth's, a looping envelope's.
+struct Name
+{
+    tc::TMod control;
+    const char* name;
+};
+constexpr Name kNames[] = {
+    { tc::TMod::Pan, "pan" },         { tc::TMod::Reverb, "room" },     { tc::TMod::Delay, "delay" },
+    { tc::TMod::Attack, "attack" },   { tc::TMod::Release, "release" }, { tc::TMod::Macro1, "macro1" },
+    { tc::TMod::Macro2, "macro2" },   { tc::TMod::Macro3, "macro3" },   { tc::TMod::Macro4, "macro4" },
+    { tc::TMod::Macro5, "macro5" },   { tc::TMod::Macro6, "macro6" },
+};
+static_assert(static_cast<int>(tc::TMod::Count) <= 32, "Host::ignored holds a bit for each");
 
 tc::InstrKind kindOf(const strInstrument& i)
 {
@@ -65,6 +84,13 @@ void Host::init()
     memset(parts, 0, sizeof(parts));
     memset(synths, 0, sizeof(synths));
     counts = {};
+    memset(sampleId, 0, sizeof(sampleId));
+    memset(sampleTracks, 0, sizeof(sampleTracks));
+    memset(synthNotes, 0, sizeof(synthNotes));
+    synthNotesOn = 0;
+    starting = nullptr;
+    memset(ignored, 0, sizeof(ignored));
+    memset(ignoredTold, 0, sizeof(ignoredTold));
     for (SynthPart& p : parts)
     {
         p.voices = -1; // unlike any project's: every one is read
@@ -222,14 +248,167 @@ bool Host::pollProjectChanges(int& tracksOut, int& voiceTotalOut)
     return changed;
 }
 
-void Host::start(const tl::NoteStart&)
+const SampleControls* startingNote()
 {
-    counts.starts++;
+    return memory::parts()->host.startingControls();
 }
 
-void Host::stop(bool, int, uint32_t)
+void Host::start(const tl::NoteStart& n)
+{
+    counts.starts++;
+    if (n.synth)
+    {
+        startSynth(n);
+    }
+    else
+    {
+        startSample(n);
+    }
+}
+
+void Host::startSample(const tl::NoteStart& n)
+{
+    if (n.target < 0 || n.target >= kSampleTracks)
+    {
+        return;
+    }
+    const tc::Entry& e = *n.e;
+    sampleId[n.target] = n.id;
+    sampleRefused[n.target] = true;
+    if (e.chan >= kSampleInstrumentsCount || sequencer.trackMutedForMods(n.slot))
+    {
+        return;
+    }
+
+    SampleControls c = {};
+    uint32_t nothing = 0;
+    for (int i = 0; i < e.nmods; i++)
+    {
+        const uint16_t v = e.modVal[i];
+        switch (static_cast<tc::TMod>(e.modId[i]))
+        {
+        case tc::TMod::Slice: c.put(SampleControls::kSlice, v); break;
+        case tc::TMod::FineTune: c.put(SampleControls::kFineTune, v); break;
+        case tc::TMod::CutoffLP:
+            c.filterType = lowPass;
+            c.put(SampleControls::kFilter, v);
+            break;
+        case tc::TMod::CutoffHP:
+            c.filterType = highPass;
+            c.put(SampleControls::kFilter, v);
+            break;
+        case tc::TMod::CutoffBP:
+            c.filterType = bandPass;
+            c.put(SampleControls::kFilter, v);
+            break;
+        case tc::TMod::Pan: c.put(SampleControls::kPan, v); break;
+        case tc::TMod::Begin: c.put(SampleControls::kBegin, v); break;
+        case tc::TMod::End: c.put(SampleControls::kEnd, v); break;
+        case tc::TMod::Reverse: c.put(SampleControls::kReverse, v); break;
+        case tc::TMod::Resonance: c.put(SampleControls::kResonance, v); break;
+        case tc::TMod::Release: c.put(SampleControls::kRelease, v); break;
+        case tc::TMod::Attack: c.put(SampleControls::kAttack, v); break;
+        case tc::TMod::Overdrive: c.put(SampleControls::kOverdrive, v); break;
+        case tc::TMod::BitDepth: c.put(SampleControls::kBitDepth, v); break;
+        case tc::TMod::Reverb: c.put(SampleControls::kReverbSend, v); break;
+        case tc::TMod::Delay: c.put(SampleControls::kDelaySend, v); break;
+        default: nothing |= 1u << e.modId[i]; break;
+        }
+    }
+    const auto& envelope = mtProject.instrument[e.chan].envelope[envAmp];
+    if (envelope.enable && envelope.loop) // playerEngine::modsLiveAmpEnvelope
+    {
+        for (const tc::TMod m : { tc::TMod::Attack, tc::TMod::Release })
+        {
+            if (c.has(m == tc::TMod::Attack ? SampleControls::kAttack : SampleControls::kRelease))
+            {
+                nothing |= 1u << static_cast<int>(m);
+            }
+        }
+    }
+    ignored[n.slot] |= nothing;
+
+    starting = &c;
+    const int8_t volume = e.vel <= kMaxVolumeStep ? static_cast<int8_t>(e.vel) : -1; // 255: the instrument's
+    sampleRefused[n.target] =
+      !instrumentPlayer[n.target].modsLiveNoteOn(e.chan, static_cast<int8_t>(e.note), volume, c, sampleTracks[n.target]);
+    starting = nullptr;
+}
+
+// As Sequencer::sendNoteOn sends a step's note.
+void Host::startSynth(const tl::NoteStart& n)
+{
+    if (n.target < 0 || n.target >= kSynthInstrumentsCount)
+    {
+        return;
+    }
+    const tc::Entry& e = *n.e;
+    for (int i = 0; i < e.nmods; i++)
+    {
+        ignored[n.slot] |= 1u << e.modId[i];
+    }
+    if (e.vel == 0 || sequencer.synthsMutedForMods() || sequencer.trackMutedForMods(n.slot))
+    {
+        return;
+    }
+    for (SynthNote& place : synthNotes[n.target])
+    {
+        if (place.id == 0)
+        {
+            place = { n.id, e.note, static_cast<uint8_t>(n.slot), true };
+            synthNotesOn++;
+            sendMidiNoteOn(e.note, e.vel, n.target + 1, true);
+            return;
+        }
+    }
+}
+
+// A part has one note-off for a pitch: while another live note holds it, that one's end is the end of both.
+void Host::endSynthNote(int part, SynthNote& n)
+{
+    if (!n.on)
+    {
+        return;
+    }
+    n.on = false;
+    synthNotesOn--;
+    for (const SynthNote& other : synthNotes[part])
+    {
+        if (other.on && other.note == n.note)
+        {
+            return;
+        }
+    }
+    sendMidiNoteOff(n.note, 0, part + 1, true);
+}
+
+void Host::stop(bool synth, int target, uint32_t id)
 {
     counts.stops++;
+    if (synth)
+    {
+        if (target < 0 || target >= kSynthInstrumentsCount)
+        {
+            return;
+        }
+        for (SynthNote& n : synthNotes[target])
+        {
+            if (n.id == id)
+            {
+                endSynthNote(target, n);
+                n.id = 0;
+                return;
+            }
+        }
+    }
+    else if (target >= 0 && target < kSampleTracks && sampleId[target] == id)
+    {
+        sampleId[target] = 0;
+        if (!sampleRefused[target])
+        {
+            instrumentPlayer[target].noteOff();
+        }
+    }
 }
 
 void Host::dropped(int, char)
@@ -237,9 +416,107 @@ void Host::dropped(int, char)
     counts.drops++;
 }
 
-void Host::allNotesOff()
+// A sample's player fades with CE's own mute; a synth part doesn't know the track its note is from.
+void Host::muteBlock()
+{
+    if (synthNotesOn == 0)
+    {
+        return;
+    }
+    const bool all = sequencer.synthsMutedForMods();
+    for (int part = 0; part < kSynthInstrumentsCount; part++)
+    {
+        for (SynthNote& n : synthNotes[part])
+        {
+            if (n.on && (all || sequencer.trackMutedForMods(n.slot)))
+            {
+                endSynthNote(part, n);
+            }
+        }
+    }
+}
+
+void Host::allNotesOff(bool silence)
 {
     counts.allOffs++;
+    disableAudioInterrupt();
+    for (int t = 0; t < kSampleTracks; t++)
+    {
+        instrumentPlayer[t].modsLiveRestore(sampleTracks[t]);
+        sampleId[t] = 0;
+    }
+    for (int part = 0; part < kSynthInstrumentsCount; part++)
+    {
+        for (SynthNote& n : synthNotes[part])
+        {
+            endSynthNote(part, n);
+            n.id = 0;
+        }
+    }
+    enableAudioInterrupt();
+    if (silence)
+    {
+        for (int part = 0; part < kSynthInstrumentsCount; part++)
+        {
+            if (synths[part].loaded)
+            {
+                newFileManager.getSynth()->silencePart(part);
+            }
+        }
+    }
+}
+
+void Host::pollFinished(tl::Runtime& rt)
+{
+    for (int t = 0; t < kSampleTracks; t++)
+    {
+        uint32_t id = 0;
+        disableAudioInterrupt(); // a start in between would give this note's end to the next one
+        if (sampleId[t] != 0 && (sampleRefused[t] || !instrumentPlayer[t].modsLiveSounds()))
+        {
+            id = sampleId[t];
+            sampleId[t] = 0;
+        }
+        enableAudioInterrupt();
+        if (id != 0)
+        {
+            rt.finished(id);
+        }
+    }
+}
+
+// A pattern's controls that the Tracker doesn't play, all in one line, at most once a second.
+void Host::warnIgnored(tl::Server& server, uint32_t nowMs)
+{
+    for (int slot = 0; slot < tc::kSlots; slot++)
+    {
+        if (ignored[slot] == 0 || (ignoredTold[slot] && nowMs - ignoredToldMs[slot] < kWarnEveryMs))
+        {
+            continue;
+        }
+        disableAudioInterrupt();
+        const uint32_t which = ignored[slot];
+        ignored[slot] = 0;
+        enableAudioInterrupt();
+        ignoredTold[slot] = true;
+        ignoredToldMs[slot] = nowMs;
+
+        char msg[120];
+        int used = 0;
+        int count = 0;
+        for (const Name& n : kNames)
+        {
+            if ((which >> static_cast<int>(n.control) & 1) != 0 && used < static_cast<int>(sizeof(msg)) - 40)
+            {
+                used += snprintf(msg + used, sizeof(msg) - used, used ? ", %s" : "%s", n.name);
+                count++;
+            }
+        }
+        snprintf(msg + used, sizeof(msg) - used, "%s",
+                 count == 0 ? "a control does nothing on this sound"
+                 : count == 1 ? " does nothing on this sound" : " do nothing on this sound");
+        server.warn("ignored", slot, msg);
+    }
 }
 
 } // namespace live

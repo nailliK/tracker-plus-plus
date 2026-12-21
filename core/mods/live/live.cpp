@@ -168,6 +168,8 @@ void pass(void* arg)
         p.overloadToldMs = p.runtime.nowMs();
         p.server.warn("overload", -1, "the Tracker silenced its synths for a moment: they took too long");
     }
+    p.host.pollFinished(p.runtime);
+    p.host.warnIgnored(p.server, p.runtime.nowMs());
     p.runtime.update(microsNow, kUpdateBudgetUs);
 #if defined(MT_LIVE_TEST_HOOKS)
     if (const uint8_t depth = testDeepUpdate)

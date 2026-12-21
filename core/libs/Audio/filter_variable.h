@@ -28,6 +28,7 @@
 #define filter_variable_h_
 
 #include "AudioStream.h"
+#include "modsBuild.h" // MT:
 #include "util_math.h"
 #include <cmath>
 
@@ -59,6 +60,10 @@ class AudioFilterStateVariable : public AudioStream
         q = clamp<float>(q, 0.7f, 5.0f);
         setting_damp = (1.0f / q) * kUnityValue;
     }
+#if MT_HAS_LIVE // MT: Live mode gives a track's resonance back as it was
+    int32_t modsDamp() const { return setting_damp; }
+    void modsSetDamp(int32_t damp) { setting_damp = damp; }
+#endif
 
     void setCutoff(float cutoff)
     {

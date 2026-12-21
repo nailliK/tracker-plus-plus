@@ -61,6 +61,17 @@ open_while_on, new_while_on: File > Open, and New Project, with Live on and a pa
   before the first byte of mtProject changes, no live note starts after, and the project in RAM and in the Workspace is
   the same as when it is opened without Live.
 update_budget: 16 dense patterns, a clock that runs with the instructions: update()'s longest pass.
+The sections of Task 18, the host's notes, on LV1 (make_live_test_projects.py), made afresh from --project:
+
+notes: which player plays which instrument and note, in the engine's block; Stop; the controls, held for one note.
+synths: a chord, its note-offs, a synth on a sample track, one pitch from two patterns, controls a synth doesn't take.
+mute: a muted sample track, a synth track muted while its note sounds (note-off in the next block), CE's synths' mute.
+finished: a one-shot's end is reported once, by its own id; a loop's never.
+instrument_replaced, track_mode_lowered, synth_off: no note to an empty instrument, a hidden track, a synth without voices.
+lit: the events of `lit on`.
+colours_live, colours_song: compared as sound, sample by sample: the song's effects left on a track against Live's notes,
+  and Live's controls, held note and release against the song after Live off.
+export: also cuts Live's held sample and synth releases before the first rendered block.
 overflow: a stack overflow inside update(): State::failed, every note stopped, the song heard again, one log line,
   no hang, and Live can't be turned on again.
 
@@ -73,6 +84,7 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import zlib
 from pathlib import Path
@@ -488,6 +500,7 @@ OFF, ON, FAILED = 0, 1, 2       # mods::live::State
 PLAY = 23
 FM_IDLE_BLOCKS = 200
 PROJECT = "LIVE"
+PROJECT_NAME_AT = 0x810, 0x830  # strMtProjectRemote::projectName in project.mt
 EXPORT_PATTERN = 2             # mtAudioExport::enExportType
 CLOCK_MHZ = 528
 
@@ -509,6 +522,7 @@ class LiveRig:
     """A power-on with the project in the Workspace and on the card, the switch as asked, and the load done."""
 
     def __init__(self, axf: Path, project: Path, live_on: bool = True):
+        self.axf = axf
         self.r = r = BootRig(axf)
         self.m = m = r.m
         r.card_from(project, PROJECT)
@@ -657,6 +671,10 @@ class LiveRig:
 
     def stop(self) -> None:
         self.m.call(self.m.addr("_ZN9Sequencer4stopEv"), self.m.addr("sequencer"), max_insns=20_000_000)
+
+    def pattern(self) -> int:
+        """The song's pattern in play."""
+        return self.m.call(self.m.addr("_ZN9Sequencer22getPatternToSaveToFileEv"), self.m.addr("sequencer"))
 
     def play_live(self, blocks: int, bpm: float | None = None) -> None:
         """The Tracker plays, from step 0 if it is stopped, at a tempo of its own if asked."""
@@ -839,6 +857,18 @@ def new_while_on(axf: Path, project: Path) -> None:
     replaced_while_on(axf, project, new=True)
 
 
+def saved(files: dict[str, bytes]) -> dict[str, bytes]:
+    """The card's files, without what CE leaves behind the name in a project.mt: bytes of the stack
+    (cFileManager::writeProjectFileToFileStruct copies the name into a buffer it never clears)."""
+    out = {}
+    for path, data in files.items():
+        if path.endswith("/project.mt") and len(data) > PROJECT_NAME_AT[1]:
+            name = data[slice(*PROJECT_NAME_AT)].split(b"\0")[0]
+            data = data[:PROJECT_NAME_AT[0]] + name.ljust(PROJECT_NAME_AT[1] - PROJECT_NAME_AT[0], b"\0") + data[PROJECT_NAME_AT[1]:]
+        out[path] = data
+    return out
+
+
 def replaced_while_on(axf: Path, project: Path, new: bool) -> None:
     def run(live: bool):
         q = LiveRig(axf, project)
@@ -883,7 +913,7 @@ def replaced_while_on(axf: Path, project: Path, new: bool) -> None:
             check(q.set_live(True), "and it can be turned on again")
             q.set_live(False)
         check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
-        return q.project(), q.files()
+        return q.project(), saved(q.files())
 
     what = "New Project" if new else "File > Open"
     plain, live = run(False), run(True)
@@ -1263,46 +1293,87 @@ def sixteen(q, count: int = 16) -> None:
         check(" ok" in reply, f"d{i} plays ({reply})")
 
 
+CE_NOTES = ("_ZN12playerEngine6noteOnEhaahhhh", "_ZN12playerEngine7noteOffEa", "_Z14sendMidiNoteOnhhhb", "_Z15sendMidiNoteOffhhhb")
+
+
+class Cost:
+    """The instructions of each call of a function, the closed engines left out: all, and without CE's own note-ons and
+    note-offs, which the song's notes cost too."""
+
+    def __init__(self, q, name: str):
+        self.q, m = q, q.m
+        self.ret = self.inner = self.n = self.ce = 0
+        self.all, self.own = [], []
+        self.cache: dict = {}
+        self.entry = m.addr(name) & ~1
+        self.notes = {m.addr(n) & ~1 for n in CE_NOTES}
+        m.uc.hook_add(UC_HOOK_CODE, self._enter, begin=self.entry, end=self.entry)
+        hook_open_blocks(q.r, self._block)
+
+    def _enter(self, uc, address, size, user):
+        self.ret, self.inner, self.n, self.ce = uc.reg_read(UC_ARM_REG_LR) & ~1, 0, 0, 0
+
+    def _block(self, uc, address, size, user):
+        if not self.ret:
+            return
+        if address == self.inner:
+            self.inner = 0
+        if address == self.ret and not self.inner:
+            self.all.append(self.n)
+            self.own.append(self.n - self.ce)
+            self.ret = 0
+            return
+        if not self.inner and address in self.notes:
+            self.inner = uc.reg_read(UC_ARM_REG_LR) & ~1
+        n = thumb_count(self.q.m, address, size, self.cache)
+        self.n += n
+        self.ce += n if self.inner else 0
+
+    def text(self) -> str:
+        out = []
+        for name, counts in (("with CE's note-ons", self.all), ("without", self.own)):
+            order, average = sorted(counts), sum(counts) / len(counts)
+            shares = [100 * n * CYCLES_PER_INSTRUCTION / BLOCK_CYCLES for n in (order[-1], average)]
+            out.append(f"{name}: median {order[len(order) // 2]:,}, longest {order[-1]:,} = {shares[0]:.2f} % of a block, "
+                       f"average {average:,.0f} = {shares[1]:.2f} %")
+        return "; ".join(out)
+
+    def clear(self) -> None:
+        self.all.clear()
+        self.own.clear()
+
+
 def interrupt_cost(axf: Path, project: Path) -> None:
-    """Live's instructions in each audio block: audioBlock and all it calls but the closed engines."""
+    """Live's instructions in each audio block: audioBlock and all it calls; and the song's, of as many notes."""
     q = LiveRig(axf, project)
-    m = q.m
-    cache: dict = {}
-    entry, state, spent = m.addr("_ZN4mods4live10audioBlockEv") & ~1, {"ret": 0, "n": 0}, []
-
-    def enter(uc, address, size, user):
-        state.update(ret=uc.reg_read(UC_ARM_REG_LR) & ~1, n=0)
-
-    def block(uc, address, size, user):
-        if not state["ret"]:
-            return
-        if address == state["ret"]:
-            spent.append(state["n"])
-            state["ret"] = 0
-            return
-        state["n"] += thumb_count(m, address, size, cache)
-
-    m.uc.hook_add(UC_HOOK_CODE, enter, begin=entry, end=entry)
-    hook_open_blocks(q.r, block)
+    live, song = Cost(q, "_ZN4mods4live10audioBlockEv"), Cost(q, "_ZN9Sequencer4tickEf")
+    q.set_bpm(276.0)                                        # a bar in 300 blocks
     q.play_from(0)
     q.step(20)
-    check(max(spent) <= 30, f"Live off: next to nothing ({max(spent)} instructions)")
+    check(max(live.all) <= 30, f"Live off: next to nothing ({max(live.all)} instructions)")
     limit = 0.05 * BLOCK_CYCLES / CYCLES_PER_INSTRUCTION
     check(q.set_live(True), "Live on")
     for patterns in (0, 1, 16):
         if patterns:
             sixteen(q, patterns)
         q.step(20)
-        spent.clear()
+        live.clear()
         q.starts.clear()
-        q.step(700)                                         # over a bar at 138 BPM (599 blocks)
-        order, average = sorted(spent), sum(spent) / len(spent)
-        shares = [100 * n * CYCLES_PER_INSTRUCTION / BLOCK_CYCLES for n in (order[-1], average)]
-        print(f"{patterns} patterns, {len(q.starts)} notes: median {order[len(order) // 2]:,}, 99th percentile "
-              f"{order[len(order) * 99 // 100]:,}, longest {order[-1]:,} instructions a block = {shares[0]:.2f} % of it; "
-              f"average {average:,.0f} = {shares[1]:.2f} %")
-        check(order[-1] <= limit, f"{patterns} patterns: the longest {order[-1]:,} <= {limit:,.0f} instructions, 5 % of a block "
-              f"at {CYCLES_PER_INSTRUCTION:.1f} cycles each")
+        q.step(320)                                         # over a bar
+        print(f"{patterns} patterns, {len(q.starts)} notes, {live.text()}")
+        check(max(live.own) <= limit, f"{patterns} patterns: Live's own longest {max(live.own):,} <= {limit:,.0f} instructions, "
+              f"5 % of a block at {CYCLES_PER_INSTRUCTION:.1f} cycles each")
+    most = max(live.all)
+    check(q.set_live(False), "Live off")
+    empty_song(q)
+    for track in range(16):
+        for step in range(16):
+            put(q, track, step, 60, 5 if track < 8 else SYNTH1 + (1, 2, 4)[track % 3] - 1)
+    q.step(20)
+    song.clear()
+    q.step(320)
+    print(f"the song, 16 tracks with a note on every step: {song.text()}")
+    check(most <= 1.25 * max(song.all), f"16 of Live's notes at once ({most:,}) cost no more than a quarter over the song's ({max(song.all):,})")
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
 
 
@@ -1345,11 +1416,12 @@ def export(axf: Path, project: Path) -> None:
     """CE exports a pattern while Live is on and plays: the song alone. Cancelled after two seconds of it."""
     q = LiveRig(axf, project)
     m = q.m
-    check(q.set_live(True) and " ok" in q.ask("eval", 'd1 $ s "syn1"'), "Live on, a pattern")
+    check(q.set_live(True) and " ok" in q.ask("eval", 'd1 $ s "syn1"') and
+          " ok" in q.ask("eval", 'd3 $ s "strings-1" # release 1.5'), "Live on, a synth and a sample")
     q.play_from(0)
     q.step(20)
     held = {s.id for s in q.starts} - {i for *_, i in q.stops}
-    check(len(held) == 1, f"a note of it sounds ({held})")
+    check(len(held) == 2 and playing(q, 2), f"a note of each sounds ({held})")
     q.received()
     q.starts.clear()
     q.notes.clear()
@@ -1358,15 +1430,19 @@ def export(axf: Path, project: Path) -> None:
                  max_insns=100_000_000) & 0xFF == 1, "CE's export starts")
     rendered = []                                           # the notes stopped by each rendered block
     q.r.watch(m.addr("_Z14artificial_isrv"), lambda mm: rendered.append({i for *_, i in q.stops}))
+    silenced = []
+    q.r.watch(m.addr("_ZN5Synth11silencePartEi"), lambda mm: silenced.append(mm.arg(1)))
     m.uc.ctl_flush_tb()
     # The screens call exportSound from mtInterface.update(); the same main-loop pass goes on to this.
     m.call(m.addr("_ZN4mods6updateEv"), max_insns=100_000_000)
+    check(not rendered and not playing(q, 2), "before it renders, the sample is cut, its release too")
+    check(0 in silenced, f"and synth 1's ({silenced})")
     for _ in range(400):
         q.step()
         if len(rendered) > 700:
             break
     check(len(rendered) > 700, f"it renders ({len(rendered)} blocks)")
-    check(bool(rendered) and held <= rendered[0], "the note stops before the first block is rendered")
+    check(bool(rendered) and held <= rendered[0], "the notes stop before the first block is rendered")
     check(transports(q.received()) == [0], "the editor is told play=0")
     check(any(kind == "on" for kind, _t in q.notes), "the song's notes are in it")
     check(not q.starts, "none of Live's")
@@ -1381,9 +1457,453 @@ def export(axf: Path, project: Path) -> None:
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
 
 
+PATTERN_HEADER, TRACK_BYTES, STEP_BYTES = 28, 1025, 8     # strPattern: a length and 128 steps a track
+SYNTH1 = 64                     # an instrument number in the song: synth 1
+FX_TEMPO, FX_PAN, FX_REVERSE, FX_LOWPASS, FX_HIGHPASS, FX_SLICE, FX_BITS = 15, 31, 26, 27, 28, 25, 39
+FX_ARP, FX_CHORD, FX_ROLL = 21, 14, 3
+INSTRUMENT_BYTES, DELAY_SEND_AT, REVERB_SEND_AT = 372, 0x106, 0x170   # strInstrument
+MUTE_AT = {"sample": 0x46E0, "midi": 0x4CF6, "tracks": 0x4DC1}  # in mtProject
+
+
+class Players:
+    """What the sample tracks' players and the synths are told, by audio block."""
+
+    def __init__(self, q):
+        self.q, m = q, q.m
+        self.on = []                    # (block, track, instrument, note, volume or -1)
+        self.off = []                   # (block, track)
+        self.synth_on = []              # (block, note, velocity, channel)
+        self.synth_off = []             # (block, note, channel)
+        self.finished = []              # the ids given to Runtime::finished
+        y = m.sym("instrumentPlayer")
+        self.base, self.size = y.addr, y.size // 8
+        signed = lambda v: ((v & 0xFF) ^ 0x80) - 0x80  # noqa: E731
+        q.r.watch(m.addr("_ZN12playerEngine6noteOnEhaahhhh"), lambda mm: self.on.append(
+            (q.block, self.track(mm.arg(0)), mm.arg(1) & 0xFF, signed(mm.arg(2)), signed(mm.arg(3)))))
+        q.r.watch(m.addr("_ZN12playerEngine7noteOffEa"), lambda mm: self.off.append((q.block, self.track(mm.arg(0)))))
+        q.r.watch(m.addr("_Z14sendMidiNoteOnhhhb"), lambda mm: self.synth_on.append(
+            (q.block, mm.arg(0) & 0xFF, mm.arg(1) & 0xFF, mm.arg(2) & 0xFF)))
+        q.r.watch(m.addr("_Z15sendMidiNoteOffhhhb"), lambda mm: self.synth_off.append(
+            (q.block, mm.arg(0) & 0xFF, mm.arg(2) & 0xFF)))
+        q.r.watch(m.addr("_ZN2tl7Runtime8finishedEm"), lambda mm: self.finished.append(mm.arg(1)))
+        m.uc.ctl_flush_tb()
+
+    def track(self, this: int) -> int:
+        return (this - self.base) // self.size + 1
+
+    def clear(self) -> None:
+        for told in (self.on, self.off, self.synth_on, self.synth_off, self.finished):
+            told.clear()
+
+
+def lv1(project: Path) -> Path:
+    """The project LV1 (make_live_test_projects.py), made afresh from the given one."""
+    import make_live_test_projects
+    return make_live_test_projects.make_lv1(project, Path(tempfile.mkdtemp(prefix="live-")))
+
+
+def lv1_rig(axf: Path, project: Path):
+    q = LiveRig(axf, lv1(project))
+    return q, Players(q)
+
+
+def evaluate(q, *lines: str) -> None:
+    for line in lines:
+        reply = q.ask("eval", line)
+        check(" ok" in reply, f"{line} ({reply})")
+
+
+def fresh_play(q, p, blocks: int, bpm: float = 480.0) -> None:
+    """Play from the top, at a bar of 172 blocks unless said."""
+    q.stop()
+    q.set_bpm(bpm)
+    q.step(20)
+    p.clear()
+    q.starts.clear()
+    q.stops.clear()
+    q.play()
+    q.step(blocks)
+
+
+def empty_song(q, length: int = 16) -> None:
+    """The pattern in play, without a note."""
+    at = q.pattern()
+    for t in range(16):
+        q.m.write(at + PATTERN_HEADER + t * TRACK_BYTES, bytes([length - 1]))
+        for s in range(128):
+            put(q, t, s, -1)
+
+
+def dry(q) -> None:
+    """No instrument sends to the delay and reverb: their tails are long, and would tell two runs apart."""
+    for i in range(4):
+        for send in (DELAY_SEND_AT, REVERB_SEND_AT):
+            q.m.write(q.m.addr("mtProject") + i * INSTRUMENT_BYTES + send, b"\x00")
+
+
+def put(q, track: int, step: int, note: int, instrument: int = 0, fx=(0, 0), fx2=(0, 0), volume: int = -1, nudge: int = -1):
+    q.m.write(q.pattern() + PATTERN_HEADER + track * TRACK_BYTES + 1 + step * STEP_BYTES,
+              struct.pack("<bB4Bbb", note, instrument, *fx, *fx2, volume, nudge))
+
+
+def notes(axf: Path, project: Path) -> None:
+    """Samples: which player plays which instrument, at which note and volume, and the controls."""
+    q, p = lv1_rig(axf, project)
+    listed = q.ask("list instruments")
+    print(listed)
+    check(q.set_live(True), "Live on")
+    evaluate(q, 'd3 $ s "hi_hat_3*4"')
+    fresh_play(q, p, 172 * 4)
+    check(len(p.on) in (16, 17) and {n[1:3] for n in p.on} == {(3, 0)}, f"d3 hi_hat_3*4: 4 notes a bar on track 3 ({len(p.on)} in 4)")
+    check(not p.synth_on, "and none to a synth")
+    check([n[0] for n in p.on] == [s.block for s in q.starts], "in the block the engine starts them in")
+    q.ask("hush")
+    evaluate(q, 'd1 $ n "0 2 4 7" # s "lofi_pluck_c_3"')
+    fresh_play(q, p, 172)
+    check([n[1:3] for n in p.on[:4]] == [(1, 3)] * 4, f"track 1 plays instrument 4 ({p.on[:4]})")
+    check([n[3] - p.on[0][3] for n in p.on[:4]] == [s.note - q.starts[0].note for s in q.starts[:4]], "at the engine's notes")
+
+    # two notes of a sample track: each ends the one before
+    q.ask("hush")
+    evaluate(q, 'd1 $ s "strings-1*4"')
+    fresh_play(q, p, 172 * 2)
+    check(len(p.on) >= 8 and len(q.stops) >= len(p.on) - 1, f"a loop: {len(p.on)} notes, {len(q.stops)} stops")
+    q.stop()
+    q.step(2)
+    check(p.off and p.off[-1][1] == 1, "Stop ends the last one")
+    q.step(400)
+    check(not playing(q, 0), "and it falls silent")
+
+    # the controls, in the player itself
+    q.ask("hush")
+    evaluate(q, 'd1 $ s "lofi_pluck_c_3" # pan 0.25 # crush 8 # lpf 500 # speed "-1"')
+    fresh_play(q, p, 20)
+    check(len(p.on) == 1, "a note with pan, crush, lpf and speed -1")
+    check(held(q, 0) >= {"panning", "bitDepth", "filterCutoff", "samplePlaybeckDirection"}, f"the player holds them ({held(q, 0)})")
+    check(" code=ignored" not in "".join(q.received()), "none is ignored")
+    evaluate(q, 'd1 $ s "lofi_pluck_c_3"')
+    fresh_play(q, p, 20)
+    check(not held(q, 0), f"a plain note after it has none ({held(q, 0)})")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+    check(q.r.max_stack() <= STACK_CEILING, f"main stack {q.r.max_stack()} B <= {STACK_CEILING} B")
+
+
+def playing(q, track: int) -> bool:
+    m, y = q.m, q.m.sym("instrumentPlayer")
+    return m.call(m.addr("_ZN12playerEngine14modsLiveSoundsEv"), y.addr + track * y.size // 8) & 0xFF != 0
+
+
+def held(q, track: int) -> set[str]:
+    """The controls that the sequencer's side (the song's step or Live) holds on a track's player."""
+    names, at, size = gdb_layout(q)
+    y = q.m.sym("instrumentPlayer")
+    flags = q.m.read(y.addr + track * y.size // 8 + at, size)
+    return {n for n, i in names.items() if i < size and flags[i]}
+
+
+def gdb_layout(q) -> tuple[dict[str, int], int, int]:
+    """parameterList's names, and where playerEngine keeps the sequencer's flags and their count."""
+    if not hasattr(gdb_layout, "is"):
+        names = ("panning", "filterCutoff", "filterType", "filterEnable", "bitDepth", "overdrive", "delaySend", "reverbSend",
+                 "fineTune", "samplePlaybeckDirection", "slice", "startPoint", "volume", "tune", "ampAttack", "lfoAmp",
+                 "lfoCutoff", "lfoPanning")
+        out = subprocess.run([str(TOOLCHAIN / "arm-none-eabi-gdb"), "-batch"] +
+                             [a for n in names for a in ("-ex", f"print (int)playerEngine::{n}")] +
+                             ["-ex", "print (int)&((playerEngine*)0)->trackControlParameter",
+                              "-ex", "print (int)playerEngine::sequencerMode",
+                              "-ex", "print sizeof(((playerEngine*)0)->trackControlParameter[0])", str(q.axf)],
+                             capture_output=True, text=True, check=True)
+        values = [int(v) for v in re.findall(r"^\$\d+ = (\d+)", out.stdout, re.M)]
+        if len(values) != len(names) + 3:
+            raise RuntimeError(f"gdb: {out.stdout} {out.stderr}")
+        at, mode, size = values[-3:]
+        setattr(gdb_layout, "is", (dict(zip(names, values)), at + mode * size, size))
+    return getattr(gdb_layout, "is")
+
+
+def synths(axf: Path, project: Path) -> None:
+    q, p = lv1_rig(axf, project)
+    check(q.set_live(True), "Live on")
+    evaluate(q, "d9 $ n \"c'maj\" # s \"syn1\"")
+    fresh_play(q, p, 172 * 2 + 20)
+    first = [(note, channel) for block, note, _v, channel in p.synth_on if block == p.synth_on[0][0]]
+    check(sorted(first) == [(60, 1), (64, 1), (67, 1)], f"d9 c'maj: a chord on synth 1 ({first})")
+    check(len(p.synth_on) == 9 and len(p.synth_off) == 6, f"three bars: 9 note-ons, 6 note-offs ({len(p.synth_on)}, {len(p.synth_off)})")
+    check(not p.on, "no sample track is told")
+    q.stop()
+    q.step(2)
+    check(len(p.synth_off) == 9, f"Stop ends the last three ({len(p.synth_off)})")
+
+    q.ask("hush")
+    evaluate(q, 'd2 $ s "syn2"')
+    fresh_play(q, p, 20)
+    check([n[3] for n in p.synth_on] == [2] and q.starts[0].slot == 2, f"d2 syn2: channel 2 from a sample track ({p.synth_on})")
+    check(not p.on, "whose player isn't told")
+
+    # the same pitch from two patterns: the part's one note-off comes with the second end
+    q.ask("hush")
+    evaluate(q, 'd9 $ note "0" # s "syn1"', 'd10 $ note "0" # s "syn1" # legato 0.5')
+    fresh_play(q, p, 150)
+    check(len(p.synth_on) == 2 and not p.synth_off, f"one of two equal notes has ended: no note-off ({p.synth_on}, {p.synth_off})")
+    q.ask("hush")
+    q.step(200)
+    check(len(p.synth_off) == 1, f"both have: one note-off ({p.synth_off})")
+
+    # controls that a synth doesn't take
+    q.received()
+    evaluate(q, 'd9 $ s "syn1*8" # macro1 0.5 # pan 0.2')
+    fresh_play(q, p, 172 * 5)
+    told = [ln for ln in q.received() if "code=ignored" in ln]
+    print(told)
+    check(len(p.synth_on) >= 40, f"it plays ({len(p.synth_on)})")
+    check(told and "macro1" in told[0] and "pan" in told[0], "and the editor is told that macro1 and pan do nothing")
+    check(len(told) <= 3, f"once a second at most ({len(told)} in 2.5 s)")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def mute(axf: Path, project: Path) -> None:
+    q, p = lv1_rig(axf, project)
+    m = q.m
+    flags = m.addr("mtProject")
+    check(q.set_live(True), "Live on")
+    evaluate(q, 'd3 $ s "hi_hat_3*8"', 'd9 $ s "syn1"')
+    m.write(flags + MUTE_AT["sample"] + 2, b"\x01")
+    fresh_play(q, p, 172 * 2)
+    check(not p.on and len(q.starts) > 8, f"track 3 muted: none of {len(q.starts)} notes reaches its player ({p.on[:3]})")
+    m.write(flags + MUTE_AT["sample"] + 2, b"\x00")
+    q.step(172)
+    check(len(p.on) >= 7, f"unmuted: it plays again ({len(p.on)})")
+
+    fresh_play(q, p, 30)
+    check(len(p.synth_on) == 1 and not p.synth_off, "track 9 holds a synth note")
+    m.write(flags + MUTE_AT["midi"], b"\x01")
+    at = q.block
+    q.interrupt()
+    check([n[0] for n in p.synth_off] == [at], f"track 9 muted: its note-off is in the next block ({p.synth_off}, {at})")
+    q.step(172 * 2)
+    check(len(p.synth_off) == 1 and len(p.synth_on) == 1, f"once, and no new note ({len(p.synth_on)}, {len(p.synth_off)})")
+    m.write(flags + MUTE_AT["midi"], b"\x00")
+    q.step(172)
+    check(len(p.synth_on) == 2, "unmuted: it plays again")
+
+    # CE's synths' own mute (Sequencer::setSynthMute)
+    unmuted, muted = 0, 1                                   # Sequencer::MuteState
+    call = m.addr("_ZN9Sequencer12setSynthMuteENS_9MuteStateE")
+    m.call(call, m.addr("sequencer"), muted)
+    p.clear()
+    at = q.block
+    q.interrupt()
+    check([n[0] for n in p.synth_off] == [at], f"all synths muted: the note-off in the next block ({p.synth_off})")
+    q.step(172 * 2)
+    check(not p.synth_on, "and no synth note")
+    m.call(call, m.addr("sequencer"), unmuted)
+    q.step(172)
+    check(len(p.synth_on) == 1, "unmuted: they play again")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def finished(axf: Path, project: Path) -> None:
+    """A one-shot that plays to its end is reported once, whoever ends it; one that is stopped isn't."""
+    q, p = lv1_rig(axf, project)
+    check(q.set_live(True), "Live on")
+    evaluate(q, 'd1 $ s "hi_hat_3"')
+    fresh_play(q, p, 800, bpm=240.0)
+    ids = [s.id for s in q.starts]
+    check(len(ids) >= 2 and p.finished == ids[:len(p.finished)] and len(p.finished) >= len(ids) - 1,
+          f"the ids reported are those started ({p.finished}, {ids})")
+    ended = {i for *_, i in q.stops}
+    check(not ended & set(p.finished), f"none of them is stopped too ({ended})")
+
+    # a loop never finishes by itself
+    q.ask("hush")
+    evaluate(q, 'd1 $ s "strings-1"')
+    fresh_play(q, p, 172 * 3)
+    check(len(q.starts) >= 3 and not p.finished, f"a loop: {len(q.starts)} notes, none finished ({p.finished})")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def instrument_replaced(axf: Path, project: Path) -> None:
+    q, p = lv1_rig(axf, project)
+    m = q.m
+    check(q.set_live(True), "Live on")
+    evaluate(q, 'd1 $ s "hi_hat_3*8"')
+    fresh_play(q, p, 172)
+    check(len(p.on) >= 8, f"it plays ({len(p.on)})")
+    q.received()
+    m.write(m.addr("mtProject"), b"\x00")                    # strInstrument::isActive of the first: the slot is empty now
+    at = q.block
+    q.step(172 * 3)
+    late = [n for n in p.on if n[0] > at]
+    check(not late, f"instrument 1 is gone: no note to its empty slot ({late[:3]})")
+    said = q.received()
+    check(any("code=name" in ln for ln in said), f"the editor is told ({[ln for ln in said if 'warn' in ln][:2]})")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def track_mode_lowered(axf: Path, project: Path) -> None:
+    q, p = lv1_rig(axf, project)
+    m = q.m
+    check(q.set_live(True), "Live on")
+    evaluate(q, *(f'd{i} $ note "{i}" # s "syn{i % 3 + 1}"' for i in range(9, 17)), 'd1 $ s "hi_hat_3*4"')
+    fresh_play(q, p, 30)
+    check(len(p.synth_on) == 8 and not p.synth_off, f"tracks 9 to 16 each hold a synth note ({len(p.synth_on)})")
+    q.received()
+    m.write(m.addr("mtProject") + MUTE_AT["tracks"], b"\x01")
+    m.call(m.addr("_Z21applyProjectMaxTracksv"), max_insns=100_000_000)
+    q.step(3)
+    check(len(p.synth_off) == 8, f"8 tracks: every one of them gets its note-off ({len(p.synth_off)})")
+    p.clear()
+    q.step(172 * 2)
+    check(not p.synth_on, f"no note on a hidden track ({p.synth_on[:3]})")
+    check(len(p.on) >= 7, f"track 1 plays on ({len(p.on)})")
+    check(any(ln.startswith("@! tracks tracks=8") for ln in q.received()), "the event tracks=8")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def synth_off(axf: Path, project: Path) -> None:
+    q, p = lv1_rig(axf, project)
+    check(q.set_live(True), "Live on")
+    q.received()
+    print(q.ask("eval", 'd1 $ s "syn4"'))
+    fresh_play(q, p, 172 * 2)
+    said = q.received()
+    print([ln for ln in said if "warn" in ln])
+    check(not p.synth_on and any("code=nopatch" in ln for ln in said), f"synth 4 has no voices: no note, warn nopatch ({p.synth_on[:2]})")
+    print(q.ask("eval", 'd1 $ s "syn13"'))
+    fresh_play(q, p, 172 * 2)
+    check(not p.synth_on and not p.on, f"there is no synth 13: no note ({p.synth_on[:2]})")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def lit(axf: Path, project: Path) -> None:
+    q, p = lv1_rig(axf, project)
+    check(q.set_live(True), "Live on")
+    evaluate(q, 'd1 $ s "hi_hat_3*4"')
+    fresh_play(q, p, 172)
+    check(not [ln for ln in q.received() if ln.startswith("@! lit ")], "no lit events unasked")
+    check(" ok" in q.ask("lit on"), "lit on")
+    q.step(172 * 2)
+    got = [ln for ln in q.received() if ln.startswith("@! lit ")]
+    check(len(got) > 0, f"lit events ({len(got)}; {got[:1]})")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def sound(q, blocks: int) -> list[float]:
+    """The next blocks as they are heard, left and right one after the other."""
+    out = []
+    for _ in range(blocks):
+        q.r.loop()
+        left, right = q.r.interrupt()
+        q.block += 1
+        out += left + right
+    return out
+
+
+def unlike(a: list[float], b: list[float]) -> float:
+    """The difference's power, as a share of a's (0 = the same sound)."""
+    return sum((x - y) ** 2 for x, y in zip(a, b)) / (sum(x * x for x in a) or 1.0)
+
+
+SONG_COLOURS = {                # what a song's last step left on track 1
+    "filter": dict(fx=(FX_LOWPASS, 10)),
+    "reverse": dict(fx=(FX_REVERSE, 1)),
+    "volume": dict(volume=8),
+    "pan": dict(fx=(FX_PAN, 0)),
+    "bit depth and high-pass": dict(fx=(FX_BITS, 4), fx2=(FX_HIGHPASS, 60)),
+}
+LIVE_COLOURS = 'd1 $ s "strings-1*8" # pan 1 # lpf 300 # resonance 0.9 # crush 4 # shape 0.6 # attack 0.1 # release 1.5'
+
+
+def colours_live(axf: Path, project: Path) -> None:
+    """The effects that the song's last step left on a track don't colour Live's notes there, nor end their own."""
+    q, p = lv1_rig(axf, project)
+    empty_song(q)
+    dry(q)
+    q.set_bpm(480.0)
+
+    def live_note(pattern: str) -> list[float]:
+        on, reply = q.set_live(True), q.ask("eval", pattern)
+        check(on and " ok" in reply, f"Live on, {pattern} ({on}, {reply})")
+        q.starts.clear()
+        while not q.starts:                                 # its next bar, the transport left alone
+            q.step()
+        out = sound(q, 130)
+        check(q.set_live(False), "Live off")
+        q.stop()
+        q.step(200)
+        return out
+
+    def after(pattern: str, **step) -> tuple[list[float], list[float]]:
+        """The song's note, and Live's while that one still sounds (a new note waits for its fade)."""
+        put(q, 0, 0, 60, 3, **step)
+        q.play_from(0)
+        q.step(2)
+        heard = sound(q, 60)
+        put(q, 0, 0, -1)                                    # and plays on: a Stop would end the effect
+        return heard, live_note(pattern)
+
+    for pattern in ('d1 $ s "lofi_pluck_c_3"', 'd1 $ s "lofi_pluck_c_3" # pan 1 # lpf 900 # crush 8 # speed "-1"'):
+        bare, plain = after(pattern)
+        again = unlike(plain, after(pattern)[1])
+        check(any(plain) and again < 1e-3, f"it sounds, and the same each time (difference {again:.2g})")
+        for name, step in SONG_COLOURS.items():
+            heard, live = after(pattern, **step)
+            check(unlike(bare, heard) > 0.1, f"{name}: the song's note has it ({unlike(bare, heard):.2g})")
+            d = unlike(plain, live)
+            check(d < 1e-3, f"{name}: Live's note after it is as without it (difference {d:.2g})")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def colours_song(axf: Path, project: Path) -> None:
+    """Live's own settings don't colour the song's notes after Live off, held notes and tails neither."""
+    q, p = lv1_rig(axf, project)
+    empty_song(q)
+    dry(q)
+    put(q, 0, 0, 60, 3)
+    put(q, 0, 4, 60, 3, fx=(FX_LOWPASS, 30))                # CE leaves the resonance here to what the filter has
+    put(q, 0, 8, 60, 2)                                     # with its own filter on
+
+    def song_notes() -> list[float]:
+        q.set_bpm(120.0)
+        q.step(400)
+        q.play_from(0)
+        out = sound(q, 600)
+        q.stop()
+        q.step(400)
+        return out
+
+    def by_note(a: list[float], b: list[float]) -> str:
+        third = len(a) // 6
+        return ", ".join(f"{unlike(a[i:i + third], b[i:i + third]):.2g}" for i in range(0, len(a), third))
+
+    song_notes()                                            # step 8 leaves its resonance for step 4 of the next time
+    plain = song_notes()
+    second = song_notes()
+    again = unlike(plain, second)
+    print("again, by sixths:", by_note(plain, second))
+    check(any(plain) and again < 1e-4, f"the song sounds, the same each time (difference {again:.2g})")
+    check(q.set_live(True), "Live on")
+    evaluate(q, LIVE_COLOURS)
+    fresh_play(q, p, 200)
+    check(len(p.on) >= 8, f"Live's notes on track 1, with every setting ({len(p.on)})")
+    check(playing(q, 0), "one of them sounds")
+    q.received()
+    check(q.set_live(False), "Live off")
+    check(not held(q, 0), f"the player holds none of the settings ({held(q, 0)})")
+    q.stop()
+    q.step(20)
+    check(not playing(q, 0), "nor the note, nor its long release")
+    after = song_notes()
+    d = unlike(plain, after)
+    print("after Live, by sixths:", by_note(plain, after))
+    check(d < 1e-3, f"the song sounds as before Live (difference {d:.2g})")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
 SECTIONS = ("memory", "selftest", "stack", "console", "fault", "switch", "silence", "open_while_on",
             "new_while_on", "update_budget", "overflow", "clock", "clock_play", "midi_start", "overload", "interrupt_cost", "preempt",
-            "export")
+            "export", "notes", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
+            "lit", "colours_live", "colours_song")
 
 
 def main() -> int:

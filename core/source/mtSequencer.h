@@ -652,11 +652,12 @@ class Sequencer
 #if MT_HAS_SWING // MT: for mods::swing
     strPlayer::strSwing& swingForMods() { return player.swing; }
 #endif
-#if MT_HAS_RESAMPLE // MT: for mods::resample's track rule, the mute CE's own rule reads
+#if MT_HAS_RESAMPLE || MT_HAS_LIVE // MT: for mods::resample's track rule and mods::live, the mute CE's own rule reads
     uint8_t trackMutedForMods(uint8_t track) { return isTrackEngineMuted(track); }
 #endif
 #if MT_HAS_LIVE // MT: for mods::live, which stops the song's notes when it starts
     void stopAllOpenNotesForMods() { stopAllOpenNotes(); }
+    bool synthsMutedForMods() const { return synthsMuteState == MuteState::kMuted; }
 #endif
 
 #if MT_HAS_ACIDFILL // MT: without Acid Fill's preview (mtSequencer.cpp)

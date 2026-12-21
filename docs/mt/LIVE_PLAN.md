@@ -67,6 +67,11 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
   play 648 a block; 1 pattern of 32 notes a bar longest 1,190; 16 patterns median 2,584, longest 9,159, 2.4 % of
   a block at 4 cycles each (3,800 instructions are 1 % of the CPU, from device readings); the gate is 5 %, 19,000.
   DTCM: 16 B free less (4,224 B to 4,208 B). Task 18's notes add CE's own note-ons to that (see there).
+* The notes (Task 18, `liveHost.*`, `livePlayer.*`), same rig and section, a bar of 300 blocks: 16 patterns of 32
+  notes a bar all starting in one block, longest 43,404 instructions with CE's own note-ons in it (11.4 % of a block
+  at 4 cycles each), 12,960 without (3.4 %); average 1.5 %. The song's sequencer with a note on all 16 tracks takes
+  55,277 in its longest block by the same count, so a block with Live's notes costs no more than one of the song's.
+  1 pattern: longest 5,995 (1.6 %). DTCM and ITCM as before it; `sizeof(Parts)` 1,025,312 B.
 * The serial port in release builds (Task 7): `-DENABLE_DEV_CONSOLE` is on in the Tracker+ mods builds
   (platforms/imx/makefile and core/makefile; not with `MT_NO_MODS`, so the plain-CE reference has none).
   The port is still turned on only by `/.develop`; without it the USB descriptors are as before
