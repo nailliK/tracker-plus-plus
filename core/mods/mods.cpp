@@ -258,6 +258,9 @@ void update()
 #if MT_HAS_ARPFILL
     arpfill::update(lentNow); // the preview's rewrite; the library waits for the card
 #endif
+#if MT_HAS_ACIDFILL
+    acidfill::update(lentNow); // the preview's rewrite
+#endif
     if (lentNow)
     {
         return; // USB storage mode: picks, the start marker and the slots wait for the card

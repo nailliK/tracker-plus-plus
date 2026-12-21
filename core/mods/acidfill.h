@@ -99,6 +99,20 @@ void setProjectKey(uint8_t root, uint8_t scale);
 uint8_t projectRoot();
 uint8_t projectScale();
 
+// ---- the Pattern screen (acidfillCe.cpp) -----------------------------------------------------------------
+
+bool isOpen();                  // also read in the audio interrupt (Sequencer::handleNoteOn)
+void open();                    // the Pattern screen's Acid Fill button (edit mode)
+void createControl();           // once, with the Pattern screen's controls (before its frame)
+void redraw();                  // CE asks for its Fill popup again (a view change)
+void jog(int16_t value);        // the encoder
+void arrow(int8_t x, int8_t y); // Left/Right (x), Up/Down (y)
+void pad(uint8_t pad);
+void close();                   // the screen stops or starts again: as Cancel
+void beforePatternLoad();       // another pattern is about to come: as Cancel, and CE's screen again
+const void* patternToSave(const void* current); // a save while open: the pattern as it was, without the preview
+void update(bool lentNow);      // mods::update
+
 } // namespace acidfill
 } // namespace mods
 

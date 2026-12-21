@@ -7,6 +7,7 @@
 #include "mtStructs.h"
 
 #include "mtSequencer.h"
+#include "acidfill.h" // MT:
 #include "arpfill.h" // MT:
 
 #include "fileManager.h"
@@ -361,6 +362,9 @@ void cFileManager::startRequestedPatternLoad()
     }
 #if MT_HAS_ARPFILL // MT: Arp Fill puts its copy back and closes before the pattern is saved
     mods::arpfill::beforePatternLoad();
+#endif
+#if MT_HAS_ACIDFILL // MT: Acid Fill: the same
+    mods::acidfill::beforePatternLoad();
 #endif
 
     stopAutosave(); // TODO: sprawdzic czy nie opoznia ladowania patternu

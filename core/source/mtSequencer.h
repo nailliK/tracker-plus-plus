@@ -656,7 +656,11 @@ class Sequencer
     uint8_t trackMutedForMods(uint8_t track) { return isTrackEngineMuted(track); }
 #endif
 
+#if MT_HAS_ACIDFILL // MT: without Acid Fill's preview (mtSequencer.cpp)
+    strPattern* getPatternToSaveToFile();
+#else
     strPattern* getPatternToSaveToFile() { return currentPattern; }
+#endif
 
     strPattern* getActualPattern() { return currentPattern; }
     strPattern* getBuffPattern() { return bufferPattern; }

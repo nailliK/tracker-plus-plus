@@ -22,6 +22,7 @@
 
 #include <cr_section_macros.h>
 
+#include "acidfill.h"           // MT:
 #include "arpfill.h"            // MT:
 #include "humanize.h"           // MT:
 #include "mods.h"               // MT:
@@ -269,6 +270,12 @@ void cPatternEditor::update()
             break;
         }
 #endif
+#if MT_HAS_ACIDFILL // MT: Acid Fill: the same
+        if (fillState == 3)
+        {
+            break;
+        }
+#endif
         if (mtPopups.getStepPopupState() == stepPopupNone && PTE->stepButtonsState[i] == 1 &&
             (i == 0 ? stepButtonsTimer[i] > kStepNotePopupShowDelay
                     : stepButtonsTimer[i] > kStepPopupShowDelay))
@@ -367,6 +374,9 @@ void cPatternEditor::start(uint32_t options)
 #if MT_HAS_ARPFILL // MT: CE restarts the screen after some of its file jobs and on their errors: as Cancel
     mods::arpfill::close();
 #endif
+#if MT_HAS_ACIDFILL // MT: Acid Fill: the same
+    mods::acidfill::close();
+#endif
     if (fillState)
     {
         fillState = 0;
@@ -434,6 +444,9 @@ void cPatternEditor::stop()
 
 #if MT_HAS_ARPFILL // MT: leaving the screen with Arp Fill open is Cancel
     mods::arpfill::close();
+#endif
+#if MT_HAS_ACIDFILL // MT: Acid Fill: the same
+    mods::acidfill::close();
 #endif
     if (fillState)
     {
@@ -1133,6 +1146,12 @@ void cPatternEditor::moveCursorByStepParallel()
         return;
     }
 #endif
+#if MT_HAS_ACIDFILL // MT: Acid Fill: the same
+    if (fillState == 3)
+    {
+        return;
+    }
+#endif
     if (!isMultiSelectionOnOneLine())
     {
         moveCursorByStep();
@@ -1362,6 +1381,9 @@ void cPatternEditor::changeActualPattern(int16_t value)
 #if MT_HAS_ARPFILL // MT: another pattern comes: Arp Fill closes as Cancel first
     mods::arpfill::beforePatternLoad();
 #endif
+#if MT_HAS_ACIDFILL // MT: Acid Fill: the same
+    mods::acidfill::beforePatternLoad();
+#endif
     sequencer.sequencialSwitch_Reset();
     sequencer.setOnGlobalStep(nullCallback);
 
@@ -1394,6 +1416,9 @@ void cPatternEditor::setActualPattern(int16_t value)
 {
 #if MT_HAS_ARPFILL // MT: the same, a MIDI Program Change among others (processPendingMidiProgramChange)
     mods::arpfill::beforePatternLoad();
+#endif
+#if MT_HAS_ACIDFILL // MT: Acid Fill: the same
+    mods::acidfill::beforePatternLoad();
 #endif
     if (sequencer.getSeqState() != sequencer.SEQ_STATE_PLAY_PERFORMANCE)
     {
@@ -2155,6 +2180,13 @@ void functEncoder(int16_t value)
         return;
     }
 #endif
+#if MT_HAS_ACIDFILL // MT: Acid Fill's columns take the jog
+    if (PTE->fillState == 3)
+    {
+        mods::acidfill::jog(value);
+        return;
+    }
+#endif
     if (PTE->fillState > 0)
     {
         bool invertValForList = false;
@@ -2328,6 +2360,13 @@ static void functLeft()
         return;
     }
 #endif
+#if MT_HAS_ACIDFILL // MT: Acid Fill's columns
+    if (PTE->fillState == 3)
+    {
+        mods::acidfill::arrow(-1, 0);
+        return;
+    }
+#endif
     if (PTE->fillState > 0)
     {
         PTE->changeFillPlace(-1);
@@ -2382,6 +2421,13 @@ static void functRight()
     if (PTE->fillState == 2)
     {
         mods::arpfill::arrow(1, 0);
+        return;
+    }
+#endif
+#if MT_HAS_ACIDFILL // MT: Acid Fill's columns
+    if (PTE->fillState == 3)
+    {
+        mods::acidfill::arrow(1, 0);
         return;
     }
 #endif
@@ -2442,6 +2488,13 @@ static void functUp()
         return;
     }
 #endif
+#if MT_HAS_ACIDFILL // MT: Acid Fill's values
+    if (PTE->fillState == 3)
+    {
+        mods::acidfill::arrow(0, 1);
+        return;
+    }
+#endif
     if (PTE->fillState > 0)
     {
         bool isList = (PTE->fillPlace == 0 || PTE->fillPlace == 2 || PTE->fillPlace == 3) ||
@@ -2479,6 +2532,13 @@ static void functDown()
     if (PTE->fillState == 2)
     {
         mods::arpfill::arrow(0, -1);
+        return;
+    }
+#endif
+#if MT_HAS_ACIDFILL // MT: Acid Fill's values
+    if (PTE->fillState == 3)
+    {
+        mods::acidfill::arrow(0, -1);
         return;
     }
 #endif
@@ -2858,10 +2918,33 @@ static bool arpfillTakesStepKey(uint8_t button, uint8_t state)
 }
 #endif
 
+#if MT_HAS_ACIDFILL // MT: the step part keys in Acid Fill do nothing (CE's popup for a held one would end in CE's
+// own Fill). A release still counts, for a key held since before Acid Fill opened. button is setStepButtonState's.
+static bool acidfillTakesStepKey(uint8_t button, uint8_t state)
+{
+    if (PTE->fillState != 3)
+    {
+        return false;
+    }
+    if (state == buttonRelease)
+    {
+        PTE->setStepButtonState(button, 0);
+        PTE->dontShowPopupsUntilButtonRelease = 0;
+    }
+    return true;
+}
+#endif
+
 static void functNote(uint8_t state)
 {
 #if MT_HAS_ARPFILL // MT:
     if (arpfillTakesStepKey(0, state))
+    {
+        return;
+    }
+#endif
+#if MT_HAS_ACIDFILL // MT:
+    if (acidfillTakesStepKey(0, state))
     {
         return;
     }
@@ -2954,6 +3037,12 @@ static void functInstrument(uint8_t state)
         return;
     }
 #endif
+#if MT_HAS_ACIDFILL // MT:
+    if (acidfillTakesStepKey(1, state))
+    {
+        return;
+    }
+#endif
     if (mtPopups.isNoteKeyboardPopupActive())
     {
         mtPopups.toggleNoteKeyboardPopup();
@@ -3034,6 +3123,12 @@ static void functFx1(uint8_t state)
         return;
     }
 #endif
+#if MT_HAS_ACIDFILL // MT:
+    if (acidfillTakesStepKey(2, state))
+    {
+        return;
+    }
+#endif
     if (state == buttonPress)
     {
         PTE->setStepButtonState(2, 1);
@@ -3092,6 +3187,12 @@ static void functFx2(uint8_t state)
 {
 #if MT_HAS_ARPFILL // MT:
     if (arpfillTakesStepKey(3, state))
+    {
+        return;
+    }
+#endif
+#if MT_HAS_ACIDFILL // MT:
+    if (acidfillTakesStepKey(3, state))
     {
         return;
     }
@@ -3266,6 +3367,12 @@ static void functRecAction(uint8_t state)
 {
 #if MT_HAS_ARPFILL // MT: no Rec in Arp Fill, as in CE's Fill
     if (PTE->fillState == 2)
+    {
+        return;
+    }
+#endif
+#if MT_HAS_ACIDFILL // MT: no Rec in Acid Fill either
+    if (PTE->fillState == 3)
     {
         return;
     }
@@ -4695,6 +4802,12 @@ void cPatternEditor::lightUpPadBoard()
         return;
     }
 #endif
+#if MT_HAS_ACIDFILL // MT: Acid Fill's pads stay unlit (its showPage)
+    if (fillState == 3)
+    {
+        return;
+    }
+#endif
     padsBacklight.clearGlobalPads(1, 1, 0);
 
     //--------------------------------------------
@@ -5194,6 +5307,16 @@ static void functPads(uint8_t pad, uint8_t state, int16_t velo)
         return;
     }
 #endif
+#if MT_HAS_ACIDFILL // MT: a pad sets Acid Fill's column, and plays or writes nothing
+    if (PTE->fillState == 3)
+    {
+        if (state == buttonPress)
+        {
+            mods::acidfill::pad(pad);
+        }
+        return;
+    }
+#endif
     if (PTE->fillState > 0)
     {
         if (state == buttonPress)
@@ -5517,6 +5640,12 @@ void cPatternEditor::focusOnPattern()
         return;
     }
 #endif
+#if MT_HAS_ACIDFILL // MT: the same for Acid Fill
+    if (fillState == 3)
+    {
+        return;
+    }
+#endif
     PTE->selectedPlace = -1;
     PTE->activateLabelsBorder();
 
@@ -5703,9 +5832,10 @@ void cPatternEditor::setActionButtonPage2Funct()
     ip->setButtonObj(interfaceButton7, buttonPress, functNextActionButtonPage);
 }
 
-#if MT_HAS_ACIDFILL // MT:
+#if MT_HAS_ACIDFILL // MT: Acid Fill opens on Fill's popup, fillState 3 (acidfillCe.cpp)
 static void functAcidFill()
 {
+    mods::acidfill::open();
 }
 #endif
 
@@ -5726,7 +5856,7 @@ static const mods::PatternButton modPatternButtons[] = {
 #if MT_HAS_ARPFILL
     { mods::Mod::arpfill, "Arp Fill", functArpFill },
 #endif
-#if MT_HAS_ACIDFILL // MT: Acid Fill's screen comes with Task 6; until then the button does nothing
+#if MT_HAS_ACIDFILL // MT:
     { mods::Mod::acidfill, "Acid Fill", functAcidFill },
 #endif
     { mods::Mod::kCount, nullptr, nullptr },

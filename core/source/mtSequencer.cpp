@@ -9,6 +9,7 @@
 #include "mtAudioEngine.h"
 #include "mtSequencer.h"
 #include "mtStructs.h"
+#include "acidfill.h" // MT:
 #include "arpfill.h" // MT:
 #include "legato.h" // MT:
 #include "songloop.h" // MT:
@@ -3319,6 +3320,9 @@ AUDIO_CORE_FLASH void Sequencer::handleNoteOn(
 #if MT_HAS_ARPFILL // MT: the note sounds, but isn't written into the pattern under Arp Fill
                     !mods::arpfill::isOpen() &&
 #endif
+#if MT_HAS_ACIDFILL // MT: nor under Acid Fill
+                    !mods::acidfill::isOpen() &&
+#endif
                     mtPopups.getStepPopupState() == stepPopupNone)
                 {
                     strPattern::strTrack::strStep* step =
@@ -4267,12 +4271,22 @@ bool Sequencer::copyBufferToBufferPattern(uint8_t* srcBuff)
     return true;
 }
 
+#if MT_HAS_ACIDFILL // MT: the pattern a save writes, without Acid Fill's preview (fileManagerPattern.cpp, fileManagerSong.cpp)
+Sequencer::strPattern* Sequencer::getPatternToSaveToFile()
+{
+    return static_cast<strPattern*>(const_cast<void*>(mods::acidfill::patternToSave(currentPattern)));
+}
+#endif
+
 bool Sequencer::copyCurrentPatternToBuff(uint8_t* destBuff)
 {
 #if MT_HAS_ARPFILL // MT: an autosave with Arp Fill open saves the pattern without its preview
     uint8_t* srcPattern = (uint8_t*)mods::arpfill::patternToSave(currentPattern);
 #else
     uint8_t* srcPattern = (uint8_t*)currentPattern;
+#endif
+#if MT_HAS_ACIDFILL // MT: and with Acid Fill open
+    srcPattern = (uint8_t*)mods::acidfill::patternToSave(srcPattern);
 #endif
 
     memcpy(destBuff, srcPattern, sizeof(Sequencer::strPattern));

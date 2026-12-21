@@ -6,6 +6,7 @@
 #include "patternEditor/patternEditor.h"
 #include "performanceMode/performanceMode.h"
 #include "modsPatternButtons.h" // MT:
+#include "acidfill.h"           // MT:
 #include "arpfill.h"            // MT:
 #include "pnemqol.h"            // MT:
 #include "scales.h"
@@ -74,6 +75,9 @@ void cPatternEditor::initDisplayControls()
 {
 #if MT_HAS_ARPFILL // MT: Arp Fill's row control first: drawn last, over Fill's popup
     mods::arpfill::createControl();
+#endif
+#if MT_HAS_ACIDFILL // MT: Acid Fill's border, the same way
+    mods::acidfill::createControl();
 #endif
     strControlProperties prop;
     // ramka
@@ -578,6 +582,13 @@ void cPatternEditor::showFillPopup()
     if (fillState == 2)
     {
         mods::arpfill::redraw();
+        return;
+    }
+#endif
+#if MT_HAS_ACIDFILL // MT: Acid Fill: the same
+    if (fillState == 3)
+    {
+        mods::acidfill::redraw();
         return;
     }
 #endif
