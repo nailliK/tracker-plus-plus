@@ -152,7 +152,7 @@ public:
         player_.init(&host_, notesFd);
         runtime_.init(&host_, &player_, &server_, project.tracks);
         runtime_.setSynthBudget(project.budget);
-        server_.init(&runtime_, &host_, DeviceInfo{"tracker-sim", "0.1", project.tracks, options.proto});
+        server_.init(&runtime_, &host_, DeviceInfo{"tracker-sim", "0.1", project.tracks, 0, options.proto});
     }
 
     // As `setcps` does. False if it takes no such tempo.

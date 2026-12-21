@@ -41,6 +41,9 @@ public:
     virtual void startLoad(int slot, int patch, int voices) = 0;
     // Follow mode (`setcps`): sets the project's tempo, and returns the tempo in force.
     virtual float setTempo(float bpm) { return bpm; }
+    virtual bool externalClock() const { return false; }  // the tempo isn't the device's to set
+    // Off: the server answers nothing but `hello`.
+    virtual bool liveOn() const { return true; }
     const char* synthName(int slot) const override {
         const SynthState& s = synth(slot);
         return s.loaded ? s.name : nullptr;
@@ -130,9 +133,11 @@ public:
     // Main loop, every pass: queues notes, then delivers what happened. With a clock, no new query
     // starts after budgetUs: the rest waits for the next pass.
     void update(uint32_t (*clockUs)() = nullptr, uint32_t budgetUs = 0);
-    // Follow mode: the transport as the last tick() saw it. Cycles since the first bar line, 0 while stopped.
-    bool playing() const { return sched_.transportPlaying(); }
-    float cyclePos() const { return (float)sched_.tick() / (float)tc::kTicksPerCycle; }
+    // Main loop. Follow mode: the transport as the last tick() saw it, and cycles since the first bar
+    // line, 0 while stopped. Else it always plays.
+    bool playing() const { return !profile_.follow || sched_.transportPlaying(); }
+    float cyclePos() const;
+    bool loadsSynths() const { return profile_.loadSynths; }
 
 private:
     static constexpr int kVersions = 8;  // per slot; TrackerMapper takes numbers below 8

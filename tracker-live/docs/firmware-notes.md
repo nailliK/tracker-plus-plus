@@ -18,9 +18,7 @@ Tracker+, which is being worked on at the same time. It is to have 12 synths. It
 synths and on the total of voices, which all synths share, and these limits are changing. So no number from this file, or
 from any older note, may be used to plan for them.
 
-- **The protocol has no way yet to report a total of voices that all synths share.** `hello` reports `voices`, which is the
-  most that any one synth can have. Section 8.1 says that there is no fixed total across synths. If the base firmware has
-  one, the protocol needs a field for it, and the editor has to use it.
+- ~~The protocol has no way yet to report a total of voices that all synths share.~~ Done: `voicetotal`, version 2.
 - `VoicePool` (`engine/live/voices.h`) has room for 16 synths and 16 sample tracks, with at most 8 voices for a synth.
   Synths above 16 are ignored. Its place numbers must stay below 256, as a note's tag holds one in a byte.
 - `VoicePool::setSynthBudget` limits the notes that sound at once over all synths. It is the place where a shared total can
@@ -38,6 +36,11 @@ from any older note, may be used to plan for them.
   250 ms that the host waits, and 20 `lit` events a second.
 - **Two Trackers:** if one with another protocol version is plugged in, it can hide a good one, as the editor takes the
   first by name.
+
+- **Version 2** is for the Tracker+. The host of the engine tells the server what changes on the device:
+  `Server::tracksChanged`, `transportChanged`, `liveChanged` and `bye`, all from the main loop. `midRequest` and `midLine` are for
+  sharing the port with the developer console. `LiveHost::liveOn` false makes the server answer `off`. `hello` answered by
+  `off`, when the mod is off in Config, is not the server's: the port does that.
 
 These decisions bind the firmware:
 

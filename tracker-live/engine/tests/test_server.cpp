@@ -36,6 +36,7 @@ struct Host : tl::LiveHost {
     std::vector<Patch> patches;
     std::vector<tl::SynthState> synths;
     int loadSlot = -1, loadPatch = -1, loadVoices = 0;
+    bool live = true, external = false;
 
     void reset() {
         instruments = {{true, InstrKind::OneShot, 0, "BD 01.wav"},
@@ -46,6 +47,7 @@ struct Host : tl::LiveHost {
         synths.assign(5, tl::SynthState{});
         put(0, 0, 4);
         loadSlot = -1;
+        live = true, external = false;
     }
     void put(int slot, int p, int voices) {
         tl::SynthState& s = synths[(size_t)slot];
@@ -67,6 +69,8 @@ struct Host : tl::LiveHost {
     }
     const tl::SynthState& synth(int slot) const override { return synths.at((size_t)slot); }
     void startLoad(int slot, int p, int voices) override { loadSlot = slot, loadPatch = p, loadVoices = voices; }
+    bool liveOn() const override { return live; }
+    bool externalClock() const override { return external; }
 } gHost;
 
 struct Sink : tl::VoiceSink {
@@ -85,6 +89,15 @@ void start(const tl::DeviceInfo& info = tl::DeviceInfo{"Test \"Tracker\"", "0.1"
     gSink = Sink();
     gR.init(&gHost, &gSink, &gS, info.tracks);
     gS.init(&gR, &gHost, info);
+    gAhead = gNow = 0;
+}
+// Like the firmware: the project's tracks and synths, in time with its sequencer.
+void startPlus() {
+    gHost.reset();
+    gSink = Sink();
+    gR.init(&gHost, &gSink, &gS, 16, tl::kTrackerPlusProfile);
+    gS.init(&gR, &gHost, tl::DeviceInfo{"Polyend Tracker+", "1.2.0b", 16, 32});
+    gR.tick(Transport{false, 0, 120});
     gAhead = gNow = 0;
 }
 
@@ -187,13 +200,14 @@ bool wellFormed(const std::string& line) {
 
 void testHello() {
     start();
-    expectReply("1 hello 1\n",
-                "@1 ok proto=1 device=\"Test \\\"Tracker\\\"\" firmware=\"0.1\" patterns=16 tracks=6 synths=5 voices=8 body=4096\n");
-    const std::string other = ask("2 hello 2\n");
-    SEXPECT(other == "@2 err code=version proto=1 msg=\"protocol 1 only\"\n", "[%s]", other.c_str());
+    expectReply("1 hello 2\n",
+                "@1 ok proto=2 device=\"Test \\\"Tracker\\\"\" firmware=\"0.1\" patterns=16 tracks=6 synths=5 voices=8 body=4096"
+                " voicetotal=0 live=on\n");
+    const std::string other = ask("2 hello 1\n");
+    SEXPECT(other == "@2 err code=version proto=2 msg=\"protocol 2 only\"\n", "[%s]", other.c_str());
     expectError("3 hello x\n", "3", "range");
-    start(tl::DeviceInfo{"d", "f", 3, 2});
-    SEXPECT(has(ask("1 hello 1\n"), "@1 err code=version proto=2 msg="), "another version");
+    start(tl::DeviceInfo{"d", "f", 3, 0, 1});
+    SEXPECT(has(ask("1 hello 2\n"), "@1 err code=version proto=1 msg="), "another version");
 }
 
 void testLists() {
@@ -257,7 +271,7 @@ void testSlots() {
     const std::string now = std::to_string(gR.nowMs());
     SEXPECT(got == "@40 item slot=1 state=playing hash=" + hb + " next=00000000 muted=0\n@40 item slot=4 state=playing hash=" + ha +
                        " next=00000000 muted=0\n@40 item slot=9 state=stopped hash=00000000 next=00000000 muted=1\n"
-                       "@40 ok cps=0.575 load=12 now=" + now + "\n",
+                       "@40 ok cps=0.575 load=12 now=" + now + " play=1 cycle=1.26611\n",
             "[%s]", got.c_str());
     expectReply("24 unmute\n", "@24 ok\n@! slot slot=9 state=stopped hash=00000000 next=00000000 muted=0\n");
     expectReply("25 silence 4\n", "@25 ok\n");  // from the next cycle on
@@ -479,10 +493,10 @@ void testText() {
             const std::string t = std::string((size_t)shift, 'a') + longText;
             gHost.patches = {{t, t, 4}};
             start(tl::DeviceInfo{t.c_str(), t.c_str(), 8});
-            for (const char* request : {"1 hello 1\n", "1 list patches\n"}) {
+            for (const char* request : {"1 hello 2\n", "1 list patches\n"}) {
                 const std::vector<std::string> lines = linesOf(ask(request));
                 for (const std::string& l : lines) SEXPECT(wellFormed(l), "%zu bytes [%s]", l.size(), l.c_str());
-                SEXPECT(has(lines[0], request[2] == 'h' ? " body=4096" : " voices=4"), "the fields after it are there");
+                SEXPECT(has(lines[0], request[2] == 'h' ? " body=4096 voicetotal=0 live=on" : " voices=4"), "the fields after it are there");
             }
             gS.warn("name", 0, t.c_str());
             gS.synthChanged(1, false, t.c_str());
@@ -678,18 +692,132 @@ void testNewHost() {
     ask("1 lit on\n");
     gR.mute(0, true);
     gR.update();
-    feed("3 unmute\n1 hello 1\n");
+    feed("3 unmute\n1 hello 2\n");
     const std::string got = drain();
-    SEXPECT(linesOf(got).size() == 2 && got.rfind("@3 ok\n@1 ok proto=1 ", 0) == 0, "old events go, replies don't: [%s]", got.c_str());
+    SEXPECT(linesOf(got).size() == 2 && got.rfind("@3 ok\n@1 ok proto=2 ", 0) == 0, "old events go, replies don't: [%s]", got.c_str());
     run(1000);
     SEXPECT(!has(drain(), "@! lit"), "lit is off");
     gS.warn("name", 0, "one");
     gS.warn("name", 0, "two");
     SEXPECT(gS.send(some, 10) == 10, "half an event");
-    feed("2 hello 1\n");
+    feed("2 hello 2\n");
     const std::vector<std::string> lines = linesOf(std::string((const char*)some, 10) + drain());
     SEXPECT(lines.size() == 2 && lines[0] == "@! warn code=name slot=1 msg=\"one\"" && lines[1].rfind("@2 ok ", 0) == 0,
             "a line it has begun is finished: [%s]", lines[0].c_str());
+}
+
+// ---- a device that plays its own project ----------------------------------------------------------
+
+void testPlus() {
+    startPlus();
+    expectReply("1 hello 2\n",
+                "@1 ok proto=2 device=\"Polyend Tracker+\" firmware=\"1.2.0b\" patterns=16 tracks=16 synths=5 voices=8 body=4096"
+                " voicetotal=32 live=on\n");
+    expectError(body("3 synth 1 4", "glass_pad"), "3", "unsupported");  // the body is read first
+    expectError(body("3 synth 99 99", "x"), "3", "unsupported");
+    SEXPECT(gHost.loadSlot < 0, "nothing is loaded");
+    expectReply("4 status\n", "@4 ok cps=0.5 load=0 now=2 play=0 cycle=0\n");
+    expectReply(body("5 eval", "setcps 0.75"), "@5 ok cps=0.75\n");
+    gHost.external = true;
+    expectError(body("6 eval", "setcps 1"), "6", "unsupported");
+    gHost.external = false;
+
+    for (int i = 0; i < 517; i++) gR.tick(Transport{true, (int32_t)(i * 13.3747), 120});  // 1.5 s
+    const std::string playing = ask("7 status\n");
+    SEXPECT(has(playing, " play=1 cycle=0.75"), "[%s]", playing.c_str());
+    gR.tick(Transport{true, -9216 * 2 - 100, 120});
+    SEXPECT(has(ask("8 status\n"), " play=1 cycle=0\n"), "no negative cycle");
+}
+
+void testPlusEvents() {
+    startPlus();
+    gR.tick(Transport{true, 0, 120});
+    gS.transportChanged(true);
+    gR.tick(Transport{false, 0, 120});
+    SEXPECT(linesOf(drain()).size() == 1, "one transport event");
+    gS.transportChanged(false);
+    SEXPECT(drain() == "@! transport play=0 cycle=0\n", "Stop");
+    gS.tracksChanged(8, 24);
+    SEXPECT(drain() == "@! tracks tracks=8 voicetotal=24\n", "tracks");
+    SEXPECT(has(ask("1 hello 2\n"), " tracks=8 ") && has(ask("1 hello 2\n"), " voicetotal=24 "), "hello has the new ones");
+    gS.liveChanged(true);
+    SEXPECT(drain() == "@! live on=1\n", "live");
+
+    // no room: the last of each comes later, once
+    for (int i = 0; i < 400; i++) gS.warn("name", 0, "something or other");
+    for (int i = 0; i < 3; i++) {
+        gS.transportChanged(i != 1);
+        gS.tracksChanged(4 * (i + 1), 32);
+        gS.liveChanged(i == 1);
+    }
+    std::string transport, tracks, live;  // the last one of each
+    int early = 0;                        // short ones still found a place behind the warnings
+    for (const std::string& l : linesOf(drain())) {
+        if (l.rfind("@! transport ", 0) == 0) transport = l, early++;
+        if (l.rfind("@! tracks ", 0) == 0) tracks = l, early++;
+        if (l.rfind("@! live ", 0) == 0) live = l, early++;
+    }
+    SEXPECT(transport == "@! transport play=1 cycle=0", "the last transport: [%s]", transport.c_str());
+    SEXPECT(tracks == "@! tracks tracks=12 voicetotal=32", "the last tracks: [%s]", tracks.c_str());
+    SEXPECT(live == "@! live on=0" && early < 9, "the last live: [%s], %d events", live.c_str(), early);
+    SEXPECT(drain() == "", "each only once");
+    gS.transportChanged(false);
+    feed("2 hello 2\n");
+    SEXPECT(linesOf(drain()).size() == 1, "a new session has no old events");
+}
+
+void testBye() {
+    startPlus();
+    gS.warn("name", 0, "one");
+    feed("1 list functions\n");
+    gS.bye();
+    const std::string got = drain();
+    SEXPECT(got.rfind("@! bye\n@1 item ", 0) == 0 && count(got, "@! bye") == 1, "first in line: [%s]", got.substr(0, 40).c_str());
+    feed("2 list functions\n");
+    uint8_t some[8];
+    SEXPECT(!gS.midLine() && gS.send(some, 8) == 8 && gS.midLine(), "a line is partly sent");
+    gS.bye();
+    const std::vector<std::string> lines = linesOf(drain(5));
+    SEXPECT(lines.size() > 2 && lines[1] == "@! bye", "after the line that has begun");
+    SEXPECT(!gS.midLine(), "all sent");
+    gS.bye();
+    gS.connected();
+    SEXPECT(drain() == "", "not for the next host");
+}
+
+void testLiveOff() {
+    startPlus();
+    ask(body("1 eval", "d1 $ s \"bd_01\""));
+    gHost.live = false;
+    SEXPECT(has(ask("1 hello 2\n"), " live=off\n"), "hello says it");
+    const std::string off = " err code=off msg=\"Live mode is off on the Tracker\"\n";
+    for (const char* request : {"status", "hush", "mute 1 on", "list patches", "lit on", "nonsense"})
+        expectReply(std::string("2 ") + request + "\n", "@2" + off);
+    expectReply(body("3 eval", "d2 $ s \"bd_01\"") + body("4 synth 1 4", "x") + "5 unmute\n", "@3" + off + "@4" + off + "@5" + off);
+    expectError("6 hello 1\n", "6", "version");
+    SEXPECT(gR.status(1).state == tl::SlotStatus::Stopped && !gR.status(0).muted, "nothing changed");
+    gHost.live = true;
+    expectReply("7 unmute\n", "@7 ok\n");
+}
+
+void testMidRequest() {
+    startPlus();
+    SEXPECT(!gS.midRequest(), "nothing came yet");
+    feed("5 ev");
+    SEXPECT(gS.midRequest(), "half a line");
+    feed("al 10\n");
+    SEXPECT(gS.midRequest(), "the body is missing");
+    feed("d1 $");
+    SEXPECT(gS.midRequest(), "half a body");
+    feed(" s \"a\"");
+    SEXPECT(!gS.midRequest(), "done");
+    feed("5 hello 2\n");
+    SEXPECT(!gS.midRequest(), "a whole line");
+    feed("6 eval x\n");
+    SEXPECT(gS.midRequest(), "input is skipped");
+    gS.poll(gNow);
+    gS.poll(gNow + 300);
+    SEXPECT(!gS.midRequest(), "until it is quiet");
 }
 
 // ---- anything at all ----------------------------------------------------------------------------
@@ -703,7 +831,7 @@ void testRandom() {
     std::mt19937 rng(20261218);
     auto below = [&](int n) { return (int)(rng() % (uint32_t)n); };
     const char* const starts[] = {"1 eval ", "2 eval 30\nd2 $ s \"", "3 synth 2 0 ", "4 synth 2 0 4\nacid", "5 list patches\n",
-                                  "6 status\n", "7 mute 3 on\n", "8 lit on\n", "9 hello 1\n", "10 eval 4096\n", "11 eval 12\nd2 $ ", "12 "};
+                                  "6 status\n", "7 mute 3 on\n", "8 lit on\n", "9 hello 2\n", "10 eval 4096\n", "11 eval 12\nd2 $ ", "12 "};
     size_t sent = 0;
     int answers = 0, broken = 0, stopped = 0;
     std::string line;
@@ -769,6 +897,12 @@ void testServer(int& pass, int& fail) {
     testBlocked();
     testMissedEvents();
     testNewHost();
+    testPlus();
+    testPlusEvents();
+    testBye();
+    testLiveOff();
+    testMidRequest();
+    gHost.reset();
     testRandom();
     printf("server: %s (%zu bytes)\n", fail == f0 ? "ok" : "FAILED", sizeof(tl::Server));
 }

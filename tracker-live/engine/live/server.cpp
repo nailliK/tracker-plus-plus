@@ -47,6 +47,13 @@ int characterSize(const uint8_t* s) {
     return size;
 }
 
+const char kBye[] = "@! bye\n";
+
+float cycle(const Runtime& r) {  // before the first bar line it is 0
+    const float c = r.cyclePos();
+    return c > 0 ? c : 0;
+}
+
 bool isEmpty(const SlotStatus& s) { return s.state == SlotStatus::Stopped && !s.hash && !s.next && !s.muted && !s.err[0]; }
 
 }  // namespace
@@ -137,6 +144,8 @@ void Server::connected() {
     list_ = List::None;
     events_.clear();
     sending_ = Sending::None;
+    bye_ = false;
+    byeSent_ = 0;
     startSession();
 }
 
@@ -145,7 +154,7 @@ void Server::startSession() {
     if (sending_ == Sending::Event) events_.keepFirstLine();
     else events_.clear();
     missedSlots_ = missedSynths_ = failedSynths_ = 0;
-    missedLibrary_ = false;
+    missedLibrary_ = missedTracks_ = missedTransport_ = missedLive_ = false;
     setLit(false);
 }
 
@@ -276,6 +285,7 @@ void Server::takeRequest(const Word* w, int n) {
         voicesArg_ = number(w[2]);
         return startBody(w[3]);
     }
+    if (!host_->liveOn()) return error("off", "Live mode is off on the Tracker");
     if (is("silence", 1)) {
         if (!patternSlot(w[1], slot)) return;
         runtime_->silence(slot);
@@ -321,8 +331,8 @@ void Server::hello(const Word& version) {
     line_.add("@%u ok proto=%d", (unsigned)id_, info_.proto);
     line_.text("device", info_.device, kListText);
     line_.text("firmware", info_.firmware, kListText);
-    line_.add(" patterns=%d tracks=%d synths=%d voices=%d body=%d", tc::kSlots, info_.tracks, synths(), VoicePool::kMaxPerTarget,
-              Runtime::kMaxBody);
+    line_.add(" patterns=%d tracks=%d synths=%d voices=%d body=%d voicetotal=%d live=%s", tc::kSlots, info_.tracks, synths(),
+              VoicePool::kMaxPerTarget, Runtime::kMaxBody, info_.voiceTotal, host_->liveOn() ? "on" : "off");
     reply();
 }
 
@@ -353,6 +363,7 @@ void Server::startBody(const Word& length) {
 
 void Server::takeBody() {
     input_ = Input::Request;
+    if (!host_->liveOn()) return error("off", "Live mode is off on the Tracker");
     if (!bodyIsSynth_) {
         const EvalResult r = runtime_->eval(body_, bodyWanted_);
         if (!r.ok) return error(r.code, r.msg, r.pos);
@@ -362,6 +373,7 @@ void Server::takeBody() {
         else line_.add(" cps=%s", Num(r.cps).s);
         return reply();
     }
+    if (!runtime_->loadsSynths()) return error("unsupported", "the project's synths play: none can be loaded");
     if (synthArg_ < 1 || synthArg_ > synths()) {
         char msg[48];
         snprintf(msg, sizeof msg, "a synth is a number from 1 to %d", synths());
@@ -417,7 +429,8 @@ void Server::fillReplies() {
         line_.start();
         line_.add("@%u ok", (unsigned)id_);
         if (list_ == List::Status)
-            line_.add(" cps=%s load=%d now=%u", Num(runtime_->cps()).s, load_, (unsigned)runtime_->nowMs());
+            line_.add(" cps=%s load=%d now=%u play=%d cycle=%s", Num(runtime_->cps()).s, load_, (unsigned)runtime_->nowMs(),
+                      runtime_->playing(), Num(cycle(*runtime_)).s);
         list_ = List::None;
         reply();
     }
@@ -529,6 +542,42 @@ bool Server::pushLibrary() {
     return pushEvent();
 }
 
+bool Server::pushTracks() {
+    line_.start();
+    line_.add("@! tracks tracks=%d voicetotal=%d", info_.tracks, info_.voiceTotal);
+    return pushEvent();
+}
+
+bool Server::pushTransport() {
+    line_.start();
+    line_.add("@! transport play=%d cycle=%s", playing_, Num(playing_ ? cycle(*runtime_) : 0.0f).s);
+    return pushEvent();
+}
+
+bool Server::pushLive() {
+    line_.start();
+    line_.add("@! live on=%d", liveOn_);
+    return pushEvent();
+}
+
+void Server::tracksChanged(int tracks, int voiceTotal) {
+    info_.tracks = tracks;
+    info_.voiceTotal = voiceTotal;
+    if (missedTracks_ || !pushTracks()) missedTracks_ = true;
+}
+
+void Server::transportChanged(bool playing) {
+    playing_ = playing;
+    if (missedTransport_ || !pushTransport()) missedTransport_ = true;
+}
+
+void Server::liveChanged(bool on) {
+    liveOn_ = on;
+    if (missedLive_ || !pushLive()) missedLive_ = true;
+}
+
+void Server::bye() { bye_ = true; }
+
 void Server::slotChanged(int slot, const SlotStatus& s) {
     if ((missedSlots_ >> slot & 1) || !pushSlot(slot, s)) missedSlots_ |= 1u << slot;
 }
@@ -557,6 +606,9 @@ void Server::fillEvents() {
     for (int i = 0; i < VoicePool::kMaxSynths && missedSynths_; i++)
         if ((missedSynths_ >> i & 1) && pushSynth(i, !(failedSynths_ >> i & 1), "the patch didn't load")) missedSynths_ &= ~(1u << i);
     if (missedLibrary_ && !missedSynths_ && pushLibrary()) missedLibrary_ = false;
+    if (missedTracks_ && pushTracks()) missedTracks_ = false;
+    if (missedTransport_ && pushTransport()) missedTransport_ = false;
+    if (missedLive_ && pushLive()) missedLive_ = false;
 }
 
 void Server::lit(int slot, uint32_t hash, tc::SrcRange r, uint32_t atMs, uint32_t durMs) {
@@ -601,7 +653,11 @@ int Server::send(uint8_t* out, int cap) {
     while (n < cap) {
         if (sending_ == Sending::None) {
             fillReplies();
-            if (replies_.used()) {
+            if (bye_) {
+                sending_ = Sending::Bye;
+                bye_ = false;
+                byeSent_ = 0;
+            } else if (replies_.used()) {
                 sending_ = Sending::Reply;
             } else {
                 fillEvents();
@@ -611,7 +667,10 @@ int Server::send(uint8_t* out, int cap) {
             }
         }
         bool ended;
-        n += sending_ == Sending::Reply ? replies_.pop(out + n, cap - n, ended) : events_.pop(out + n, cap - n, ended);
+        if (sending_ == Sending::Bye) {
+            out[n++] = (uint8_t)kBye[byeSent_++];
+            ended = !kBye[byeSent_];
+        } else n += sending_ == Sending::Reply ? replies_.pop(out + n, cap - n, ended) : events_.pop(out + n, cap - n, ended);
         if (ended) sending_ = Sending::None;
     }
     return n;

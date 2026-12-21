@@ -134,6 +134,12 @@ float Runtime::cps() const {
     return (float)c.n / (float)c.d;
 }
 
+float Runtime::cyclePos() const {
+    if (profile_.follow) return (float)sched_.tick() / (float)tc::kTicksPerCycle;
+    const tc::Q c = sched_.cycleAt(sched_.now());
+    return (float)c.n / (float)c.d;
+}
+
 void Runtime::instrumentsChanged() { mapper_.instrumentsChanged(); }
 
 // ---- evaluation --------------------------------------------------------------------------
@@ -181,6 +187,7 @@ EvalResult Runtime::evalCps(tc::SrcRange statement) {
     const float f = tc::num(v);
     const tc::Q q = !(f >= kMinCps && f <= kMaxCps) ? tc::Q{0, 1} : v.exact ? v.q : tc::qmake(llroundf(f * 100000.0f), 100000);
     if (q.n <= 0) return reject("check", pos, "setcps takes 0.01 to 50 cycles per second");
+    if (profile_.follow && host_->externalClock()) return reject("unsupported", pos, "the tempo comes from an external clock");
     if (profile_.follow)
         return EvalResult{true, -1, 0, host_->setTempo((float)q.n / (float)q.d * 240.0f) / 240.0f, nullptr, kNowhere, {0}};
     sched_.setCps(q);
@@ -422,6 +429,7 @@ void Runtime::queue(uint32_t (*clockUs)(), uint32_t budgetUs) {
 // ---- synths ------------------------------------------------------------------------------------
 
 LoadResult Runtime::loadSynth(int slot, int voices, const char* name, int len) {
+    if (!profile_.loadSynths) return refuse("unsupported", "the project's synths play: none can be loaded");
     if (slot < 0 || slot >= synths()) return refuse("range", "there is no synth %d", slot + 1);
     if (voices < 0 || voices > VoicePool::kMaxPerTarget)
         return refuse("range", "a synth has 1 to %d voices", VoicePool::kMaxPerTarget);
