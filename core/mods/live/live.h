@@ -23,18 +23,52 @@ namespace live
 constexpr uint8_t kRecord = static_cast<uint8_t>(Mod::live) + 1;
 constexpr uint8_t kRecordVersion = 0;
 
-// Boot, before mods.cfg is read. Touches no SDRAM: the engine is made later, in the main loop, by
-// memory::construct() (liveMemory.h).
-// Zeroes the mod's DTCM state only.
-// update(): main loop, from mods::update() while the switch is On. For now it runs the engine's
-// start-up check once (liveStack.h's selfTest): in the first pass after boot with the switch On, or
-// the first after it is turned On.
+enum class State : uint8_t
+{
+    off,
+    on,
+    failed, // until the next power-on: its stack overflowed, or the start-up check failed
+};
+
+// The longest a main-loop pass may start new engine work for (tl::Runtime::update's budget).
+constexpr uint32_t kUpdateBudgetUs = 2000;
+
 #if defined(MT_HOST_TEST)
 inline void init() {} // the host tests have no engine
 inline void update() {}
+inline void reset() {}
+inline bool setLive(bool) { return false; }
 #else
+// Boot, before mods.cfg is read: zeroes the mod's DTCM state only and touches no SDRAM. The engine is made
+// later, in the main loop, by memory::construct() (liveMemory.h).
 void init();
+
+// Main loop, every pass, from mods::update() while the switch is On (Live on or off: the editor is answered
+// either way). The first pass with the switch On runs the engine's start-up check (liveStack.h's selfTest),
+// once per boot. The engine's work runs on Live mode's own stack; an overflow there stops Live mode.
 void update();
+
+// The registry's reset, when a Workspace has loaded: Live is off after every power-on and project load.
+// (mods::onProjectLeaving turns it off before the old project's data goes.)
+void reset();
+
+// Main loop. On: the song's notes stop and its steps stay silent until Live is off again; the engine starts
+// empty. Off: every live note stops, and the song plays again. The transport and the project aren't touched.
+// Returns false, and changes nothing, if it can't be turned on: the switch Off, State::failed, a project
+// being opened, or an export running.
+bool setLive(bool on);
+
+State state();
+
+// The longest update() of the last second or so, in microseconds.
+uint32_t lastUpdateUs();
+
+// Read by the song's steps in the audio interrupt (mtSequencer.cpp), set by setLive() only. DTCM.
+extern volatile bool gSilenceSong;
+inline bool silencesSong()
+{
+    return gSilenceSong;
+}
 #endif
 
 } // namespace live

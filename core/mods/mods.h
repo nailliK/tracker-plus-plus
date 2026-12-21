@@ -242,6 +242,7 @@ void slicethruChanged();
 void projectSettingEdited();
 
 // Project file hooks, called from CE's file manager.
+void onProjectLeaving();   // before Open or New Project replaces the open project's data
 void onProjectOpenCopy();  // ProjectOpen, after the Workspace is filled from the project
 void onWorkspaceLoaded();  // WorkspaceProjectLoad finish (boot, Open, New Project)
 void onWorkspaceSaved();   // WorkspaceProjectSave finish

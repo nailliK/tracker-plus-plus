@@ -71,10 +71,11 @@ void paint()
 
 bool guardTouched()
 {
-    const uint8_t* g = memory::stackBase();
-    for (size_t i = 0; i < memory::kGuardBytes; i++)
+    // by words: this runs in every main-loop pass
+    const uint32_t* g = reinterpret_cast<const uint32_t*>(memory::stackBase());
+    for (size_t i = 0; i < memory::kGuardBytes / sizeof(uint32_t); i++)
     {
-        if (g[i] != kPaint)
+        if (g[i] != kPaint * 0x01010101u)
         {
             return true;
         }
@@ -135,6 +136,11 @@ void resetStack()
     }
 }
 
+uint32_t microsNow()
+{
+    return Tracker::getInstance()->getPlatform()->getTimer()->micros();
+}
+
 // -- the start-up check ----------------------------------------------------------------------------
 
 namespace
@@ -174,11 +180,6 @@ constexpr int kCycles = 4;
 constexpr float kRate = static_cast<float>(tl::kTrackerPlusProfile.rateNum) / tl::kTrackerPlusProfile.rateDen;
 constexpr float kBpm = 138.0f;             // of the fake sequencer: the engine's usual 0.575 cycles a second
 constexpr int kTicksPerUpdate = 16;        // 46 ms of blocks a main-loop pass; the scheduler looks 250 ms ahead
-
-uint32_t microsNow()
-{
-    return Tracker::getInstance()->getPlatform()->getTimer()->micros();
-}
 
 struct Job
 {
@@ -370,7 +371,13 @@ StackResult testDeepCall(uint32_t depth)
     return callOnStack(deepEntry, reinterpret_cast<void*>(static_cast<uintptr_t>(depth)));
 }
 
+void testDeep(uint32_t depth)
+{
+    deep(depth);
+}
+
 volatile uint8_t testBadPattern; // DTCM, test image only
+volatile uint8_t testDeepUpdate; // the same
 
 int testBlocks(float cps)
 {

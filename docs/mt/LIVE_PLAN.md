@@ -50,7 +50,17 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
     when the switch is turned On. Pattern 1's `Runtime::eval` alone is about 14.35M instructions
     (about 27 ms or more at 528 MHz), and the 4 cycles of both patterns add `update()` and `tick()` work
     on top. The main loop stalls that once: audio (the interrupt) is unaffected, SD streaming may be
-    delayed that once. Not repeated until the next power-on or switching Off and On again.
+    delayed that once. Not repeated until the next power-on (switching Off and On again doesn't run it again).
+* Live on and off (Task 16, `live.cpp`, `liveHost.*`), against the build before it: DTCM and ITCM free unchanged
+  (4,224 B and about 31.5 KB: its three bytes, `gSilenceSong`, `gState` and `checked`, fit in padding); flash
+  4,136 B; `sizeof(Parts)` 1,020,640 B to 1,024,280 B (the host's copy of the project's names, 3.6 KB), in the
+  same block. With the switch Off: one flag read for each track and tick of the song (after CE's mute test). The song hook is in ITCM.
+  * `live::update()` a pass, in instructions (rig, test-project, `update budget` in test_live.py): 8,172 with
+    nothing to play (the guard's scan and the project's poll included); with 16 patterns of 32 notes a bar at
+    138 BPM median 7,448, longest 656,341 (1.24 ms at 528 MHz and one instruction a cycle; budget 2 ms). On a
+    clock 8 times slower the budget cuts passes: longest 2.55 ms, as a pass ends after the query it has begun.
+  * An `eval` isn't in that budget: it runs whole when its body has arrived (14.75M instructions for the deepest
+    start-up pattern, about 28 ms or more).
 * The serial port in release builds (Task 7): `-DENABLE_DEV_CONSOLE` is on in the Tracker+ mods builds
   (platforms/imx/makefile and core/makefile; not with `MT_NO_MODS`, so the plain-CE reference has none).
   The port is still turned on only by `/.develop`; without it the USB descriptors are as before
@@ -211,6 +221,7 @@ are the baseline's; a later task or the user decides on them.
 |---|---|---|---|
 | `sizeof(Parts)` on ARM | | 1,020,520 B | `Runtime` 1,004,424, `Server` 16,008, report 88 |
 | the same, engine with follow mode and protocol 2 (tracker-live f8f3144) | | 1,020,640 B | fits the same block; start-up line on the rig: `live: selftest ok parts=1020640 stack=21912 events=114 sdram=1280K` |
+| the same, with Live on and off (Task 16) | | 1,024,280 B | `Host` and two times added; fits the same block |
 | `MT_LIVE_SDRAM_KIB` | | 1,280 KiB | block 1,088 KiB + engine buffers 192 KiB |
 | sample memory (`SAMPLE_MEMORY_SIZE`) | 55,377,920 B | 54,067,200 B | -1,310,720 B (1,280 KiB, under the user's 2 MB) |
 | engine stack, PSP high-water | | pattern 0: 9,472 B; pattern 1: 21,864 B of 32,768 | 11 KB short of the guard |

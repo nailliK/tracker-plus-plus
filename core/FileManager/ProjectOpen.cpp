@@ -411,6 +411,9 @@ bool ProjectOpen::openProject(char* path, char* name, bool asNew)
         return false;
     }
 
+#if MT_MODS // MT:
+    mods::onProjectLeaving();
+#endif
     newFileManager.addCurrentProjectToRecentList();
 
     // load project name here

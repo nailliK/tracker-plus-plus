@@ -12,6 +12,7 @@
 #include "acidfill.h" // MT:
 #include "arpfill.h" // MT:
 #include "legato.h" // MT:
+#include "live/live.h" // MT:
 #include "songloop.h" // MT:
 #include "swing.h" // MT:
 #include "tracklen.h" // MT:
@@ -476,6 +477,10 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
         return;
     if (isTrackEngineMuted(row))
         return;
+#if MT_HAS_LIVE // MT: Live mode: the song's steps are silent while Live is on, but not in an export
+    if (mods::live::silencesSong() && !renderMode)
+        return;
+#endif
 
     // ************************************
     // 		 PRE EFEKTY i operacje na uStep == 1

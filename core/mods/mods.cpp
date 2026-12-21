@@ -305,6 +305,12 @@ void update()
 
 void defaultsChanged()
 {
+#if MT_HAS_LIVE
+    if (!liveOn())
+    {
+        live::setLive(false); // switched Off: nothing of it runs from here on
+    }
+#endif
     config::save(fileIo, configStore, defaults.data(), kModCount);
 }
 
@@ -476,6 +482,13 @@ void slicethruChanged()
 void projectSettingEdited()
 {
     registry::settingEdited(projectStore);
+}
+
+void onProjectLeaving()
+{
+#if MT_HAS_LIVE
+    live::setLive(false);
+#endif
 }
 
 void onProjectOpenCopy()

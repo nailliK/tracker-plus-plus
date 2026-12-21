@@ -4,11 +4,15 @@
 #include "mtSequencer.h"
 
 #include "fileManager.h"
+#include "mods.h" // MT:
 
 #include <cstring>
 
 bool cFileManager::createNewProjectInWorkspace()
 {
+#if MT_MODS // MT:
+    mods::onProjectLeaving();
+#endif
     addCurrentProjectToRecentList();
 
     clearWorkspace();

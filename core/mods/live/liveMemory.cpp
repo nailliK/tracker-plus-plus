@@ -32,7 +32,8 @@ MT_SDRAM_ALIGNED(32, uint8_t) block[MT_LIVE_BLOCK_KIB * 1024];
 // Parts has no virtual base, so offsetof is exact for it; GCC only warns that the type isn't standard-layout.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Winvalid-offsetof"
-const Sizes kSizes = {sizeof(Parts), sizeof(block), SAMPLE_MEMORY_SIZE, offsetof(Parts, report)};
+const Sizes kSizes = {sizeof(Parts), sizeof(block), SAMPLE_MEMORY_SIZE, offsetof(Parts, report),
+                      offsetof(Parts, server), offsetof(Parts, host), offsetof(Parts, host.counts)};
 #pragma GCC diagnostic pop
 
 namespace
@@ -46,7 +47,13 @@ Parts* construct()
     {
         made = new (block + kGuardBytes + kStackBytes) Parts;
         memset(&made->report, 0, sizeof(made->report));
+        memset(&made->times, 0, sizeof(made->times));
     }
+    return made;
+}
+
+Parts* parts()
+{
     return made;
 }
 

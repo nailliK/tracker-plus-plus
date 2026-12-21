@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "liveHost.h"
 #include "runtime.h"
 #include "server.h"
 
@@ -40,12 +41,21 @@ struct SelfTestReport
     char reason[56]; // why it failed, one line of plain text (empty when ok); the engine's own text for a rejected pattern
 };
 
-// The engine as one object (the host and the clock join it in later tasks).
+// The longest main-loop pass (live.cpp's update()) of this second and of the one before.
+struct UpdateTimes
+{
+    uint32_t startedUs;
+    uint32_t current, last;
+};
+
+// Live mode's state that no audio block needs, and the engine, as one object.
 struct Parts
 {
     tl::Runtime runtime;
     tl::Server server;
+    Host host;
     SelfTestReport report;
+    UpdateTimes times;
 };
 
 namespace memory
@@ -58,6 +68,9 @@ constexpr size_t kStackBytes = 32 * 1024;
 // Main loop only, once SDRAM is up (never from a static constructor or the interrupt).
 Parts* construct();
 
+// The same, without making it: nullptr before the first construct().
+Parts* parts();
+
 // Forgets the objects (the pointer in DTCM only); called at boot. SDRAM is not touched.
 void reset();
 
@@ -66,13 +79,16 @@ uint8_t* stackBase();
 uint8_t* stackTop();
 
 // What the build holds, for the rig to read in the image (flash): sizeof(Parts), the block's length,
-// SAMPLE_MEMORY_SIZE as this build has it, and where the report is in Parts.
+// SAMPLE_MEMORY_SIZE as this build has it, and where its objects are in Parts.
 struct Sizes
 {
     uint32_t partsBytes;
     uint32_t blockBytes;
     uint32_t sampleMemoryBytes;
     uint32_t reportOffset;
+    uint32_t serverOffset;
+    uint32_t hostOffset;
+    uint32_t countsOffset; // host.counts
 };
 extern const Sizes kSizes;
 

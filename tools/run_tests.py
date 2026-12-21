@@ -121,14 +121,24 @@ def jobs_for(args, projects):
     mods, ref = args.mods, args.reference
     both = (mods, ref)
     e = EMU
+    livetest = [LIVETEST] if LIVETEST.exists() else []
+
+    def live_job(name, *sections, project=None):
+        return Job(name, e / "test_live.py", mods, *livetest, "--ref", ref, "--only", ",".join(sections),
+                   *(["--project", project] if project else []),
+                   inputs=[mods, ref, *livetest, *([project] if project else [])])
+
     jobs = [
         Job("step0", e / "test_step0.py", mods, inputs=[mods]),
         # no static constructor may touch SDRAM, and no data or bss section may be in it
         Job("static init", e / "test_static_init.py", mods, inputs=[mods]),
         # Live mode: its memory block in SDRAM (placement new, taken from sample memory), the switch Off leaves it
         # alone; its own stack on the PSP (with the MT_LIVE_TEST_HOOKS image, when built) and the start-up check
-        Job("live", e / "test_live.py", mods, *([LIVETEST] if LIVETEST.exists() else []), "--ref", ref,
-            inputs=[mods, ref, *([LIVETEST] if LIVETEST.exists() else [])]),
+        # (test_live.py's sections as jobs of their own, in parallel; the rest of them play the project, below)
+        live_job("live memory", "memory", "stack"),
+        live_job("live selftest", "selftest"),
+        live_job("live console", "console"),
+        live_job("live fault", "fault"),
         # the unit's own start up to SDRAM's set-up, with all RAM junk: nothing may touch SDRAM before it
         # (the boot, play and simulator rigs all start this way too: machine.py's power-on mode)
         Job("power on", e / "test_power_on.py", mods, inputs=[mods]),
@@ -210,6 +220,10 @@ def jobs_for(args, projects):
                 jobs.append(Job(f"boot {label} {firmware}", boot, axf, folder, "--blocks", 300, inputs=[axf, folder]))
                 jobs.append(Job(f"preempt {label} {firmware}", boot, axf, folder, "--blocks", worst_loops[label],
                                 "--preempt", "3000,120000", "--preempt-play", play_gaps, inputs=[axf, folder]))
+        # Live mode on and off: the switch, the song's silence, a project opened while it is on, the main-loop
+        # work's length and an overflow of its stack (needs LIVETEST)
+        for section in ("switch", "silence", "open_while_on", "new_while_on", "update_budget", "overflow"):
+            jobs.append(live_job(f"live {section.replace('_', ' ')}", section, project=Path(args.project)))
         jobs.append(Job("send leak", e / "test_send_leak.py", mods, ref, projects["held"],
                         inputs=[mods, ref, projects["held"]]))
         # Resample's Trk Audio on the real boot: the recorder's gates against normal playback, the
