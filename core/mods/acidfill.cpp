@@ -12,12 +12,22 @@
 #include <cstring>
 #include <new>
 
+#include "modsSdram.h"
+
 namespace mods
 {
 namespace acidfill
 {
 
-SettingsStore settingsStore;
+namespace
+{
+MT_SDRAM_ALIGNED(alignof(Settings), uint8_t) settingsBytes[sizeof(Settings)];
+} // namespace
+
+Settings& current()
+{
+    return *reinterpret_cast<Settings*>(settingsBytes);
+}
 
 namespace
 {
@@ -338,7 +348,7 @@ void steps(const Tables& t, const Settings& s, uint8_t root, uint16_t scaleMask,
 namespace
 {
 uint8_t keyRoot = 0;
-uint8_t keyScale = 1;
+uint8_t keyScale = 0;
 
 template <typename T> T clampTo(int v, int lo, int hi)
 {
@@ -412,7 +422,8 @@ bool decode(const uint8_t* data, size_t length, Settings& s)
 
 void init()
 {
-    new (&settingsStore.settings) Settings;
+    new (settingsBytes) Settings;
+    keyScale = 1; // not an initializer: .data would grow
 }
 
 void load(const Store& store)

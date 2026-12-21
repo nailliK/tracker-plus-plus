@@ -86,15 +86,9 @@ size_t encode(const Settings& s, uint8_t* out); // out: kRecordSize bytes. Retur
 // values 0-16): the card's data isn't trusted, and generate() and steps() don't clamp.
 bool decode(const uint8_t* data, size_t length, Settings& s);
 
-// The open project's. A union so that it starts as zeros, in .bss (as arpfill's): init() sets the defaults.
-union SettingsStore
-{
-    uint8_t zero[sizeof(Settings)];
-    Settings settings;
-    constexpr SettingsStore() : zero{} {}
-};
-extern SettingsStore settingsStore;
-inline Settings& current() { return settingsStore.settings; }
+// The open project's, in SDRAM as raw bytes (modsSdram.h: Settings has default values, so it can't be an SDRAM
+// global itself). init() constructs it there, at boot after SDRAM works and before any project is loaded.
+Settings& current();
 void init(); // at boot, before any project is loaded
 
 void load(const Store& store); // the project's record into current(): the defaults if it has none or a damaged one
