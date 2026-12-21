@@ -129,8 +129,9 @@ tracker-live refreshes it.
 
 - Live mode is a device-wide mod (like Templates), switched in Config → Mods; when it is not switched on,
   nothing of it runs and its memory is unused.
-- Its screen is reached with Shift + a button the implementer picks from those free, following Visualizer;
-  the user approves it with the screen mockups.
+- Its screen is reached with a button of its own on the Pattern screen, on one of the later pages of the bottom bar
+  (**More**), not with a button combo. (User, 2026-12-21; replaces "Shift + a button".) It is shown only while the mod is
+  switched on. The user approves its place with the screen mockups.
 - On its screen, one control turns **Live** on and off. Turning it on stops the song's notes that are sounding
   (`stopAllOpenNotes()` from the main loop), silences the song (a flag read beside `mtSequencer.cpp:476`), and
   starts the engine. Turning it off stops every live note, hushes the engine and lets the song play again.

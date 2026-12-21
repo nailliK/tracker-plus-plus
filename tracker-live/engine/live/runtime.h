@@ -39,6 +39,8 @@ public:
     // Returns at once; Runtime::loadDone() follows later from the main loop, not from inside this
     // call. Until then synth(slot) may say anything.
     virtual void startLoad(int slot, int patch, int voices) = 0;
+    // Follow mode (`setcps`): sets the project's tempo, and returns the tempo in force.
+    virtual float setTempo(float bpm) { return bpm; }
     const char* synthName(int slot) const override {
         const SynthState& s = synth(slot);
         return s.loaded ? s.name : nullptr;
@@ -84,7 +86,7 @@ public:
     virtual void lit(int slot, uint32_t hash, tc::SrcRange r, uint32_t atMs, uint32_t durMs) = 0;
 };
 
-// About 1 MB (1,005,440 bytes on a 64-bit host; see the assert below): too big for a device's fast
+// About 1 MB (1,005,480 bytes on a 64-bit host; see the assert below): too big for a device's fast
 // memory. Most of it is read on the main loop only, but tick() works in sched_ and pool_ (12 KB)
 // in every audio block, and those should be in fast memory; the entries and lit steps it reads once
 // per note may be slow. They are members here, so a device that places the whole object in slow
@@ -122,8 +124,15 @@ public:
     float cps() const;
     uint32_t nowMs() const { return blockMs(sched_.block()); }  // wraps at 2^32
 
-    void tick();    // audio block
-    void update();  // main loop, every pass: queues notes, then delivers what happened
+    // Audio block: the first one, or with Profile::follow the second.
+    void tick();
+    void tick(const tc::Transport& t);
+    // Main loop, every pass: queues notes, then delivers what happened. With a clock, no new query
+    // starts after budgetUs: the rest waits for the next pass.
+    void update(uint32_t (*clockUs)() = nullptr, uint32_t budgetUs = 0);
+    // Follow mode: the transport as the last tick() saw it. Cycles since the first bar line, 0 while stopped.
+    bool playing() const { return sched_.transportPlaying(); }
+    float cyclePos() const { return (float)sched_.tick() / (float)tc::kTicksPerCycle; }
 
 private:
     static constexpr int kVersions = 8;  // per slot; TrackerMapper takes numbers below 8
@@ -140,7 +149,7 @@ private:
     struct Version {
         uint32_t serial;      // of all evaluations, from 1; 0 = number never used
         uint32_t hash;
-        uint32_t lastOnset;   // block of the last note queued under this number, by any text
+        uint32_t lastOnset;   // block of the last note queued under this number, by any text (follow mode: at the tempo then)
         uint32_t litAfter;    // notes up to this block can be an older text's: not lit
         int nnodes;
         tc::SoundBindings bindings;
@@ -154,7 +163,7 @@ private:
     };
     // Queued but not heard yet: from `sample` on the slot plays this version.
     struct Start {
-        int64_t sample;
+        int64_t sample;         // Scheduler::now()'s clock
         uint32_t serial, hash;  // 0 = silence
         Failure fail;           // why, if the version before it failed
     };
@@ -195,6 +204,7 @@ private:
         bool map(const tc::Program& p, int slot, const tc::Event& e, float samplesPerCycle, float lenSamples,
                  tc::Entry& out) override;
         void commit(int slot, tc::Entry* e, int n) override;
+        void restarted(int64_t at) override;
     };
     // Scheduler -> pool, without the notes of synths that can't play.
     struct Gate : tc::Voice {
@@ -222,7 +232,6 @@ private:
 
     uint32_t blockMs(uint32_t block) const;
     int synths() const;
-    int64_t nowSample() const { return (int64_t)sched_.block() * tc::kBlockSamples; }
 
     // eval
     EvalResult reject(const char* code, tc::SrcRange pos, const char* msg) const;
@@ -234,7 +243,7 @@ private:
     void bindSounds(tc::SoundBindings& b);
 
     // what is heard when
-    void queue();                      // runs the scheduler, and notes what it did
+    void queue(uint32_t (*clockUs)() = nullptr, uint32_t budgetUs = 0);  // runs the scheduler, and notes what it did
     bool takeFailure(int slot, Failure& out);
     void addStart(int slot, int64_t sample, uint32_t serial, uint32_t hash, const Failure& fail);
     static uint32_t lastSerial(const Slot& s);  // what plays after everything in starts

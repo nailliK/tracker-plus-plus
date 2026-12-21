@@ -99,8 +99,21 @@ These decisions bind the firmware:
 - **A query ends after 50,000 steps** (`kMaxEvalSteps`), so that no pattern can hang the device. How long these take there is not
   known. The scheduler can try up to seven windows for a pattern, each half as long as the one before, so the worst case is
   seven times as long. After this error it should not try a shorter window.
-- `Runtime::update()` has no limit on its time. The scheduler below it can take one (`clockUs` and `budgetUs`).
+- `Runtime::update(clockUs, budgetUs)` starts no new query after `budgetUs`; one query more can still run over it. Without a
+  clock it has no limit.
 - `lit` can be turned off and may be dropped under load, if the device can't keep up.
+
+## Following the Tracker's clock
+
+With `kTrackerPlusProfile` the host calls `Runtime::tick(Transport)` in every audio block, also while stopped.
+
+- `ticks` counts from the first bar line after Play and is negative before it. The engine runs evenly at `bpm` and takes the
+  host's position over at bar lines only, so swing doesn't move live notes. With swing that position is up to about 4 ticks (1 ms
+  at 120 bpm) off, as the first block of a bar begins inside it.
+- While stopped the first 250 ms from cycle 0 are queued already, so that Play starts on time.
+- Stop, a jump of more than a bar, or a first call in the middle of a song empties the queues. Nothing plays then until the
+  main loop has run `update()`; what is more than 20 ms late by that time is left out.
+- `NoteStart::e` has its block, offset and length in samples, as without follow mode, and is only good during `start()`.
 
 ## Building and running the engine
 

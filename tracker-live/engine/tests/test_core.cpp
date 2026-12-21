@@ -869,6 +869,7 @@ void testRuntime(int& pass, int& fail);
 void testServer(int& pass, int& fail);
 void testNumfmt(int& pass, int& fail);
 void testProfile(int& pass, int& fail);
+void testFollow(int& pass, int& fail);
 
 // Source steps (editor highlighting): "onset:step+step ..." per onset event.
 static std::string srcString(const char* code, int cycles = 1) {
@@ -1124,6 +1125,7 @@ int main() {
     testServer(gPass, gFail);
     testNumfmt(gPass, gFail);
     testProfile(gPass, gFail);
+    testFollow(gPass, gFail);
     printf("%d passed, %d failed\n", gPass, gFail);
     return gFail ? 1 : 0;
 }

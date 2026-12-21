@@ -138,6 +138,8 @@ int synthNumber(const char* name);
 class TrackerMapper : public Mapper {
 public:
     void init(const TrackerHost* host, float sampleRate);
+    // Units of `lenSamples` a second, for lengths in seconds (follow mode: ticks).
+    void setRate(float perSecond) { fs_ = perSecond; }
     // Call when the project's instruments change (load, rename, ...).
     void instrumentsChanged();
     // The bindings of `slot`'s text `version` (below 8), for the notes mapped

@@ -100,6 +100,7 @@ void Runtime::init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int t
     mapper_.init(&names_, (float)profile.rateNum / (float)profile.rateDen);
     sched_.init(&live_, queryBuf_, kQueryEvents, &mapper_, entries_, hooks);
     sched_.setSampleRate(profile.rateNum, profile.rateDen);
+    if (profile.follow) sched_.setFollow();
     sched_.setSlotPlayers(profile.trackNotes);
     sched_.setLitStorage(litSrc_, litRing_);
 
@@ -128,6 +129,7 @@ uint32_t Runtime::blockMs(uint32_t block) const {
 }
 
 float Runtime::cps() const {
+    if (profile_.follow) return sched_.followCps();
     const tc::Q c = sched_.cps();
     return (float)c.n / (float)c.d;
 }
@@ -179,6 +181,8 @@ EvalResult Runtime::evalCps(tc::SrcRange statement) {
     const float f = tc::num(v);
     const tc::Q q = !(f >= kMinCps && f <= kMaxCps) ? tc::Q{0, 1} : v.exact ? v.q : tc::qmake(llroundf(f * 100000.0f), 100000);
     if (q.n <= 0) return reject("check", pos, "setcps takes 0.01 to 50 cycles per second");
+    if (profile_.follow)
+        return EvalResult{true, -1, 0, host_->setTempo((float)q.n / (float)q.d * 240.0f) / 240.0f, nullptr, kNowhere, {0}};
     sched_.setCps(q);
     return EvalResult{true, -1, 0, cps(), nullptr, kNowhere, {0}};
 }
@@ -222,7 +226,7 @@ int Runtime::freeVersion(int slot) const {
     for (int i = 0; i < kVersions; i++) {
         if (sched_.usesVersion(slot, (uint8_t)i)) continue;
         if (unused < 0 || v[i].serial < v[unused].serial) unused = i;
-        if ((int32_t)(sched_.block() - v[i].lastOnset) <= settledBlocks_) continue;
+        if ((int32_t)(sched_.block() - v[i].lastOnset) <= settledBlocks_ || (profile_.follow && sched_.queued(slot, (uint8_t)i))) continue;
         if (settled < 0 || v[i].serial < v[settled].serial) settled = i;
     }
     return settled >= 0 ? settled : unused;
@@ -381,11 +385,31 @@ void Runtime::Mapper::commit(int slot, tc::Entry* e, int n) {
         }
     }
     Version& v = r->slot_[slot].versions[version];
-    if (n > 0 && (int32_t)(e[n - 1].block - v.lastOnset) > 0) v.lastOnset = e[n - 1].block;
+    if (n == 0) return;
+    uint32_t last = e[n - 1].block;
+    if (r->profile_.follow) {  // a tick
+        const float ahead = (float)((int32_t)last - r->sched_.now()) / r->sched_.unitsPerSecond();
+        const float blocks = ahead * (float)r->profile_.rateNum / (float)r->profile_.rateDen / tc::kBlockSamples;
+        last = r->sched_.block() + (blocks > 0 ? (uint32_t)blocks + 1 : 0);
+    }
+    if ((int32_t)(last - v.lastOnset) > 0) v.lastOnset = last;
 }
 
-void Runtime::queue() {
-    sched_.update();
+// What was to be heard later never is; begin() notes the new starts. A slot without a pattern is silent now.
+void Runtime::Mapper::restarted(int64_t at) {
+    for (int i = 0; i < tc::kSlots; i++) {
+        Slot& s = r->slot_[i];
+        for (int k = 0; k < s.nstarts; k++)
+            if (s.starts[k].fail.set) s.fail = s.starts[k].fail;
+        s.nstarts = 0;
+        s.window = at;
+        if (!r->sched_.playing(i)) s.serial = s.hash = 0;
+    }
+}
+
+void Runtime::queue(uint32_t (*clockUs)(), uint32_t budgetUs) {
+    if (profile_.follow) mapper_.setRate(sched_.unitsPerSecond());
+    sched_.update(clockUs, budgetUs);
     for (int i = 0; i < tc::kSlots; i++) {
         Slot& s = slot_[i];
         Failure fail;
@@ -504,6 +528,7 @@ int Runtime::Names::fallbackInstrument(const char* name) const { return r->host_
 // ---- audio interrupt ---------------------------------------------------------------------------
 
 void Runtime::tick() { sched_.tick(gate_); }
+void Runtime::tick(const tc::Transport& t) { sched_.tickFollow(gate_, t); }
 
 uint16_t Runtime::Gate::noteOn(int slot, const tc::Entry& e, uint32_t late) {
     if (e.kind == tc::EntryKind::Synth && e.chan < VoicePool::kMaxSynths && (r->silentSynths_ >> e.chan & 1)) return 0;
@@ -528,15 +553,15 @@ void Runtime::Drops::dropped(int slot, char reason) {
 
 // ---- delivery ----------------------------------------------------------------------------------
 
-void Runtime::update() {
-    queue();
+void Runtime::update(uint32_t (*clockUs)(), uint32_t budgetUs) {
+    queue(clockUs, budgetUs);
     reportSlots();
     reportWarnings();
     reportLit();
 }
 
 void Runtime::reportSlots() {
-    const int64_t now = nowSample();
+    const int64_t now = sched_.now();
     for (int i = 0; i < tc::kSlots; i++) {
         Slot& s = slot_[i];
         while (s.nstarts && s.starts[0].sample < now) {

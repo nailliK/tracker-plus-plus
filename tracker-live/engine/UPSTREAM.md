@@ -129,3 +129,6 @@ ones, although their headers are unchanged. Every change to a vendored file is l
   `size`, `delaytime` and `delayfeedback` (`isGlobalFx`). `core/scheduler.h`, `core/scheduler.cpp`: `stop(slot)` ends one slot now
   (`clearSlot`, shared with `hush`), and `tick` skips `EntryKind::Control` entries, which a mapper's `commit` makes to take a
   note out. `tests/test_core.cpp`: calls `testProfile` (`tests/test_profile.cpp`).
+- Follow mode: `core/scheduler.h`, `core/scheduler.cpp`: `Transport`, `setFollow`, `tickFollow`; times on the main loop are ticks
+  of the host's sequencer, `play` (was the body of `tick`) turns them into samples, and `restart` begins again after Stop or a
+  jump. `core/mapping.h`: `setRate`. `Mapper::restarted`. `tests/test_core.cpp`: calls `testFollow` (`tests/test_follow.cpp`).
