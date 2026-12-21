@@ -7,7 +7,8 @@ memory (Task 5): the engine's memory is one raw block in SDRAM, taken from sampl
   - mods::live::memory::block is in SDRAM, in the .noinit region (EXTERNAL_RAM), not in a data or bss
     section, and nothing before main touches SDRAM (the boot rig's power-on mode stops a run that does).
   - sizeof(Parts) + the 4 KB guard + the 32 KB stack fit in the block, and the block is at most 2 MB.
-  - The engine's own buffers (arena, control pool, parameter stack, checker) are in SDRAM's .noinit too.
+  - The engine's own buffers (arena, control pool, parameter stack, checker, function table) are in SDRAM's
+    .noinit too.
   - SAMPLE_MEMORY_SIZE is the baseline's minus the block and those buffers (rounded up to 64 KB), at most
     2 MB. The baseline is the mods build's formula without Live mode, ((60 * 1024 - 64 - 96 - 32 - 1024) *
     1024) - 6 MiB, which is what the build without MT_HAS_LIVE has (core/source/mtStructs.h).
@@ -134,12 +135,14 @@ def main() -> int:
     check(block % (64 * 1024) == 0, "the block is a whole number of 64 KB")
     check(parts + GUARD + STACK + 64 * 1024 > block, "the block is no more than 64 KB over what it needs")
 
-    # the engine's own buffers (core/makefile's TC_ENGINE_ARENA_ATTR, TC_CHECKER_ATTR): in SDRAM's .noinit too
-    engine = [y for n, y in m.elf.symbols.items() if n.startswith("_ZN2tc") and y.size and SDRAM[0] <= y.addr < SDRAM[1]]
+    # the engine's own buffers (core/makefile's TC_ENGINE_ARENA_ATTR, TC_CHECKER_ATTR, TC_FNINFO_ATTR): SDRAM's .noinit
+    engine = [y for n, y in m.elf.symbols.items()
+              if (n.startswith("_ZN2tc") or n.startswith("_ZZN2tc")) and y.size and SDRAM[0] <= y.addr < SDRAM[1]]
     buffers = sum(y.size for y in engine)
     rounded = -(-buffers // (64 * 1024)) * 64 * 1024
     print(f"engine buffers in SDRAM: {buffers} B ({', '.join(sorted(y.name for y in engine))}), {rounded // 1024} KiB")
-    check(len(engine) == 4, f"the arena, control pool, parameter stack and checker are in SDRAM ({len(engine)})")
+    check(len(engine) == 5, f"the arena, control pool, parameter stack, checker and function table are in SDRAM "
+          f"({len(engine)})")
     for y in engine:
         sec = next((n for n, (a, z) in m.elf.sections.items() if a <= y.addr < a + z), "")
         check(sec.startswith(".noinit") and "RAM4" in sec, f"{y.name} is in the .noinit SDRAM region ({sec!r})")

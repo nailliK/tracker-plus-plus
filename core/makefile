@@ -66,11 +66,13 @@ DEFINES += $(FW_VERSION_DEFINES) $(CUSTOM_DEFINES)
 ifdef MT_LIVE_ENGINE
 INCLUDES += -I./mods/live/engine/core -I./mods/live/engine/live
 DEFINES += -DTC_EVENT_SRC=1
-# MT: the engine's own buffers (event arena, control pool, parameter stack, checker: 167 KB) in SDRAM, not DTCM.
+# MT: the engine's own buffers (event arena, control pool, parameter stack, checker, function table: 169 KB) in
+# SDRAM, not DTCM (tracker-live docs/firmware-notes.md lists every TC_*_ATTR).
 # Raw storage the engine writes before reading (engine.h, check.cpp), in .noinit, so nothing runs before main.
 # Their room comes out of sample memory with the block's (MT_LIVE_SDRAM_KIB, modsBuild.h).
 DEFINES += -DTC_ENGINE_ARENA_ATTR='__attribute__((section(".noinit.$$EXTERNAL_RAM")))'
 DEFINES += -DTC_CHECKER_ATTR='__attribute__((section(".noinit.$$EXTERNAL_RAM")))'
+DEFINES += -DTC_FNINFO_ATTR='__attribute__((section(".noinit.$$EXTERNAL_RAM")))'
 endif
 
 ifeq ($(PLATFORM), MK66)

@@ -335,9 +335,14 @@ extern "C"
         mtLockupTick(frame);
     }
 
+    // MT: the frame is on the PSP when the tick lands in Live mode's engine (core/mods/live/liveStack.h):
+    // chosen by EXC_RETURN bit 2, as the fault handlers above do.
     __attribute__((naked)) void SysTick_Handler()
     {
-        __asm volatile("mov r0, sp\n"
+        __asm volatile("tst lr, #4\n"
+                       "ite eq\n"
+                       "mrseq r0, msp\n"
+                       "mrsne r0, psp\n"
                        "b timeControlTick\n");
     }
 }

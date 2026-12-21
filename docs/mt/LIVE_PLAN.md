@@ -7,8 +7,8 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
 
 ## Cost
 
-* Flash: 169,512 B for the engine and the stack code (memory.log, free 15,004,060 B before Task 6,
-  14,834,548 B after), now that `live::update()` calls it.
+* Flash: 167,592 B for the engine and the stack code (memory.log, free 15,004,060 B before Task 6,
+  14,836,468 B after), now that `live::update()` calls it.
 * SDRAM, all taken from `SAMPLE_MEMORY_SIZE` (54,067,200 B, was 55,377,920 B before Live mode):
   `MT_LIVE_SDRAM_KIB` = 1,280 KiB (modsBuild.h), in two parts, each rounded up to 64 KB:
   * the block, `mods::live::memory::block` (liveMemory.h), `MT_LIVE_BLOCK_KIB` = 1,088 KiB
@@ -16,18 +16,20 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
     1,020,464 B (`Runtime` 1,004,424 B, `Server` 16,008 B, the report 32 B); on a 64-bit Mac `Runtime`
     is 1,005,392 B. 1,020,464 + 36,864 = 1,057,328 B, rounded up to 64 KB = 1,088 KiB. The engine is
     made there by placement new on the first `construct()` (main loop), never by a static constructor.
-  * the engine's own buffers, 171,128 B (192 KiB): the event arena 61,440 B, the control pool
-    65,536 B, the parameter stack 8,192 B and the checker 35,960 B. They were static arrays in DTCM;
-    core/makefile places them in SDRAM's `.noinit` with the engine's `TC_ENGINE_ARENA_ATTR` and
-    `TC_CHECKER_ATTR` (raw storage the engine writes before reading). In DTCM they overflowed it by
-    168,568 B.
+  * the engine's own buffers, 173,176 B (192 KiB): the event arena 61,440 B, the control pool
+    65,536 B, the parameter stack 8,192 B, the checker 35,960 B and the function table 2,048 B. They
+    were static arrays in DTCM; core/makefile places them in SDRAM's `.noinit` with the engine's
+    `TC_ENGINE_ARENA_ATTR`, `TC_CHECKER_ATTR` and `TC_FNINFO_ATTR` (raw storage the engine writes
+    before reading; tracker-live's `docs/firmware-notes.md` lists every `TC_*_ATTR`). In DTCM they
+    overflowed it by 168,568 B.
   The user's limit is 2 MB (`static_assert` in liveMemory.cpp). With the switch Off none of it is
   written (test_live.py).
-* DTCM: 2,144 B more (memory.log: 4,832 B free before Task 6, 2,688 B after, under the 4,096 B floor).
-  2,048 B of it is the engine's `fnInfo` table (engine.cpp, a function-local `static FnInfo
-  table[256]` with default member values, so `.data`), about 100 B other engine state, and the mod's
-  own, about 150 B: the stub host of the start-up check (128 B, constant-initialised), the per-pattern
-  stack figures (8 B), `made`, the stack's paint and stop flags and peak, the check's flag.
+* DTCM: 96 B more (memory.log: 4,832 B free before Task 6, 4,736 B after; floor 4,096 B). The
+  engine's small state (its pointers, counters, the function table's init flag) and the mod's own:
+  the stub host of the start-up check (128 B, constant-initialised, in `.data`), the per-pattern
+  stack figures (8 B), `made`, the stack's paint and stop flags and peak, the check's flag. Some of
+  this was in the build already (`--gc-sections` kept parts of the engine before), so the net is
+  smaller than the sum.
 * `TC_EVENT_SRC=1` (core/makefile, engine builds only) gives the engine's steps their source for
   lit steps on ARM. It makes each arena event 8 B larger (tracker-live `firmware-notes.md`): `sizeof(Runtime)` is
   1,004,424 B with it and 1,001,352 B without, so it costs 3,072 B of the block.
@@ -35,13 +37,11 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
   mode On: 8,124 B in the boot rig with the start-up check run, as with it Off (ceiling 12,288 B).
   The start-up check's figures on ARM (boot rig, tools/emu/test_live.py):
   * pattern 0 (`d1 $ every 2 (fast 2) $ s "bd*2 [sn bd] sn"`): deepest 9,344 B of the 32 KB;
-    `Runtime::eval` 1,201,555 instructions.
-  * pattern 1 (the deep chord inside `arp`): deepest 21,736 B; `Runtime::eval` 14,352,618
+    `Runtime::eval` 1,203,289 instructions.
+  * pattern 1 (the deep chord inside `arp`): deepest 21,736 B; `Runtime::eval` 14,353,761
     instructions; `Runtime::update()` at most 270,232 instructions a call (16 blocks a call).
-    Measured with `render.cpp`'s `%lld` replaced by `%ld` for the run (an experiment, not
-    committed): newlib-nano has no `long long` in printf, so the engine as copied prints `ld` for
-    every number it renders, and pattern 1 fails its check on the device (`'ld' is not a chord
-    modifier`). Until tracker-live fixes that, the check reports `ok` 0.
+  * Both evaluate and play (report `ok` 1, 77 notes queued). The engine before tracker-live 4f83c25
+    printed numbers with `%lld`, which newlib-nano prints as `ld`; the start-up check found it.
   * `Runtime::tick()` at most 1,003 instructions a block (417 typical) for these patterns.
   * Instructions, not time: the rig has no clock. At 528 MHz and about one instruction a cycle
     pattern 1's eval would be about 27 ms; the report's `evalUs` and `updateUs` are the device's
@@ -61,13 +61,25 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
   the call returns, so an overflow of more than 4,096 B writes past the block before it is found.
   What lies below the block depends on the link; in this build (0x83e35c40) it is Copy Pattern's
   `snapshot` (16,432 B, its copy of a pattern while a paste waits), then Copy Pattern's `job`, Acid
-  Fill's `settingsBytes` and the effect list `mtFxItems`, all SDRAM `.noinit`. Nothing that holds
-  code or the interrupt's state; a write there corrupts a pending Copy Pattern paste first. The
-  deepest pattern measured uses 21,736 B, 11 KB short of the guard.
+  Fill's `settingsBytes` and the effect list `mtFxItems`, all SDRAM `.noinit` (see Risks).
 * Fault handlers: CE's `HardFault_Handler` (semihost_hardfault.c), DevConsole's MemManage, BusFault
   and UsageFault handlers and the lockup recorder's handlers (diagnostic image) all pick the frame by
   EXC_RETURN bit 2, so a fault on the PSP finds its frame. DevConsole's `isOnStack` and the lockup
   recorder's `frameIsGood` accept only frames inside the main stack, so for a fault on the PSP they
   report no PC or LR (nothing is read from a bad address). The diagnostic image's `SysTick_Handler`
-  passes the MSP as the frame (`mov r0, sp`): a tick taken while the engine runs reads a word of the
-  main stack as the PC sample, and a stall caught there records a wrong PC and LR.
+  (TimeControl.cpp, `MT_LOCKUP_RECORDER`) took the MSP as the frame (`mov r0, sp`), so a tick
+  inside the engine sampled a word of the main stack as the PC; it now picks MSP or PSP by
+  EXC_RETURN bit 2 as the fault handlers do (`// MT:`). A stall caught while the engine runs then
+  records no PC (the frame is outside the main stack), not a wrong one.
+
+## Risks
+
+* An overflow past the 4 KB guard. The guard is painted and checked when the engine's call returns,
+  not an MPU region, so an overflow of more than 4,096 B below the stack writes past the block
+  before it is found. In this link that is Copy Pattern's `snapshot` (16,432 B directly below the
+  block at 0x83e35c40; its copy of a pattern while a paste waits), then Copy Pattern's `job`, Acid
+  Fill's `settingsBytes` and `mtFxItems`: a pending paste would be corrupted first. The linker picks
+  the order, so another build can put something else there. The deepest engine stack measured is
+  21,736 B of the 32 KB (start-up pattern 1, its interrupts' 104-byte frames included), 11 KB short
+  of the guard, so an overflow needs a pattern far deeper than the deepest known one, plus 4 KB.
+  An MPU region on the guard would catch it at the first write; not done.
