@@ -76,15 +76,18 @@ import sys
 import time
 import zlib
 from pathlib import Path
+from typing import NamedTuple
 
 from unicorn import UC_HOOK_BLOCK, UC_HOOK_CODE, UC_HOOK_MEM_WRITE
-from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_S0, UC_ARM_REG_SP
+from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_S0,
+                               UC_ARM_REG_SP)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from boot_rig import STACK_CEILING, BootRig  # noqa: E402
 from machine import STACK_TOP  # noqa: E402
 from test_templates import InstrumentLists  # noqa: E402
 
+TOOLCHAIN = Path(__file__).resolve().parents[2] / "toolchain" / "gcc-arm-none-eabi-10.3-2021.10" / "bin"
 LIVE = 21                       # mods::Mod::live
 MOD_COUNT = 22                  # Mod::kCount
 SDRAM = (0x80000000, 0x84000000)
@@ -230,7 +233,7 @@ def selftest(axf: Path) -> None:
     r, writes, sym = boot(axf, live_on=False, blocks=3)
     m = r.m
     check(not writes, "Off: three passes after boot wrote nothing in the block")
-    counts = count_engine(m)
+    counts = count_engine(r)
     m.write(m.addr("_ZN4mods8defaultsE") + LIVE, b"\x01")       # the switch turned On in Config
     r.loop()
     rep = report(m)
@@ -259,11 +262,20 @@ def thumb_count(m, address: int, size: int, cache: dict) -> int:
     return n
 
 
-def count_engine(m) -> dict:
+def hook_open_blocks(r, func) -> None:
+    """A block hook on the image's own code (ITCM and flash), never in the .psyn pool, where the closed engines are."""
+    for begin, end in ((0x0, 0x1FFFF), (0x60000000, 0x61FFFFFF)):
+        r.guard.check(begin, end)
+        r.m.uc.hook_add(UC_HOOK_BLOCK, func, begin=begin, end=end)
+    r.m.uc.ctl_flush_tb()
+
+
+def count_engine(r) -> dict:
     """Instructions inside each call of Runtime::eval, update and tick (and everything they call), from
     here on: a code hook at each entry notes its return address, a block hook counts until it comes back."""
     funcs = {"eval": "_ZN2tl7Runtime4evalEPKci", "update": "_ZN2tl7Runtime6updateEPFmvEm",
              "tick": "_ZN2tl7Runtime4tickERKN2tc9TransportE"}
+    m = r.m
     counts = {k: {"calls": 0, "max": 0, "each": []} for k in funcs}
     state = {"name": None, "ret": 0, "n": 0}
     cache: dict = {}
@@ -287,7 +299,7 @@ def count_engine(m) -> dict:
     for name, sym in funcs.items():
         a = m.addr(sym) & ~1
         m.uc.hook_add(UC_HOOK_CODE, enter, name, begin=a, end=a)
-    m.uc.hook_add(UC_HOOK_BLOCK, block)
+    hook_open_blocks(r, block)
     return counts
 
 
@@ -476,6 +488,7 @@ OFF, ON, FAILED = 0, 1, 2       # mods::live::State
 PLAY = 23
 FM_IDLE_BLOCKS = 200
 PROJECT = "LIVE"
+EXPORT_PATTERN = 2             # mtAudioExport::enExportType
 CLOCK_MHZ = 528
 
 
@@ -502,6 +515,8 @@ class LiveRig:
         r.sd.dirs.add("Mods")
         r.sd.files["Mods/mods.cfg"] = mods_cfg(live_on)
         self.lists = InstrumentLists(r)
+        self.tempo_at = None
+        self.block = 0                  # audio blocks so far
         self.notes = []                 # the song's note-ons and offs, as the sequencer sends them: ("on", track)
         r.boot()
         pattern_screen(r)
@@ -514,16 +529,35 @@ class LiveRig:
         self.parts = m.addr("_ZN4mods4live6memory5blockE") + GUARD + STACK
         self.counts_at = self.parts + sizes[6]
         self.buffer = m.alloc(4096, 4)
-        self.transport = m.alloc(12, 4)
-        self.block = 0                  # of the fake sequencer the rig ticks the engine with
         self.id = 0
         self.text = b""
+        self.starts = []                # the engine's notes as the host gets them (Start)
+        self.stops = []                 # (block, synth, target, id)
+        self.ticks = []                 # (block, playing, ticks, bpm) of each Runtime::tick
+        # as the engine calls them, through its Sink (the host's second base)
+        r.watch(m.addr("_ZThn4_N4mods4live4Host5startERKN2tl9NoteStartE"), self._on_start)
+        r.watch(m.addr("_ZThn4_N4mods4live4Host4stopEbim"),
+                lambda mm: self.stops.append((self.block, mm.arg(1) & 0xFF, mm.arg(2), mm.arg(3))))
+        r.watch(m.addr("_ZN2tl7Runtime4tickERKN2tc9TransportE"), self._on_tick)
+        m.uc.ctl_flush_tb()
+
+    def _on_start(self, mm) -> None:
+        slot, synth, target, ident, entry = struct.unpack("<iB3xiII", mm.read(mm.arg(1), 20))
+        _block, dur, offset, _kind, chan, note, vel, nmods = struct.unpack("<II6B", mm.read(entry, 14))
+        self.starts.append(Start(self.block, slot + 1, bool(synth), target, ident, dur, offset, chan, note, vel, nmods))
+
+    def _on_tick(self, mm) -> None:
+        self.ticks.append((self.block, *struct.unpack("<B3xif", mm.read(mm.arg(1), 12))))
 
     # the unit's loop and interrupt
     def step(self, blocks: int = 1) -> None:
         for _ in range(blocks):
             self.r.loop()
-            self.r.interrupt()
+            self.interrupt()
+
+    def interrupt(self) -> None:
+        self.r.interrupt()
+        self.block += 1
 
     def quiet(self) -> None:
         """Until the card has been left alone for a while: the load and its saves are done."""
@@ -595,17 +629,58 @@ class LiveRig:
         self.text += out
         return out.decode("utf-8", "replace").splitlines()
 
-    def tick(self, blocks: int = 1, bpm: float = 138.0) -> None:
-        """The audio interrupt's part of the engine, with a sequencer that plays from a bar line."""
-        for _ in range(blocks):
-            self.m.write(self.transport, struct.pack("<B3xif", 1, int(self.block * bpm / 240 * 9216 * 128 / 44100), bpm))
-            self.m.call(self.m.addr("_ZN2tl7Runtime4tickERKN2tc9TransportE"), self.parts, self.transport)
-            self.block += 1
+    def bpm(self) -> float:
+        self.m.call(self.m.addr("_ZN9Sequencer15getCurrentTempoEv"), self.m.addr("sequencer"))
+        return struct.unpack("<f", struct.pack("<I", self.m.uc.reg_read(UC_ARM_REG_S0)))[0]
 
-    def play_live(self, blocks: int, bpm: float = 138.0) -> None:
-        for _ in range(blocks):
-            self.step()
-            self.tick(bpm=bpm)
+    def set_bpm(self, bpm: float) -> float:
+        """The project's tempo, as the knob sets it. Returns the one before."""
+        before = self.bpm()
+        if self.tempo_at is None:           # wherever getCurrentTempo reads it from
+            y = self.m.sym("mtProject")
+            image, want = bytes(self.m.read(y.addr, y.size)), struct.pack("<f", before)
+            for at in range(0, y.size, 4):
+                if image[at:at + 4] == want:
+                    self.m.write(y.addr + at, struct.pack("<f", 321.0))
+                    if self.bpm() == 321.0:
+                        self.tempo_at = y.addr + at
+                        break
+                    self.m.write(y.addr + at, want)
+            if self.tempo_at is None:
+                raise RuntimeError("no tempo found in mtProject")
+        self.m.write(self.tempo_at, struct.pack("<f", bpm))
+        return before
+
+    def play_from(self, step: int) -> None:
+        """CE's Play from a step (Sequencer::playPattern), also while it plays."""
+        self.m.call(self.m.addr("_ZN9Sequencer11playPatternEh"), self.m.addr("sequencer"), step, max_insns=20_000_000)
+
+    def stop(self) -> None:
+        self.m.call(self.m.addr("_ZN9Sequencer4stopEv"), self.m.addr("sequencer"), max_insns=20_000_000)
+
+    def play_live(self, blocks: int, bpm: float | None = None) -> None:
+        """The Tracker plays, from step 0 if it is stopped, at a tempo of its own if asked."""
+        before = self.set_bpm(bpm) if bpm else None
+        if not self.transport_now()[0]:
+            self.play_from(0)
+        self.step(blocks)
+        if before:
+            self.set_bpm(before)
+
+
+class Start(NamedTuple):
+    """tl::NoteStart, with the audio block it came in and its tc::Entry."""
+    block: int
+    slot: int       # dN
+    synth: bool
+    target: int
+    id: int
+    dur: int        # samples
+    offset: int
+    chan: int
+    note: int
+    vel: int
+    nmods: int
 
 
 def switch(axf: Path, project: Path) -> None:
@@ -800,7 +875,9 @@ def replaced_while_on(axf: Path, project: Path, new: bool) -> None:
             check("state" in seen, "the open project's data was replaced")
             check(seen.get("state", OFF) == OFF and seen.get("offs", offs + 1) == offs + 1,
                   f"off, its notes stopped, before the first byte of the project changed ({seen})")
-            q.tick(50)
+            q.play_from(0)
+            q.step(50)
+            q.stop()
             check(q.counts()["starts"] == seen["starts"], f"no live note after the open ({q.counts()})")
             check(q.state() == OFF and not q.silent(), "after it: off")
             check(q.set_live(True), "and it can be turned on again")
@@ -842,7 +919,7 @@ def update_budget(axf: Path, project: Path) -> None:
     check(q.set_live(True), "Live on")
     q.ask("hello 2")
     m.uc.hook_add(UC_HOOK_CODE, enter, begin=entry, end=entry)
-    m.uc.hook_add(UC_HOOK_BLOCK, block)
+    hook_open_blocks(q.r, block)
     q.step(3)
     print(f"update() with nothing to play: {max(spent):,} instructions")
     for i in range(1, 17):
@@ -851,9 +928,8 @@ def update_budget(axf: Path, project: Path) -> None:
             print(f"d{i}: {reply}")
             check(i > 8 and "code=range" in reply, f"d{i} plays, or the project has no such track")
     spent.clear()
-    for _ in range(700):                                    # over a bar at 138 BPM (1.74 s = 599 blocks)
-        q.step()
-        q.tick()
+    q.play_from(0)
+    q.step(700)                                             # over a bar at 138 BPM (1.74 s = 599 blocks)
     longest = max(spent)
     late = q.counts()
     budget = 2000 * CLOCK_MHZ
@@ -871,9 +947,7 @@ def update_budget(axf: Path, project: Path) -> None:
     per_us[0] = CLOCK_MHZ // 8
     spent.clear()
     before = q.counts()
-    for _ in range(700):
-        q.step()
-        q.tick()
+    q.step(700)
     slow = max(spent)
     print(f"at 8 cycles an instruction: longest {slow:,} instructions = {slow // per_us[0]:,} us, notes {q.counts()}")
     check(slow < longest * 3 // 4, f"the budget cuts the long passes ({longest:,} -> {slow:,} instructions)")
@@ -910,8 +984,406 @@ def overflow(axf: Path, project: Path) -> None:
     check(q.r.max_stack() <= STACK_CEILING, f"main stack {q.r.max_stack()} B <= {STACK_CEILING} B")
 
 
+# -- Task 17: the sequencer's clock ------------------------------------------------------------------
+
+STEP = 576                      # ticks of the sequencer's timer
+NOTE_AT = 13                    # the timer when CE plays step 0's notes (tick_uStep: timerTicks % 12 == 1)
+BAR = 16 * STEP
+BLOCK_CYCLES = 128 / 44100 * CLOCK_MHZ * 1e6
+CYCLES_PER_INSTRUCTION = 15300 / 3800   # test_bundle_cost.py's rule, from device readings
+
+
+def timers(q, blocks: int) -> list[tuple[int, int]]:
+    """Plays blocks; (block, the sequencer's timer after it) of each."""
+    out = []
+    for _ in range(blocks):
+        q.step()
+        out.append((q.block - 1, q.transport_now()[1]))
+    return out
+
+
+def step_blocks(seen: list[tuple[int, int]], every: int = STEP, first: int = NOTE_AT) -> list[int]:
+    """The blocks in which CE plays the steps: the timer passes 13, 589, ..."""
+    out, before = [], 1
+    for block, timer in seen:
+        if (timer - first) // every > (before - first) // every:
+            out.append(block)
+        before = timer
+    return out
+
+
+def transports(lines: list[str]) -> list[int]:
+    return [int(ln.split("play=")[1][0]) for ln in lines if ln.startswith("@! transport ")]
+
+
+def clock(axf: Path, project: Path) -> None:
+    q = LiveRig(axf, project)
+    m = q.m
+    own = q.bpm()
+    song: list[int] = []
+    q.r.watch(m.addr("_ZN9Sequencer10sendNoteOnEhPNS_9strPlayer14strPlayerTrack11strSendStepE"),
+              lambda mm: song.append(q.block))
+    m.uc.ctl_flush_tb()
+
+    # CE's own step 0, with Live off
+    for bpm in (40.0, own, 800.0):
+        q.set_bpm(bpm)
+        song.clear()
+        q.play_from(0)
+        want = step_blocks(timers(q, 12))[:1]
+        check(song[:1] == want, f"{bpm:g} BPM: the song's step 0 sounds in the block where the timer passes 13 ({song[:1]}, {want})")
+        q.stop()
+        q.step(3)
+
+    check(q.set_live(True), "Live on")
+    check(" ok" in q.ask("eval", 'd1 $ s "syn1*16"'), "16 notes a bar on d1")
+    q.step(10)
+    check(not q.starts, "nothing plays while the Tracker is stopped")
+    for bpm in (40.0, own, 800.0):
+        q.set_bpm(bpm)
+        q.step(3)
+        q.starts.clear()
+        q.play_from(0)
+        blocks = int(20 * STEP / (bpm / 240 * BAR * 128 / 44100))
+        want = step_blocks(timers(q, blocks))
+        got = [s.block for s in q.starts]
+        off = [a - b for a, b in zip(got, want)]
+        check(got[:1] == want[:1], f"{bpm:g} BPM: Live's first note is in the block of CE's step 0 ({got[:1]}, {want[:1]})")
+        check(len(got) == len(want) and all(abs(d) <= 1 for d in off) and off.count(0) >= len(off) * 8 // 10,
+              f"{bpm:g} BPM: {len(got)} notes for {len(want)} steps, {off.count(0)} in the step's own block, the rest one away")
+        q.stop()
+        q.step(3)
+
+    # beats
+    q.ask("eval", 'd1 $ s "syn1*4"')
+    q.set_bpm(120.0)
+    q.step(10)
+    q.starts.clear()
+    q.play_from(0)
+    at = dict(timers(q, 1500))
+    beats = [at[s.block] for s in q.starts]
+    gaps = [b - a for a, b in zip(beats, beats[1:])]
+    check(len(gaps) >= 7 and all(abs(g - 2304) <= 14 for g in gaps[:7]), f"120 BPM, 4 a bar: 2,304 ticks apart, to a block ({gaps[:7]})")
+    q.received()
+
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def clock_play(axf: Path, project: Path) -> None:
+    """Play, Stop, Play from a step, the tempo moved, Live on in the middle of a song."""
+    q = LiveRig(axf, project)
+    q.set_bpm(120.0)
+    check(q.set_live(True), "Live on")
+    q.ask("eval", 'd1 $ s "syn1*4"')
+    q.play_from(0)
+    q.step(300)
+    check(transports(q.received()) == [1], "Play: one event play=1")
+    # Play while playing: a new Play, from the first step again
+    q.ticks.clear()
+    q.starts.clear()
+    q.play_from(0)
+    began = q.block
+    q.step(2)
+    check(transports(q.received()) == [1], "Play while playing: one event play=1")
+    # the engine asks its patterns afresh in the main loop's next pass, so the first note is a block late here
+    check([s.block - began in (0, 1) for s in q.starts] == [True],
+          f"and the pattern starts again at once ({[s.block for s in q.starts]}, {began})")
+    check([t[2] for t in q.ticks[:1]] == [-12], f"the engine's position: 12 ticks before CE's step 0 ({q.ticks[:1]})")
+
+    # Stop, with a note sounding
+    q.step(5)
+    sounding = {s.id for s in q.starts} - {i for *_, i in q.stops}
+    check(len(sounding) == 1, f"a note sounds ({sounding})")
+    q.stop()
+    began = q.block
+    q.starts.clear()
+    q.step(200)
+    check([b for b, _s, _t, i in q.stops if i in sounding] == [began], "Stop: it stops in the next block")
+    check(not q.starts, "and none starts after")
+    check(transports(q.received()) == [0], "one event play=0")
+    # Stop and Play between two blocks, and between two passes of the main loop
+    q.play_from(0)
+    q.step(100)
+    q.received()
+    q.stop()
+    q.play_from(0)
+    q.starts.clear()
+    began = q.block
+    q.step(3)
+    check(transports(q.received()) == [1], "Stop and Play before the interrupt sees the Stop: a new Play")
+    check([s.block - began in (0, 1) for s in q.starts] == [True], "the pattern starts again")
+    q.step(50)
+    q.received()
+    q.stop()
+    q.interrupt()
+    q.play_from(0)
+    q.interrupt()
+    q.r.loop()
+    check(transports(q.received()) == [0, 1], "Stop and Play in one main-loop pass: play=0, then play=1")
+
+    # from step 5: at the next bar line
+    q.stop()
+    q.step(5)
+    q.starts.clear()
+    q.play_from(5)
+    first = 1 + 11 * STEP
+    want = step_blocks(timers(q, 900), every=1 << 30, first=first + 12)
+    check([s.block for s in q.starts][:1] == want, f"Play from step 5: the first note at the bar line, tick {first} and CE's 12 "
+          f"({[s.block for s in q.starts][:1]}, {want})")
+
+    # the tempo moved while it plays: the position never steps back
+    q.ticks.clear()
+    for bpm in (40.0, 800.0, 41.5, 333.0, 120.0):
+        q.set_bpm(bpm)
+        q.step(120)
+    back = [(a[2], b[2]) for a, b in zip(q.ticks, q.ticks[1:]) if b[2] < a[2]]
+    check(len(q.ticks) == 600 and not back, f"tempo changes: the position only goes on ({len(q.ticks)} blocks, {back[:3]})")
+    check(bool(q.ticks) and q.ticks[-1][3] == 120.0 and all(t[1] for t in q.ticks), "the block's tempo goes with it")
+
+    # Live on in the middle of a song: on its bars
+    check(q.set_live(False), "Live off")
+    count = len(q.ticks)
+    q.step(40)
+    check(len(q.ticks) == count, "Live off: the engine isn't called")
+    q.stop()
+    q.step(2)
+    q.play_from(0)
+    q.step(300)
+    q.received()
+    check(q.set_live(True), "Live on while the song plays")
+    q.ask("eval", 'd1 $ s "syn1"')
+    q.starts.clear()
+    seen = timers(q, 2000)
+    bars = step_blocks([(0, seen[0][1])] + seen, every=BAR)
+    got = [s.block for s in q.starts]
+    check(len(got) >= 2 and all(min(abs(g - b) for b in bars) <= 1 for g in got), f"one note a bar, on the song's bars ({got}, {bars})")
+    check(transports(q.received())[:1] == [1], "and the editor is told that it plays")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+class Midi:
+    """Runs a function in the audio interrupt, in place of its midiUpdate(): what a MIDI message there does."""
+
+    def __init__(self, q):
+        self.q, self.next = q, None
+        a = q.m.addr("_Z10midiUpdatev") & ~1
+        q.r.guard.check(a, a)
+        q.m.uc.hook_add(UC_HOOK_CODE, self._enter, begin=a, end=a)
+        q.m.uc.ctl_flush_tb()
+
+    def _enter(self, uc, address, size, user):
+        if self.next is None:
+            return
+        name, args = self.next
+        self.next = None
+        for reg, v in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2), (self.q.m.addr("sequencer"), *args)):
+            uc.reg_write(reg, v)
+        uc.reg_write(UC_ARM_REG_PC, self.q.m.addr(name) | 1)
+
+    def __call__(self, name: str, *args) -> None:
+        """At the next interrupt."""
+        self.next = (name, args)
+
+
+def midi_start(axf: Path, project: Path) -> None:
+    q = LiveRig(axf, project)
+    midi = Midi(q)
+    check(q.set_live(True) and " ok" in q.ask("eval", 'd1 $ s "syn1*4"'), "Live on, a pattern")
+    q.step(10)
+    q.received()
+    for song in (0, 1):
+        what = "Song mode" if song else "Pattern mode"
+        midi("_ZN9Sequencer17handleMidiInStartEbb", 0, song)
+        q.starts.clear()
+        began = q.block
+        seen = timers(q, 1)
+        check(q.transport_now()[0] == 1, f"{what}: MIDI Start in the interrupt plays")
+        want = step_blocks(seen + timers(q, 100))[:1]
+        check([s.block for s in q.starts][:1] == want, f"{what}: the pattern starts with it ({[s.block for s in q.starts][:1]}, {want})")
+        check(transports(q.received()) == [1], f"{what}: the event play=1")
+        midi("_ZN9Sequencer17handleMidiInStartEbb", 0, song)    # again while it plays
+        q.starts.clear()
+        q.step(3)
+        check(len(q.starts) == 1 and transports(q.received()) == [1], f"{what}: MIDI Start while it plays: a new Play")
+        q.step(100)
+        midi("_ZN9Sequencer16handleMidiInStopEv")
+        began = q.block
+        q.starts.clear()
+        stops = len(q.stops)
+        q.step(100)
+        check(not q.starts and q.transport_now()[0] == 0, f"{what}: MIDI Stop: no note after it")
+        check(all(b == began for b, *_ in q.stops[stops:]), f"{what}: what sounded stopped in its block")
+        check(transports(q.received()) == [0], f"{what}: the event play=0")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def overloads(lines: list[str]) -> int:
+    return sum(ln.startswith("@! warn code=overload ") for ln in lines)
+
+
+def overload(axf: Path, project: Path) -> None:
+    dump = subprocess.run([str(TOOLCHAIN / "arm-none-eabi-objdump"), "-d", "--disassemble=_ZN9PolySynth6updateEv", str(axf)],
+                          capture_output=True, text=True).stdout
+    calls = [ln for ln in dump.splitlines() if re.search(r"\tb(l|\.w)\t.*synthOverloaded", ln)]    # one is a tail call
+    check(len(calls) == 2, f"PolySynth::update calls synthOverloaded where it starts a cooldown: 2 places ({len(calls)})")
+    q = LiveRig(axf, project)
+    m = q.m
+
+    def over():
+        m.call(m.addr("_ZN4mods4live15synthOverloadedEv"))
+
+    q.play_from(0)                                          # the engine's milliseconds count the blocks it plays in
+    over()
+    q.step(3)
+    check(overloads(q.received()) == 0, "Live off: no warning")
+    check(q.set_live(True), "Live on")
+    q.step(3)
+    check(overloads(q.received()) == 0, "nor of what was before it went on")
+    over()
+    q.step(1)
+    lines = q.received()
+    check(overloads(lines) == 1, f"an overload: one warning ({[ln for ln in lines if 'overload' in ln]})")
+    for _ in range(10):                                     # 32 blocks apart, as the cooldown has them
+        q.step(32)
+        over()
+    q.step(1)
+    check(overloads(q.received()) == 0, "ten more within the second: none")
+    q.step(30)
+    over()
+    q.step(1)
+    check(overloads(q.received()) == 1, "after a second: one again")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def sixteen(q, count: int = 16) -> None:
+    """Patterns on d1.. of 32 notes a bar: samples on the sample tracks, synths on the others."""
+    for i in range(1, count + 1):
+        sound = "bass_drum_1*16" if i <= 8 else f"syn{(1, 2, 4)[i % 3]}*16"
+        reply = q.ask("eval", f'd{i} $ fast 2 $ s "{sound}"')
+        check(" ok" in reply, f"d{i} plays ({reply})")
+
+
+def interrupt_cost(axf: Path, project: Path) -> None:
+    """Live's instructions in each audio block: audioBlock and all it calls but the closed engines."""
+    q = LiveRig(axf, project)
+    m = q.m
+    cache: dict = {}
+    entry, state, spent = m.addr("_ZN4mods4live10audioBlockEv") & ~1, {"ret": 0, "n": 0}, []
+
+    def enter(uc, address, size, user):
+        state.update(ret=uc.reg_read(UC_ARM_REG_LR) & ~1, n=0)
+
+    def block(uc, address, size, user):
+        if not state["ret"]:
+            return
+        if address == state["ret"]:
+            spent.append(state["n"])
+            state["ret"] = 0
+            return
+        state["n"] += thumb_count(m, address, size, cache)
+
+    m.uc.hook_add(UC_HOOK_CODE, enter, begin=entry, end=entry)
+    hook_open_blocks(q.r, block)
+    q.play_from(0)
+    q.step(20)
+    check(max(spent) <= 30, f"Live off: next to nothing ({max(spent)} instructions)")
+    limit = 0.05 * BLOCK_CYCLES / CYCLES_PER_INSTRUCTION
+    check(q.set_live(True), "Live on")
+    for patterns in (0, 1, 16):
+        if patterns:
+            sixteen(q, patterns)
+        q.step(20)
+        spent.clear()
+        q.starts.clear()
+        q.step(700)                                         # over a bar at 138 BPM (599 blocks)
+        order, average = sorted(spent), sum(spent) / len(spent)
+        shares = [100 * n * CYCLES_PER_INSTRUCTION / BLOCK_CYCLES for n in (order[-1], average)]
+        print(f"{patterns} patterns, {len(q.starts)} notes: median {order[len(order) // 2]:,}, 99th percentile "
+              f"{order[len(order) * 99 // 100]:,}, longest {order[-1]:,} instructions a block = {shares[0]:.2f} % of it; "
+              f"average {average:,.0f} = {shares[1]:.2f} %")
+        check(order[-1] <= limit, f"{patterns} patterns: the longest {order[-1]:,} <= {limit:,.0f} instructions, 5 % of a block "
+              f"at {CYCLES_PER_INSTRUCTION:.1f} cycles each")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
+def preempt(axf: Path, project: Path) -> None:
+    """The audio interrupt inside the main loop's work, 16 patterns playing."""
+    q = LiveRig(axf, project)
+    check(q.set_live(True), "Live on")
+    sixteen(q)
+    q.play_from(0)
+    fired, began, plain = 0, q.block, q.r.interrupt
+
+    def interrupt(stack=None):
+        out = plain(stack)
+        q.block += 1
+        return out
+
+    q.r.interrupt = interrupt
+    passes = 0
+    while q.block - began < 700:
+        fired += q.r.loop_preempted(3000, 60000)
+        q.r.interrupt()
+        passes += 1
+        if passes % 40 == 0:                                # and new patterns meanwhile
+            q.ask("eval", f'd{1 + passes // 40 % 16} $ fast 2 $ s "syn1*16"')
+    q.r.interrupt = plain
+    check(fired > 50, f"{fired} interrupts inside the main loop, {q.block - began} blocks")
+    check(len(q.starts) > 300, f"the patterns play ({len(q.starts)} notes)")
+    alive = {s.id for s in q.starts} - {i for *_, i in q.stops}
+    q.stop()
+    q.step(1)
+    left = {s.id for s in q.starts} - {i for *_, i in q.stops}
+    check(len(alive) > 0 and not left, f"at Stop every note that sounded ends ({len(alive)}, {len(left)} left)")
+    ids = [s.id for s in q.starts]
+    check(len(set(ids)) == len(ids), "no note was started twice")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+    check(q.r.max_stack() <= STACK_CEILING, f"main stack {q.r.max_stack()} B <= {STACK_CEILING} B")
+
+
+def export(axf: Path, project: Path) -> None:
+    """CE exports a pattern while Live is on and plays: the song alone. Cancelled after two seconds of it."""
+    q = LiveRig(axf, project)
+    m = q.m
+    check(q.set_live(True) and " ok" in q.ask("eval", 'd1 $ s "syn1"'), "Live on, a pattern")
+    q.play_from(0)
+    q.step(20)
+    held = {s.id for s in q.starts} - {i for *_, i in q.stops}
+    check(len(held) == 1, f"a note of it sounds ({held})")
+    q.received()
+    q.starts.clear()
+    q.notes.clear()
+    count = len(q.ticks)
+    check(m.call(m.addr("_ZN12cFileManager11exportSoundEh"), m.addr("newFileManager"), EXPORT_PATTERN,
+                 max_insns=100_000_000) & 0xFF == 1, "CE's export starts")
+    rendered = []                                           # the notes stopped by each rendered block
+    q.r.watch(m.addr("_Z14artificial_isrv"), lambda mm: rendered.append({i for *_, i in q.stops}))
+    m.uc.ctl_flush_tb()
+    # The screens call exportSound from mtInterface.update(); the same main-loop pass goes on to this.
+    m.call(m.addr("_ZN4mods6updateEv"), max_insns=100_000_000)
+    for _ in range(400):
+        q.step()
+        if len(rendered) > 700:
+            break
+    check(len(rendered) > 700, f"it renders ({len(rendered)} blocks)")
+    check(bool(rendered) and held <= rendered[0], "the note stops before the first block is rendered")
+    check(transports(q.received()) == [0], "the editor is told play=0")
+    check(any(kind == "on" for kind, _t in q.notes), "the song's notes are in it")
+    check(not q.starts, "none of Live's")
+    check(len(q.ticks) == count + 1 or all(not t[1] for t in q.ticks[count + 1:]), "for the engine the Tracker is stopped")
+    check(m.call(m.addr("_ZN12cFileManager17exportSoundCancelEv"), m.addr("newFileManager"), max_insns=100_000_000) & 0xFF == 1,
+          "the export is cancelled")
+    q.step(50)
+    q.play_from(0)
+    q.notes.clear()
+    q.step(20)
+    check(len(q.starts) > 0 and not q.notes, "after it Live plays again, and the song doesn't")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
 SECTIONS = ("memory", "selftest", "stack", "console", "fault", "switch", "silence", "open_while_on",
-            "new_while_on", "update_budget", "overflow")
+            "new_while_on", "update_budget", "overflow", "clock", "clock_play", "midi_start", "overload", "interrupt_cost", "preempt",
+            "export")
 
 
 def main() -> int:

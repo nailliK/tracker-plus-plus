@@ -17,6 +17,9 @@
 #include "mods.h" // MT:
 #include "lockupRecorder.h" // MT:
 #include "songloop.h" // MT:
+#if MT_HAS_LIVE
+#include "live/liveClock.h" // MT:
+#endif
 
 #include <cr_section_macros.h>
 
@@ -236,6 +239,9 @@ void TrackerImpl::updateAudioBuffers(void* left, void* right, int length)
 
     float updateIntervalSeconds = length / kAudioSampleRate;
     sequencer.tick(updateIntervalSeconds);
+#if MT_HAS_LIVE // MT: Live mode plays its part of the block at the sequencer's position
+    mods::live::audioBlock();
+#endif
 
     engine.update();
 

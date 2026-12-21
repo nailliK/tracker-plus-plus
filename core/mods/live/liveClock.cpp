@@ -1,0 +1,83 @@
+// Modular-Trackular mods. SPDX-License-Identifier: GPL-3.0-or-later WITH additional permissions
+// (see core/mods/live/engine/ADDITIONAL-PERMISSION)
+
+#include "liveClock.h"
+
+#if MT_HAS_LIVE && !defined(MT_HOST_TEST)
+
+#include "interruptsControl.h"
+#include "live.h"
+#include "liveMemory.h"
+#include "mtSequencer.h"
+
+namespace mods
+{
+namespace live
+{
+
+namespace
+{
+
+// DTCM: 21 bytes.
+Clock gClock;
+volatile bool gOverload;
+
+void play(bool stopped)
+{
+    Parts* parts = memory::parts(); // made before Live can go on
+    const Sequence now = { !stopped && sequencer.isPlay(),
+                           !sequencer.isSetInternalClock() && !sequencer.isPlayingSelection(),
+                           sequencer.getSeqTimer(), sequencer.getActualPos() };
+    const int32_t ticks = gClock.block(now);
+    parts->runtime.tick(tc::Transport{ now.playing, ticks, sequencer.getCurrentTempo() });
+}
+
+} // namespace
+
+void audioBlock()
+{
+    if (state() == State::on)
+    {
+        play(sequencer.isRenderMode());
+    }
+}
+
+void synthOverloaded()
+{
+    if (state() == State::on)
+    {
+        gOverload = true;
+    }
+}
+
+void resetClock()
+{
+    gClock.reset();
+    gOverload = false;
+}
+
+// AudioStream::renderMode keeps the audio interrupt out from here on, and the first block is rendered in the
+// next main-loop pass at the earliest (mtAudioExport::update), after this.
+void stopForExport()
+{
+    if (state() == State::on && gClock.isPlaying())
+    {
+        disableAudioInterrupt();
+        play(true);
+        enableAudioInterrupt();
+    }
+}
+
+ClockEvents takeClockEvents()
+{
+    disableAudioInterrupt();
+    const ClockEvents e = { gClock.takeEvents(), gClock.isPlaying(), gOverload };
+    gOverload = false;
+    enableAudioInterrupt();
+    return e;
+}
+
+} // namespace live
+} // namespace mods
+
+#endif // MT_HAS_LIVE && !MT_HOST_TEST

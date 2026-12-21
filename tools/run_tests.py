@@ -221,8 +221,9 @@ def jobs_for(args, projects):
                 jobs.append(Job(f"preempt {label} {firmware}", boot, axf, folder, "--blocks", worst_loops[label],
                                 "--preempt", "3000,120000", "--preempt-play", play_gaps, inputs=[axf, folder]))
         # Live mode on and off: the switch, the song's silence, a project opened while it is on, the main-loop
-        # work's length and an overflow of its stack (needs LIVETEST)
-        for section in ("switch", "silence", "open_while_on", "new_while_on", "update_budget", "overflow"):
+        # work's length, an overflow of its stack, its clock and its share of the audio interrupt (needs LIVETEST)
+        for section in ("switch", "silence", "open_while_on", "new_while_on", "update_budget", "overflow",
+                        "clock", "clock_play", "midi_start", "overload", "interrupt_cost", "preempt", "export"):
             jobs.append(live_job(f"live {section.replace('_', ' ')}", section, project=Path(args.project)))
         jobs.append(Job("send leak", e / "test_send_leak.py", mods, ref, projects["held"],
                         inputs=[mods, ref, projects["held"]]))

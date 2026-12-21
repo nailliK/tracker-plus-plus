@@ -56,6 +56,7 @@ struct Parts
     Host host;
     SelfTestReport report;
     UpdateTimes times;
+    uint32_t overloadToldMs; // Runtime::nowMs() of the last overload warning
 };
 
 namespace memory

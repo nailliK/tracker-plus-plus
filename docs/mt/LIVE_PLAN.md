@@ -55,12 +55,18 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
   (4,224 B and about 31.5 KB: its three bytes, `gSilenceSong`, `gState` and `checked`, fit in padding); flash
   4,136 B; `sizeof(Parts)` 1,020,640 B to 1,024,280 B (the host's copy of the project's names, 3.6 KB), in the
   same block. With the switch Off: one flag read for each track and tick of the song (after CE's mute test). The song hook is in ITCM.
-  * `live::update()` a pass, in instructions (rig, test-project, `update budget` in test_live.py): 8,172 with
+  * `live::update()` a pass, in instructions (rig, test-project, `update budget` in test_live.py): 16,662 with
     nothing to play (the guard's scan and the project's poll included); with 16 patterns of 32 notes a bar at
-    138 BPM median 7,448, longest 656,341 (1.24 ms at 528 MHz and one instruction a cycle; budget 2 ms). On a
-    clock 8 times slower the budget cuts passes: longest 2.55 ms, as a pass ends after the query it has begun.
+    156 BPM median 15,389, longest 711,642 (1.35 ms at 528 MHz and one instruction a cycle; budget 2 ms). On a
+    clock 8 times slower the budget cuts passes: longest 2.97 ms, as a pass ends after the query it has begun.
+    (Task 16's figures, 8,172 and 7,448, missed code the emulator had translated before the count began.)
   * An `eval` isn't in that budget: it runs whole when its body has arrived (14.75M instructions for the deepest
     start-up pattern, about 28 ms or more).
+* The clock (Task 17, `liveClock.*`, called after `sequencer.tick()` in each audio interrupt), in instructions
+  (rig, `interrupt_cost` in test_live.py; the host only counts notes): Live off a flag read; on with nothing to
+  play 648 a block; 1 pattern of 32 notes a bar longest 1,190; 16 patterns median 2,584, longest 9,159, 2.4 % of
+  a block at 4 cycles each (3,800 instructions are 1 % of the CPU, from device readings); the gate is 5 %, 19,000.
+  DTCM: 16 B free less (4,224 B to 4,208 B). Task 18's notes add CE's own note-ons to that (see there).
 * The serial port in release builds (Task 7): `-DENABLE_DEV_CONSOLE` is on in the Tracker+ mods builds
   (platforms/imx/makefile and core/makefile; not with `MT_NO_MODS`, so the plain-CE reference has none).
   The port is still turned on only by `/.develop`; without it the USB descriptors are as before

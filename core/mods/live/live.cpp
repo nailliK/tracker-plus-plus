@@ -10,6 +10,7 @@
 #include "fileManager.h"
 #include "core/interfaceDefs.h"
 #include "interruptsControl.h"
+#include "liveClock.h"
 #include "liveMemory.h"
 #include "liveStack.h"
 #include "mtSequencer.h"
@@ -58,6 +59,7 @@ void init()
     checked = false;
     gState = State::off;
     gSilenceSong = false;
+    resetClock();
 #if defined(MT_LIVE_TEST_HOOKS)
     // The test image's hooks, which only the rig calls: their addresses keep them past --gc-sections.
     asm volatile("" : : "r"(&testDeepCall), "r"(&stackHighWater), "r"(&testBlocks), "r"(&testBadPattern),
@@ -94,6 +96,8 @@ bool run(void (*fn)(void*), void* arg)
     return false;
 }
 
+constexpr uint32_t kOverloadEveryMs = 1000; // the editor is told of a synth overload no more often
+
 // -- on Live mode's stack (arg: Parts) --
 
 void startRuntime(Parts& p)
@@ -114,6 +118,7 @@ void turnOn(void* arg)
 {
     Parts& p = *static_cast<Parts*>(arg);
     startRuntime(p); // empty: no pattern of the last time
+    p.overloadToldMs = p.runtime.nowMs() - kOverloadEveryMs;
     p.server.liveChanged(true);
 }
 
@@ -129,7 +134,21 @@ struct Pass
     Parts* parts;
     bool changed; // the project, with what it has now
     int tracks, voiceTotal;
+    ClockEvents clock;
 };
+
+// Every Play and Stop since the last pass, the last one last: a Stop and Play in one pass are two events.
+void tellTransport(tl::Server& server, const ClockEvents& e)
+{
+    if (e.transport & (e.playing ? Clock::kStopped : Clock::kPlayed))
+    {
+        server.transportChanged(!e.playing);
+    }
+    if (e.transport)
+    {
+        server.transportChanged(e.playing);
+    }
+}
 
 void pass(void* arg)
 {
@@ -142,6 +161,12 @@ void pass(void* arg)
         p.runtime.setTracks(job.tracks);
         p.server.tracksChanged(job.tracks, job.voiceTotal);
         p.server.libraryChanged();
+    }
+    tellTransport(p.server, job.clock);
+    if (job.clock.overload && p.runtime.nowMs() - p.overloadToldMs >= kOverloadEveryMs)
+    {
+        p.overloadToldMs = p.runtime.nowMs();
+        p.server.warn("overload", -1, "the Tracker silenced its synths for a moment: they took too long");
     }
     p.runtime.update(microsNow, kUpdateBudgetUs);
 #if defined(MT_LIVE_TEST_HOOKS)
@@ -210,7 +235,11 @@ void update()
         return;
     }
     const uint32_t started = microsNow();
-    Pass job = { memory::parts(), false, 0, 0 };
+    if (sequencer.isRenderMode())
+    {
+        stopForExport();
+    }
+    Pass job = { memory::parts(), false, 0, 0, takeClockEvents() };
     if (!projectLoading())
     {
         job.changed = job.parts->host.pollProjectChanges(job.tracks, job.voiceTotal);
@@ -251,6 +280,7 @@ bool setLive(bool on)
     {
         return false;
     }
+    resetClock();
     gState = State::on; // last: the runtime is ready for the interrupt
     return true;
 }

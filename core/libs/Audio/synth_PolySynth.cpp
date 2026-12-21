@@ -12,6 +12,9 @@
 #include "synth_part_clip.h"
 #include <span>
 #include "modsBuild.h" // MT:
+#if MT_HAS_LIVE
+#include "live/liveClock.h" // MT: Live mode
+#endif
 #include "lockupRecorder.h" // MT: the diagnostic build counts the time limit's silences
 #if MT_HAS_SYNTHFX
 #include "synthfx/synthfxMod.h" // MT: Synth FX
@@ -135,6 +138,9 @@ AUDIO_CORE_RAM void PolySynth::update(void)
             mods::pnemqol::mute::skippedFrom(partIdx);
 #endif
             overloadCooldownBlocks = kOverloadCooldownBlocks;
+#if MT_HAS_LIVE // MT: Live mode tells the editor
+            mods::live::synthOverloaded();
+#endif
             return;
         }
 
@@ -208,6 +214,9 @@ AUDIO_CORE_RAM void PolySynth::update(void)
             mods::synthfx::overSynthLimit(partIdx);
 #endif
             overloadCooldownBlocks = kOverloadCooldownBlocks;
+#if MT_HAS_LIVE // MT: Live mode tells the editor
+            mods::live::synthOverloaded();
+#endif
         }
 
 #if MT_HAS_PNEMQOL // MT: Synth Mute, after Synth FX: the output and both sends fade over the block
