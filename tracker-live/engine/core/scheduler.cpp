@@ -91,7 +91,8 @@ void Scheduler::init(Program* live, Event* buf, int cap, Mapper* mapper, Entry* 
     memset(capTail_, 0, sizeof capTail_);
     litSrc_ = nullptr;
     litRing_ = nullptr;
-    litHead_ = litTail_ = 0;
+    litHead_ = 0;
+    litTail_ = 0;
     block_ = 0;
     follow_ = false;
     frac_ = stepPerBpm_ = 0;
@@ -99,8 +100,10 @@ void Scheduler::init(Program* live, Event* buf, int cap, Mapper* mapper, Entry* 
     tick_ = kStopped;
     followCps_ = 0.5f;  // 120 bpm
     startTick_ = 0;
-    host_ = endTick_ = 0;
-    epoch_ = ready_ = 0;
+    host_ = 0;
+    endTick_ = 0;
+    epoch_ = 0;
+    ready_ = 0;
     hushReq_ = 0;
     hushSeen_ = 0;
     rr_ = 0;

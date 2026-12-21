@@ -214,7 +214,8 @@ public:
     void setLitStorage(uint16_t* src, LitRecord* ring) {
         litSrc_ = src;
         litRing_ = ring;
-        litHead_ = litTail_ = 0;
+        litHead_ = 0;
+        litTail_ = 0;
     }
     // Main loop: the records since the last call, oldest first (if more than
     // kLitRing came, the oldest are gone). Returns how many were written.
