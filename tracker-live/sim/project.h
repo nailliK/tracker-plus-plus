@@ -24,7 +24,7 @@ struct Project {
     struct Load {
         int slot, patch, voices;  // 0-based
     };
-    int tracks = 8, synthSlots = 8, budget = 24;
+    int tracks = 8, synthSlots = 8, budget = 24, voiceTotal = 32;  // voiceTotal: of a Tracker+
     std::vector<Instrument> instruments;
     std::vector<Patch> patches;
     std::vector<Load> loads;
@@ -54,6 +54,13 @@ public:
     bool patch(int i, const char*& engine, const char*& name, int& maxVoices) const override;
     const SynthState& synth(int slot) const override;
     void startLoad(int slot, int patch, int voices) override;
+
+    // A Tracker+: its user changes these. A synth with 0 voices is off.
+    bool live = true;
+    float bpm = 120;
+    void setVoices(int slot, int voices);
+    bool liveOn() const override { return live; }
+    float setTempo(float wanted) override;
 
 private:
     struct Loading {

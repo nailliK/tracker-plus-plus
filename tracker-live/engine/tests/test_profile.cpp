@@ -221,6 +221,28 @@ void testSetTracks() {
     PEXPECT(gR.status(5).state == tl::SlotStatus::Stopped && gR.status(5).err[0], "a queued pattern stops too");
 }
 
+// The user changes a synth on the Tracker while it plays.
+void testSynthsChanged() {
+    start();
+    good("d1 $ n \"[0,4,7]\" # s \"syn1\" # legato 0.95");
+    run(2500);
+    PEXPECT(gRec.ringing.size() == 3, "%zu ring", gRec.ringing.size());
+    gHost.synths[0].voices = 2;
+    gR.synthsChanged();
+    PEXPECT(gRec.ringing.size() == 2, "%zu ring with 2 voices", gRec.ringing.size());
+    gHost.synths[0].loaded = false;  // switched off
+    gR.synthsChanged();
+    PEXPECT(gRec.ringing.empty(), "%zu ring of a synth that is off", gRec.ringing.size());
+    gRec.notes.clear();
+    run(4000);
+    PEXPECT(gRec.notes.empty(), "%zu notes for a synth that is off", gRec.notes.size());
+    gHost.synths[0].loaded = true;
+    gHost.synths[0].voices = 8;
+    gR.synthsChanged();
+    run(4000);
+    PEXPECT(gRec.count(true) >= 3 && gRec.ringing.size() == 3, "on again: %d notes", gRec.count(true));
+}
+
 }  // namespace
 
 void testProfile(int& pass, int& fail) {
@@ -233,5 +255,6 @@ void testProfile(int& pass, int& fail) {
     testBudget();
     testRate();
     testSetTracks();
+    testSynthsChanged();
     printf("profile: %s\n", fail == f0 ? "ok" : "FAILED");
 }

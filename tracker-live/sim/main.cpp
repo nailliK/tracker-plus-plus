@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <math.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -31,7 +32,7 @@ constexpr char kUsage[] =
     "usage: tracker-sim [options]\n"
     "\n"
     "Prints `port <path>` once it is ready (and again after --drop-after). Ends at SIGINT or\n"
-    "SIGTERM. Ignores its standard input, except with --exit-with-stdin.\n"
+    "SIGTERM. Ignores its standard input, except with --exit-with-stdin and --tracker-plus.\n"
     "\n"
     "  --project FILE       instruments, patches, tracks (default: built in, sim/default.project)\n"
     "  --link PATH          also make PATH a symbolic link to the port; replaces a link, nothing else\n"
@@ -45,6 +46,11 @@ constexpr char kUsage[] =
     "  --load-time MS       how long a patch takes to load (default 300)\n"
     "  --fail-load NAME     loading this patch (or engine/patch) fails\n"
     "  --noise              log lines between the messages\n"
+    "  --tracker-plus       a Tracker+ with its own project: dN on track N, its own synths and sequencer,\n"
+    "                       which waits for Play. --cps sets the sequencer's tempo. In the notes, a synth has\n"
+    "                       track=<N> after its number. Lines on standard input are what its user does:\n"
+    "                       play [STEP]   stop   bpm N   tracks 4|8|12|16   voices SYNTH N (0: off)\n"
+    "                       live on|off   mod on|off (in Config)   overload   usb-reset\n"
     "  --proto N            speak version N of the protocol only\n"
     "  --exit-with-stdin    end when standard input is closed: for a program that starts the simulator\n"
     "                       and holds a pipe to it, so that it goes away with that program\n";
@@ -52,8 +58,8 @@ constexpr char kUsage[] =
 struct Options {
     std::string project, link, notes, failLoad;
     const char* cps = nullptr;
-    int replyDelayMs = 0, dropAfterS = -1, loadMs = 300, proto = 1;
-    bool noise = false, exitWithStdin = false;
+    int replyDelayMs = 0, dropAfterS = -1, loadMs = 300, proto = -1;  // proto -1: the usual one
+    bool noise = false, exitWithStdin = false, trackerPlus = false;
 };
 
 volatile sig_atomic_t gStop = 0;
@@ -76,17 +82,17 @@ const char* modName(tc::TMod m) {
     return kNames[(int)m];
 }
 
-uint32_t samplesToMs(int64_t samples) { return (uint32_t)(samples * 17 / 750); }  // at 750000/17 Hz
+uint32_t samplesToMs(const Profile& p, int64_t samples) { return (uint32_t)(samples * 1000 * p.rateDen / p.rateNum); }
 
 // Also keeps the samples that end by themselves, and for how long they play.
 class Player : public VoiceSink {
 public:
-    void init(const ProjectHost* host, int logFd) { host_ = host, logFd_ = logFd; }
+    void init(const ProjectHost* host, const Profile& profile, int logFd) { host_ = host, profile_ = profile, logFd_ = logFd; }
 
     void start(const NoteStart& n) override {
         if (!n.synth && n.e->dur == 0 && n.e->chan < host_->instrumentCount()) {
             const uint32_t lengthMs = host_->project().instruments[n.e->chan].lengthMs;
-            ringing_.push_back({n.id, n.e->block + (uint32_t)((uint64_t)lengthMs * 750 / 17 / tc::kBlockSamples)});
+            ringing_.push_back({n.id, n.e->block + (uint32_t)(lengthMs * profile_.rateNum / profile_.rateDen / 1000 / tc::kBlockSamples)});
         }
         if (logFd_ >= 0) log(n);
     }
@@ -123,9 +129,12 @@ private:
         if (n.synth) snprintf(name, sizeof name, "%s", host_->synth(n.target).name);
         else tc::sampleToken(host_->instrument(e.chan).name, name, sizeof name);
         char line[512];  // room for every mod there can be
-        int len = snprintf(line, sizeof line, "%u d%d %s %d %s note=%d vel=%d dur=%u",
-                           (unsigned)samplesToMs((int64_t)e.block * tc::kBlockSamples + e.offset), n.slot + 1,
-                           n.synth ? "synth" : "sample", n.target + 1, name, e.note, e.vel, (unsigned)samplesToMs(e.dur));
+        char track[16] = "";
+        if (n.synth && profile_.directTracks) snprintf(track, sizeof track, " track=%d", n.slot + 1);
+        int len = snprintf(line, sizeof line, "%u d%d %s %d%s %s note=%d vel=%d dur=%u",
+                           (unsigned)samplesToMs(profile_, (int64_t)e.block * tc::kBlockSamples + e.offset), n.slot + 1,
+                           n.synth ? "synth" : "sample", n.target + 1, track, name, e.note, e.vel,
+                           (unsigned)samplesToMs(profile_, e.dur));
         for (int i = 0; i < e.nmods; i++) {
             const tc::TMod m = (tc::TMod)e.modId[i];
             const int value = m == tc::TMod::FineTune ? (int16_t)e.modVal[i] : e.modVal[i];
@@ -139,20 +148,41 @@ private:
     }
 
     const ProjectHost* host_ = nullptr;
+    Profile profile_ = kSimProfile;
     int logFd_ = -1;
     std::vector<Ringing> ringing_;
+};
+
+// ---- a Tracker+'s sequencer ------------------------------------------------------------------------
+
+struct Sequencer {
+    bool playing = false;
+    double ticks = 0;  // since the first bar line after Play
+
+    // step: of the pattern, 0 to 63. The first bar line is at the next multiple of 16.
+    void play(int step) {
+        playing = true;
+        ticks = -((16 - step % 16) % 16) * (tc::kTicksPerCycle / 16);
+    }
+    tc::Transport transport(float bpm) const { return tc::Transport{playing, playing ? (int32_t)floor(ticks) : 0, bpm}; }
+    void advance(float bpm) {  // one audio block
+        if (playing) ticks += (double)bpm / 240 * tc::kTicksPerCycle * tc::kBlockSamples / 44100;
+    }
 };
 
 // ---- the simulator -------------------------------------------------------------------------------
 
 class Simulator {
 public:
-    Simulator(const Options& options, const Project& project, int notesFd) : options_(options) {
+    Simulator(const Options& options, const Project& project, int notesFd)
+        : options_(options), profile_(options.trackerPlus ? kTrackerPlusProfile : kSimProfile) {
         host_.init(project, (uint32_t)options.loadMs, options.failLoad);
-        player_.init(&host_, notesFd);
-        runtime_.init(&host_, &player_, &server_, project.tracks);
+        tracks_ = project.tracks;
+        player_.init(&host_, profile_, notesFd);
+        runtime_.init(&host_, &player_, &server_, project.tracks, profile_);
         runtime_.setSynthBudget(project.budget);
-        server_.init(&runtime_, &host_, DeviceInfo{"tracker-sim", "0.1", project.tracks, 0, options.proto});
+        server_.init(&runtime_, &host_, DeviceInfo{"tracker-sim", "0.1", project.tracks, options.trackerPlus ? project.voiceTotal : 0,
+                                                      options.proto >= 0 ? options.proto : options.trackerPlus ? 2 : 1});
     }
 
     // As `setcps` does. False if it takes no such tempo.
@@ -188,7 +218,12 @@ public:
                 unplug();
                 dropped = true;
             }
-            if (dropped && !port_.isOpen() && us >= dropUs + 1000000 && !plugIn(error)) return false;
+            if (resetUs_ >= 0 && port_.isOpen() && us >= resetUs_) unplug();
+            if (resetUs_ >= 0 && !port_.isOpen() && us >= resetUs_ + 1000000) {
+                resetUs_ = -1;
+                if (!plugIn(error)) return false;
+            }
+            if (dropped && resetUs_ < 0 && !port_.isOpen() && us >= dropUs + 1000000 && !plugIn(error)) return false;
             const uint32_t ms = (uint32_t)(us / 1000);
             host_.update(runtime_, ms);
             takeInput(ms);
@@ -211,12 +246,79 @@ private:
     // Up to 1 ms, less if something comes in. False when standard input has ended,
     // with --exit-with-stdin.
     bool wait() {
-        pollfd p[2] = {{options_.exitWithStdin ? STDIN_FILENO : -1, POLLIN, 0}, {port_.fd(), POLLIN, 0}};
+        const bool listen = options_.exitWithStdin || (options_.trackerPlus && !stdinEnded_);
+        pollfd p[2] = {{listen ? STDIN_FILENO : -1, POLLIN, 0}, {port_.fd(), POLLIN, 0}};
         // a port nobody has open is always ready, and one that isn't read may stay so
         if (::poll(p, present_ && inputSize_ < kMostInput ? 2 : 1, 1) <= 0 || !p[0].revents) return true;
-        char ignored[256];
-        const ssize_t n = ::read(STDIN_FILENO, ignored, sizeof ignored);
-        return n > 0 || (n < 0 && errno == EINTR);
+        char bytes[256];
+        const ssize_t n = ::read(STDIN_FILENO, bytes, sizeof bytes);
+        if (n > 0 && options_.trackerPlus) takeControls(std::string(bytes, (size_t)n));
+        if (n > 0 || (n < 0 && errno == EINTR)) return true;
+        stdinEnded_ = true;
+        return !options_.exitWithStdin;
+    }
+
+    // What the user of the Tracker+ does, a line for each.
+    void takeControls(const std::string& bytes) {
+        controls_ += bytes;
+        for (size_t end; (end = controls_.find('\n')) != std::string::npos; controls_.erase(0, end + 1)) {
+            const std::string line = controls_.substr(0, end);
+            if (!line.empty() && !control(line)) fprintf(stderr, "tracker-sim: ignored '%s'\n", line.c_str());
+        }
+    }
+
+    // False if there is no such thing to do.
+    bool control(const std::string& line) {
+        std::istringstream in(line);
+        std::string what, word;
+        in >> what;
+        std::vector<int> n;
+        for (std::string s; in >> s; word = s) {
+            char* end = nullptr;
+            const long v = strtol(s.c_str(), &end, 10);
+            n.push_back(*end || v < 0 || v > 1000 ? -1 : (int)v);
+        }
+        const bool onOff = n.size() == 1 && (word == "on" || word == "off");
+        if (what == "play" && (n.empty() || (n.size() == 1 && n[0] >= 0 && n[0] < 64))) {
+            sequencer_.play(n.empty() ? 0 : n[0]);
+        } else if (what == "stop" && n.empty()) {
+            sequencer_.playing = false;
+        } else if (what == "bpm" && n.size() == 1 && n[0] >= 40 && n[0] <= 800) {
+            host_.bpm = (float)n[0];
+        } else if (what == "tracks" && n.size() == 1 && (n[0] == 4 || n[0] == 8 || n[0] == 12 || n[0] == 16)) {
+            tracks_ = n[0];
+            runtime_.setTracks(tracks_);
+            server_.tracksChanged(tracks_, host_.project().voiceTotal);
+        } else if (what == "voices" && n.size() == 2 && n[0] >= 1 && n[0] <= host_.synthSlots() && n[1] >= 0 && n[1] <= VoicePool::kMaxPerTarget) {
+            host_.setVoices(n[0] - 1, n[1]);
+            runtime_.synthsChanged();
+            server_.tracksChanged(tracks_, host_.project().voiceTotal);
+        } else if (what == "live" && onOff) {
+            host_.live = word == "on";
+            if (!host_.live) runtime_.hush();
+            server_.liveChanged(host_.live);
+        } else if (what == "mod" && onOff) {
+            modOn_ = word == "on";
+            if (!modOn_) runtime_.hush();
+        } else if (what == "overload" && n.empty()) {
+            server_.warn("overload", -1, "the Tracker silenced its synths for a moment: they took too long");
+        } else if (what == "usb-reset" && n.empty()) {
+            server_.bye();
+            resetUs_ = nowUs() + 100000;  // time for the host to read it
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    // With the mod off in Config nothing of Live mode runs: whoever asks is told so.
+    void refuse(const std::string& bytes) {
+        std::istringstream in(bytes);
+        for (std::string line; std::getline(in, line);) {
+            const size_t digits = line.find_first_not_of("0123456789");
+            if (digits != 0 && digits != std::string::npos && line[digits] == ' ')
+                output_ += "@" + line.substr(0, digits) + " err code=off msg=\"Live mode is off in Config > Mods\"\n";
+        }
     }
 
     // Does it start with a whole `hello` line?
@@ -240,6 +342,7 @@ private:
         const int n = inputSize_ < kMostInput ? port_.read(buf, sizeof buf) : 0;
         if (n > 0) {
             std::string bytes(buf, (size_t)n);
+            if (!modOn_) return refuse(bytes);
             inputSize_ += bytes.size();
             while (isHello(bytes)) {
                 const size_t size = bytes.find('\n') + 1;
@@ -259,16 +362,25 @@ private:
     }
 
     void play(int64_t us) {
-        int64_t due = (us - startUs_) * 750000 / 17 / tc::kBlockSamples / 1000000;
-        if (due - played_ > kSecondOfBlocks) {  // the Mac slept, say
-            startUs_ += (due - played_) * 1000000 * 17 * tc::kBlockSamples / 750000;
+        const int64_t num = profile_.rateNum, den = profile_.rateDen;
+        int64_t due = (us - startUs_) * num / den / tc::kBlockSamples / 1000000;
+        if (due - played_ > num / den / tc::kBlockSamples) {  // over a second: the Mac slept, say
+            startUs_ += (due - played_) * 1000000 * den * tc::kBlockSamples / num;
             due = played_;
         }
         for (; played_ < due; played_++) {
-            runtime_.tick();
+            if (options_.trackerPlus) tickPlus();
+            else runtime_.tick();
             player_.finish(runtime_, (uint32_t)played_);
             runtime_.update();
         }
+    }
+
+    void tickPlus() {
+        const bool was = runtime_.playing();
+        runtime_.tick(sequencer_.transport(host_.bpm));
+        sequencer_.advance(host_.bpm);
+        if (runtime_.playing() != was) server_.transportChanged(!was);
     }
 
     void sendOutput(uint32_t ms) {
@@ -307,10 +419,15 @@ private:
         busyUs_ = 0;
     }
 
-    static constexpr int64_t kSecondOfBlocks = 750000 / 17 / tc::kBlockSamples;
     static constexpr uint32_t kNoiseEveryMs = 10;
 
     const Options options_;
+    const Profile profile_;
+    Sequencer sequencer_;
+    int tracks_ = 8;
+    bool modOn_ = true, stdinEnded_ = false;
+    std::string controls_;      // the start of a line on standard input
+    int64_t resetUs_ = -1;      // when the port goes away after `usb-reset`
     ProjectHost host_;
     Player player_;
     Runtime runtime_;
@@ -330,7 +447,7 @@ private:
 // ---- the command line -------------------------------------------------------------------------------
 
 bool parseOptions(int argc, char** argv, Options& o, std::string& error) {
-    enum { kProject = 1, kLink, kNotes, kReplyDelay, kDropAfter, kLoadTime, kFailLoad, kNoise, kProto, kExitWithStdin, kCps, kHelp };
+    enum { kProject = 1, kLink, kNotes, kReplyDelay, kDropAfter, kLoadTime, kFailLoad, kNoise, kProto, kExitWithStdin, kCps, kTrackerPlus, kHelp };
     static const option kOptions[] = {
         {"project", required_argument, nullptr, kProject},        {"link", required_argument, nullptr, kLink},
         {"notes", required_argument, nullptr, kNotes},            {"reply-delay", required_argument, nullptr, kReplyDelay},
@@ -338,7 +455,7 @@ bool parseOptions(int argc, char** argv, Options& o, std::string& error) {
         {"fail-load", required_argument, nullptr, kFailLoad},     {"noise", no_argument, nullptr, kNoise},
         {"proto", required_argument, nullptr, kProto},            {"exit-with-stdin", no_argument, nullptr, kExitWithStdin},
         {"cps", required_argument, nullptr, kCps},                {"help", no_argument, nullptr, kHelp},
-        {nullptr, 0, nullptr, 0},
+        {"tracker-plus", no_argument, nullptr, kTrackerPlus},    {nullptr, 0, nullptr, 0},
     };
     int which = 0;
     const auto number = [&](int& out) {
@@ -365,6 +482,7 @@ bool parseOptions(int argc, char** argv, Options& o, std::string& error) {
             case kProto: if (!number(o.proto)) return false; break;
             case kExitWithStdin: o.exitWithStdin = true; break;
             case kCps: o.cps = optarg; break;
+            case kTrackerPlus: o.trackerPlus = true; break;
             case kHelp: printf("%s", kUsage); exit(0);
             default: error = "see tracker-sim --help"; return false;  // getopt said what is wrong
         }

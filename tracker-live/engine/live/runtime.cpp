@@ -513,6 +513,22 @@ void Runtime::setTracks(int tracks) {
     pool_.setTracks(tracks);
 }
 
+void Runtime::synthsChanged() {
+    for (int s = 0; s < synths(); s++) {
+        if (loading_ >> s & 1) continue;
+        const SynthState& state = host_->synth(s);
+        const uint32_t bit = 1u << s;
+        Lock lock(hooks_);
+        if (state.loaded) {
+            pool_.setSynthVoices(s, state.voices);
+            silentSynths_ = silentSynths_ & ~bit;
+        } else {
+            silentSynths_ = silentSynths_ | bit;
+            pool_.silenceSynth(s);
+        }
+    }
+}
+
 void Runtime::setSynthBudget(int notes) {
     if (!profile_.synthBudget) return;
     Lock lock(hooks_);

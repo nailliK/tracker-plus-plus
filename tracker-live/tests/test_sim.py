@@ -106,6 +106,11 @@ class Sim:
         self.clients.append(Client(port or self.port))
         return self.clients[-1]
 
+    def control(self, line):
+        """What the user does on a Tracker+ (--tracker-plus)."""
+        self.process.stdin.write(line + "\n")
+        self.process.stdin.flush()
+
     def notes(self):
         """(ms, "d1", rest) of every whole line in the note log."""
         text = self.notes_file.read_text()
@@ -591,3 +596,150 @@ def test_idle(sim):
     used = [(cpu_seconds(s.process.pid) - b) / 3 * 100 for s, b in zip((alone, connected), before)]
     print(f"idle: {used[0]:.1f} % alone, {used[1]:.1f} % with a host")
     assert max(used) < 10
+
+
+# ---- a Tracker+ ------------------------------------------------------------------------------------------
+
+
+def plus(sim, *args):
+    """A simulated Tracker+ and a host that has said hello."""
+    s = sim("--tracker-plus", *args)
+    c = s.connect()
+    reply, _ = c.ask("hello", 2)
+    assert reply.kind == "ok", reply
+    return s, c, reply.fields
+
+
+def test_plus_hello(sim):
+    _, c, fields = plus(sim)
+    assert (fields["proto"], fields["tracks"], fields["voicetotal"], fields["live"]) == ("2", "8", "32", "on")
+    end, _ = c.ask("status")
+    assert (end.fields["cps"], end.fields["play"], end.fields["cycle"]) == ("0.5", "0", "0")
+
+
+@pytest.mark.xdist_group("time")
+def test_plus_waits_for_play_and_keeps_time(sim):
+    s, c, _ = plus(sim)
+    c.eval('d2 $ s "bd_01*4"')
+    time.sleep(0.5)
+    assert s.notes() == [] and c.ask("status")[1][0].fields["state"] == "queued"
+    s.control("play")
+    notes = wait_for(lambda: len(n := s.notes()) >= 8 and n)  # 120 bpm: a beat is 500 ms
+    assert all(slot == "d2" and rest.startswith("sample 2 bd_01 ") for _, slot, rest in notes)
+    assert all(abs(ms - notes[0][0] - i * 500) <= 3 for i, (ms, _, _) in enumerate(notes))
+
+
+def test_plus_transport(sim):
+    s, c, _ = plus(sim)
+    c.eval('d1 $ s "bd_01*16"')
+    s.control("play")
+    c.wait_event("transport", play="1")
+    wait_for(s.notes)
+    s.control("stop")
+    c.wait_event("transport", play="0")
+    count = len(s.notes())
+    c.read_for(0.5)
+    assert len(s.notes()) == count
+    assert [m.fields["play"] for m in c.events("transport")] == ["1", "0"]
+
+
+@pytest.mark.xdist_group("time")
+def test_plus_play_from_a_step(sim):
+    s, c, _ = plus(sim)
+    c.eval('d1 $ s "bd_01"')
+    s.control("play 4")  # 12 steps to the bar line: 1.5 s
+    c.wait_event("transport", play="1")
+    started = int(c.ask("status")[0].fields["now"])
+    ms = wait_for(s.notes)[0][0]
+    assert 1400 <= ms - started <= 1510
+
+
+def test_plus_tempo(sim):
+    s, c, _ = plus(sim)
+    assert c.ask("eval", body=b"setcps 0.75")[0].fields["cps"] == "0.75"
+    assert c.ask("eval", body=b"setcps 10")[0].fields["cps"] == "3.33333"  # 800 bpm is the most
+    s.control("bpm 60")
+    wait_for(lambda: c.ask("status")[0].fields["cps"] == "0.25")
+    s2, c2, _ = plus(sim, "--cps", "1")
+    wait_for(lambda: c2.ask("status")[0].fields["cps"] == "1")  # from the first audio block on
+
+
+def test_plus_synths_are_the_projects(sim):
+    s, c, _ = plus(sim)
+    assert c.ask("synth", 1, 4, body=b"fat/glass_pad")[0].fields["code"] == "unsupported"
+    s.control("voices 1 6")
+    assert c.wait_event("tracks").fields == {"tracks": "8", "voicetotal": "32"}
+    assert c.ask("list", "synths")[1][0].fields["voices"] == "6"
+    c.eval('d5 $ n "c\'maj" # s "syn1"')
+    s.control("play")
+    notes = wait_for(lambda: len(n := s.notes()) >= 3 and n)
+    assert all(slot == "d5" and rest.startswith("synth 1 track=5 glass_pad ") for _, slot, rest in notes)
+    s.control("voices 1 0")  # off
+    wait_for(lambda: all(i.fields["slot"] != "1" for i in c.ask("list", "synths")[1]))
+
+
+def test_plus_track_count(sim):
+    s, c, _ = plus(sim)
+    assert c.ask("eval", body=b'd9 $ s "syn1"')[0].fields["code"] == "range"
+    s.control("tracks 16")
+    c.wait_event("tracks", tracks="16")
+    c.eval('d9 $ s "syn1"')
+    s.control("play")
+    c.wait_event("slot", slot="9", state="playing")
+    s.control("tracks 8")
+    c.wait_event("tracks", tracks="8")
+    assert "8 tracks" in c.wait_event("slot", slot="9", state="stopped").fields["err"]
+
+
+def test_plus_live_off(sim):
+    s, c, _ = plus(sim)
+    c.eval('d1 $ s "bd_01*8"')
+    s.control("play")
+    wait_for(s.notes)
+    s.control("live off")
+    c.wait_event("live", on="0")
+    assert c.ask("status")[0].fields["code"] == "off"
+    assert c.ask("eval", body=b'd1 $ s "bd_01"')[0].fields["code"] == "off"
+    count = len(s.notes())
+    time.sleep(0.5)
+    assert len(s.notes()) == count
+    assert c.ask("hello", 2)[0].fields["live"] == "off"
+    s.control("live on")
+    c.wait_event("live", on="1")
+    assert c.ask("status")[1] == []  # nothing plays any more
+
+
+def test_plus_mod_off_in_config(sim):
+    s, c, _ = plus(sim)
+    s.control("mod off")
+    wait_for(lambda: c.ask("hello", 2)[0].fields.get("code") == "off")
+    s.control("mod on")
+    wait_for(lambda: c.ask("hello", 2)[0].kind == "ok")
+
+
+def test_plus_overload(sim):
+    s, c, _ = plus(sim)
+    s.control("overload")
+    assert "silenced its synths" in c.wait_event("warn", code="overload").fields["msg"]
+
+
+@pytest.mark.xdist_group("time")
+def test_plus_usb_reset(sim, tmp_path):
+    link = tmp_path / "tracker"
+    s = sim("--tracker-plus", "--link", link)
+    c = s.connect(str(link))
+    c.ask("hello", 2)  # it has seen this host
+    s.control("usb-reset")
+    c.wait_event("bye")
+    assert s.process.stdout.readline().startswith("port /dev/")
+    assert s.connect(str(link)).ask("hello", 2)[0].kind == "ok"
+
+
+def test_plus_unknown_control_lines(built):
+    r = subprocess.run(
+        [built("tracker-sim"), "--tracker-plus", "--exit-with-stdin"],
+        input="frobnicate\nbpm 5\ntracks 7\nplay 64\nvoices 1\nplay\n", capture_output=True, text=True, timeout=10,
+    )  # fmt: skip
+    assert r.returncode == 0
+    lines = r.stderr.splitlines()
+    assert len(lines) == 5 and all(f"'{t}'" in line for t, line in zip(["frobnicate", "bpm 5", "tracks 7", "play 64", "voices 1"], lines))

@@ -67,6 +67,8 @@ std::string parseItem(std::istream& in, int number, Project& p, std::vector<Load
             return "synthslots takes a number up to " + std::to_string(VoicePool::kMaxSynths);
     } else if (item == "budget") {
         if (!readNumber(in, 0, 1000, p.budget)) return "budget takes a number of notes, 0 = no limit";
+    } else if (item == "voicetotal") {
+        if (!readNumber(in, 1, 256, p.voiceTotal)) return "voicetotal takes a number of voices, 1 to 256";
     } else if (item == "instrument") {
         Project::Instrument i{};
         int lengthMs = 500;
@@ -200,6 +202,17 @@ bool ProjectHost::patch(int i, const char*& engine, const char*& name, int& maxV
 }
 
 const SynthState& ProjectHost::synth(int slot) const { return synths_[(size_t)slot]; }
+
+void ProjectHost::setVoices(int slot, int voices) {
+    SynthState& s = synths_[(size_t)slot];
+    s.loaded = voices > 0 && s.name[0];
+    s.voices = voices;
+}
+
+float ProjectHost::setTempo(float wanted) {
+    bpm = std::min(800.0f, std::max(40.0f, wanted));
+    return bpm;
+}
 
 void ProjectHost::startLoad(int slot, int patch, int voices) {
     loading_[(size_t)slot] = Loading{true, patch, voices, nowMs_ + loadMs_};

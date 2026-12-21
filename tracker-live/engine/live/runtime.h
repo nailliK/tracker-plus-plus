@@ -119,6 +119,9 @@ public:
     // The project's track count changed. With direct tracks, the slots without a track stop at once,
     // with an error in their status.
     void setTracks(int tracks);
+    // The host's synths changed by themselves (not by a load): other voices, or one is there or gone.
+    // Notes above the new voices stop, and those of a synth that is gone.
+    void synthsChanged();
     void finished(uint32_t id);      // VoicePool::finished; main loop
 
     void instrumentsChanged();
