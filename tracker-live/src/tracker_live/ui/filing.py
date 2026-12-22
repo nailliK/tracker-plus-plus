@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 from rich.cells import cell_len
 
 from tracker_live import files
+from tracker_live.background import at_once
 from tracker_live.files import Conflict, NotOpened, NotSaved, Opened
 from tracker_live.recovery import Claim, Keeper, Recovery
 from tracker_live.ui.cells import cut
@@ -134,7 +135,8 @@ class Filing:
         """Every question, prompt and help goes through here."""
         before, self._question = self._question, screen
         try:
-            return await self._app.push_screen_wait(screen)
+            self._app.push_screen(screen)  # now: a key after the one that asks is for the question
+            return await screen.answer
         finally:
             self._question = before
 
@@ -143,13 +145,13 @@ class Filing:
         return typed if typed and typed.strip() else None
 
     def in_turn(self, work: Callable[[], Coroutine[None, None, object]]) -> None:
-        """Run this when nothing else asks or works on a file."""
+        """Run this when nothing else asks or works on a file: if nothing does, it starts at once."""
 
         async def run() -> None:
             async with self._turn:
                 await work()
 
-        self._app.spawn(run())
+        self._app.spawn(at_once(run()))
 
     # ---- saving --------------------------------------------------------------------------------
 

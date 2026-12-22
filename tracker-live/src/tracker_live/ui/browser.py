@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Input, Static
+from textual.widgets import Static
 
 from tracker_live.complete import Candidate, Context, candidates, on_synth_line
 from tracker_live.session import Library
@@ -120,9 +120,8 @@ class BrowserScreen(Over):
             self._typed = typed
             self._fill()
 
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        event.stop()
-        self.look(event.value)
+    def entered(self, text: str) -> None:
+        self.look(text)
         self.library_changed()
         if name := self._names.chosen:
             self.close(name.text)

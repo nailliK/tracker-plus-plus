@@ -10,6 +10,20 @@ from textual import events
 from textual.widget import Widget
 
 
+def hand_on(widget: Widget, event: events.Key) -> bool:
+    """A key that came to a widget whose screen is not the one in front any more is for the one in front.
+
+    So the keys after one that opens or closes a question go where they would go one at a time, as in nano.
+    Whether it was handed on.
+    """
+    if widget.app.screen is widget.screen:
+        return False
+    event.stop()
+    event.prevent_default()
+    widget.app.post_message(events.Key(event.key, event.character))
+    return True
+
+
 async def run_bindings(widget: Widget, event: events.Key) -> bool:
     """Run what this key is bound to in the widget, within the key press. Whether there is something."""
     for binding in widget._bindings.key_to_bindings.get(event.key, []):

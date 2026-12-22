@@ -84,7 +84,7 @@ async def test_lighting_follows_the_text(desk):
 
 
 async def test_the_old_version_is_lit_only_where_its_text_is_shown(desk):
-    old = 'd1 $ s "bd_01*8"'
+    old = 'd1 $ s "[bd_01 ~]*4"'  # the rests are dark: a note is lit for its whole event
     async with desk(text=f"{old}\n\njumpIn 1 200 $ s \"sn_01*8\"", cursor=(0, 0)) as d:
         await d.press("ctrl+e")
         await until(lambda: d.lit(0) == "bd_01")
@@ -316,17 +316,19 @@ async def test_the_error_of_a_block_evaluated_meanwhile_stays_on_the_line(desk):
 
 async def test_the_header_shows_the_transport(desk):
     async with desk(text=TWO) as d:
-        await until(lambda: d.header.endswith("● tracker-sim  0.5 cps  ▶"))
+        await until(lambda: d.app.session.cps)
+        cps = f"{d.app.session.cps:g} cps"  # the Tracker's own tempo
+        await until(lambda: d.header.endswith(f"● tracker-sim  {cps}  ▶"))
         d.control("stop")
-        await until(lambda: d.header.endswith("● tracker-sim  0.5 cps  ■"))
+        await until(lambda: d.header.endswith(f"● tracker-sim  {cps}  ■"))
         await d.press("ctrl+e")
         await until(lambda: d.marker(0) == "… queued" and drawn(d).startswith(" 1… 2·"))
         d.control("play")
-        await until(lambda: d.header.endswith("0.5 cps  ▶") and d.marker(0) == "▶ playing")
+        await until(lambda: d.header.endswith(f"{cps}  ▶") and d.marker(0) == "▶ playing")
         await until(lambda: d.lit(0))
         assert "▶" in d.screen()[0]
         d.control("stop")
-        await until(lambda: d.header.endswith("0.5 cps  ■"))
+        await until(lambda: d.header.endswith(f"{cps}  ■"))
         await until(lambda: d.marker(0) == "… queued" and d.lit(0) == "")
 
 
@@ -356,6 +358,7 @@ async def test_live_off_and_on(desk):
         await d.press("ctrl+e")
         d.control("play")
         await until(lambda: d.lit(0))
+        cps = f"{d.app.session.cps:g} cps"  # the Tracker's own tempo
         d.control("live off")
         await until(lambda: f"● {LIVE_OFF}" in d.header and d.marker(0) == "")
         assert LIVE_OFF not in d.message  # the header tells of it
@@ -366,7 +369,7 @@ async def test_live_off_and_on(desk):
         await d.press("ctrl+a")
         await until(lambda: not d.app._evaluations.all_under_way and d.message == LIVE_OFF)
         d.control("live on")
-        await until(lambda: "● tracker-sim  0.5 cps" in d.header and d.app.session.status_known)
+        await until(lambda: f"● tracker-sim  {cps}" in d.header and d.app.session.status_known)
         await d.press("ctrl+e")
         await until(lambda: d.lit(0))  # asked for again
 

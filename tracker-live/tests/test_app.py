@@ -37,7 +37,7 @@ async def test_type_a_block_and_evaluate_it(desk):
         await until(lambda: d.marker(0) == "… queued")
         await until(lambda: d.marker(0) == "▶ playing")
         await until(lambda: len(d.notes(1)) >= 4)
-        assert "0.5" in d.header and "cps" in d.header
+        assert f"{d.app.session.cps:g} cps" in d.header  # the Tracker's tempo
 
 
 async def test_a_mistake_is_shown_and_the_old_version_plays_on(desk):
@@ -585,13 +585,14 @@ async def test_the_music_stops_when_the_editor_leaves(built, tmp_path):
             d.write(GOOD)
             await d.press("ctrl+e")
             await until(lambda: d.notes(1))
+            cycle = 1 / d.app.session.cps  # the Tracker's tempo
             await d.press("ctrl+x")
             await d.asked("Save changes?")
             await d.press("n")
             await until(lambda: not app.is_running)
         await asyncio.sleep(0.5)  # what was on its way
         played = d.notes(1)
-        await asyncio.sleep(2.0)  # GOOD's four notes a cycle, and a cycle is shorter at the default tempo
+        await asyncio.sleep(cycle)  # GOOD's four notes a cycle
         assert d.notes(1) == played
 
 

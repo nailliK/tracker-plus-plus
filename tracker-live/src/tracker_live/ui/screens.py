@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -18,7 +19,7 @@ from textual.widgets import Input, Static
 from textual.widgets.input import Selection
 
 from tracker_live.faults import Guarded
-from tracker_live.ui.bindings import run_bindings
+from tracker_live.ui.bindings import hand_on, run_bindings
 from tracker_live.ui.cells import cut
 from tracker_live.ui.slot_line import SIGNS_EXPLAINED
 
@@ -51,15 +52,24 @@ class Over(Guarded, ModalScreen[str | None]):
 
     BINDINGS = [Binding("escape,ctrl+c", "cancel", show=False, priority=True)]
 
+    def __init__(self) -> None:
+        super().__init__()
+        self.answer: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
+
     def action_cancel(self) -> None:
-        self.cancel()
+        """In the turn of what has the focus: after the keys before this one."""
+        (self.focused or self).call_later(self.cancel)
 
     def cancel(self) -> None:
         self.close(None)
 
+    def entered(self, text: str) -> None:
+        """Enter in its line of text."""
+
     def close(self, answer: str | None) -> None:
         if self.app.screen is self:  # not twice
-            self.dismiss(answer)
+            self.answer.set_result(answer)
+            self.dismiss()
 
 
 class Bottom(Over):
@@ -95,8 +105,12 @@ class PromptLine(Guarded, Input):
         self.scroll_to_region(Region(self._cursor_offset, 0, 1, 1), force=True, animate=False)
 
     async def _on_key(self, event: events.Key) -> None:
-        if await run_bindings(self, event):
+        if not hand_on(self, event) and await run_bindings(self, event):
             event.prevent_default()
+
+    async def action_submit(self) -> None:
+        """Enter: the screen is told within the key, so that a key after it goes where the answer leads."""
+        self.screen.entered(self.value)
 
     def _on_paste(self, event: events.Paste) -> None:
         event.stop()
@@ -130,10 +144,6 @@ class PromptScreen(Bottom):
         with Horizontal(classes="line"):
             yield Static(f"{self._label} ", markup=False)
             yield PromptLine(self._initial, select_on_focus=False, compact=True)
-
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        event.stop()
-        self.entered(event.value)
 
     def entered(self, text: str) -> None:
         self.close(text)

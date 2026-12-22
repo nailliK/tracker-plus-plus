@@ -105,6 +105,21 @@ async def test_commands_see_the_text_as_it_was_at_the_key(desk):
         assert d.area.text == 'd1 $ s "bd_0z"'
 
 
+async def test_what_is_typed_after_a_key_that_asks_goes_to_the_question(tmp_path, monkeypatch):
+    """As in nano: ^F and then the word, at once, finds the word."""
+    monkeypatch.chdir(tmp_path)
+    async with alone(tmp_path, text="x bd") as d:
+        burst(d, "ctrl+f", "b", "d", "escape")
+        await calm(d)
+        await until(lambda: len(d.app.screen_stack) == 1)
+        assert d.area.text == "x bd" and d.area.cursor_location == (0, 2)
+        burst(d, "ctrl+o", "s", ".", "t", "i", "d", "a", "l", "enter", "y")
+        await calm(d)
+        await until(lambda: (tmp_path / "s.tidal").exists())
+        assert (tmp_path / "s.tidal").read_text().rstrip("\n") == "x bd"
+        assert d.area.text == "x ybd"  # at the cursor that ^F left
+
+
 @pytest.mark.parametrize("what", ["editor", "prompt"])
 async def test_hush_waits_for_nothing(tmp_path, what):
     """It goes out although the widgets are stuck."""

@@ -228,7 +228,7 @@ class Desk:
 async def at_the_simulator(
     tmp_path, *args, path=None, text=None, cursor=None, size=(80, 24), connected=True, quick=False
 ):
-    """`quick`: a cycle takes 0.3 s at first (800 bpm), not 2 s, for a test that only waits for the next one."""
+    """`quick`: a cycle takes 0.3 s at first (800 bpm), for a test that only waits for the next one."""
     notes = tmp_path / "notes"
     async with SimProcess("--notes", str(notes), *args) as sim:
         if quick:

@@ -368,7 +368,8 @@ async def test_a_large_selection_goes_and_the_scrollbar_with_it(how, cursor_firs
 
 
 @pytest.mark.parametrize("seed", range(20))
-async def test_a_random_mix_of_edits_and_their_undoing_never_raise(seed):
+async def test_a_random_mix_of_edits_undone_and_redone(seed):
+    """Nothing raises, and redoing all that was undone at the end gives the text back."""
     random = Random(seed)
     first = "\n".join(f"d{i % 16 + 1} $ s \"x{i}\"" for i in range(random.choice([0, 3, 12])))
     app = Host(first)
@@ -414,11 +415,17 @@ async def test_a_random_mix_of_edits_and_their_undoing_never_raise(seed):
             await pilot.pause(0.002)
             for row, column in area.selection:
                 assert row < area.document.line_count and column <= len(area.document.get_line(row))
+        await pilot.pause()
+        last, undone = area.text, 0
         while area.history.undo_stack:
             area.undo()
+            undone += 1
             await pilot.pause(0.002)
             for row, column in area.selection:
                 assert row < area.document.line_count and column <= len(area.document.get_line(row))
+        for _ in range(undone):  # what was undone before stays undone: it is further on the redo stack
+            area.redo()
+        assert area.text == last
 
 
 # ---- markers and the scrollbar -----------------------------------------------------------------

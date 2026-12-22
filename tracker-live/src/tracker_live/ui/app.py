@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
 
@@ -30,6 +30,7 @@ from tracker_live.link import Link, LinkDown, LinkState, RequestTimeout
 from tracker_live.notices import Notices
 from tracker_live.protocol import PROTOCOL_VERSION, Message
 from tracker_live.session import LIVE_OFF, NOT_CONNECTED, Outcome, Session
+from tracker_live.ui.bindings import hand_on
 from tracker_live.ui.browser import Browsing
 from tracker_live.ui.cells import cut
 from tracker_live.ui.code_area import Replacement
@@ -88,6 +89,9 @@ class _Editor(CompletingArea):
     """Tells the app about commands, edits and keys at once, before the next key changes the text."""
 
     app: TrackerLiveApp
+
+    async def _on_key(self, event: events.Key) -> None:
+        hand_on(self, event)
 
     def on_text_area_changed(self, message: TextArea.Changed) -> None:
         message.stop()
@@ -229,7 +233,7 @@ class TrackerLiveApp(App):
         """Textual ends the app with a fault of a timer, a worker or a widget's drawing. Here it is logged."""
         fault(error.error if isinstance(error, WorkerFailed) else error)
 
-    def spawn(self, work: Coroutine[None, None, object]) -> Worker[object]:
+    def spawn(self, work: Awaitable[object]) -> Worker[object]:
         return self.run_worker(work, exclusive=False)
 
     # ---- what the screen shows -----------------------------------------------------------------
