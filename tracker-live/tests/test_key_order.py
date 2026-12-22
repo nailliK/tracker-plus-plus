@@ -169,7 +169,7 @@ SYNTH = 'synth 4 "acid"\n\n'
         (TWO + "\n\n" + SYNTH.strip(), [E, A, K, E, A], {1, 2}),
         (TWO + "\n\nhush", ["up", "up", E, "down", "down", E, "up", "up", E], {2}),
         (TWO + "\n\nhush", ["up", "up", E, "down", "down", E, E, "up", "up", E], {2}),
-        (TWO + "\n\nhush", [E, E, E, A], {1, 2}),
+        (TWO + "\n\nhush", [E, E, E, A], set()),  # all of it, the hush last
         (TWO + "\n\nhush", [A, E], set()),
     ],
 )
@@ -218,7 +218,6 @@ KEYS += ["shift+left", "shift+right", "shift+up", "shift+down", "shift+home", "s
 KEYS += ["ctrl+shift+left", "ctrl+shift+right", "f6", "f7"]
 KEYS += ["ctrl+z", "ctrl+z", "ctrl+y", "ctrl+u", "ctrl+w", "ctrl+d", "alt+delete", "ctrl+shift+k"]
 KEYS += [E, E, E, K, K, "ctrl+c", "ctrl+c"]
-# Not more than two ^A: only the newest text waits, so that of three the second one can be left out.
 EVALUATED = [[E, K, E], [A, K, E], [E, K, A], [A, K, A], [E, K, "left", "backspace", E]]
 
 

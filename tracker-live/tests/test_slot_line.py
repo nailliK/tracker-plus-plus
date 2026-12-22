@@ -15,7 +15,6 @@ from test_popup import give, library, region
 from test_session import err, fake, ok, put, session, slot_event  # noqa: F401
 
 from tracker_live.document import fnv1a, split_blocks
-from tracker_live.link import RequestTimeout
 from tracker_live.ui.slot_line import STATES, UNKNOWN, SlotLine, slot_line
 
 SIGNS = {"playing": "▶", "queued": "…", "edited": "●", "muted": "■", "error": "!", None: "·"}
@@ -191,58 +190,26 @@ async def test_the_same_version_again_is_not_waited_for(session):  # noqa: F811
     assert seen(session, "") == {1: "queued"}
 
 
-async def test_nothing_is_claimed_before_the_status_is_known(session, fake, monkeypatch):  # noqa: F811
-    """Every other way but an answer leaves all slots unknown, whatever is known of one; then it is asked again."""
-    monkeypatch.setattr("tracker_live.session.RETRY_PAUSE", 0.01)
+async def test_nothing_is_claimed_before_the_status_is_known(session, fake):  # noqa: F811
+    """Every other way but an answer leaves all slots unknown, whatever is known of one."""
     assert session.slot_states([], {}) == {}
-    answers, gate = [err(code="busy"), RequestTimeout("late"), RequestTimeout("late")], asyncio.Event()
-
-    async def status(args, body):
-        assert session.slot_states(split_blocks(A), {0: "error"}) == {}
-        if answers:
-            return answers.pop(0)
-        await gate.wait()
-        return ok({"slot": 1, "state": "playing", "hash": "1", "next": "0", "muted": 0}, cps=1)
-
-    fake.handlers["status"] = status
-    learning = asyncio.create_task(know(session))
-    await until(lambda: fake.commands().count("status") == 4)
+    fake.handlers["status"] = lambda args, body: err(code="busy")
+    await know(session)
     put(session, 2)  # an event
     blocks = split_blocks('d2 $ s "a"')
     assert session.slot_states(blocks, {0: "error"}) == {} and session.markers(blocks) == {0: "edited"}
-    assert (await session.hush()).ok  # nothing waits for it
-    await asyncio.sleep(0.1)
-    assert fake.commands().count("status") == 4  # one at a time
-    session.on_event(slot_event(2, hash=5))
-    gate.set()
-    await learning
-    assert session.slot_states([], {}) == states(playing=[1, 2])
-    await asyncio.sleep(0.05)
-    assert fake.commands().count("status") == 4
+    assert fake.commands().count("status") == 1  # not asked again
+    fake.handlers["status"] = lambda args, body: ok({"slot": 1, "state": "playing", "hash": "1", "next": "0", "muted": 0})
+    await know(session)
+    assert session.slot_states([], {}) == states(playing=[1])
     session.disconnected()
     assert session.slot_states(blocks, {0: "error"}) == {}
-
-
-@pytest.mark.parametrize("how", ["disconnected", "another status"])
-async def test_the_status_is_not_asked_for_longer_than_needed(session, fake, monkeypatch, how):  # noqa: F811
-    monkeypatch.setattr("tracker_live.session.RETRY_PAUSE", 0.05)
-    fake.handlers["status"] = lambda args, body: RequestTimeout("late")
-    learning = asyncio.create_task(know(session))
-    await until(lambda: fake.commands().count("status") == 2)
-    if how == "disconnected":
-        session.disconnected()
-    else:
-        fake.handlers["status"] = lambda args, body: ok(cps=1)
-        await session._load_status()
-    count = fake.commands().count("status")
-    await asyncio.wait_for(learning, 1)
-    assert fake.commands().count("status") == count
 
 
 async def test_the_lists_are_used_although_there_is_no_status(session, fake):  # noqa: F811
     told = []
     session._on_change = lambda: told.append(bool(session.library.functions))
-    fake.handlers["status"] = lambda args, body: RequestTimeout("late")
+    fake.handlers["status"] = lambda args, body: asyncio.Event().wait()  # never answered
     fake.handlers["list"] = lambda args, body: ok({"name": args[0]})
     learning = asyncio.create_task(know(session))
     await until(lambda: True in told)

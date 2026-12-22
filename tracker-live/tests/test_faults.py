@@ -106,7 +106,6 @@ async def test_hush_and_exit_work_whatever_else_fails(desk, monkeypatch):
         await d.press("ctrl+e")
         await d.goes_on(1)
         monkeypatch.setattr(d.app, "text_changed", boom)
-        monkeypatch.setattr(d.app._evaluations, "drop_for_hush", boom)
         sent = d.count_requests()
         await d.press("x", "ctrl+k")
         await until(lambda: ("hush",) in sent)

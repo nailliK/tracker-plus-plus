@@ -65,7 +65,7 @@ async def test_an_example_plays(desk, text, message):
             await d.press("ctrl+e")
             await d.says(message)
         await d.press("ctrl+a")
-        await until(lambda: d.app._evaluations._all is None)
+        await until(lambda: not d.app._evaluations.all_under_way)
         assert not d.app._evaluations.rejected
         warnings.clear()
         for block in last_patterns(split_blocks(text)):

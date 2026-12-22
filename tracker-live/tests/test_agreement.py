@@ -11,7 +11,7 @@ import pytest
 from desk import at_the_simulator
 
 from tracker_live.complete import CHORDS
-from tracker_live.document import SynthLine, parse_synth, split_blocks, synth_slot
+from tracker_live.document import SynthLine, parse_synth, split_blocks
 from tracker_live.session import patch_token
 
 BLOCKS = Path(__file__).parent / "blocks"
@@ -51,7 +51,6 @@ async def test_same_slots_as_engine(built, tmp_path):
 
 def test_the_slot_of_a_synth_line():
     for digits, slot in (("4", 4), ("0004", 4), ("0" * 5000 + "4", 4), ("99999", 99999), ("1" * 5000, None)):
-        assert synth_slot(f'synth {digits} "a"') == slot
         if slot:
             assert parse_synth(f'synth {digits} "a" {digits}') == SynthLine(slot, "a", slot)
         else:

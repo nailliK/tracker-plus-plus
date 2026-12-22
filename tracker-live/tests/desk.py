@@ -209,7 +209,7 @@ class Desk:
         mine, link = self.app._evaluations, self.app.link
 
         def busy():
-            return mine._running or mine._waiting or mine._all or (link._connection and link._connection._requests)
+            return mine.all_under_way or (link._connection and link._connection._requests)
 
         while busy():
             await until(lambda: not busy())

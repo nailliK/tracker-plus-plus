@@ -29,7 +29,7 @@ from tracker_live.lighting import Lighting
 from tracker_live.link import Link, LinkDown, LinkState, RequestTimeout
 from tracker_live.notices import Notices
 from tracker_live.protocol import PROTOCOL_VERSION, Message
-from tracker_live.session import LIVE_OFF, NOT_CONNECTED, NOT_SENT, Outcome, Session
+from tracker_live.session import LIVE_OFF, NOT_CONNECTED, Outcome, Session
 from tracker_live.ui.browser import Browsing
 from tracker_live.ui.cells import cut
 from tracker_live.ui.code_area import Replacement
@@ -174,7 +174,7 @@ class TrackerLiveApp(App):
             self._evaluate,
             self._evaluated,
             self.spawn,
-            evaluate_all=self.session.eval_all,
+            evaluate_of_all=self.session.eval_block,
             answered=self._answered_of_all,
             progress=self._show_progress,
             all_finished=self._all_evaluated,
@@ -440,8 +440,6 @@ class TrackerLiveApp(App):
         if block is None:
             self._show(NOTHING_HERE)
             return
-        if block.kind == "hush":
-            self._evaluations.drop_for_hush()
         self._evaluations.submit(self._evaluations.blocks.index(block), self._place_after(block))
 
     async def _evaluate(self, block: Block) -> Outcome:
@@ -465,7 +463,7 @@ class TrackerLiveApp(App):
     def _flash_block(self, evaluation: Evaluation, outcome: Outcome) -> None:
         """Show on the block that it was accepted or rejected."""
         self.text_changed()
-        if evaluation.index is not None and not outcome.unanswered and not outcome.unchanged:
+        if evaluation.index is not None and not outcome.unanswered:
             self._area.flash(*self._place_of(evaluation), outcome.ok, evaluation)
 
     def _answered_of_all(self, evaluation: Evaluation, outcome: Outcome) -> None:
@@ -492,15 +490,13 @@ class TrackerLiveApp(App):
     def _all_evaluated(self, results: list[tuple[Evaluation, Outcome]]) -> None:
         failed = [(evaluation, outcome) for evaluation, outcome in results if not outcome.ok]
         if not failed:
-            if not results:  # newer blocks took every slot
-                return
-            done = [e.block.kind for e, outcome in results if not outcome.unchanged]
+            done = [e.block.kind for e, _ in results]
             patterns, synths = done.count("pattern"), done.count("synth")
             parts = [_count(patterns, "pattern")] if patterns else []
             parts += [f"{_count(synths, 'synth')} loaded"] if synths else []
             self._show(f"All: {', '.join(parts)}" if parts else "All ok")
             return
-        problems = [outcome.message for _, outcome in failed if outcome.message != NOT_SENT]
+        problems = [outcome.message for _, outcome in failed]
         for nobody_takes_it in (NOT_CONNECTED, LIVE_OFF):
             if nobody_takes_it in problems:
                 self._show(nobody_takes_it, error=True)
@@ -538,8 +534,7 @@ class TrackerLiveApp(App):
         self._do(self.session.toggle_mute(block.slot))
 
     def command_hush(self) -> None:
-        self._do(self.session.hush())  # first: it is in the link's queue before all that is evaluated from now on
-        self._evaluations.drop_for_hush()  # what was evaluated before it and isn't in the queue yet
+        self._do(self.session.hush())
 
     def _do(self, action: Awaitable[Outcome]) -> None:
         """Run something that doesn't wait behind evaluations, and show its outcome."""
@@ -608,7 +603,6 @@ class TrackerLiveApp(App):
     async def stop_the_music(self, patience: float) -> bool:
         """Hush. If the Tracker doesn't confirm it in time, say so."""
         hush = self.session.hush()
-        self._evaluations.drop_for_hush()
         await asyncio.wait([hush], timeout=patience)
         if not hush.done():
             self.show("The Tracker did not answer: the music may still be playing", error=True)

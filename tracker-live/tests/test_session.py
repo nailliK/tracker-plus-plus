@@ -14,6 +14,8 @@ from tracker_live.link import Link, LinkDown, LiveOff, Reply, RequestTimeout, Re
 from tracker_live.protocol import LitStep, Message
 from tracker_live.session import LIVE_OFF, PROJECT_SYNTHS, Library, Outcome, Session
 
+from my_settings import SETTINGS
+
 pytestmark = pytest.mark.filterwarnings("error")
 
 DOWN = "Not connected to a Tracker"
@@ -70,7 +72,7 @@ def fake():
 
 @pytest.fixture
 def session(fake):
-    s = Session(fake, lambda: s.changes.append(1), synth_timeout=0.2)
+    s = Session(fake, lambda: s.changes.append(1))
     s.changes = []
     return s
 
@@ -202,10 +204,6 @@ async def test_disconnected_clears_everything(fake, session):
 # ---- events -----------------------------------------------------------------------------------
 
 
-def test_the_default_wait_for_a_load_is_ten_seconds(fake):
-    assert Session(fake, lambda: None).synth_timeout == 10.0
-
-
 def test_slot_event_sets_the_slot(session):
     session.on_event(slot_event(2, "playing", 0x9C1F02AA, muted=1, err="chord not found", errhash="58ea5612", pos="3:9"))
     s = session.slots[2]
@@ -227,25 +225,6 @@ async def test_library_event_fetches_the_lists_again(fake, session):
     await settle(lambda: session.library.synths)
     assert sorted(fake.sent) == [("list", n) for n in ("functions", "instruments", "patches", "synths")]
     assert session.library.functions == [{"slot": "1", "name": "functions"}]
-
-
-async def test_a_burst_of_library_events_is_one_fetch(fake, session):
-    gate = asyncio.Event()
-
-    async def slow(args, body):
-        await gate.wait()
-        return ok()
-
-    fake.handlers["list"] = slow
-    for _ in range(5):
-        session.on_event(event("library"))
-    await settle(lambda: len(fake.sent) == 4)
-    session.on_event(event("library"))  # while fetching: one more afterwards, not five
-    session.on_event(event("library"))
-    gate.set()
-    await settle(lambda: len(fake.sent) == 8)
-    await asyncio.sleep(0.02)
-    assert len(fake.sent) == 8
 
 
 # ---- sync -------------------------------------------------------------------------------------
@@ -335,10 +314,11 @@ async def test_eval_setcps_and_hush(fake, session):
     assert fake.commands() == ["eval", "hush"]
 
 
-async def test_an_unknown_block_is_not_sent_by_itself_either(fake, session):
+async def test_any_other_block_is_sent_and_the_tracker_says_what_it_is(fake, session):
     other = Block("other", None, 0, 0, 7, "foo bar")
-    assert await session.eval_block(other) == Outcome(False, "Not a statement the Tracker understands")
-    assert fake.sent == []
+    fake.handlers["eval"] = lambda args, body: err(code="parse", msg="unknown statement")
+    assert await session.eval_block(other) == Outcome(False, "unknown statement")
+    assert fake.sent == [("eval", "foo bar")]
 
 
 async def test_a_synth_block_that_cannot_be_read_says_the_right_form(fake, session):
@@ -372,15 +352,8 @@ async def test_an_event_that_comes_before_the_reply_is_not_missed(fake, session)
     assert await session.eval_block(b) == Outcome(False, "synth 2: no patch 'x'")
 
 
-async def test_a_synth_event_that_never_comes(fake, session):
-    (b,) = blocks_of('synth 2 "x"')
-    out = await session.eval_block(b)
-    assert not out.ok and "synth 2" in out.message
-
-
 async def test_the_link_dropping_ends_the_wait(fake, session):
     (b,) = blocks_of('synth 2 "x"')
-    session.synth_timeout = 5
     task = asyncio.create_task(session.eval_block(b))
     await settle(lambda: fake.sent)
     await asyncio.sleep(0.01)
@@ -430,7 +403,7 @@ async def test_a_timeout_asks_for_status_and_does_not_repeat(fake, session):
     assert session.slots[1].next == 5
 
 
-@pytest.mark.parametrize("what", ["eval", "hush", "all"])
+@pytest.mark.parametrize("what", ["eval", "hush"])
 async def test_a_timeout_is_told_before_the_status_is_known(fake, session, what):
     """A frozen Tracker doesn't answer that either, which takes as long again."""
     gate = asyncio.Event()
@@ -441,9 +414,9 @@ async def test_a_timeout_is_told_before_the_status_is_known(fake, session, what)
 
     fake.handlers |= {"eval": lambda *a: RequestTimeout("slow"), "hush": lambda *a: RequestTimeout("slow"), "status": status}
     (b,) = blocks_of("d1 $ s")
-    asked = {"eval": lambda: session.eval_block(b), "hush": session.hush, "all": lambda: session.eval_all([b])}[what]()
+    asked = {"eval": lambda: session.eval_block(b), "hush": session.hush}[what]()
     out = await asyncio.wait_for(asked, 1)
-    assert "did not answer" in (out[0][1] if what == "all" else out).message
+    assert out.message == "The Tracker did not answer"
     assert fake.commands() == ["hush" if what == "hush" else "eval", "status"] and not session.slots
     gate.set()
     await settle(lambda: session.slots)
@@ -506,31 +479,9 @@ async def test_an_outcome_tells_whether_the_tracker_answered(fake, session):
     for problem in (LinkDown("x"), RequestTimeout("x")):
         fake.handlers["eval"] = lambda args, body: problem
         assert (await session.eval_block(b)).unanswered
-    (s,) = blocks_of('synth 1 "a"')
-    assert (await session.eval_block(s)).unanswered  # its event never comes
 
 
-# ---- evaluate all -----------------------------------------------------------------------------
-
-FILE = """setcps 0.5
-
-setcps 0.6
-
-synth 1 "glass_pad"
-
-synth 2 "fat/bass" 3
-
-synth 3 "other"
-
-d1 $ s "a"
-
-d1 $ s "b"
-
-d2 $ s "c"
-
-hush
-
-nonsense"""
+# ---- synth loads -------------------------------------------------------------------------------
 
 
 async def loaded(fake, session, *lines):
@@ -538,90 +489,6 @@ async def loaded(fake, session, *lines):
     synths = [dict(slot=str(s), engine=e, patch="P", name=n, voices=str(v)) for s, e, n, v in lines]
     fake.handlers["list"] = lambda args, body: ok(*(synths if args[0] == "synths" else []))
     await session.sync()
-
-
-async def test_eval_all_in_order(fake, session):
-    blocks = blocks_of(FILE)
-    await loaded(fake, session, (1, "FAT", "glass_pad", 4), (2, "FAT", "bass", 4))
-    fake.handlers["eval"] = lambda args, body: (
-        ok(cps="0.6") if body.startswith("setcps") else ok(slot=body[1], hash="1") if body[0] == "d" else err(code="syntax")
-    )
-
-    def accept(args, body):
-        name = body.rpartition("/")[2]
-        done = lambda: session.on_event(event("synth", slot=args[0], ok=1, engine="FAT", patch="P", name=name, voices=3))
-        asyncio.get_running_loop().call_later(0.01, done)
-        return ok()
-
-    fake.handlers["synth"] = accept
-    fake.sent.clear()
-    results = await session.eval_all(blocks)
-    # slot 1 is right (any voice count); slot 2 has 4 voices, not 3; slot 3 is empty
-    assert fake.sent == [
-        ("eval", "setcps 0.6"),
-        ("synth", 2, 3, "fat/bass"),
-        ("synth", 3, 0, "other"),
-        ("eval", 'd1 $ s "b"'),
-        ("eval", 'd2 $ s "c"'),
-    ]
-    assert [(b.body, o.ok) for b, o in results] == [
-        ("setcps 0.6", True), ('synth 2 "fat/bass" 3', True), ('synth 3 "other"', True),
-        ('d1 $ s "b"', True), ('d2 $ s "c"', True), ("nonsense", False),
-    ]
-
-
-async def test_eval_all_sends_patterns_only_after_every_synth_event(fake, session):
-    blocks = blocks_of('synth 1 "a"\n\nsynth 2 "b"\n\nd1 $ s "a"')
-    fake.handlers["eval"] = lambda args, body: ok(slot=1)
-    await loaded(fake, session)
-    fake.sent.clear()
-    task = asyncio.create_task(session.eval_all(blocks))
-    await settle(lambda: len(fake.sent) == 2)
-    session.on_event(event("synth", slot=1, ok=1, engine="E", patch="A", name="a", voices=4))
-    await asyncio.sleep(0.05)
-    assert fake.commands() == ["synth", "synth"]
-    session.on_event(event("synth", slot=2, ok=1, engine="E", patch="B", name="b", voices=4))
-    results = await asyncio.wait_for(task, 1)
-    assert fake.commands() == ["synth", "synth", "eval"] and all(o.ok for _, o in results)
-
-
-async def test_eval_all_goes_on_when_a_load_fails_or_never_answers(fake, session):
-    blocks = blocks_of('synth 1 "a"\n\nsynth 2 "b"\n\nd1 $ s "a"')
-    fake.handlers["eval"] = lambda args, body: ok(slot=1)
-
-    def accept(args, body):
-        if args[0] == 1:
-            asyncio.get_running_loop().call_soon(session.on_event, event("synth", slot=1, ok=0, err="no patch 'a'"))
-        return ok()  # slot 2: no event, ever
-
-    fake.handlers["synth"] = accept
-    begin = time.monotonic()
-    results = await session.eval_all(blocks)
-    assert time.monotonic() - begin < 1
-    assert [o.message for _, o in results][0] == "synth 1: no patch 'a'"
-    assert "synth 2: no answer" in results[1][1].message
-    assert [o.ok for _, o in results] == [False, False, True]
-    assert fake.commands()[-1] == "eval"
-
-
-async def test_eval_all_reports_synth_lines_it_cannot_read(fake, session):
-    blocks = blocks_of('synth 1 glass\n\nd1 $ s "a"')
-    fake.handlers["eval"] = lambda args, body: ok(slot=1)
-    results = await session.eval_all(blocks)
-    assert [o.ok for _, o in results] == [False, True]
-    assert fake.commands() == ["eval"]
-
-
-async def test_eval_all_matches_synths_by_engine_when_given(fake, session):
-    await loaded(fake, session, (2, "FAT", "bass", 3), (3, "VAP", "bass", 3))
-    blocks = blocks_of('synth 2 "fat/bass" 3\n\nsynth 3 "fat/bass"')
-    fake.handlers["synth"] = lambda args, body: (
-        asyncio.get_running_loop().call_soon(session.on_event, event("synth", slot=3, ok=1, engine="FAT", name="bass")),
-        ok(),
-    )[1]
-    fake.sent.clear()
-    results = await session.eval_all(blocks)
-    assert fake.sent == [("synth", 3, 0, "fat/bass")] and [o.ok for _, o in results] == [True]
 
 
 async def test_one_event_ends_one_load_the_oldest(fake, session):
@@ -691,88 +558,6 @@ async def test_an_engine_in_the_line_must_match_the_event(fake, session):
     assert (await task).ok
 
 
-async def test_stale_synths_are_not_trusted_after_busy(fake, session):
-    # the Tracker restarted, the list never came; busy; the other load fails: nothing is there
-    await loaded(fake, session, (2, "FAT", "x", 4))
-    session.disconnected()
-    fake.handlers["list"] = lambda args, body: RequestTimeout("slow")
-    blocks = blocks_of('synth 2 "x"')
-    fake.handlers["synth"] = lambda args, body: err(code="busy", msg="slot 2 is loading")
-    task = asyncio.create_task(session.eval_all(blocks))
-    await settle(lambda: "synth" in fake.commands())
-    await asyncio.sleep(0.01)
-    session.on_event(event("synth", slot=2, ok=0, err="no memory"))
-    results = await asyncio.wait_for(task, 1)
-    assert not results[0][1].ok
-
-
-async def test_eval_all_without_synth_lines_does_not_wait_for_the_lists(fake, session):
-    session.disconnected()
-    gate = asyncio.Event()
-
-    async def slow(args, body):
-        await gate.wait()
-        return ok()
-
-    fake.handlers["list"] = slow
-    fake.handlers["eval"] = lambda args, body: ok(slot=1)
-    syncing = asyncio.create_task(session.sync())
-    await settle(lambda: "list" in fake.commands())
-    results = await asyncio.wait_for(session.eval_all(blocks_of('d1 $ s "a"')), 1)
-    assert results[0][1].ok
-    gate.set()
-    await syncing
-
-
-async def test_eval_all_waits_for_a_load_it_did_not_start(fake, session):
-    # something else is loading slot 2: busy. Wait for it, and do not load again if it is what we want.
-    blocks = blocks_of('synth 2 "x"\n\nd1 $ s "a"')
-    fake.handlers["synth"] = lambda args, body: err(code="busy", msg="slot 2 is loading")
-    fake.handlers["eval"] = lambda args, body: ok(slot=1)
-    await loaded(fake, session)
-    fake.sent.clear()
-    task = asyncio.create_task(session.eval_all(blocks))
-    await settle(lambda: fake.sent)
-    await asyncio.sleep(0.02)
-    assert fake.commands() == ["synth"]  # the pattern waits
-    session.on_event(event("synth", slot=2, ok=1, engine="E", patch="X", name="x", voices=4))
-    results = await asyncio.wait_for(task, 1)
-    assert fake.commands() == ["synth", "eval"] and [o.ok for _, o in results] == [True, True]
-
-
-async def test_eval_all_loads_again_if_the_other_load_was_something_else(fake, session):
-    blocks = blocks_of('synth 2 "x"\n\nd1 $ s "a"')
-    replies = [err(code="busy", msg="slot 2 is loading"), ok()]
-
-    def synth(args, body):
-        reply = replies.pop(0)
-        if reply.ok:
-            asyncio.get_running_loop().call_soon(
-                session.on_event, event("synth", slot=2, ok=1, engine="E", patch="X", name="x", voices=4)
-            )
-        return reply
-
-    fake.handlers["synth"] = synth
-    fake.handlers["eval"] = lambda args, body: ok(slot=1)
-    await loaded(fake, session)
-    fake.sent.clear()
-    task = asyncio.create_task(session.eval_all(blocks))
-    await settle(lambda: fake.sent)
-    await asyncio.sleep(0.02)
-    session.on_event(event("synth", slot=2, ok=1, engine="E", patch="Y", name="y", voices=4))
-    results = await asyncio.wait_for(task, 1)
-    assert fake.commands() == ["synth", "synth", "eval"] and [o.ok for _, o in results] == [True, True]
-
-
-async def test_the_whole_wait_for_a_busy_slot_is_one_time_limit(fake, session):
-    blocks = blocks_of('synth 2 "x"\n\nd1 $ s "a"')
-    fake.handlers["synth"] = lambda args, body: err(code="busy", msg="slot 2 is loading")
-    fake.handlers["eval"] = lambda args, body: ok(slot=1)
-    begin = time.monotonic()
-    results = await session.eval_all(blocks)
-    assert time.monotonic() - begin < 1 and [o.ok for _, o in results] == [False, True]
-
-
 async def test_eval_block_reports_busy(fake, session):
     (b,) = blocks_of('synth 2 "x"')
     fake.handlers["synth"] = lambda args, body: err(code="busy", msg="slot 2 is loading")
@@ -792,144 +577,10 @@ async def test_one_voice_and_a_refused_patch(fake, session):
     assert (await session.eval_block(b)).message == "synth 2: no patch 'x'"
 
 
-async def test_after_a_restart_the_synths_are_loaded_again(fake, session):
-    blocks = blocks_of('synth 1 "glass_pad"')
-    await loaded(fake, session, (1, "FAT", "glass_pad", 4))
-    session.disconnected()  # the Tracker restarted and is empty: what the library holds is from before
-    fake.handlers["list"] = lambda args, body: ok()
-    fake.sent.clear()
-    fake.handlers["synth"] = lambda args, body: (
-        asyncio.get_running_loop().call_soon(session.on_event, event("synth", slot=1, ok=1, name="glass_pad", voices=4)),
-        ok(),
-    )[1]
-    results = await session.eval_all(blocks)
-    assert fake.commands() == ["list", "synth"] and results[0][1].ok
-
-
-async def test_after_a_brief_drop_the_right_synths_stay(fake, session):
-    blocks = blocks_of('synth 1 "glass_pad"\n\nd1 $ s "a"')
-    await loaded(fake, session, (1, "FAT", "glass_pad", 4))
-    session.disconnected()
-    fake.handlers["eval"] = lambda args, body: ok(slot=1)
-    gate = asyncio.Event()
-    lists = fake.handlers["list"]
-
-    async def slow(args, body):
-        await gate.wait()
-        return lists(args, body)
-
-    fake.handlers["list"] = slow
-    fake.sent.clear()
-    syncing = asyncio.create_task(session.sync())
-    await settle(lambda: "list" in fake.commands())
-    task = asyncio.create_task(session.eval_all(blocks))  # waits for the lists under way
-    await asyncio.sleep(0.02)
-    assert "eval" not in fake.commands() and "synth" not in fake.commands()
-    gate.set()
-    await syncing
-    await task
-    assert "synth" not in fake.commands() and fake.commands()[-1] == "eval"
-
-
-async def test_when_the_list_does_not_come_the_synths_are_loaded(fake, session):
-    blocks = blocks_of('synth 1 "glass_pad"')
-    await loaded(fake, session, (1, "FAT", "glass_pad", 4))
-    session.disconnected()
-    fake.sent.clear()
-    fake.handlers["list"] = lambda args, body: RequestTimeout("slow")
-    fake.handlers["synth"] = lambda args, body: (
-        asyncio.get_running_loop().call_soon(session.on_event, event("synth", slot=1, ok=1, name="glass_pad", voices=4)),
-        ok(),
-    )[1]
-    await session.eval_all(blocks)
-    assert "synth" in fake.commands()
-
-
 async def test_the_other_lists_stay_while_offline(fake, session):
     session.library = Library(functions=[{"name": "fast"}])
     session.disconnected()
     assert session.library.functions == [{"name": "fast"}]
-
-
-async def test_eval_all_stops_at_a_timeout(fake, session):
-    blocks = blocks_of('setcps 1\n\nd1 $ s "a"\n\nd2 $ s "b"')
-    fake.handlers["eval"] = lambda args, body: RequestTimeout("slow")
-    results = await session.eval_all(blocks)
-    assert fake.commands() == ["eval", "status"]
-    assert [o.ok for _, o in results] == [False, False, False]
-    assert [o.message for _, o in results][1:] == ["Not sent: the Tracker did not answer"] * 2
-
-
-async def test_eval_all_ends_when_the_link_is_lost(fake, session):
-    blocks = blocks_of('synth 1 "x"\n\nd1 $ s "a"\n\nd2 $ s "b"')
-    fake.handlers["eval"] = lambda args, body: ok(slot=1)
-    await loaded(fake, session)
-    fake.sent.clear()
-    task = asyncio.create_task(session.eval_all(blocks))
-    await ticks()
-    session.disconnected()  # and the next connection is there already
-    assert [o.message for _, o in await asyncio.wait_for(task, 1)] == [DOWN] * 3
-    assert fake.commands() == ["synth"]
-
-
-async def test_eval_all_asks_before_each_request_and_reports_each_outcome_at_once(fake, session):
-    text = 'setcps 1\n\nsynth 1 "a"\n\nsynth 2 "x"\n\nd1 $ s "a"\n\nd2 $ s "b"\n\njumpMod $ s "c"\n\nnonsense'
-    blocks = blocks_of(text)
-    await loaded(fake, session, (1, "E", "a", 4))
-    fake.handlers["eval"] = lambda args, body: ok(cps=1) if "cps" in body else ok(slot=1)
-    fake.sent.clear()
-    reported, refused = [], {blocks[3].body}
-    task = asyncio.create_task(
-        session.eval_all(
-            blocks,
-            may_send=lambda b: b.body not in refused,
-            report=lambda b, o: reported.append((b.body, o.ok, o.unchanged)),
-        )
-    )
-    await ticks()
-    assert fake.commands() == ["eval", "synth"]
-    assert reported == [("nonsense", False, False), ("setcps 1", True, False), ('synth 1 "a"', True, True)]
-    refused.add(blocks[4].body)
-    session.on_event(synth_ok(2, "x"))
-    results = await asyncio.wait_for(task, 1)
-    assert [b.body for b, _ in results] == ["setcps 1", 'synth 2 "x"', 'jumpMod $ s "c"', "nonsense"]
-    assert fake.sent[2:] == [("eval", 'jumpMod $ s "c"')]  # no slot: the device says what is wrong
-
-
-async def test_eval_all_with_indented_synth_lines_and_the_real_queue(fake, session):
-    """`Evaluations` and `Session` must agree on the slot of every line."""
-    tasks, results = [], []
-    e = Evaluations(
-        session.eval_block,
-        lambda *a: None,
-        lambda coroutine: tasks.append(asyncio.create_task(coroutine)),
-        evaluate_all=session.eval_all,
-        answered=lambda *a: None,
-        progress=lambda blocks: None,
-        all_finished=results.extend,
-    )
-    e.set_text('  synth 1 "a"\n\n\tsynth 2 "b"\n\nd1 $ s "a"')
-    fake.handlers["eval"] = lambda args, body: ok(slot=1)
-    await loaded(fake, session)
-    fake.sent.clear()
-    e.submit_all()
-    await ticks()
-    assert fake.sent == [("synth", 1, 0, "a"), ("synth", 2, 0, "b")]
-    session.on_event(synth_ok(1, "a"))
-    session.on_event(synth_ok(2, "b"))
-    await asyncio.wait_for(asyncio.gather(*tasks), 1)
-    assert [o.ok for _, o in results] == [True] * 3 and fake.sent[-1] == ("eval", 'd1 $ s "a"')
-
-
-async def test_a_load_that_waits_for_another_asks_again_before_it_is_sent(fake, session):
-    other = await other_load(fake, session)
-    allowed = [True]
-    task = asyncio.create_task(session.eval_all(blocks_of('synth 1 "a"'), may_send=lambda b: allowed[0]))
-    await ticks()
-    allowed[0] = False
-    session.on_event(synth_ok(1, "b"))
-    assert await asyncio.wait_for(task, 1) == [] and (await other).ok
-    assert fake.sent == []
 
 
 # ---- what the synths are, in every order of events and replies ---------------------------------
@@ -979,20 +630,6 @@ def names(session):
     return {s["slot"]: s["name"] for s in session.library.synths}
 
 
-async def loads_of(fake, session, text):
-    """The slots that `eval_all` loads, without letting it finish."""
-    fake.sent.clear()
-    task = asyncio.create_task(session.eval_all(blocks_of(text)))
-    await ticks()
-    slots = [s[1] for s in fake.sent if s[0] == "synth"]
-    task.cancel()
-    await ticks()
-    return slots
-
-
-THREE = 'synth 1 "a"\n\nsynth 2 "b"\n\nsynth 3 "c"'
-
-
 @pytest.mark.parametrize("when", ["before the reply", "before the other replies", "after all"])
 async def test_a_synth_event_wins_over_a_list_asked_for_earlier(fake, session, when):
     await loaded(fake, session, (2, "E", "old", 4), (3, "E", "c", 4))
@@ -1010,7 +647,6 @@ async def test_a_synth_event_wins_over_a_list_asked_for_earlier(fake, session, w
         session.on_event(synth_ok(2, "b"))
     await lists.answer_others()
     assert names(session) == {"1": "a", "2": "b", "3": "c"}
-    assert await loads_of(fake, session, THREE) == []
 
 
 async def test_the_list_of_synths_counts_before_the_other_lists_come(fake, session):
@@ -1040,17 +676,8 @@ async def test_after_a_failed_load_the_slot_is_asked_for_again(fake, session, wh
         await lists.answer("synths", *before)
     await lists.answer_others()
     assert len(lists.waiting("synths")) == 1  # asked by itself: no `library` event follows a failure
-
-    fake.sent.clear()
-    task = asyncio.create_task(session.eval_all(blocks_of('synth 1 "a"\n\nsynth 2 "b"')))
-    await ticks()
-    assert "synth" not in fake.commands()  # not known yet
-    while lists.waiting("synths"):
-        await lists.answer("synths", *now)
-    assert [s[1] for s in fake.sent if s[0] == "synth"] == ([] if kept else [1])
+    await lists.answer("synths", *now)
     assert names(session) == ({"1": "a", "2": "b"} if kept else {"2": "b"})
-    task.cancel()
-    await ticks()
 
 
 async def test_a_success_after_a_failure_needs_no_list(fake, session):
@@ -1059,12 +686,12 @@ async def test_a_success_after_a_failure_needs_no_list(fake, session):
     session.on_event(event("synth", slot=1, ok=0, err="no memory"))
     await ticks()
     session.on_event(synth_ok(1, "a"))
-    assert await loads_of(fake, session, 'synth 1 "a"') == []
     await lists.answer("synths")  # written before the success
     assert names(session) == {"1": "a"}
 
 
-async def test_the_older_of_two_lists_under_way_does_not_undo_the_newer(fake, session):
+async def test_a_list_written_before_the_events_does_not_undo_them(fake, session):
+    """The device answers in order: the list of `sync` comes first, then the ones asked for after the events."""
     lists = Lists(fake)
     syncing = asyncio.create_task(session.sync())
     await ticks()
@@ -1073,11 +700,10 @@ async def test_the_older_of_two_lists_under_way_does_not_undo_the_newer(fake, se
     session.on_event(event("library"))
     await ticks()
     assert len(lists.waiting("synths")) == 3  # sync's, the one after the failure, the `library` event's
-    await lists.answer("synths", held(2, "b"), which=2)
-    await lists.answer("synths", held(2, "b"), which=1)
-    for name in ("instruments", "patches", "functions"):
-        await lists.answer(name, which=1)
     await lists.answer("synths", held(1, "a"), held(2, "old"))
+    assert names(session) == {"1": "a", "2": "b"}  # what slot 1 holds after its failure comes next
+    await lists.answer("synths", held(2, "b"))
+    await lists.answer("synths", held(2, "b"))
     await lists.answer_others()
     await syncing
     assert names(session) == {"2": "b"}
@@ -1089,7 +715,7 @@ async def test_a_list_that_fails_does_not_make_another_miss_events(fake, session
     await ticks()
     session.on_event(event("library"))
     await ticks()
-    lists.waiting("synths")[1].set_result(RequestTimeout("slow"))  # the newer one
+    lists.waiting("synths")[1].set_result(err(code="busy"))  # the newer one
     await ticks()
     session.on_event(synth_ok(1, "a"))
     await lists.answer("synths", held(1, "old"), held(2, "b"))  # the older one, written before the event
@@ -1098,13 +724,13 @@ async def test_a_list_that_fails_does_not_make_another_miss_events(fake, session
     await syncing
 
 
-async def test_a_list_that_times_out_stops_neither_the_others_nor_the_next_fetch(fake, session):
+async def test_a_list_that_is_refused_stops_neither_the_others_nor_the_next_fetch(fake, session):
     await loaded(fake, session)
     lists = Lists(fake)
     session.on_event(event("library"))
     await ticks()
     session.on_event(event("library"))
-    lists.waiting("patches")[0].set_result(RequestTimeout("slow"))
+    lists.waiting("patches")[0].set_result(err(code="busy"))
     await lists.answer("synths", held(1, "a"))
     assert names(session) == {"1": "a"}
     await lists.answer_others()
@@ -1115,8 +741,8 @@ async def test_a_list_that_times_out_stops_neither_the_others_nor_the_next_fetch
 ALL_LISTS = ["synths", "instruments", "patches", "functions"]
 
 
-def unanswered(fake, *names, times=1):
-    """These lists get no answer, the first `times` times. Returns all lists asked for."""
+def refused(fake, *names, times=1):
+    """These lists are refused, the first `times` times. Returns all lists asked for."""
     asked = []
 
     async def answer(args, body):
@@ -1124,55 +750,19 @@ def unanswered(fake, *names, times=1):
         asked.append(name)
         await asyncio.sleep(0)
         if name in names and asked.count(name) <= times:
-            return RequestTimeout("late")
+            return err(code="busy")
         return ok({"slot": 1, "name": f"of {name}"})
 
     fake.handlers["list"] = answer
     return asked
 
 
-@pytest.fixture
-def soon(monkeypatch):
-    monkeypatch.setattr("tracker_live.session.RETRY_PAUSE", 0.01)
-
-
 @pytest.mark.parametrize("missing", [["patches"], ["synths"], ALL_LISTS])
-async def test_lists_without_an_answer_are_asked_for_again(fake, session, soon, missing):
-    asked = unanswered(fake, *missing, times=2)
+async def test_a_refused_list_is_not_asked_for_again(fake, session, missing):
+    asked = refused(fake, *missing)
     await session.sync()
-    assert sorted(asked) == sorted(ALL_LISTS + 2 * missing)
-    assert all(getattr(session.library, name)[0]["name"] == f"of {name}" for name in ALL_LISTS)
-
-
-async def test_a_list_that_is_refused_is_asked_for_again_after_a_pause(fake, session, monkeypatch):
-    monkeypatch.setattr("tracker_live.session.RETRY_PAUSE", 0.1)
-    replies = [err(code="busy")]
-    fake.handlers["list"] = lambda args, body: replies.pop() if args[0] == "patches" and replies else ok({"name": "x"})
-    begin = time.monotonic()
-    await session.sync()
-    assert session.library.patches and time.monotonic() - begin >= 0.1
-    assert fake.commands().count("list") == 5
-
-
-async def test_one_of_a_library_event_too(fake, session, soon):
-    await loaded(fake, session)
-    unanswered(fake, "functions")
-    session.on_event(event("library"))
-    await settle(lambda: session.library.functions)
-
-
-async def test_the_connection_ends_while_a_list_is_asked_for_again(fake, session, soon):
-    asked = unanswered(fake, *ALL_LISTS, times=100)
-    syncing = asyncio.create_task(session.sync())
-    await settle(lambda: len(asked) > 5)
-    session.disconnected()
-    await syncing
-    count = len(asked)
-    await asyncio.sleep(0.1)
-    assert len(asked) == count
-    asked = unanswered(fake, "patches")
-    await session.sync()
-    assert sorted(asked) == sorted([*ALL_LISTS, "patches"])
+    assert sorted(asked) == sorted(ALL_LISTS)
+    assert all(bool(getattr(session.library, name)) == (name not in missing) for name in ALL_LISTS)
 
 
 async def test_nothing_of_the_old_connection_counts_after_a_reconnect(fake, session):
@@ -1193,7 +783,6 @@ async def test_nothing_of_the_old_connection_counts_after_a_reconnect(fake, sess
     await lists.answer_others()
     await asyncio.gather(*syncing)
     assert names(session) == {"3": "c"}
-    assert await loads_of(fake, session, THREE) == [1, 2]
 
 
 async def test_a_library_event_right_after_a_reconnect_is_not_lost(fake, session):
@@ -1205,252 +794,6 @@ async def test_a_library_event_right_after_a_reconnect_is_not_lost(fake, session
     await ticks()
     await lists.answer("synths", held(1, "a"))
     assert names(session) == {"1": "a"}
-
-
-async def test_eval_all_compares_with_what_came_while_the_tempo_was_set(fake, session):
-    await loaded(fake, session, (1, "E", "a", 4), (2, "E", "old", 4))
-    gate = asyncio.Event()
-
-    async def tempo(args, body):
-        await gate.wait()
-        return ok(cps=1)
-
-    fake.handlers["eval"] = tempo
-    fake.sent.clear()
-    task = asyncio.create_task(session.eval_all(blocks_of('setcps 1\n\nsynth 1 "a"\n\nsynth 2 "b"')))
-    await ticks()
-    session.on_event(synth_ok(1, "other"))
-    session.on_event(synth_ok(2, "b"))
-    gate.set()
-    await ticks()
-    assert fake.sent == [("eval", "setcps 1"), ("synth", 1, 0, "a")]
-    task.cancel()
-    await ticks()
-
-
-@pytest.mark.parametrize("kept", [True, False])
-async def test_when_the_load_that_made_it_busy_fails_the_slot_is_asked_for(fake, session, kept):
-    await loaded(fake, session, (1, "E", "old", 4))
-    gate = asyncio.Event()
-    replies = [err(code="busy", msg="loading"), ok()]
-
-    async def synth(args, body):
-        await gate.wait()
-        return replies.pop(0)
-
-    fake.handlers["synth"] = synth
-    fake.sent.clear()
-    task = asyncio.create_task(session.eval_all(blocks_of('synth 1 "a"')))
-    await ticks()
-    session.on_event(synth_ok(1, "a"))  # it was right, but then one more load failed
-    fake.handlers["list"] = lambda args, body: ok(*([held(1, "a")] if kept and args[0] == "synths" else []))
-    gate.set()
-    await ticks()
-    assert fake.commands().count("synth") == 1  # the success came before `busy`: it was another load's
-    session.on_event(event("synth", slot=1, ok=0, err="no memory"))
-    await ticks()
-    assert fake.commands().count("synth") == (1 if kept else 2)
-    if not kept:
-        session.on_event(synth_ok(1, "a"))
-    assert [o.message for _, o in await asyncio.wait_for(task, 1)] == ["synth 1: a, 4 voices"]
-
-
-async def other_load(fake, session, *replies):
-    """Slot 1 holds "a", and `eval_block` has "b" under way there. Gives its task."""
-    await loaded(fake, session, (1, "E", "a", 4), (2, "E", "c", 4))
-    replies = [ok(), *replies]
-    fake.handlers["synth"] = lambda args, body: replies.pop(0)
-    fake.handlers["eval"] = lambda args, body: ok(slot=1)
-    (b,) = blocks_of('synth 1 "b"')
-    task = asyncio.create_task(session.eval_block(b))
-    await ticks()
-    fake.sent.clear()
-    return task
-
-
-BACK = 'synth 1 "a"\n\nsynth 2 "c"\n\nd1 $ s "a"'  # slot 2 is right, and nothing loads there
-
-
-async def test_eval_all_waits_for_our_other_load_and_loads_again(fake, session):
-    other = await other_load(fake, session, ok())
-    task = asyncio.create_task(session.eval_all(blocks_of(BACK)))
-    await ticks()
-    assert fake.sent == []  # the patterns wait too
-    session.on_event(synth_ok(1, "b"))
-    await ticks()
-    assert fake.sent == [("synth", 1, 0, "a")]
-    session.on_event(synth_ok(1, "a"))
-    assert [o.message for _, o in await asyncio.wait_for(task, 1)] == ["synth 1: a, 4 voices", "d1 ok"]
-    assert fake.commands() == ["synth", "eval"] and (await other).ok
-
-
-async def test_eval_all_does_not_repeat_our_other_load_of_the_same_patch(fake, session):
-    other = await other_load(fake, session)
-    task = asyncio.create_task(session.eval_all(blocks_of(BACK.replace('synth 1 "a"', 'synth 1 "b"'))))
-    await ticks()
-    session.on_event(synth_ok(1, "b"))
-    assert [o.message for _, o in await asyncio.wait_for(task, 1)] == ["synth 1: b, 4 voices", "d1 ok"]
-    assert fake.commands() == ["eval"] and (await other).ok
-
-
-@pytest.mark.parametrize("kept", [True, False])
-async def test_eval_all_when_our_other_load_fails(fake, session, kept):
-    other = await other_load(fake, session, ok())
-    task = asyncio.create_task(session.eval_all(blocks_of(BACK)))
-    await ticks()
-    assert fake.sent == []
-    now = [held(1, "a"), held(2, "c")] if kept else [held(2, "c")]
-    fake.handlers["list"] = lambda args, body: ok(*(now if args[0] == "synths" else []))
-    session.on_event(event("synth", slot=1, ok=0, err="no memory"))
-    await ticks()
-    assert fake.commands().count("synth") == (0 if kept else 1)
-    if not kept:
-        assert "eval" not in fake.commands()
-        session.on_event(synth_ok(1, "a"))
-    assert [o.message for _, o in await asyncio.wait_for(task, 1)] == ["synth 1: a, 4 voices", "d1 ok"]
-    assert (await other).message == "synth 1: no memory"
-
-
-async def test_eval_all_when_our_other_load_never_answers(fake, session):
-    other = await other_load(fake, session, *[err(code="busy", msg="loading")] * 2, ok())
-    begin = time.monotonic()
-    results = await session.eval_all(blocks_of(BACK))
-    assert time.monotonic() - begin < 2 * session.synth_timeout  # one limit for all of it
-    assert "synth 1: no answer" in results[0][1].message and results[1][1].ok
-    assert not (await other).ok
-    # It may still be loading, whatever the library says: the next time the Tracker is asked to load.
-    fake.sent.clear()
-    task = asyncio.create_task(session.eval_all(blocks_of(BACK)))
-    await ticks()
-    assert fake.sent == [("synth", 1, 0, "a")]  # busy
-    session.on_event(synth_ok(1, "b"))
-    await ticks()
-    session.on_event(synth_ok(1, "a"))
-    assert all(o.ok for _, o in await asyncio.wait_for(task, 1))
-    assert await loads_of(fake, session, BACK) == []  # right, and nothing under way
-
-
-@pytest.mark.parametrize("busy", [False, True])
-async def test_the_link_drops_while_eval_all_waits_for_another_load(fake, session, busy):
-    other = await other_load(fake, session, err(code="busy", msg="loading"))
-    if busy:  # a load of the device's own: it says so when asked for another patch
-        session.on_event(synth_ok(1, "b"))
-        await ticks()
-    task = asyncio.create_task(session.eval_all(blocks_of(BACK)))
-    await ticks()
-    assert fake.commands() == (["synth"] if busy else [])
-    fake.handlers = dict.fromkeys(("eval", "list", "synth"), lambda args, body: LinkDown("gone"))  # as the link does
-    session.disconnected()
-    results = await asyncio.wait_for(task, 0.1)
-    assert [o.message for _, o in results] == [DOWN, DOWN]
-    assert fake.commands().count("synth") == int(busy)
-    await other
-    # nothing of it is left for the next connection
-    fake.handlers["list"] = lambda args, body: ok(*([held(1, "a"), held(2, "c")] if args[0] == "synths" else []))
-    await session.sync()
-    assert await loads_of(fake, session, BACK) == []
-
-
-async def test_eval_all_after_our_other_load_is_refused(fake, session):
-    await loaded(fake, session, (1, "E", "a", 4), (2, "E", "c", 4))
-    gate = asyncio.Event()
-
-    async def refuse(args, body):
-        await gate.wait()
-        return err(code="check", msg="no patch 'b'")
-
-    fake.handlers["synth"] = refuse
-    (b,) = blocks_of('synth 1 "b"')
-    other = asyncio.create_task(session.eval_block(b))
-    await ticks()
-    task = asyncio.create_task(session.eval_all(blocks_of(BACK)))
-    await ticks()
-    assert "eval" not in fake.commands()
-    gate.set()  # no event will come
-    assert [o.ok for _, o in await asyncio.wait_for(task, 0.1)] == [True, True]
-    assert fake.commands().count("synth") == 1 and not (await other).ok
-
-
-async def test_after_busy_the_slot_is_not_skipped(fake, session):
-    # `eval_block` was told `busy`: something loads there, though the library still has the old patch
-    await loaded(fake, session, (1, "E", "a", 4), (2, "E", "c", 4))
-    fake.handlers["synth"] = lambda args, body: err(code="busy", msg="loading")
-    (b,) = blocks_of('synth 1 "b"')
-    assert not (await session.eval_block(b)).ok
-    assert await loads_of(fake, session, BACK) == [1]
-
-
-async def test_a_load_that_was_never_sent_is_not_under_way(fake, session):
-    await loaded(fake, session, (1, "E", "a", 4), (2, "E", "c", 4))
-    fake.handlers["synth"] = lambda args, body: RequestTooLong("body of 9000 bytes; this device takes at most 4096")
-    (b,) = blocks_of('synth 1 "b"')
-    assert not (await session.eval_block(b)).ok
-    assert await loads_of(fake, session, BACK) == []
-
-
-async def reconnect_and_eval_all(fake, session):
-    """The link is back and the Tracker holds what `BACK` asks for: the slots that `^A` loads."""
-    here = [held(1, "a"), held(2, "c")]
-    fake.handlers["list"] = lambda args, body: ok(*(here if args[0] == "synths" else []))
-    fake.handlers["synth"] = lambda args, body: ok()
-    await session.sync()
-    return await loads_of(fake, session, BACK)
-
-
-@pytest.mark.parametrize("press", ["^A", "^E"])
-async def test_what_was_pressed_offline_leaves_no_mark(fake, session, press):
-    await loaded(fake, session, (1, "E", "a", 4), (2, "E", "c", 4))
-    session.disconnected()
-    for command in ("list", "synth", "eval", "status"):
-        fake.handlers[command] = lambda args, body: LinkDown("gone")
-    blocks = blocks_of(BACK)
-    if press == "^A":
-        assert [o.message for _, o in await session.eval_all(blocks)] == [DOWN] * 3
-    else:
-        assert (await session.eval_block(blocks[0])).message == DOWN
-    assert await reconnect_and_eval_all(fake, session) == []
-
-
-@pytest.mark.parametrize("during, first", [("the request", "disconnected()"), ("the request", "the exception"), ("the load", "")])
-async def test_a_load_cut_off_by_the_link_leaves_no_mark(fake, session, during, first):
-    await loaded(fake, session, (1, "E", "a", 4), (2, "E", "c", 4))
-    reply = asyncio.get_running_loop().create_future()
-
-    async def synth(args, body):
-        return await reply
-
-    fake.handlers["synth"] = synth
-    (b,) = blocks_of('synth 1 "a"')
-    task = asyncio.create_task(session.eval_block(b))
-    await ticks()
-    if during == "the load":
-        reply.set_result(ok())
-        await ticks()
-        session.disconnected()  # which ends the wait for the event
-    elif first == "the exception":
-        reply.set_exception(LinkDown("gone"))
-        await ticks()
-        session.disconnected()
-    else:
-        session.disconnected()
-        await ticks()
-        reply.set_exception(LinkDown("gone"))
-    assert (await task).message == DOWN
-    assert await reconnect_and_eval_all(fake, session) == []
-
-
-@pytest.mark.parametrize("code,asked", [("check", True), ("range", False)])
-async def test_a_refusal_for_the_patch_says_that_nothing_loads(fake, session, code, asked):
-    await loaded(fake, session, (1, "E", "a", 4), (2, "E", "c", 4))
-    replies = [err(code="busy", msg="loading"), err(code=code, msg="no")]
-    fake.handlers["synth"] = lambda args, body: replies.pop(0)
-    (b,) = blocks_of('synth 1 "x"')
-    for _ in range(2):
-        assert not (await session.eval_block(b)).ok
-    fake.handlers["synth"] = lambda args, body: ok()
-    # The list tells what the load left there. `range` can come before the device looks whether it is busy.
-    assert await loads_of(fake, session, BACK) == ([] if asked else [1])
-    assert (("list", "synths") in fake.sent) == asked
 
 
 async def test_a_failed_load_asks_only_for_the_synths(fake, session):
@@ -1474,7 +817,7 @@ async def test_one_failed_status_does_not_make_another_miss_events(fake, session
     fake.handlers["eval"] = lambda args, body: RequestTimeout("slow")
     await session.eval_block(blocks_of("d1 $ s")[0])  # which asks for the status once more
     await ticks()
-    asked[1].set_result(RequestTimeout("slow"))
+    asked[1].set_result(err(code="busy"))
     await ticks()
     session.on_event(slot_event(1, hash=2))
     item = {"state": "playing", "next": "0", "muted": 0}
@@ -1532,10 +875,6 @@ async def test_any_order_of_events_and_replies(fake, session, seed):
         action, truth = wire.pop(0)
         action()
         await ticks()
-        for slot in (1, 2, 3):
-            for name in "abc":
-                if session._has_synth(slot, name, None):
-                    assert truth.get(slot) == name
 
     tasks.append(asyncio.create_task(session.sync()))
     await ticks()
@@ -1550,7 +889,6 @@ async def test_any_order_of_events_and_replies(fake, session, seed):
             await read()
     await asyncio.gather(*tasks)
     assert names(session) == {str(s): n for s, n in device.items()}
-    assert all(session._has_synth(s, n, 4) for s, n in device.items())
 
 
 # ---- lit --------------------------------------------------------------------------------------
@@ -1651,18 +989,20 @@ async def test_with_the_link_and_the_simulator(sim):
         states.append((state, fields))
 
     link = Link(lambda: sim, lambda m: holder["session"].on_event(m), on_state)
-    session = holder["session"] = Session(link.request, lambda: None, synth_timeout=5)
+    session = holder["session"] = Session(link.request, lambda: None)
     await link.start()
     try:
         hello = await settle(lambda: states and states[-1][0] == "connected" and states[-1][1], 5)
         await session.sync(hello)
-        assert session.limits["synths"] == 6 and session.library.instruments
+        assert session.limits["synths"] == len(SETTINGS.synths) and session.library.instruments
         first = session.library.patches[0]
         patch = f"{first['engine'].lower()}/{first['name']}"  # some names belong to two engines
-        text = 'setcps 1\n\nsynth 5 "' + patch + '"\n\nd1 $ s "' + session.library.instruments[0]["name"] + '*4"'
+        last, (_, voices) = len(SETTINGS.synths), SETTINGS.synths[-1]
+        text = f'setcps 1\n\nsynth {last} "{patch}"\n\nd1 $ s "' + session.library.instruments[0]["name"] + '*4"'
         blocks = blocks_of(text)
-        results = await session.eval_all(blocks)
-        assert [o.message for _, o in results] == ["1 cps", f"synth 5: {first['name']}, 1 voice", "d1 ok"]
+        results = [await session.eval_block(b) for b in blocks]
+        loaded = f"synth {last}: {first['name']}, {voices} voice{'' if voices == 1 else 's'}"
+        assert [o.message for o in results] == ["1 cps", loaded, "d1 ok"]
         pattern = blocks[-1]
         await link.request("lit", "on")
         await settle(lambda: marks(session, blocks)[-1] in ("queued", "playing"), 5)
@@ -1704,25 +1044,22 @@ async def test_names_the_device_shortens_differently_load_and_stay_loaded(sim):
         sent.append(command)
         return await link.request(command, *args, **kw)
 
-    session = holder["session"] = Session(request, lambda: None, synth_timeout=5)
+    session = holder["session"] = Session(request, lambda: None)
     await link.start()
     try:
         hello = await settle(lambda: states and states[-1][0] == "connected" and states[-1][1], 5)
         await session.sync(hello)
-        text = 'synth 1 "Café Pad" 3\n\nsynth 2 "Warm.patch"\n\nsynth 3 "Ünïcode Löng Pätch"\n\nsynth 4 "fat/a/b"\n\nd1 $ s "syn1"'
-        blocks = blocks_of(text)
-        results = await session.eval_all(blocks)
-        assert [o.message for _, o in results] == [
+        # One after the other in slot 1: a line without a voice count keeps the voices the slot has.
+        voices = SETTINGS.synths[0][1]
+        text = 'synth 1 "Warm.patch"\n\nsynth 1 "Café Pad" 3\n\nsynth 1 "Ünïcode Löng Pätch"\n\nsynth 1 "fat/a/b"'
+        results = [await session.eval_block(b) for b in blocks_of(text)]
+        assert [o.message for o in results] == [
+            f"synth 1: warm, {voices} voice{'' if voices == 1 else 's'}",
             "synth 1: caf___pad, 3 voices",
-            "synth 2: warm, 1 voice",  # 0 keeps the voices of the synth, which has 1
-            "synth 3: __n__code_l__ng, 1 voice",
-            "synth 4: a_b, 1 voice",
-            "d1 ok",
+            "synth 1: __n__code_l__ng, 3 voices",
+            "synth 1: a_b, 3 voices",
         ]
         assert sent.count("synth") == 4
-        sent.clear()
-        await session.eval_all(blocks)  # all right already: nothing is loaded again
-        assert "synth" not in sent
     finally:
         await link.stop()
 
@@ -1805,7 +1142,8 @@ async def test_lit_with_an_impossible_time_lights_nothing(session):
 
 # ---- a Tracker+ ------------------------------------------------------------------------------------
 
-PLUS = {"patterns": "16", "tracks": "16", "synths": "6", "voices": "8", "body": "4096", "voicetotal": "16", "live": "on"}
+PLUS = {"patterns": "16", "tracks": "16", "synths": str(len(SETTINGS.synths)), "voices": str(SETTINGS.voices_per_synth),
+        "body": "4096", "voicetotal": str(SETTINGS.total_voices), "live": "on"}
 
 
 async def test_what_hello_says_of_a_tracker_plus(session):
@@ -1867,7 +1205,7 @@ async def test_other_tracks_or_voices_the_synths_are_asked_again(fake, session):
 
 
 async def test_a_library_event_while_the_synths_are_asked(fake, session):
-    """Neither fetch swallows the other."""
+    """Each event asks for its lists."""
     await session.sync(PLUS)
     fake.sent.clear()
     gate = asyncio.Event()
@@ -1882,9 +1220,9 @@ async def test_a_library_event_while_the_synths_are_asked(fake, session):
     session.on_event(event("library"))
     session.on_event(event("tracks", tracks=4, voicetotal=24))
     gate.set()
-    await settle(lambda: len(fake.sent) == 5)
+    await settle(lambda: len(fake.sent) == 6)
     await asyncio.sleep(0.02)
-    assert sorted(s[1] for s in fake.sent) == ["functions", "instruments", "patches", "synths", "synths"]
+    assert sorted(s[1] for s in fake.sent) == ["functions", "instruments", "patches", "synths", "synths", "synths"]
 
 
 async def test_slots_without_a_track(session):
@@ -1893,32 +1231,28 @@ async def test_slots_without_a_track(session):
     states = session.slot_states([], {})
     assert [n for n, state in states.items() if state == "unavailable"] == list(range(9, 17))
     assert states[8] is None
-    session.on_event(event("tracks", tracks=16, voicetotal=16))
+    session.on_event(event("tracks", tracks=16, voicetotal=SETTINGS.total_voices))
     assert "unavailable" not in session.slot_states([], {}).values()
 
 
 async def test_the_projects_synths(fake, session):
     fake.handlers["synth"] = lambda args, body: err(code="unsupported", msg="the project's synths play: none can be loaded")
-    synth, pattern = blocks_of('synth 1 "fat/pad"\n\nd1 $ s "syn1"')
+    (synth,) = blocks_of('synth 1 "fat/pad"')
     refused = Outcome(False, "Live mode plays the project's synths; set them up on the Tracker.")
     assert refused.message == PROJECT_SYNTHS
     assert await session.eval_block(synth) == refused
-    results = await session.eval_all([synth, pattern])
-    assert [o for _, o in results] == [refused, Outcome(True, "ok")]
 
 
-async def test_nothing_is_asked_while_live_is_off(fake, session, monkeypatch):
-    monkeypatch.setattr("tracker_live.session.RETRY_PAUSE", 0.01)
+async def test_nothing_is_asked_while_live_is_off(fake, session):
     await session.sync(PLUS | {"live": "off"})
     assert not session.tracker.live_on and fake.sent == [] and not session.status_known
-    session.on_event(event("tracks", tracks=8, voicetotal=16))
+    session.on_event(event("tracks", tracks=8, voicetotal=SETTINGS.total_voices))
     session.on_event(event("library"))
     await asyncio.sleep(0.03)
     assert fake.sent == []
 
 
-async def test_live_is_switched_off_and_on(fake, session, monkeypatch):
-    monkeypatch.setattr("tracker_live.session.RETRY_PAUSE", 0.01)
+async def test_live_is_switched_off_and_on(fake, session):
     fake.handlers["status"] = lambda args, body: ok({"slot": 1, "state": "playing", "hash": "1"}, cps=1)
     await session.sync(PLUS)
     assert session.plays()
@@ -1933,15 +1267,6 @@ async def test_live_is_switched_off_and_on(fake, session, monkeypatch):
     assert session.plays() and session.cps == 1
 
 
-async def test_the_status_is_no_longer_asked_for_when_live_goes_off(fake, session, monkeypatch):
-    monkeypatch.setattr("tracker_live.session.RETRY_PAUSE", 0.01)
-    fake.handlers["status"] = lambda args, body: err(code="off")
-    learning = asyncio.create_task(session.sync(PLUS))
-    await settle(lambda: fake.commands().count("status") >= 2)
-    session.on_event(event("live", on=0))
-    await asyncio.wait_for(learning, 1)
-
-
 async def test_off_says_that_live_mode_is_off(fake, session):
     fake.handlers["eval"] = lambda args, body: err(code="off", msg="Live mode has stopped: switch the Tracker off and on again")
     outcome = await session.eval_block(blocks_of('d1 $ s "a"')[0])
@@ -1950,7 +1275,7 @@ async def test_off_says_that_live_mode_is_off(fake, session):
 
 @pytest.mark.parametrize("how", ["answered", "no session"])
 async def test_what_is_sent_while_live_is_off(fake, session, how):
-    """It says nothing about the block, and the rest isn't sent."""
+    """It says nothing about the block."""
 
     def off(args, body):
         return err(code="off", msg="Live mode is off in Config > Mods") if how == "answered" else LiveOff("off")
@@ -1961,7 +1286,3 @@ async def test_what_is_sent_while_live_is_off(fake, session, how):
     blocks = blocks_of('setcps 1\n\nsynth 1 "pad"\n\nd1 $ s "a"')
     for outcome in [*[await session.eval_block(b) for b in blocks], await session.hush(), await session.toggle_mute(1)]:
         assert outcome == refused and outcome.unanswered
-    fake.sent.clear()
-    results = await session.eval_all(blocks)
-    assert [o for _, o in results] == [refused] * 3 and all(o.unanswered for _, o in results)
-    assert fake.commands() == ["eval"]

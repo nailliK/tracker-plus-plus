@@ -10,14 +10,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Awaitable, Callable, Coroutine, Iterable
-from contextlib import suppress
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field, replace
-from functools import partial
 from typing import Any, Literal
 
 from tracker_live.background import at_once
-from tracker_live.document import Block, byte_to_char, fnv1a, last_patterns, parse_synth
+from tracker_live.document import Block, byte_to_char, fnv1a, parse_synth
 from tracker_live.link import LinkDown, LiveOff, Reply, RequestTimeout, RequestTooLong
 from tracker_live.protocol import MAX_CLOCK, MAX_ID, Message, hello_numbers, number, tempo
 from tracker_live.tracker import Tracker
@@ -27,14 +25,9 @@ SlotState = Marker | Literal["unavailable"] | None  # of a pattern slot. None: t
 _MOST_URGENT: list[Marker] = ["error", "muted", "queued", "playing", "edited"]  # if a slot has several
 
 NOT_CONNECTED = "Not connected to a Tracker"
-NOT_SENT = "Not sent: the Tracker did not answer"
-NO_ANSWER = "The Tracker did not answer. Not repeated; check the markers"
-NOT_A_STATEMENT = "Not a statement the Tracker understands"
-MOST_SLOTS = 256  # of the slot line, whatever the device says: a mistake there must not freeze the editor
+NO_ANSWER = "The Tracker did not answer"
 LIVE_OFF = "Live mode is off on the Tracker"
 PROJECT_SYNTHS = "Live mode plays the project's synths; set them up on the Tracker."
-SYNTH_TIMEOUT = 10.0  # seconds to wait for a patch to load
-RETRY_PAUSE = 1.0  # seconds before a `status` or list that didn't come is asked for again
 LISTS = ("synths", "instruments", "patches", "functions")
 
 _log = logging.getLogger(__name__)
@@ -46,7 +39,6 @@ class _Load:
     """A `synth` request of ours, from before it is sent until its event came or nobody waits any more."""
 
     future: asyncio.Future[Message]
-    ended: asyncio.Future[None]  # done when this load is no longer in `_loads`, for whatever reason
     name: str  # as the line gave it: `name` or `engine/name`
     voices: int | None  # as the line gave it
     armed: bool = False  # set when the reply says ok: an event before that is an older load's
@@ -70,8 +62,6 @@ class Outcome:
     span: tuple[int, int] | None = None  # chars within block.body
     # Not ok because there was no answer, which says nothing about the block. (Not part of `==`.)
     unanswered: bool = field(default=False, compare=False)
-    # A synth that was right already, so that nothing was sent. (Nor is this.)
-    unchanged: bool = field(default=False, compare=False)
 
 
 @dataclass
@@ -184,11 +174,9 @@ class Session:
         self,
         request: Callable[..., Awaitable[Reply]],
         on_change: Callable[[], None],
-        synth_timeout: float = SYNTH_TIMEOUT,
     ) -> None:
         self._request = request
         self._on_change = on_change
-        self.synth_timeout = synth_timeout
         self.slots: dict[int, Slot] = {}
         self._status_known = False  # whether `slots` is all there is. An event can tell of one slot before that.
         self.library = Library()
@@ -196,19 +184,10 @@ class Session:
         self.tracker = Tracker()
         self.cps: float | None = None
         self._loads: dict[int, list[_Load]] = {}  # in order; one `synth` event ends the oldest armed one
-        # Slots that may be loading although no load of ours waits for it, until their next event.
-        self._maybe_loading: set[int] = set()
-        self._observers: dict[int, list[asyncio.Future[Message]]] = {}  # wait for any `synth` event
-        # Whether a slot's entry in `library.synths`, or that it has none, is right: what its last `synth`
-        # event said of it (a failure leaves it unknown), or, if no event is newer than the last reply to
-        # `list synths`, whether there was such a reply since connecting.
-        self._synths_known = False
-        self._synths_heard: dict[int, bool] = {}
-        self._synth_watchers: list[set[int]] = []  # slots whose event came while `list synths` was asked
+        # The slots whose `synth` event came while `list synths` was asked, and whether the last one was a success.
+        self._synth_watchers: list[dict[int, bool]] = []
         self._status_watchers: list[set[int]] = []  # slots whose event came while `status` was asked
         self._tasks: set[asyncio.Task[None]] = set()  # the work of this connection
-        self._fetching: dict[str, asyncio.Task[None]] = {}  # of each list
-        self._to_fetch: set[str] = set()  # lists to ask for once more when `_fetching` has them
         self._looking: asyncio.Task[None] | None = None  # the `status` asked for after a timeout
         self._mute_locks: dict[int, asyncio.Lock] = {}
         self._epoch = 0  # counts disconnections
@@ -233,17 +212,6 @@ class Session:
         if not task.cancelled() and (e := task.exception()) and not isinstance(e, LinkDown):
             _log.error("the Tracker's state could not be learned", exc_info=e)
 
-    async def _until_answered(self, load: Callable[[], Awaitable[bool]]) -> None:
-        """Call `load` until it says the Tracker answered, `RETRY_PAUSE` after each time it didn't, while Live
-        mode is on."""
-        while self.tracker.live_on:
-            try:
-                if await load():
-                    return
-            except RequestTimeout as e:
-                _log.info("asked again: %s", e)
-            await asyncio.sleep(RETRY_PAUSE)
-
     # ---- what the device says ------------------------------------------------------------------
 
     def connected(self, hello: dict[str, str]) -> None:
@@ -255,14 +223,15 @@ class Session:
         """Learn everything, after connecting or when Live mode was switched on. Events that come meanwhile are
         not overwritten.
 
-        Ends when the `status` and the lists are known, or the connection is gone, or if Live mode is off.
+        Ends when the `status` and the lists are answered, or the connection is gone, or if Live mode is off. These
+        read-only requests wait for their replies however long they take: the device drops none.
         """
         if hello is not None:
             self.connected(hello)
         if not self.tracker.live_on:
             return
-        loads = [self._learn_status, *(partial(self._load_list, name) for name in LISTS)]
-        await asyncio.wait([self._spawn(self._until_answered(load)) for load in loads])
+        loads = [self._load_status(), *(self._load_list(name) for name in LISTS)]
+        await asyncio.wait([self._spawn(load) for load in loads])
 
     def disconnected(self) -> None:
         self._epoch += 1
@@ -270,16 +239,10 @@ class Session:
         self._forget()  # the Tracker may have restarted
         for task in list(self._tasks):
             task.cancel()
-        waiting = [w.future for ws in self._loads.values() for w in ws]
-        waiting += [f for fs in self._observers.values() for f in fs]
-        for future in waiting:
+        for future in [w.future for ws in self._loads.values() for w in ws]:
             if not future.done():
                 future.set_exception(LinkDown(NOT_CONNECTED))
         self._loads = {}
-        self._maybe_loading = set()
-        self._observers = {}
-        self._fetching = {}
-        self._to_fetch = set()
         self._on_change()
 
     def _forget(self) -> None:
@@ -287,8 +250,6 @@ class Session:
         self.slots = {}
         self._status_known = False
         self.cps = None
-        self._synths_known = False
-        self._synths_heard = {}
 
     def on_event(self, m: Message) -> None:
         if m.kind != "event":
@@ -335,10 +296,8 @@ class Session:
         if n is None or not self._is_usable(m.fields, is_synth=True):
             return
         loaded = m.fields.get("ok") == "1"
-        self._synths_heard[n] = loaded
-        self._maybe_loading.discard(n)
         for watcher in self._synth_watchers:
-            watcher.add(n)
+            watcher[n] = loaded
         if loaded:
             entry = {k: v for k, v in m.fields.items() if k != "ok"}
             others = [s for s in self.library.synths if int(s["slot"]) != n]
@@ -346,7 +305,7 @@ class Session:
             self._on_change()
         else:
             # The slot has its previous patch "if possible", or none. No `library` event follows: ask.
-            self._spawn(self._learn_synths([n]))
+            self._spawn(self._load_synths())
         # A success must name what was asked, or it is an earlier load's: its event can come after later replies.
         # A failure names nothing, so it goes to the oldest load.
         waiting = self._loads.get(n, [])
@@ -356,93 +315,54 @@ class Session:
                 if not load.future.done():
                     load.future.set_result(m)
                 break
-        for future in self._observers.pop(n, []):
-            if not future.done():
-                future.set_result(m)
 
     def _fetch_soon(self, *names: str) -> None:
         if not self.tracker.live_on:
             return  # `sync` follows when it is on again
         for name in names:
-            if (task := self._fetching.get(name)) and not task.done():
-                self._to_fetch.add(name)
-            else:
-                self._fetching[name] = self._spawn(self._fetch(name))
+            self._spawn(self._load_list(name))
 
-    async def _fetch(self, name: str) -> None:
-        """One fetch of a list for a burst of events; one more if one comes meanwhile."""
-        while True:
-            await self._until_answered(partial(self._load_list, name))
-            if name not in self._to_fetch:
-                return
-            self._to_fetch.discard(name)
-
-    async def _load_list(self, name: str) -> bool:
-        """Ask for one list. False if the Tracker refused it."""
+    async def _load_list(self, name: str) -> None:
+        """Ask for one list."""
         if name == "synths":
             return await self._load_synths()
-        reply = await self._ask("list", name)
+        reply = await self._ask("list", name, timeout=None)
         if reply.ok:
             setattr(self.library, name, [i for i in reply.items if self._is_usable(i, is_synth=False)])
             self._on_change()
-        return reply.ok
 
-    async def _load_synths(self) -> bool:
-        """Ask for `list synths`. False if the Tracker refused.
+    async def _load_synths(self) -> None:
+        """Ask for `list synths`.
 
         A slot whose event came meanwhile may have changed after the device wrote its item. After a success
-        the event says what it holds. After a failure nothing does, until a list that was asked for later.
+        the event says what it holds. After a failure nothing does, so the item counts; the failure has asked
+        for the list once more.
         """
-        newer: set[int] = set()
+        newer: dict[int, bool] = {}
         self._synth_watchers.append(newer)
         try:
-            reply = await self._ask("list", "synths")
+            reply = await self._ask("list", "synths", timeout=None)
         finally:
-            # By identity: `remove` would take the first set that is equal, such as another empty one.
+            # By identity: `remove` would take the first one that is equal, such as another empty one.
             self._synth_watchers = [w for w in self._synth_watchers if w is not newer]
         if not reply.ok:
-            return False
-        keep = {str(n) for n in newer if self._synths_heard.get(n, True)}
+            return
+        keep = {str(n) for n, loaded in newer.items() if loaded}
         synths = [s for s in self.library.synths if s.get("slot") in keep]
         synths += [s for s in reply.items if s.get("slot") not in keep and self._is_usable(s, is_synth=True)]
         self.library.synths = sorted(synths, key=lambda s: int(s["slot"]))
-        self._synths_heard = {n: known for n, known in self._synths_heard.items() if n in newer}
-        self._synths_known = True
         self._on_change()
-        return True
 
-    def _loading(self, slot: int) -> bool:
-        """Whether a load of the slot is or may be under way. What the slot holds now then says little."""
-        return bool(self._loads.get(slot)) or slot in self._maybe_loading
-
-    def _knows_synth(self, slot: int) -> bool:
-        return self._synths_heard.get(slot, self._synths_known)
-
-    async def _learn_synths(self, slots: Iterable[int]) -> None:
-        """Ask what these slots hold if that is unknown. If there is no answer, it stays unknown."""
-        slots = list(slots)
-        try:
-            while not all(self._knows_synth(n) for n in slots):
-                if not await self._load_synths():
-                    return
-        except RequestTimeout as e:
-            _log.info("the synths are unknown: %s", e)
-
-    async def _learn_status(self) -> bool:
-        """Whether the `status` is known, asking for it if it isn't."""
-        return self._status_known or await self._load_status()
-
-    async def _load_status(self) -> bool:
-        """Ask for `status`. False if the Tracker refused. A slot whose event came meanwhile is newer than the
-        reply: it stays."""
+    async def _load_status(self) -> None:
+        """Ask for `status`. A slot whose event came meanwhile is newer than the reply: it stays."""
         newer: set[int] = set()
         self._status_watchers.append(newer)
         try:
-            reply = await self._ask("status")
+            reply = await self._ask("status", timeout=None)
         finally:
             self._status_watchers = [w for w in self._status_watchers if w is not newer]  # not an equal one
         if not reply.ok:
-            return False
+            return
         slots = {}
         for item in reply.items:
             if (n := self._slot_number(item, "patterns")) is not None:
@@ -456,7 +376,6 @@ class Session:
             self.cps = cps
         self.tracker.transport(reply.fields)
         self._on_change()
-        return True
 
     # ---- what the editor asks for --------------------------------------------------------------
 
@@ -478,18 +397,11 @@ class Session:
         """After a timeout the request may have gone through: ask for the `status`. Nobody waits for the answer, as
         a Tracker that hangs doesn't give that one either, and the timeout should be told first.
         """
-
-        async def look() -> None:
-            with suppress(RequestTimeout):
-                await self._load_status()
-
-        self._looking = self._spawn(look(), now=True)
+        self._looking = self._spawn(self._load_status(), now=True)
 
     async def eval_block(self, b: Block) -> Outcome:
         if b.kind == "hush":
             return await self.hush()
-        if b.kind == "other":
-            return Outcome(False, NOT_A_STATEMENT)
         if b.kind == "synth":
             return await self._attempt(lambda: self._eval_synth(b))
         return await self._attempt(lambda: self._eval(b))
@@ -514,201 +426,26 @@ class Session:
             line = parse_synth(b.body)
         except ValueError as e:
             return Outcome(False, str(e))
-        outcome = await self._load_synth(line.slot, line.name, line.voices)
-        assert outcome is not None  # nothing keeps it from being sent
-        return outcome
+        return await self._load_synth(line.slot, line.name, line.voices)
 
-    async def _load_synth(
-        self,
-        slot: int,
-        name: str,
-        voices: int | None,
-        patient: bool = False,
-        may_send: Callable[[], bool] = lambda: True,
-    ) -> Outcome | None:
-        """Load a patch and wait for the event. `patient`: if another load of the slot is under way, wait for
-        its end and load only if the slot then doesn't hold what is asked. All of it within `synth_timeout`.
-
-        `may_send` is asked right before each request. If it says no, there is no outcome.
-        """
+    async def _load_synth(self, slot: int, name: str, voices: int | None) -> Outcome:
+        """Load a patch and wait for its event."""
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.synth_timeout
-        message = f"synth {slot}: no answer from the Tracker after {self.synth_timeout:g} s"
-        too_late = Outcome(False, message, unanswered=True)
-
-        def left() -> float:
-            return max(0.0, deadline - loop.time())
-
-        waited = False  # for another load
-        while True:
-            while patient and (others := self._loads.get(slot)):
-                waited = True
-                _, pending = await asyncio.wait([x.ended for x in others], timeout=left())
-                if pending:
-                    return too_late
-            if waited and slot not in self._maybe_loading:
-                try:
-                    await asyncio.wait_for(self._learn_synths([slot]), left())
-                except TimeoutError:
-                    return too_late
-                if self._loading(slot):
-                    continue  # one more load began meanwhile
-                if self._has_synth(slot, name, voices):
-                    return Outcome(True, _loaded(slot, self._synth(slot)))
-            if not may_send():
-                return None
-            # Register before asking: the event may come at once.
-            load = _Load(loop.create_future(), loop.create_future(), name, voices)
-            self._loads.setdefault(slot, []).append(load)
-            refused = False
-            try:
-                reply = await self._ask("synth", slot, voices or 0, body=name.encode())
-                refused = not reply.ok
-                if reply.ok:
-                    load.armed = True
-                    try:
-                        event = await asyncio.wait_for(load.future, left())
-                    except TimeoutError:
-                        return too_late
-                    break
-            except (RequestTooLong, LinkDown):  # not sent, or on a connection that is gone: nothing to wait for
-                refused = True
-                raise
-            finally:
-                if load in self._loads.get(slot, []):
-                    self._loads[slot].remove(load)
-                load.ended.set_result(None)
-                if load.future.done() and not load.future.cancelled():
-                    load.future.exception()  # seen, even if nobody waited for it
-                elif not refused:
-                    self._maybe_loading.add(slot)  # it can still go through
-            if reply.fields.get("code") == "check" and slot in self._maybe_loading:
-                # The device looks for the patch only if nothing loads there, so that load has ended, but its
-                # event may still be on its way: what it left is unknown.
-                self._maybe_loading.discard(slot)
-                self._synths_heard[slot] = False
-            if reply.fields.get("code") != "busy":
+        # Register before asking: the event may come at once.
+        load = _Load(loop.create_future(), name, voices)
+        self._loads.setdefault(slot, []).append(load)
+        try:
+            reply = await self._ask("synth", slot, voices or 0, body=name.encode())
+            if not reply.ok:
                 return _refused_load(slot, reply)
-            self._maybe_loading.add(slot)
-            if not patient:
-                return _refused_load(slot, reply)
-            # Only an event from now on can be the end of the load that made the slot busy.
-            seen: asyncio.Future[Message] = loop.create_future()
-            self._observers.setdefault(slot, []).append(seen)
-            try:
-                await asyncio.wait_for(seen, left())
-            except TimeoutError:
-                return too_late
-            finally:
-                if seen in self._observers.get(slot, []):
-                    self._observers[slot].remove(seen)
-            waited = True
+            load.armed = True
+            event = await load.future
+        finally:
+            if load in self._loads.get(slot, []):
+                self._loads[slot].remove(load)
         if event.fields.get("ok") == "1":
             return Outcome(True, _loaded(slot, event.fields))
         return Outcome(False, f"synth {slot}: {event.fields.get('err') or 'the load failed'}")
-
-    async def eval_all(
-        self,
-        blocks: list[Block],
-        may_send: Callable[[Block], bool] = lambda block: True,
-        report: Callable[[Block, Outcome], None] = lambda block, outcome: None,
-    ) -> list[tuple[Block, Outcome]]:
-        """Tempo, then synth loads (waited for), then the last block of each dN.
-
-        Stops when a reply doesn't come in time or the connection is lost. `may_send` is asked right before
-        each request; a block that it refuses is left out. `report` gets each outcome as soon as it is known,
-        and also those of the synths that were right already, which are not in the result.
-        """
-        results: dict[int, Outcome] = {}
-        index = {id(b): i for i, b in enumerate(blocks)}
-        stopped = ""  # why nothing more is sent
-
-        def done(b: Block, outcome: Outcome) -> None:
-            results[index[id(b)]] = outcome
-            report(b, outcome)
-
-        async def run(b: Block, action: Callable[[], Awaitable[Outcome | None]]) -> None:
-            nonlocal stopped
-            outcome = await self._attempt(action)
-            if outcome is None:
-                return
-            if outcome.message in (NOT_CONNECTED, LIVE_OFF):
-                stopped = outcome.message
-            elif outcome.message == NO_ANSWER:
-                stopped = stopped or NOT_SENT
-            done(b, outcome)
-
-        for b in blocks:
-            if b.kind == "other":
-                done(b, Outcome(False, NOT_A_STATEMENT))
-        loads: dict[int, tuple[Block, str, int | None]] = {}
-        for b in blocks:
-            if b.kind != "synth":
-                continue
-            try:
-                line = parse_synth(b.body)
-            except ValueError as e:
-                done(b, Outcome(False, str(e)))
-                continue
-            loads[line.slot] = (b, line.name, line.voices)
-        setcps = [b for b in blocks if b.kind == "setcps"][-1:]
-        last = {id(b) for b in last_patterns(blocks)}
-        # Also those without a slot number: the device says what is wrong with them.
-        patterns = [b for b in blocks if b.kind == "pattern" and (b.slot is None or id(b) in last)]
-
-        for b in setcps:
-            if may_send(b):
-                await run(b, lambda: self._eval(b))
-        if not stopped:
-            learned = await self._attempt(lambda: self._learn_synths(s for s in loads if not self._loading(s)))
-            if learned is not None:
-                stopped = learned.message
-        # Compared only now, so that events that came meanwhile count.
-        right = {
-            slot
-            for slot, (_, name, voices) in loads.items()
-            if not self._loading(slot) and self._has_synth(slot, name, voices)
-        }
-        for slot in right:
-            report(loads.pop(slot)[0], Outcome(True, _loaded(slot, self._synth(slot)), unchanged=True))
-        planned = [*setcps, *(b for b, _, _ in loads.values()), *patterns]
-        if not stopped:
-            await asyncio.gather(
-                *(
-                    run(
-                        b,
-                        lambda b=b, s=slot, n=name, v=voices: self._load_synth(
-                            s, n, v, patient=True, may_send=lambda: may_send(b)
-                        ),
-                    )
-                    for slot, (b, name, voices) in loads.items()
-                )
-            )
-        for b in patterns:
-            if stopped:
-                break
-            if may_send(b):
-                await run(b, lambda: self._eval(b))
-        if stopped:
-            for b in planned:
-                if index[id(b)] not in results:
-                    done(b, Outcome(False, stopped, unanswered=True))
-        return [(blocks[i], results[i]) for i in sorted(results)]
-
-    def _synth(self, slot: int) -> dict[str, str]:
-        """What the library says the slot holds."""
-        return next((s for s in self.library.synths if s.get("slot") == str(slot)), {})
-
-    def _has_synth(self, slot: int, name: str, voices: int | None) -> bool:
-        """Whether the slot is known to hold this now. False also if what it holds is unknown."""
-        if not self._knows_synth(slot):
-            return False
-        for s in self.library.synths:
-            if s.get("slot") != str(slot) or not _same_patch(name, s):
-                continue
-            if voices is None or s.get("voices") == str(voices):
-                return True
-        return False
 
     def hush(self) -> asyncio.Task[Outcome]:
         """Stop everything. The request is in the link's queue when this returns: whatever is sent later, by a
@@ -767,7 +504,7 @@ class Session:
             if (number := blocks[i].slot) is not None:  # only patterns have one
                 of_blocks[number] = min(of_blocks.get(number, marker), marker, key=_MOST_URGENT.index)
         states: dict[int, SlotState] = {}
-        for number in range(1, min(self.limits.get("patterns", 0), MOST_SLOTS) + 1):
+        for number in range(1, self.limits.get("patterns", 0) + 1):
             if not self.tracker.has_track(number):
                 states[number] = "unavailable"
             elif number in of_blocks:

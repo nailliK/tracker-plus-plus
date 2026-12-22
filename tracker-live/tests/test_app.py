@@ -460,7 +460,7 @@ async def test_hush_stops_every_note_and_clears_the_markers(desk):
         assert sorted(delays)[len(delays) // 2] < 100, delays
 
 
-async def test_hush_and_mute_do_not_wait_and_hush_drops_what_waits(desk):
+async def test_every_key_is_sent_at_once_and_hush_comes_after_what_was_before_it(desk):
     async with desk(text=GOOD) as d:
         gate, sent = d.hold_replies(), d.count_requests()
         await d.press("ctrl+e")
@@ -472,18 +472,18 @@ async def test_hush_and_mute_do_not_wait_and_hush_drops_what_waits(desk):
         gate.set()
         await d.press("ctrl+t")
         await d.says("d1 unmuted")
-        assert [s[0] for s in sent] == ["eval", "mute", "hush", "mute"]
+        assert [s[0] for s in sent] == ["eval", "eval", "mute", "hush", "mute"]
         assert d.app.session.slots[1].state == "stopped"
 
 
-async def test_a_hush_block_drops_what_waits_too(desk):
+async def test_a_hush_block_comes_after_what_was_evaluated_before_it(desk):
     async with desk(text=GOOD + "\n\nhush", cursor=(0, 0)) as d:
         gate, sent = d.hold_replies(), d.count_requests()
         await d.press("ctrl+e", "ctrl+e", "down", "down", "ctrl+e")
         await d.says("hush ok")
         gate.set()
         await d.press("ctrl+t")
-        assert [s[0] for s in sent] == ["eval", "hush"]
+        assert [s[0] for s in sent] == ["eval", "eval", "hush"]
 
 
 # ---- the connection ----------------------------------------------------------------------------

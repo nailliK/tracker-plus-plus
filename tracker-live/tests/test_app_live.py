@@ -208,7 +208,7 @@ async def test_several_mistakes_are_counted_and_each_is_marked(desk):
         await d.goes_on(1)
 
 
-@pytest.mark.parametrize("text", ["", "-- only a comment\n", "hush"])
+@pytest.mark.parametrize("text", ["", "-- only a comment\n"])
 async def test_nothing_to_evaluate(tmp_path, text):
     async with alone(tmp_path, text=text) as d:
         await d.press("ctrl+a")
@@ -217,7 +217,7 @@ async def test_nothing_to_evaluate(tmp_path, text):
 
 @pytest.mark.parametrize("text, says", [
     ('d1 $ s "bd_01"\n\nwhat is this', "Not connected to a Tracker"),
-    ("what is this", "Not a statement the Tracker understands"),
+    ("what is this", "Not connected to a Tracker"),
 ])  # fmt: skip
 async def test_evaluate_all_that_ends_at_once(tmp_path, text, says):
     """Without a Tracker there is nothing to wait for."""
@@ -237,7 +237,7 @@ async def test_hush_cancels_the_rest(desk):
         await d.says("hush ok")
         synths = d.app.session.library
         await until(lambda: {"4", "5"} <= {s["slot"] for s in synths.synths})
-        await until(lambda: d.app._evaluations._all is None)
+        await until(lambda: not d.app._evaluations.all_under_way)
         await d.pilot.pause()
         assert [s[0] for s in sent] == ["eval", "synth", "synth", "hush"]
         assert d.message == "hush ok"
@@ -274,11 +274,11 @@ async def test_losing_the_tracker_ends_it(desk):
 
 
 async def test_many_mistakes_do_not_hold_up_the_editor(tmp_path):
-    async with alone(tmp_path, text="\n\n".join(f"word {i}" for i in range(300))) as d:
+    async with alone(tmp_path, text="\n\n".join(f"synth word{i}" for i in range(300))) as d:
         refreshed, refresh = [], d.app._refresh_marks
         d.app._refresh_marks = lambda: (refreshed.append(1), refresh())
         await d.press("ctrl+a")
-        await d.says("Not a statement the Tracker understands · 299 more problems")
+        await until(lambda: d.message.endswith(" · 299 more problems"))
         await until(lambda: refreshed)
         await d.pilot.pause()
         assert len(d.area._markers) == 300 and len(refreshed) < 10
@@ -306,25 +306,12 @@ async def test_the_error_of_a_block_evaluated_meanwhile_stays_on_the_line(desk):
         await until(lambda: "'xx'" in d.message)
         error, said = d.message, d.messages()
         await d.goes_on(3)
-        await until(lambda: d.app._evaluations._all is None)
+        await until(lambda: not d.app._evaluations.all_under_way)
         assert d.message == error and set(said) <= {error}
         await d.press("ctrl+a")  # a new press is to be seen, whatever was there
         assert "Evaluating all…" in said
-        await until(lambda: d.app._evaluations._all is None)
+        await until(lambda: not d.app._evaluations.all_under_way)
         assert d.message == error
-
-
-async def test_nothing_is_said_if_newer_blocks_took_every_slot(desk):
-    old, new = 'd1 $ s "bd_01"', 'd1 $ s "sn_01"'
-    async with desk(text=old) as d:
-        gate, said = d.hold_replies(), d.messages()
-        await d.press("ctrl+e", "ctrl+a")
-        d.write(new)
-        await d.press("ctrl+e")
-        gate.set()
-        await d.says("d1 ok")
-        await until(lambda: d.app._evaluations._all is None)
-        assert said == ["Evaluating all…", "d1 ok"]
 
 
 async def test_all_after_a_hush_shows_at_once_that_it_is_waiting(desk):
@@ -346,30 +333,6 @@ async def test_a_long_first_mistake_leaves_room_for_the_count(desk):
 
 
 # ---- a Tracker that does not answer at first ------------------------------------------------------
-
-
-async def test_names_are_offered_although_the_first_lists_got_no_answer(desk):
-    async with desk(text="", connected=False) as d:
-        pid, on_state = d.sim._process.pid, d.app.link._on_state
-
-        def freeze(state, fields):
-            if state == "connected":
-                os.kill(pid, signal.SIGSTOP)
-            on_state(state, fields)
-
-        d.app.link._on_state = freeze
-        if d.app.link._connection:  # it was faster
-            d.app.link._connection.lose("pulled out")
-        d.app.session.library = Library()
-        await until(lambda: "● tracker-sim" in d.header and d.app.link._connection)
-        d.app.link._on_state = on_state
-        await asyncio.sleep(2.4)
-        library = d.app.session.library
-        assert not (library.functions or library.patches or library.instruments)
-        os.kill(pid, signal.SIGCONT)
-        await until(lambda: library.functions and library.patches and library.instruments, 30)
-        await d.press(*"d1 ", "dollar_sign", *" fas")
-        await until(lambda: any("fastGap" in line for line in d.screen()))
 
 
 # ---- what the user does on the Tracker+ --------------------------------------------------------------------
@@ -425,7 +388,7 @@ async def test_live_off_and_on(desk):
         assert d.marker(0) == ""  # nothing is wrong with the block
         d.app._show("")
         await d.press("ctrl+a")
-        await until(lambda: d.app._evaluations._all is None and d.message == LIVE_OFF)
+        await until(lambda: not d.app._evaluations.all_under_way and d.message == LIVE_OFF)
         d.control("live on")
         await until(lambda: "● tracker-sim  0.5 cps" in d.header and d.app.session.status_known)
         await d.press("ctrl+e")
