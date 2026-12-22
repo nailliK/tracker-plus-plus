@@ -6,6 +6,7 @@ No I/O here. Positions and lengths on the wire are UTF-8 bytes.
 
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -19,7 +20,7 @@ HELLO_NUMBERS = ("patterns", "tracks", "synths", "voices", "body", "voicetotal")
 
 _KEY = re.compile(rb"[A-Za-z0-9_]+\Z")
 _EVENT_TYPE = re.compile(rb"[a-z][a-z0-9_]*\Z")
-_DECIMAL = re.compile(r"[0-9]{1,20}(?:\.[0-9]{1,20})?")
+_DECIMAL = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 _STEP = re.compile(r"([0-9]+):([0-9a-fA-F]{8}):([0-9]+)-([0-9]+):([0-9]+):([0-9]+)\Z")
 _HEX = b"0123456789abcdefABCDEF"
 _SIMPLE_ESCAPES = {ord('"'): b'"', ord("\\"): b"\\", ord("n"): b"\n"}
@@ -60,7 +61,10 @@ def number(text: str | None, least: int = 0, most: int = MAX_ID) -> int | None:
 
 def tempo(text: str | None) -> float | None:
     """Cycles per second. None if it can't be one."""
-    return float(text) if text is not None and _DECIMAL.fullmatch(text) else None
+    if text is None or not _DECIMAL.fullmatch(text):
+        return None
+    value = float(text)
+    return value if math.isfinite(value) else None
 
 
 def hello_numbers(hello: dict[str, str]) -> dict[str, int]:
