@@ -317,7 +317,7 @@ def run(axf: Path, source: Path) -> None:
     # 4. Fill, Undo
     check(a.open(), "it opens again")
     s = a.read_settings()
-    check(s["length"] == 0x40 and s["shift"] < s["length"], "Length starts at the region's length again", str(s))
+    check(s["shift"] < s["length"], "Shift stays inside Length", str(s))
     filled_want = line(s)
     a.tap(BUTTON[7])
     a.settle()

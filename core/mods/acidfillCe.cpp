@@ -13,6 +13,9 @@
 //
 // Main loop only: CE's button, jog and pad callbacks, the display's control update and mods::update.
 // Only isOpen() is read from the audio interrupt (Sequencer::handleNoteOn).
+//
+// The region, the writing, finish() and the save guard mirror arpfillCe.cpp's: a fix to one is checked in
+// the other.
 
 #include "acidfill.h"
 
@@ -52,11 +55,6 @@ namespace
 using Pattern = Sequencer::strPattern;
 using CeStep = Sequencer::strPattern::strTrack::strStep;
 
-cPatternEditor& editor()
-{
-    return patternEditor;
-}
-
 // ---- the columns ---------------------------------------------------------------------------------
 
 enum Column : uint8_t
@@ -79,7 +77,7 @@ constexpr int16_t kLabelY = 423;
 constexpr int16_t kLabelH = 55;
 constexpr uint8_t kPads = 48;
 constexpr int8_t kPitchMax = 24;
-constexpr uint8_t kGlideValue = 4; // CE's G on a sample: about 60 ms, a 303's slide. Synths and MIDI take any value
+constexpr uint8_t kGlideValue = 4; // CE's G on a sample: about 60 ms
 constexpr uint32_t kBorderBlue = 0x2F9BFF; // Arp Fill's Pattern page border
 
 // ---- the open state ----------------------------------------------------------------------------------
@@ -100,7 +98,7 @@ struct State
     bool shiftActive;    // the Pitch/Shift column changes Shift
     bool rewritePending;
     bool redrawPending;
-    bool wroteAny;
+    uint8_t carryOutCount; // makeLine's: the carry of the settings shown, once no rewrite is pending
     hControl border;     // the blue line round the screen
     uint16_t savedPlacesCount;
     const uint16_t* savedPlaces[12];
@@ -119,11 +117,6 @@ MT_SDRAM(uint8_t) carryOut[kMaxCarry];
 uint32_t nowMs()
 {
     return Tracker::getInstance()->getPlatform()->getTimer()->millis();
-}
-
-int clampTo(int v, int lo, int hi)
-{
-    return v < lo ? lo : (v > hi ? hi : v);
 }
 
 // ---- the region and the writing ----------------------------------------------------------------------
@@ -146,7 +139,7 @@ uint8_t trackLength(uint8_t track, uint8_t patternLength)
 // longest region's length, 0 if none.
 uint8_t findRegions()
 {
-    cPatternEditor& e = editor();
+    cPatternEditor& e = patternEditor;
     const uint8_t patternLength = sequencer.getPatternLength();
     int firstTrack = e.trackerPattern.actualTrack;
     int lastTrack = firstTrack;
@@ -178,19 +171,19 @@ uint8_t findRegions()
     for (uint8_t t = 0; t < kAllTracks; t++)
     {
         st.regions[t] = Region{ 0, 0, 0 };
-        if (t < firstTrack || t > lastTrack || firstStep < 0)
+        if (t < firstTrack || t > lastTrack)
         {
             continue;
         }
-        const int last = lastStep < trackLength(t, patternLength) - 1 ? lastStep : trackLength(t, patternLength) - 1;
+        const int own = trackLength(t, patternLength);
+        const int last = lastStep < own - 1 ? lastStep : own - 1;
         if (last < firstStep)
         {
             continue;
         }
         Region& r = st.regions[t];
         r.first = static_cast<uint8_t>(firstStep);
-        const int length = last - firstStep + 1;
-        r.length = static_cast<uint8_t>(length > kMaxSteps ? kMaxSteps : length);
+        r.length = static_cast<uint8_t>(last - firstStep + 1);
         r.instrument =
           sequencer.changeInstrumentInSpecificOrder(mtProject.values.lastUsedInstrument, 0, !isSampleTrack(t));
         longest = r.length > longest ? r.length : longest;
@@ -248,8 +241,8 @@ void writeStep(CeStep& to, const CeStep& from, const acidfill::Step& w, uint8_t 
     to.note = out.note;
 }
 
-// False once the sequencer has moved on to another pattern by itself: song mode, or a queued pattern whose
-// file was already loaded when Acid Fill opened, so beforePatternLoad() had nothing to catch.
+// False once the sequencer has moved on to another pattern without a load (song mode, or a queued pattern
+// already in RAM).
 bool onItsPattern()
 {
     return sequencer.getPatternToUI() == st.openedOn && mtProject.values.actualPattern == st.openedNumber;
@@ -257,16 +250,15 @@ bool onItsPattern()
 
 uint16_t scaleMask()
 {
-    const uint8_t scale = projectScale();
+    const uint8_t scale = mtProject.values.padBoardScale;
     return scaleDef[scale <= MAX_SCALE ? scale : 0];
 }
 
-// The line for the settings now, into line[]
+// The line for the settings now, into line[], and its carry into carryOut
 void makeLine()
 {
-    uint8_t count = 0;
-    generate(current(), tables, carryOut, count);
-    steps(tables, current(), projectRoot(), scaleMask(), line);
+    generate(current(), tables, carryOut, st.carryOutCount);
+    steps(tables, current(), mtProject.values.padBoardRootNote, scaleMask(), line);
 }
 
 // Writes into the pattern Acid Fill opened on, wherever it is now. After a swap that's the RAM pattern the
@@ -284,7 +276,6 @@ void writeLine()
             writeStep(pattern->track[t].step[r.first + i], copy.track[t].step[r.first + i], line[i % n], r.instrument);
         }
     }
-    st.wroteAny = true;
 }
 
 void restoreCopy()
@@ -389,21 +380,15 @@ bool setByPad(uint8_t c, uint8_t pad)
 // reproduces what was shown, then a new seed, and Pitch back to 0
 void generateNew()
 {
+    if (st.rewritePending)
+    {
+        makeLine();
+    }
     Settings& s = current();
-    uint8_t count = 0;
-    generate(s, tables, carryOut, count);
-    s.carryCount = count <= kMaxCarry ? count : kMaxCarry;
+    s.carryCount = st.carryOutCount;
     memcpy(s.carry, carryOut, s.carryCount);
     uint32_t x = (static_cast<uint32_t>(s.seed) << 16) ^ nowMs() ^ 0x9E3779B9u;
-    uint16_t seed = s.seed;
-    while (seed == s.seed)
-    {
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        seed = static_cast<uint16_t>(x ^ (x >> 16));
-    }
-    s.seed = seed;
+    s.seed = static_cast<uint16_t>(nextRandom(x) >> 16);
     s.pitch = 0;
 }
 
@@ -413,7 +398,7 @@ const char* valueText(uint8_t c)
     const Settings& s = current();
     switch (c)
     {
-        case colType: return kTypeNames[s.type & 15];
+        case colType: return kTypeNames[s.type];
         case colPitchShift:
             if (st.shiftActive)
             {
@@ -484,37 +469,29 @@ class cAcidFillBorder : public cDisplayControl
     }
 };
 
-hControl listControl(uint8_t i)
-{
-    cPatternEditor& e = editor();
-    const hControl all[5] = { e.param3PopupListControl, e.param1PopupListControl, e.param2PopupListControl,
-                              e.intstrumentsFromPopupListControl, e.intstrumentsToPopupListControl };
-    return all[i];
-}
-
 void hideFillControls()
 {
-    cPatternEditor& e = editor();
-    for (uint8_t i = 0; i < 5; i++)
+    cPatternEditor& e = patternEditor;
+    const hControl all[] = { e.param3PopupListControl,
+                             e.param1PopupListControl,
+                             e.param2PopupListControl,
+                             e.intstrumentsFromPopupListControl,
+                             e.intstrumentsToPopupListControl,
+                             e.val1PopupBar,
+                             e.val2PopupBar,
+                             e.val3PopupBar,
+                             e.valCancelEmptyPopupBar,
+                             e.valFillEmptyPopupBar };
+    for (const hControl c : all)
     {
-        display.setControlHide(listControl(i));
-        display.refreshControl(listControl(i));
+        display.setControlHide(c);
+        display.refreshControl(c);
     }
-    const hControl bars[3] = { e.val1PopupBar, e.val2PopupBar, e.val3PopupBar };
-    for (uint8_t i = 0; i < 3; i++)
-    {
-        display.setControlHide(bars[i]);
-        display.refreshControl(bars[i]);
-    }
-    display.setControlHide(e.valCancelEmptyPopupBar);
-    display.setControlHide(e.valFillEmptyPopupBar);
-    display.refreshControl(e.valCancelEmptyPopupBar);
-    display.refreshControl(e.valFillEmptyPopupBar);
 }
 
 void showPage()
 {
-    cPatternEditor& e = editor();
+    cPatternEditor& e = patternEditor;
     hideFillControls();
     padsBacklight.clearGlobalPads(1, 1, 0); // none lit, as on CE's Fill lists
     for (uint8_t c = 0; c < 8; c++)
@@ -588,8 +565,8 @@ void showPage()
 
 void restoreControls()
 {
-    cPatternEditor& e = editor();
-    for (uint16_t i = 0; i < st.savedPlacesCount && i < 12; i++)
+    cPatternEditor& e = patternEditor;
+    for (uint16_t i = 0; i < st.savedPlacesCount; i++)
     {
         e.frameData.places[i] = st.savedPlaces[i];
     }
@@ -616,13 +593,13 @@ void finish(bool keep, bool restartScreen)
         newFileManager.storePatternUndoRevision();
         writeLine();
     }
-    if (here && (keep || st.wroteAny))
+    if (here)
     {
         newFileManager.setActualPatternStructChanged();
     }
     projectSettingEdited(); // the settings are the project's, Fill or Cancel
 
-    cPatternEditor& e = editor();
+    cPatternEditor& e = patternEditor;
     restoreControls();
     e.fillState = 0;
     e.selectedPlace = -1;
@@ -638,10 +615,6 @@ void finish(bool keep, bool restartScreen)
 
 void buttonPressed(uint8_t button)
 {
-    if (!opened)
-    {
-        return;
-    }
     if (button == colGenerate)
     {
         generateNew();
@@ -659,7 +632,10 @@ void buttonPressed(uint8_t button)
         {
             // one value on, from the last back to the first, as CE's Fill (changeFillDataByActionButton)
             const Range r = rangeOf(button);
-            st.rewritePending = setValue(button, valueOf(button) >= r.hi ? r.lo : valueOf(button) + 1);
+            if (setValue(button, valueOf(button) >= r.hi ? r.lo : valueOf(button) + 1))
+            {
+                st.rewritePending = true;
+            }
         }
     }
     else
@@ -680,7 +656,7 @@ void buttonState(uint8_t button, uint8_t state)
 
 void bindButtons()
 {
-    cPatternEditor& e = editor();
+    cPatternEditor& e = patternEditor;
     e.ip->clearButtonsRange(interfaceButton0, interfaceButton7);
     for (uint8_t i = 0; i < 8; i++)
     {
@@ -718,9 +694,9 @@ void createControl()
 
 void open()
 {
-    cPatternEditor& e = editor();
+    cPatternEditor& e = patternEditor;
     // a step popup's end gives the screen back to CE (cancelPopups), so not while one is up
-    if (opened || e.fillState != 0 || !on(Mod::acidfill) || mtPopups.getStepPopupState() != stepPopupNone)
+    if (opened || e.fillState != 0 || mtPopups.getStepPopupState() != stepPopupNone)
     {
         return;
     }
@@ -740,7 +716,6 @@ void open()
     {
         return;
     }
-    setProjectKey(mtProject.values.padBoardRootNote, mtProject.values.padBoardScale); // as Project Settings has it now
     Settings& s = current();
     s.length = longest; // the region's: shorter tracks of a selection are cut
     if (s.shift >= s.length)
@@ -748,7 +723,6 @@ void open()
         s.shift = static_cast<uint8_t>(s.length - 1);
     }
     opened = true;
-    st.wroteAny = false;
     st.rewritePending = false;
     st.redrawPending = false;
     st.column = colType;
@@ -780,10 +754,6 @@ void redraw()
 
 void jog(int16_t value)
 {
-    if (!opened)
-    {
-        return;
-    }
     if (setValue(st.column, valueOf(st.column) + value))
     {
         st.rewritePending = true;
@@ -793,10 +763,6 @@ void jog(int16_t value)
 
 void arrow(int8_t x, int8_t y)
 {
-    if (!opened)
-    {
-        return;
-    }
     if (x != 0)
     {
         const int to = st.column + x;
@@ -812,10 +778,6 @@ void arrow(int8_t x, int8_t y)
 
 void pad(uint8_t padIndex)
 {
-    if (!opened)
-    {
-        return;
-    }
     if (setByPad(st.column, padIndex))
     {
         st.rewritePending = true;
@@ -836,16 +798,15 @@ void beforePatternLoad()
     }
 }
 
-const void* patternToSave(const void* pattern)
+void* patternToSave(void* pattern)
 {
     return opened && pattern == st.openedOn ? &copy : pattern;
 }
 
-void update(bool lentNow)
+void update()
 {
-    (void)lentNow; // no card work
     // Its pattern gone, or CE's screen no longer Acid Fill's: close as Cancel
-    if (opened && (!onItsPattern() || editor().fillState != 3))
+    if (opened && (!onItsPattern() || patternEditor.fillState != 3))
     {
         finish(false, true);
     }
@@ -857,7 +818,7 @@ void update(bool lentNow)
     {
         st.rewritePending = false;
         writeLine();
-        editor().refreshPattern();
+        patternEditor.refreshPattern();
     }
     if (st.redrawPending)
     {

@@ -38,7 +38,7 @@ struct Settings
     uint8_t type = 15;       // 0-15: how many (step, home note) pairs the line gets
     uint8_t density = 16;    // 1-16: which row of velocity, gate and octave
     uint8_t variations = 0;  // 0-16: substitutions in the notes
-    uint8_t length = 16;     // 1-128
+    uint8_t length = 16;     // 1-128: each open sets it to the region's
     int8_t pitch = 0;        // steps()'s
     uint8_t shift = 0;       // steps()'s
     uint8_t carryCount = 0;  // the note group's leftovers this seed was generated WITH (carry-in)
@@ -52,6 +52,9 @@ struct Tables
     uint8_t gate[kMaxSteps];  // 30, 70, 100 (step 1 only), 127
     int8_t oct[kMaxSteps];    // -2..+2
 };
+
+// xorshift32: the generator's random streams, and Generate's new seed
+uint32_t nextRandom(uint32_t& x);
 
 // One Generate: the Density row of the four tables, s.length steps (only those are written), and the
 // note group's leftovers after it (carryOut has kMaxCarry room) for the next Generate.
@@ -77,13 +80,19 @@ void steps(const Tables& t, const Settings& s, uint8_t root, uint16_t scaleMask,
 
 // ---- the project's settings: in mods.bin under kRecord ------------------------------------------
 
-// The record: seed (u16, low first), Type, Density, Variations, Length, Pitch, Shift, the carry's count, then
-// that many carry values. The size is 9 + carryCount, at most kRecordSize.
-constexpr size_t kRecordSize = 9 + kMaxCarry;
+inline int clampTo(int v, int lo, int hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+// The record: seed (u16, low first), Type, Density, Variations, Pitch, Shift, the carry's count, then that many
+// carry values. The size is kRecordHead + carryCount, at most kRecordSize. Length isn't in it: open() sets it.
+constexpr size_t kRecordHead = 8;
+constexpr size_t kRecordSize = kRecordHead + kMaxCarry;
 size_t encode(const Settings& s, uint8_t* out); // out: kRecordSize bytes. Returns how many are used
 // False, and s left alone, for a short or long record or a carry count over kMaxCarry. Every value is put in
-// its range (Type 0-15, Density 1-16, Variations 0-16, Length 1-128, Pitch -24..24, Shift 0..Length-1, carry
-// values 0-16): the card's data isn't trusted, and generate() and steps() don't clamp.
+// its range (Type 0-15, Density 1-16, Variations 0-16, Pitch -24..24, Shift 0-127, carry values 0-16): the
+// card's data isn't trusted, and decode is the one place generate() and steps() get their ranges from.
 bool decode(const uint8_t* data, size_t length, Settings& s);
 
 // The open project's, in SDRAM as raw bytes (modsSdram.h: Settings has default values, so it can't be an SDRAM
@@ -93,11 +102,6 @@ void init(); // at boot, before any project is loaded
 
 void load(const Store& store); // the project's record into current(): the defaults if it has none or a damaged one
 bool storeIfEdited(Store& store);
-
-// The project's root note and scale, for the fill (it reads them then; they aren't in the record).
-void setProjectKey(uint8_t root, uint8_t scale);
-uint8_t projectRoot();
-uint8_t projectScale();
 
 // ---- the Pattern screen (acidfillCe.cpp) -----------------------------------------------------------------
 
@@ -110,8 +114,8 @@ void arrow(int8_t x, int8_t y); // Left/Right (x), Up/Down (y)
 void pad(uint8_t pad);
 void close();                   // the screen stops or starts again: as Cancel
 void beforePatternLoad();       // another pattern is about to come: as Cancel, and CE's screen again
-const void* patternToSave(const void* current); // a save while open: the pattern as it was, without the preview
-void update(bool lentNow);      // mods::update
+void* patternToSave(void* pattern); // a save while open: the pattern as it was, without the preview
+void update();                  // mods::update
 
 } // namespace acidfill
 } // namespace mods

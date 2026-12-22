@@ -261,7 +261,7 @@ void update()
     arpfill::update(lentNow); // the preview's rewrite; the library waits for the card
 #endif
 #if MT_HAS_ACIDFILL
-    acidfill::update(lentNow); // the preview's rewrite
+    acidfill::update(); // the preview's rewrite
 #endif
 #if MT_HAS_LIVE
     if (live::wantsUpdate())
@@ -517,9 +517,6 @@ void onWorkspaceLoaded()
     // Arp Fill's defaults for a project without its record take the project's key
     arpfill::setProjectKey(mtProject.values.padBoardRootNote, mtProject.values.padBoardScale);
     arpfill::cardChanged();
-#endif
-#if MT_HAS_ACIDFILL
-    acidfill::setProjectKey(mtProject.values.padBoardRootNote, mtProject.values.padBoardScale);
 #endif
 #if MT_HAS_MORESYNTHS
     for (int part = moresynths::load(projectStore, currentProjectFolder(path) == nullptr); part < kSynthParts; part++)

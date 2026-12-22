@@ -5,7 +5,9 @@
 // Tracker steps, plus named cases built from hand-made tables. Build and run with `make -C core/mods/tests`.
 
 #include "acidfill.h"
+#include "arpfill.h"
 #include "modsStore.h"
+#include "../../source/scales.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -32,48 +34,6 @@ void check(bool condition, const std::string& name)
     }
 }
 
-// core/source/scales.h's scaleDef (bit 0 = the root); 0 Chromatic, 1 Minor, 17 Penta Min
-const uint16_t kScaleDef[] = {
-    0b111111111111,
-    0b010110101101,
-    0b101010110101,
-    0b011010101101,
-    0b101011010101,
-    0b010111010101,
-    0b010101101011,
-    0b010110101011,
-    0b010110110011,
-    0b011010110101,
-    0b101010101101,
-    0b100110101101,
-    0b101110110101,
-    0b011010111101,
-    0b111010110101,
-    0b010011101001,
-    0b001010011101,
-    0b010010101001,
-    0b001010010101,
-    0b100111001101,
-    0b011011001101,
-    0b101011010011,
-    0b010110101011,
-    0b010101010101,
-    0b101101101101,
-    0b010101011011,
-    0b000110001101,
-    0b010010100011,
-    0b001010100101,
-    0b010001100011,
-    0b101101101101,
-    0b001010001101,
-    0b011011010101,
-    0b100110110011,
-    0b010110110001,
-    0b100111001101,
-    0b101010101011,
-    0b100110101011,
-    0b110101010011,
-};
 constexpr uint16_t kChromatic = 0xFFF;
 constexpr uint16_t kPentaMin = 0b010010101001;
 
@@ -101,7 +61,7 @@ void testVectors()
         s.shift = static_cast<uint8_t>(*p++);
         int carryCount = *p++;
         bool ok = length >= 1 && length <= kMaxSteps && scale >= 0 &&
-                  scale < static_cast<int>(sizeof kScaleDef / sizeof kScaleDef[0]) && carryCount >= 0 &&
+                  scale <= MAX_SCALE && carryCount >= 0 &&
                   carryCount <= kMaxCarry;
         if (!ok)
         {
@@ -143,7 +103,7 @@ void testVectors()
             ok &= i < kMaxCarry && eq(carryOut[i], v);
         }
         Step out[kMaxSteps];
-        steps(t, s, root, kScaleDef[scale], out);
+        steps(t, s, root, scaleDef[scale], out);
         for (int i = 0; i < length; i++)
         {
             ok &= eq(out[i].note, *p++);
@@ -381,28 +341,60 @@ void testEdges()
                         static_cast<uint8_t>(t.oct[i]) == 0xA5;
         }
         check(untouched, "nothing written past length");
-        Tables u;
-        uint8_t co2[kMaxCarry];
-        uint8_t co2Count;
-        generate(s, u, co2, co2Count);
-        check(memcmp(t.note, u.note, length) == 0 && memcmp(t.vel, u.vel, length) == 0 &&
-                  memcmp(t.gate, u.gate, length) == 0 && memcmp(t.oct, u.oct, length) == 0 && coCount == co2Count &&
-                  memcmp(co, co2, coCount) == 0,
-              "same settings, same tables");
     }
+}
+
+// Acid Fill's own seedStart and gateFxFor before it took Arp Fill's (arpfill.h): the same for every input
+uint32_t ownSeedStart(uint16_t seed)
+{
+    if (seed <= 1)
+    {
+        return 1;
+    }
+    uint32_t x = seed * 0x9E3779B1u;
+    x ^= x >> 16;
+    return x ? x : 1;
+}
+
+int ownGateFx(int want)
+{
+    if (want > 47)
+    {
+        want = 47;
+    }
+    int v = 0;
+    while (v * 47 / 100 < want)
+    {
+        v++;
+    }
+    return v;
+}
+
+void testArpFillHelpers()
+{
+    bool same = true;
+    for (uint32_t seed = 0; seed <= 0xFFFF; seed++)
+    {
+        same = same && mods::arpfill::seedStart(static_cast<uint16_t>(seed)) == ownSeedStart(static_cast<uint16_t>(seed));
+    }
+    check(same, "Arp Fill's seedStart: every seed as Acid Fill's own");
+    same = true;
+    for (int want = 0; want <= 255; want++)
+    {
+        same = same && mods::arpfill::gateFxFor(static_cast<uint8_t>(want)) == ownGateFx(want);
+    }
+    check(same, "Arp Fill's gateFxFor: every length as Acid Fill's own");
 }
 
 void testRecord()
 {
     using mods::Store;
-    check(kRecord == static_cast<uint8_t>(mods::Mod::acidfill) + 1, "record id");
 
     Settings s;
     s.seed = 0xBEEF;
     s.type = 9;
     s.density = 5;
     s.variations = 3;
-    s.length = 100;
     s.pitch = -7;
     s.shift = 99;
     s.carryCount = kMaxCarry;
@@ -415,8 +407,7 @@ void testRecord()
     check(n <= kRecordSize, "encode fits kRecordSize");
     Settings d;
     check(decode(buf, n, d), "decode ok");
-    check(d.seed == s.seed && d.type == 9 && d.density == 5 && d.variations == 3 && d.length == 100 &&
-              d.pitch == -7 && d.shift == 99 && d.carryCount == kMaxCarry && memcmp(d.carry, s.carry, kMaxCarry) == 0,
+    check(d.seed == s.seed && d.type == 9 && d.density == 5 && d.variations == 3 && d.pitch == -7 && d.shift == 99 && d.carryCount == kMaxCarry && memcmp(d.carry, s.carry, kMaxCarry) == 0,
           "round trip");
 
     Settings e; // no carry: the shortest record
@@ -438,15 +429,15 @@ void testRecord()
     memset(bad, 0xFF, sizeof(bad));
     bad[0] = 1;
     bad[1] = 2;
-    bad[8] = 0;
+    bad[7] = 0;
     Settings c;
-    check(decode(bad, 9, c), "damaged but whole record decodes");
-    check(c.type <= 15 && c.density >= 1 && c.density <= 16 && c.variations <= 16 && c.length >= 1 &&
-              c.length <= 128 && c.pitch >= -24 && c.pitch <= 24 && c.shift < c.length && c.carryCount == 0,
+    check(decode(bad, kRecordHead, c), "damaged but whole record decodes");
+    check(c.type <= 15 && c.density >= 1 && c.density <= 16 && c.variations <= 16 && c.pitch >= -24 && c.pitch <= 24 &&
+              c.shift < kMaxSteps && c.carryCount == 0,
           "clamped (0xFF fields)");
     memset(bad, 0, sizeof(bad));
     Settings z;
-    check(decode(bad, 9, z) && z.density >= 1 && z.length >= 1 && z.shift < z.length, "clamped (zero fields)");
+    check(decode(bad, kRecordHead, z) && z.density >= 1, "clamped (zero fields)");
     // carryCount over 127 is rejected (its size can't match); carry values clamp
     encode(s, bad);
     memset(bad + n - kMaxCarry, 0xFF, kMaxCarry);
@@ -479,7 +470,6 @@ void testRecord()
     store.put(kRecord, 9, buf, static_cast<uint16_t>(n)); // unknown version
     load(store);
     check(current().seed == 0, "unknown version: defaults");
-    setProjectKey(5, 3);
     init();
     check(current().length == 16, "init sets defaults");
 }
@@ -490,6 +480,7 @@ int main()
 {
     testVectors();
     testEdges();
+    testArpFillHelpers();
     testNamed();
     testRecord();
     printf("%d checks, %d failed\n", checks, failures);

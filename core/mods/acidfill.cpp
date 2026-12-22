@@ -12,6 +12,7 @@
 #include <cstring>
 #include <new>
 
+#include "arpfill.h"
 #include "modsSdram.h"
 
 namespace mods
@@ -51,6 +52,19 @@ enum Stream : uint8_t
     streamCount
 };
 
+uint32_t below(uint32_t& x, uint32_t n)
+{
+    return nextRandom(x) % n;
+}
+
+// round(a / b), halves up
+uint32_t halfUpDiv(uint32_t a, uint32_t b)
+{
+    return (2 * a + b) / (2 * b);
+}
+
+} // namespace
+
 uint32_t nextRandom(uint32_t& x)
 {
     x ^= x << 13;
@@ -59,37 +73,14 @@ uint32_t nextRandom(uint32_t& x)
     return x;
 }
 
-uint32_t below(uint32_t& x, uint32_t n)
-{
-    return nextRandom(x) % n;
-}
-
-uint32_t seedStart(uint16_t seed)
-{
-    if (seed <= 1)
-    {
-        return 1;
-    }
-    uint32_t x = seed * 0x9E3779B1u;
-    x ^= x >> 16;
-    return x ? x : 1;
-}
-
-uint32_t halfUpDiv(uint32_t a, uint32_t b)
-{
-    return (2 * a + b) / (2 * b);
-}
-
-} // namespace
-
 void generate(const Settings& s, Tables& out, uint8_t* carryOut, uint8_t& carryOutCount)
 {
     const uint8_t length = s.length;
     const uint8_t size = length > 16 ? length : 16;
-    const uint8_t density = s.density >= 1 && s.density <= kRows ? s.density : kRows;
+    const uint8_t density = s.density;
 
     uint32_t rnd[streamCount];
-    const uint32_t base = seedStart(s.seed);
+    const uint32_t base = arpfill::seedStart(s.seed);
     for (uint8_t k = 0; k < streamCount; k++)
     {
         const uint32_t x = base + k * 0x9E3779B1u;
@@ -113,8 +104,7 @@ void generate(const Settings& s, Tables& out, uint8_t* carryOut, uint8_t& carryO
         }
     };
     const uint32_t pairs = length <= 16 ? s.type : halfUpDiv(s.type * length, 16);
-    const uint8_t carryCount = s.carryCount <= kMaxCarry ? s.carryCount : kMaxCarry;
-    for (uint8_t i = 0; i < carryCount; i++)
+    for (uint8_t i = 0; i < s.carryCount; i++)
     {
         push(s.carry[i]);
     }
@@ -161,7 +151,6 @@ void generate(const Settings& s, Tables& out, uint8_t* carryOut, uint8_t& carryO
     {
         const uint32_t t1 = 5 + (r - 1) * 85u / 15;
         const uint32_t t2 = 10 + (r - 1) * 70u / 15;
-        uint8_t row0 = 0;
         for (uint8_t i = 0; i < size; i++)
         {
             const uint32_t a = below(rnd[streamVelocity], 100) < t2;
@@ -171,6 +160,7 @@ void generate(const Settings& s, Tables& out, uint8_t* carryOut, uint8_t& carryO
                 out.vel[i] = kVelBySum[a + b];
             }
         }
+        uint8_t row0;
         if (r < kRows && below(rnd[streamVelocity], 10) > 7)
         {
             row0 = 0;
@@ -249,48 +239,33 @@ int floorDiv(int a, int b)
     return q;
 }
 
-// round(a / b), halves up, a >= 0, b > 0
-int halfUpDiv(int a, int b)
+// The scale's notes as semitones above the root; returns how many
+int scaleNotes(uint16_t mask, uint8_t* notes)
 {
-    return (2 * a + b) / (2 * b);
-}
-
-int noteFor(int value, int octave, int root, uint16_t mask, int pitch)
-{
-    uint8_t scaleNotes[12];
     int n = 0;
     for (int i = 0; i < 12; i++)
     {
         if (mask >> i & 1)
         {
-            scaleNotes[n++] = static_cast<uint8_t>(i);
+            notes[n++] = static_cast<uint8_t>(i);
         }
     }
-    if (n == 0)
-    {
-        scaleNotes[n++] = 0; // an empty scale: the root only
-    }
-    int degree = value <= 12 ? halfUpDiv(value * n, 12) : n + value - 12;
+    return n;
+}
+
+int noteFor(int value, int octave, int root, const uint8_t* notes, int n, int pitch)
+{
+    int degree = value <= 12 ? static_cast<int>(halfUpDiv(value * n, 12)) : n + value - 12;
     degree += pitch;
     const int octs = floorDiv(degree, n);
-    const int note = kBaseNote + root % 12 + 12 * octs + scaleNotes[degree - octs * n] + 12 * octave;
+    const int note = kBaseNote + root % 12 + 12 * octs + notes[degree - octs * n] + 12 * octave;
     return note < 0 ? 0 : (note > kNoteMax ? kNoteMax : note);
 }
 
-// CE's Gate Length FX: a note ends v * 47 / 100 micro-steps after it starts. TimeSting plays (g + 5) / 127 of a step.
-int gateFxFor(int g)
+// TimeSting plays a note (g + 5) / 127 of a step
+uint8_t gateFxFor(int g)
 {
-    int want = halfUpDiv((g + 5) * kMicro, 127);
-    if (want > kMicro - 1)
-    {
-        want = kMicro - 1;
-    }
-    int v = 0;
-    while (v * 47 / 100 < want)
-    {
-        v++;
-    }
-    return v;
+    return arpfill::gateFxFor(static_cast<uint8_t>(halfUpDiv((g + 5) * kMicro, 127)));
 }
 
 } // namespace
@@ -298,10 +273,8 @@ int gateFxFor(int g)
 void steps(const Tables& t, const Settings& s, uint8_t root, uint16_t scaleMask, Step* out)
 {
     const int n = s.length;
-    if (n < 1 || n > kMaxSteps)
-    {
-        return;
-    }
+    uint8_t notes[12];
+    const int scaleCount = scaleNotes(scaleMask, notes);
     const int shift = s.shift % n;
     bool sounding = false; // a note (or a tie) is still sounding, unended
     int heldNote = -1;
@@ -330,7 +303,7 @@ void steps(const Tables& t, const Settings& s, uint8_t root, uint16_t scaleMask,
                 }
                 continue;
             }
-            const int note = noteFor(t.note[src], t.oct[src], root, scaleMask, s.pitch);
+            const int note = noteFor(t.note[src], t.oct[src], root, notes, scaleCount, s.pitch);
             const bool from127 = sounding && heldGate == 127 && heldNote >= 0;
             rests = 0;
             if (from127 && note == heldNote)
@@ -365,14 +338,6 @@ void steps(const Tables& t, const Settings& s, uint8_t root, uint16_t scaleMask,
 
 namespace
 {
-uint8_t keyRoot = 0;
-uint8_t keyScale = 0;
-
-template <typename T> T clampTo(int v, int lo, int hi)
-{
-    return static_cast<T>(v < lo ? lo : (v > hi ? hi : v));
-}
-
 Settings readSettings(const Store& store)
 {
     uint16_t length = 0;
@@ -387,52 +352,40 @@ Settings readSettings(const Store& store)
 }
 } // namespace
 
-void setProjectKey(uint8_t root, uint8_t scale)
-{
-    keyRoot = root % 12;
-    keyScale = scale;
-}
-
-uint8_t projectRoot() { return keyRoot; }
-uint8_t projectScale() { return keyScale; }
-
 size_t encode(const Settings& s, uint8_t* out)
 {
-    const uint8_t count = s.carryCount <= kMaxCarry ? s.carryCount : kMaxCarry;
     out[0] = static_cast<uint8_t>(s.seed & 0xFF);
     out[1] = static_cast<uint8_t>(s.seed >> 8);
     out[2] = s.type;
     out[3] = s.density;
     out[4] = s.variations;
-    out[5] = s.length;
-    out[6] = static_cast<uint8_t>(s.pitch);
-    out[7] = s.shift;
-    out[8] = count;
-    for (uint8_t i = 0; i < count; i++)
+    out[5] = static_cast<uint8_t>(s.pitch);
+    out[6] = s.shift;
+    out[7] = s.carryCount;
+    for (uint8_t i = 0; i < s.carryCount; i++)
     {
-        out[9 + i] = s.carry[i];
+        out[kRecordHead + i] = s.carry[i];
     }
-    return 9u + count;
+    return kRecordHead + s.carryCount;
 }
 
 bool decode(const uint8_t* data, size_t length, Settings& s)
 {
-    if (data == nullptr || length < 9 || data[8] > kMaxCarry || length != 9u + data[8])
+    if (data == nullptr || length < kRecordHead || data[7] > kMaxCarry || length != kRecordHead + data[7])
     {
         return false;
     }
     Settings d;
     d.seed = static_cast<uint16_t>(data[0] | (data[1] << 8));
-    d.type = clampTo<uint8_t>(data[2], 0, 15);
-    d.density = clampTo<uint8_t>(data[3], 1, 16);
-    d.variations = clampTo<uint8_t>(data[4], 0, 16);
-    d.length = clampTo<uint8_t>(data[5], 1, kMaxSteps);
-    d.pitch = clampTo<int8_t>(static_cast<int8_t>(data[6]), -24, 24);
-    d.shift = clampTo<uint8_t>(data[7], 0, d.length - 1);
-    d.carryCount = data[8];
+    d.type = static_cast<uint8_t>(clampTo(data[2], 0, 15));
+    d.density = static_cast<uint8_t>(clampTo(data[3], 1, 16));
+    d.variations = static_cast<uint8_t>(clampTo(data[4], 0, 16));
+    d.pitch = static_cast<int8_t>(clampTo(static_cast<int8_t>(data[5]), -24, 24));
+    d.shift = static_cast<uint8_t>(clampTo(data[6], 0, kMaxSteps - 1));
+    d.carryCount = data[7];
     for (uint8_t i = 0; i < d.carryCount; i++)
     {
-        d.carry[i] = clampTo<uint8_t>(data[9 + i], 0, 16);
+        d.carry[i] = static_cast<uint8_t>(clampTo(data[kRecordHead + i], 0, 16));
     }
     s = d;
     return true;
@@ -441,7 +394,6 @@ bool decode(const uint8_t* data, size_t length, Settings& s)
 void init()
 {
     new (settingsBytes) Settings;
-    keyScale = 1; // not an initializer: .data would grow
 }
 
 void load(const Store& store)
