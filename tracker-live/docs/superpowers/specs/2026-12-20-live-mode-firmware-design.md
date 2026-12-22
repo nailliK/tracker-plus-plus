@@ -30,8 +30,8 @@ crackles or loses the project because of Live mode; and the user can tweak any i
 ## Non-goals
 
 - **No loading of synths or patches from code.** Live mode plays what the project has; the user sets synths
-  up on the Tracker. (User, 2026-12-20.)
-- No external MIDI clock, no MIDI notes in or out. The user doesn't use MIDI.
+  up on the Tracker. (Claude's call; recorded as the user's without their words. Open: 2026-12-22.)
+- No external MIDI clock, no MIDI notes in or out. The user said "It's not likely that I'll be using MIDI at all" (2026-12-19); external clock was built anyway (Task 17).
 - No more than one sound at a time per sample track, and no samples on MIDI tracks (the Tracker can't).
 - No editing on the Tracker, and no controls on its pads or buttons for Live mode beyond the on/off switch.
 - Not the "render N cycles to a Tracker project" feature. That is a later design.
@@ -44,7 +44,9 @@ crackles or loses the project because of Live mode; and the user can tweak any i
 - Saving the project writes anything Live mode did that the user didn't do by hand.
 - Live mode makes the firmware worse for other mods or for normal use while it is off.
 
-## Decided with the user
+## Decided during the design
+
+The user's own words for these weren't recorded, so they are Claude's reading of the design talk, not quotes.
 
 - Built into mtplus, not a separate firmware; the engine runs on the Tracker. (Mac-computed notes was the
   alternative; see Approaches.)
@@ -57,7 +59,7 @@ crackles or loses the project because of Live mode; and the user can tweak any i
   developer console.
 - Up to 2 MB is taken from sample memory (`SAMPLE_MEMORY_SIZE`), as much as the engine measures on ARM.
   mtplus's CLAUDE.md asks for the user's OK for that; it was given on 2026-12-20.
-- Synth voices are the user's to manage: Live mode adds no limits on them. (User, 2026-12-20.)
+- Synth voices are the user's to manage: Live mode adds no limits on them. (From the user's "on tracker+ you can still play synths on midi tracks, and play more than 8 notes simultaneously", 2026-12-19.)
 - Licence: the user grants the same additional permission for their tracker-live code that Tracker Cycles
   grants for its engine, so it can be linked with Polyend's CE code (see Licence).
 
