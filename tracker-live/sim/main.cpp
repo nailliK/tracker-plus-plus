@@ -294,9 +294,6 @@ private:
                 server_.liveChanged(false);
             }
         } else if (what == "overload" && n.empty()) {
-            const int64_t us = nowUs();
-            if (us < overloadUs_) return true;
-            overloadUs_ = us + 1000000;  // as often as the firmware tells it
             server_.warn("overload", -1, "the Tracker silenced its synths for a moment: they took too long");
         } else if (what == "usb-reset" && n.empty()) {
             server_.bye();
@@ -444,7 +441,6 @@ private:
     bool turned_ = false;       // Play or Stop since the last block
     std::string offLine_;       // with the mod off: the start of a request
     int offBody_ = 0;           // and what is left of its body
-    int64_t overloadUs_ = 0;    // when the next warning may come
     std::string controls_;      // the start of a line on standard input
     int64_t unplugUs_ = -1;     // when the cable is pulled, to be plugged in kReplugUs later
     ProjectHost host_;

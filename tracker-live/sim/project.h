@@ -10,6 +10,8 @@
 
 namespace tl {
 
+constexpr float kCeDefaultTempo = 130.0f;  // CE's DEFAULT_TEMPO (core/source/mtStructs.h): a new project's tempo
+
 struct Project {
     struct Instrument {
         tc::InstrKind kind;
@@ -64,7 +66,7 @@ public:
 
     // Its user changes these. A synth with 0 voices is off.
     bool live = true;
-    float bpm = 120;
+    float bpm = kCeDefaultTempo;
     void setVoices(int slot, int voices);
     void setSample(int i, const std::string& file) { project_.instruments[(size_t)i].file = file; }
     bool liveOn() const override { return live; }

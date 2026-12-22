@@ -16,7 +16,9 @@ from my_settings import SETTINGS
 from tracker_live.complete import ARP_MODES
 from tracker_live.protocol import encode_request, parse_line
 
-CYCLE_MS = 2000  # at the sequencer's 120 bpm
+# The sequencer starts at CE's new project's tempo (core/source/mtStructs.h).
+BPM = float(re.search(r"DEFAULT_TEMPO = ([0-9.]+)f;", (Path(__file__).parents[2] / "core/source/mtStructs.h").read_text())[1])
+CYCLE_MS = 240000 / BPM
 # The simulator's own times are whole milliseconds, so a wait can end up to 1 ms early.
 SYNTHS, MOST = len(SETTINGS.synths), SETTINGS.voices_per_synth  # my-settings.h's synth slots, and voices of one
 
@@ -189,9 +191,9 @@ def test_lit_steps_in_time(sim):
     assert len(steps) >= 6
     print(f"lit: {max(arrived - step.at for arrived, step in steps):.1f} ms after the note at most")
     for arrived, step in steps:
-        # it plays out: lit for its event, a quarter of a cycle at 0.5 cps (Tidal's delta), rounded up to blocks
+        # it plays out: lit for its event, a quarter of a cycle (Tidal's delta), rounded up to blocks
         assert (step.slot, f"{step.hash:08x}", text[step.start : step.end]) == (1, fnv(text), "bd_01")
-        assert 500 <= step.dur <= 503, step.dur
+        assert CYCLE_MS / 4 <= step.dur <= CYCLE_MS / 4 + 3, step.dur
         nearest = min(notes, key=lambda ms: abs(ms - step.at))
         assert abs(nearest - step.at) <= 10 and abs(arrived - nearest) <= 100
 
@@ -300,7 +302,8 @@ def test_synth_notes_in_the_log(sim):
     c.eval('d3 $ n "4" # s "syn1" # legato 0.5')
     ms, slot, rest = wait_for(s.notes, 10)[0]
     first = SETTINGS.synths[0][0].lower()
-    assert slot == "d3" and re.fullmatch(rf"synth 1 track=3 {first} note=\d+ vel=50 dur=(99\d|100\d)", rest), rest
+    m = re.fullmatch(rf"synth 1 track=3 {first} note=\d+ vel=50 dur=(\d+)", rest)
+    assert slot == "d3" and m and abs(int(m[1]) - CYCLE_MS / 2) <= 6, rest  # half a cycle
 
 
 def synth_notes(sim, pattern, cycles=2):
@@ -598,7 +601,7 @@ def test_hello_has_my_settings(sim):
     c.eval(f'd1 $ n "0" # s "syn{SYNTHS + 1}"')
     assert c.wait_event("warn", code="name")
     end, _ = c.ask("status")
-    assert (end.fields["cps"], end.fields["play"]) == ("0.5", "1")  # it plays from the start
+    assert (float(end.fields["cps"]), end.fields["play"]) == (pytest.approx(BPM / 240, abs=1e-6), "1")  # it plays from the start
 
 
 @pytest.mark.xdist_group("time")
@@ -610,9 +613,9 @@ def test_waits_for_play_and_keeps_time(sim):
     time.sleep(0.5)
     assert s.notes() == [] and c.ask("status")[1][0].fields["state"] == "queued"
     s.control("play")
-    notes = wait_for(lambda: len(n := s.notes()) >= 8 and n)  # 120 bpm: a beat is 500 ms
+    notes = wait_for(lambda: len(n := s.notes()) >= 8 and n)  # a beat apart
     assert all(slot == "d2" and rest.startswith("sample 2 bd_01 ") for _, slot, rest in notes)
-    assert all(abs(ms - notes[0][0] - i * 500) <= 3 for i, (ms, _, _) in enumerate(notes))
+    assert all(abs(ms - notes[0][0] - i * CYCLE_MS / 4) <= 3 for i, (ms, _, _) in enumerate(notes))
 
 
 def test_transport(sim):
@@ -635,11 +638,11 @@ def test_play_from_a_step(sim):
     s.control("stop")
     c.wait_event("transport", play="0")
     count = len(s.notes())
-    s.control("play 4")  # 12 steps to the bar line: 1.5 s
+    s.control("play 4")  # 12 steps to the bar line
     c.wait_event("transport", play="1")
     started = int(c.ask("status")[0].fields["now"])
     ms = wait_for(lambda: s.notes()[count:])[0][0]
-    assert 1400 <= ms - started <= 1510
+    assert CYCLE_MS * 12 / 16 - 100 <= ms - started <= CYCLE_MS * 12 / 16 + 10
 
 
 def test_tempo(sim):
@@ -733,10 +736,10 @@ def test_sample_replaced(sim):
 def test_overload(sim):
     s, c, _ = greeted(sim)
     s.control("overload")
-    s.control("overload")  # at most one a second
+    s.control("overload")  # each one is said, as the firmware says it
     assert "silenced its synths" in c.wait_event("warn", code="overload").fields["msg"]
     c.read_for(0.2)
-    assert len(c.events("warn")) == 1
+    assert len(c.events("warn")) == 2
 
 
 @pytest.mark.xdist_group("time")
