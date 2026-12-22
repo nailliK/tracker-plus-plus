@@ -10,7 +10,6 @@ from textual import events
 from textual.widget import Widget
 
 
-
 async def run_bindings(widget: Widget, event: events.Key) -> bool:
     """Run what this key is bound to in the widget, within the key press. Whether there is something."""
     for binding in widget._bindings.key_to_bindings.get(event.key, []):

@@ -13,7 +13,7 @@ from tracker_live.complete import ARP_MODES
 from tracker_live.document import last_patterns, split_blocks
 from tracker_live.session import LIVE_OFF, PROJECT_SYNTHS
 from tracker_live.ui.screens import HELP
-from tracker_live.ui.slot_line import NOTHING, STATES, UNAVAILABLE, UNKNOWN
+from tracker_live.ui.slot_line import NOTHING, STATES, UNKNOWN
 
 README = (ROOT / "README.md").read_text()
 FENCED = re.findall(r"^```(\w*)\n(.*?)^```$", README, re.M | re.S)
@@ -169,7 +169,7 @@ def test_the_keys_are_those_of_the_help():
 
 def test_the_signs():
     table = {sign.strip("`"): (marker.strip("`"), colour) for sign, marker, colour, _ in rows("What the screen tells you")}
-    looks = [*STATES.values(), NOTHING, UNAVAILABLE]
+    looks = [*STATES.values(), NOTHING]
     assert table == {x.sign: (x.marker, "none" if x.colour == "default" else x.colour) for x in looks}
     assert f"`{UNKNOWN}`" in README
 

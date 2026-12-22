@@ -95,9 +95,9 @@ its block is out of sight or deleted.
 | `■` | `muted` | none | it goes on silently; `^T` brings it back |
 | `!` | `error` | red | it was refused, or failed; an older version may play on |
 | `·` | | none | there is nothing in this slot |
-| `×` | | none | the project on the Tracker+ has no track for this slot |
 
-In a narrow window, slots with nothing in them or without a track are left out, and `…` at the end of the line means that more didn't fit.
+Slots that the project on the Tracker+ has no track for are left out. In a narrow window, so are slots with nothing in
+them, and `…` at the end of the line means that more didn't fit.
 `Slots: unknown` means that no Tracker is connected, that it hasn't answered yet, or that Live mode is off on it. In a window of less than 8 lines the
 line is hidden.
 
@@ -212,7 +212,7 @@ The Tracker+ plays your patterns with its own project:
 
 - **Play and Stop are on the Tracker.** While it is stopped you can evaluate as always: patterns wait for Play and are
   shown as `… queued`.
-- **`d1` plays on track 1, `d2` on track 2** and so on. A slot without a track is shown as `×`.
+- **`d1` plays on track 1, `d2` on track 2** and so on. A slot without a track isn't on the line of slots.
 - **The synths are the project's.** A `synth` line is refused with `Live mode plays the project's synths; set them up on the Tracker.`
 
 When the Tracker changes its USB mode, the editor lets go of the port and connects again when it is back.

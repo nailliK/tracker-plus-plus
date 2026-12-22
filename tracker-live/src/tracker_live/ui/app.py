@@ -190,7 +190,7 @@ class TrackerLiveApp(App):
         self._play_errors: dict[int, tuple[str, int]] = {}  # the last one seen of each slot
         self._faults = FaultLog(
             state_dir / "errors.log",
-            # In a callback of its own: it can come in the middle of anything.
+            # Shown from a callback of its own, as a fault can be logged in the middle of any handler.
             lambda message: self.call_later(self._show, message, True),
         )
 
@@ -216,7 +216,7 @@ class TrackerLiveApp(App):
     async def on_unmount(self) -> None:
         """Nothing is sent: the Tracker plays on. Each step happens, whatever the others raise."""
         try:
-            self.filing.keep_text()  # does nothing if it was saved or given up
+            self.filing.keep_text()  # does nothing if the document was closed already
         finally:
             try:
                 await self.link.stop()

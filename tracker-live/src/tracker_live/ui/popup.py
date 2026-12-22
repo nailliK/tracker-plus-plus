@@ -24,6 +24,7 @@ from textual.widgets.text_area import Edit, EditResult, Location, Selection
 
 from tracker_live.complete import Candidate, Context, candidates, context_at, name_end
 from tracker_live.session import Library
+from tracker_live.ui.cells import cut
 from tracker_live.ui.code_area import CodeArea
 
 POPUP_ROWS = 8
@@ -32,7 +33,7 @@ POPUP_WIDTH = 60
 
 def _cell(text: str, width: int) -> str:
     """Exactly this wide."""
-    return set_cell_size(text, width) if cell_len(text) <= width else set_cell_size(text, width - 1) + "…"
+    return set_cell_size(cut(text, width), width)
 
 
 class Names(Widget, can_focus=False):
@@ -46,7 +47,6 @@ class Names(Widget, can_focus=False):
     def __init__(self) -> None:
         super().__init__()
         self.rows: list[Candidate] = []
-        self.lost = False  # the chosen name went away, and nobody has shown yet to have seen that
         self._chosen = 0
         self._top = 0
         self._name_width = 0
@@ -57,7 +57,6 @@ class Names(Widget, can_focus=False):
 
     def fill(self, rows: list[Candidate]) -> None:
         """Show what was asked for, with the first one chosen."""
-        self.lost = False
         self._set(rows, 0)
 
     def update_rows(self, rows: list[Candidate]) -> None:
@@ -66,16 +65,7 @@ class Names(Widget, can_focus=False):
         place = rows.index(before) if before in rows else None
         if place is None and before:  # its detail can be another one
             place = next((i for i, row in enumerate(rows) if row.text == before.text), None)
-        if place is None:
-            self.lost = True
         self._set(rows, place or 0)
-
-    def take(self) -> Candidate | None:
-        """The chosen one, to be inserted. None if it is `lost`, but only once."""
-        if self.lost:
-            self.lost = False
-            return None
-        return self.chosen
 
     def _set(self, rows: list[Candidate], chosen: int) -> None:
         self.rows, self._chosen = rows, chosen
@@ -178,9 +168,6 @@ class CompletingArea(CodeArea):
                     self._escaped = self._start
                     self.close_popup()
                     return True
-        elif key == "tab" and self.popup.lost:  # with the last of the names
-            self.popup.lost = False
-            return True
         elif key == "tab":
             self._replace_via_keyboard("  ", *self.selection)
             return True
@@ -229,17 +216,17 @@ class CompletingArea(CodeArea):
             self._editing = False
         self._cursor_moved()
 
-    def _set_document(self, text: str, language: str | None) -> None:
+    def load_text(self, text: str) -> None:
         self.close_popup()
         self._escaped = None
-        super()._set_document(text, language)
+        super().load_text(text)
 
     def watch_selection(self) -> None:
         if not self._editing:
             self._cursor_moved()
 
     def _cursor_moved(self) -> None:
-        if self._word or self._escaped is not None or self.popup.lost:
+        if self._word or self._escaped is not None:
             self._follow(opens=False)
 
     def on_blur(self) -> None:
@@ -250,7 +237,6 @@ class CompletingArea(CodeArea):
         self.close_popup()
 
     def close_popup(self) -> None:
-        self.popup.lost = False
         if self._word:
             self._word = None
             self.popup.hide()
@@ -305,7 +291,7 @@ class CompletingArea(CodeArea):
     def _accept(self) -> None:
         """Put the chosen name in place of the word, as one step for undo."""
         self.library_changed()
-        word, name = self._word, self.popup.take()
+        word, name = self._word, self.popup.chosen
         if not word or not name:
             return
         self.close_popup()
@@ -322,7 +308,6 @@ class CompletingArea(CodeArea):
             self._put_popup()
         else:
             self.close_popup()
-            self.popup.lost = True
 
     def insert_name(self, name: str, selection: Selection) -> None:
         """In place of what was selected, as one step for undo."""

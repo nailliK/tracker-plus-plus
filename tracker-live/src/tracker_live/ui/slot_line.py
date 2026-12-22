@@ -28,22 +28,22 @@ STATES: dict[Marker, Look] = {
     "error": Look("!", "error", "red"),
 }
 NOTHING = Look("·", "", "default")
-UNAVAILABLE = Look("×", "", "default")  # the Tracker's project has no such track
 SIGNS_EXPLAINED = "  ".join([*(f"{look.sign} {name}" for name, look in STATES.items()), f"{NOTHING.sign} nothing"])
 
 UNKNOWN = "Slots: unknown"
 MORE = "…"
 # If there is little room.
-LAST_TO_GO: list[SlotState] = ["error", "playing", "edited", "queued", "muted", None, "unavailable"]
+LAST_TO_GO: list[SlotState] = ["error", "playing", "edited", "queued", "muted", None]
 
 LEAST_HEIGHT = 8  # of the window; in a lower one the text needs the line
 
 
 def slot_line(states: Mapping[int, SlotState], width: int) -> Text:
-    """`states`: of the slots that are known, in order.
+    """`states`: of the slots that are known, in order. Those that the project has no track for are left out.
 
     If they don't fit, those with nothing in them go. If that isn't enough, the line ends with `MORE`.
     """
+    states = {number: state for number, state in states.items() if state != "unavailable"}
     if not states:
         return Text(set_cell_size(UNKNOWN, min(width, len(UNKNOWN))))
     busy = [number for number, state in states.items() if state in STATES]
@@ -59,15 +59,9 @@ def slot_line(states: Mapping[int, SlotState], width: int) -> Text:
     return Text(MORE if width > 0 else "")
 
 
-def _look(state: SlotState) -> Look:
-    if state == "unavailable":
-        return UNAVAILABLE
-    return STATES[state] if state else NOTHING
-
-
 def _line_of(states: Mapping[int, SlotState], numbers: Iterable[int]) -> Text:
     """Every character of it is one cell wide."""
-    looks = ((number, _look(states[number])) for number in numbers)
+    looks = ((number, STATES.get(states[number], NOTHING)) for number in numbers)
     return Text(" ", no_wrap=True).join(Text(f"{number}{look.sign}", look.colour) for number, look in looks)
 
 

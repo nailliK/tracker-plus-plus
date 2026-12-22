@@ -319,9 +319,7 @@ async def test_the_library_changes_while_it_is_open(d):
     assert chosen(d) == "bd_02"
     ours = d.app.session.library
     ours.instruments = [{"name": "bell"}]  # the screen doesn't know yet
-    await d.press("tab")
-    assert d.area.text == 'd1 $ s "b' and names(d) == ["bell"]  # nobody has seen that name
-    await d.press("tab")
+    await d.press("tab")  # what the library has now
     assert d.area.text == 'd1 $ s "bell'
     await d.press(*'" # s "b')
     assert popup(d)
@@ -361,7 +359,7 @@ async def test_a_choice_survives_a_load_by_the_tracker(desk):
 
 @pytest.mark.parametrize("told", [True, False])
 @pytest.mark.parametrize("now", [("bell", "bongo"), ("kick",), ("b",)])
-async def test_tab_right_behind_a_change_never_inserts_a_name_not_seen(d, told, now):
+async def test_tab_right_behind_a_change_takes_what_is_there_now(d, told, now):
     await d.press(*'d1 $ s "b', "down")
     assert chosen(d) == "bd_02"
     if told:
@@ -372,8 +370,6 @@ async def test_tab_right_behind_a_change_never_inserts_a_name_not_seen(d, told, 
         d.app._on_session_change()  # drawn later than the key comes
     burst(d, "tab")
     await d.pilot.pause()
-    assert d.area.text == 'd1 $ s "b'
-    await d.press("tab")  # has been seen now
     assert d.area.text == 'd1 $ s "' + ("bell" if len(now) == 2 else "b  ")
 
 
@@ -578,32 +574,24 @@ async def test_the_library_changes_while_browsing(d):
     await d.press("b", "down")
     give(d, library("bass", "bd_02"))
     await until(lambda: listed(d) == ["bass", "bd_02"])
-    d.app.session.library.instruments = [{"name": "bell"}]
-    await d.press("enter")
-    await until(lambda: listed(d) == ["bell"])  # nobody has seen that name
     give(d, Library())
     await until(lambda: listed(d) == [])
-    await d.press("enter")
+    await d.press("enter")  # there is nothing to take
+    assert len(d.app.screen_stack) == 2
     give(d, library())
     await until(lambda: listed(d) == ["bd_01", "bd_02"])
-    await d.press("enter")  # it was not there before
-    assert len(d.app.screen_stack) == 2
     await d.press("enter")
     await closed(d)
     assert d.area.text == "bd_01"
 
 
-async def test_enter_right_behind_a_change_never_inserts_a_name_not_seen(d):
+async def test_enter_right_behind_a_change_takes_what_is_there_now(d):
     await browse(d)
     await d.press("b", "down")
-    give(d, library("bell", "bongo"))
-    burst(d, "enter")
-    await until(lambda: listed(d) == ["bell", "bongo"])
-    await d.pilot.pause()
-    assert len(d.app.screen_stack) == 2 and d.area.text == ""
-    await d.press("down", "enter")
+    d.app.session.library.instruments = [{"name": "bell"}, {"name": "bongo"}]  # the screen doesn't know yet
+    await d.press("enter")
     await closed(d)
-    assert d.area.text == "bongo"
+    assert d.area.text == "bell"
 
 
 async def test_two_rows_with_one_name(d):

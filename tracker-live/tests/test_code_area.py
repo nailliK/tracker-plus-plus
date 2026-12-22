@@ -13,7 +13,6 @@ from tracker_live.ui.code_area import (
     FLASH_ERROR_STYLE,
     FLASH_OK_STYLE,
     LIT_STYLE,
-    MARKER_GAP,
     SELECTION_STYLE,
     CodeArea,
 )
@@ -176,7 +175,7 @@ async def test_marker_is_right_aligned_and_hidden_when_it_would_cover_code():
 
 async def test_offsets_round_trip_across_lines_and_emoji():
     app = Host()
-    async with app.run_test(size=(60, 10)) as pilot:
+    async with app.run_test(size=(60, 10)):
         area = app.query_one(CodeArea)
         area.text = "a🎹b\ncd"
         assert area.offset_to_location(4) == (1, 0)
@@ -212,7 +211,7 @@ async def test_offsets_follow_every_kind_of_change():
 @pytest.mark.xdist_group("time")
 async def test_drawing_a_line_takes_no_longer_in_a_long_text():
     app = Host()
-    async with app.run_test(size=(60, 10)) as pilot:
+    async with app.run_test(size=(60, 10)):
         area = app.query_one(CodeArea)
 
         def fastest(lines):
@@ -460,7 +459,7 @@ async def test_markers_are_whole_with_and_without_a_scrollbar(width):
         await seen(False)
         area.load_text(many)
         await seen(True)
-        fits = area.scrollable_content_region.width - len(texts[0]) - MARKER_GAP
+        fits = area.scrollable_content_region.width - len(texts[0]) - 2  # cells between the code and its marker
         area.replace("x" * fits, (0, 0), (0, 1))
         await seen(True)
         area.replace("xx", (0, 0), (0, 1))  # no room: no marker, rather than a part of one

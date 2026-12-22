@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -102,13 +101,13 @@ class BrowserScreen(Over):
     def _matching(self) -> list[Candidate]:
         typed = "_".join(self._typed.lower().split())  # as the Tracker makes names
         if self._only_patches:
-            return candidates(Context("patch", typed, 0), self._library, sys.maxsize)
+            return candidates(Context("patch", typed, 0), self._library, None)
         only_instruments = Library(instruments=self._library.instruments)
-        instruments = candidates(Context("sound", typed, 0), only_instruments, sys.maxsize)
+        instruments = candidates(Context("sound", typed, 0), only_instruments, None)
         # `engine/name` is for synth lines. In a pattern, a patch has its name only.
         patches = [
             replace(patch, text=patch.text.rpartition("/")[2])
-            for patch in candidates(Context("patch", "", 0), self._library, sys.maxsize)
+            for patch in candidates(Context("patch", "", 0), self._library, None)
         ]
         found = [patch for patch in patches if typed in patch.text.lower()]
         return instruments + sorted(found, key=lambda patch: not patch.text.lower().startswith(typed))
@@ -128,7 +127,7 @@ class BrowserScreen(Over):
         event.stop()
         self.look(event.value)
         self.library_changed()
-        if name := self._names.take():
+        if name := self._names.chosen:
             self.close(name.text)
 
     def action_move(self, by: int) -> None:

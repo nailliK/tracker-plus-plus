@@ -395,7 +395,7 @@ async def test_tracks_that_the_project_does_not_have(desk):
     async with desk() as d:
         await until(lambda: len(states_of(drawn(d))) == 16)
         d.control("tracks 8")
-        await until(lambda: drawn(d).endswith("8· 9× 10× 11× 12× 13× 14× 15× 16×"))
+        await until(lambda: drawn(d).endswith(" 8·"))
         d.control("voices 1 6")
         await until(lambda: d.app.session.library.synths[0]["voices"] == "6")
 

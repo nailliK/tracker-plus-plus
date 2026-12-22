@@ -97,10 +97,8 @@ def test_whatever_is_left_out_matters_less(seed):
             assert line.endswith("…") and not line[-2:-1].isdigit()
 
 
-def test_slots_without_a_track():
-    line = slot_line(states(4, playing=[1]) | {3: "unavailable", 4: "unavailable"}, 78)
-    assert line.plain == "1▶ 2· 3× 4×"
-    assert slot_line(states(4, playing=[1]) | {3: "unavailable", 4: "unavailable"}, 8).plain == "1▶"
+def test_slots_without_a_track_are_left_out():
+    assert slot_line(states(4, playing=[1]) | {3: "unavailable", 4: "unavailable"}, 78).plain == "1▶ 2·"
 
 
 def test_nothing_known():

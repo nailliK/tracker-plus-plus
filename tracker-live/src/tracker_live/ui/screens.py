@@ -6,7 +6,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from rich.cells import cell_len, set_cell_size
 from rich.style import Style
 from rich.text import Text
 from textual import events
@@ -20,6 +19,7 @@ from textual.widgets.input import Selection
 
 from tracker_live.faults import Guarded
 from tracker_live.ui.bindings import run_bindings
+from tracker_live.ui.cells import cut
 from tracker_live.ui.slot_line import SIGNS_EXPLAINED
 
 if TYPE_CHECKING:
@@ -220,9 +220,8 @@ class ChoiceScreen(Bottom):
 
     def _text(self, width: int) -> Text:
         choices = Text(" / ").join(self._choice(key, label) for key, label in self._choices)
-        question, room = self._question, width - choices.cell_len - 1
-        if cell_len(question) > room > 0:  # the choices must be seen
-            question = set_cell_size(question, room - 1) + "…"
+        room = width - choices.cell_len - 1
+        question = cut(self._question, room) if room > 0 else self._question  # the choices must be seen
         return Text(question + " ").append_text(choices)
 
     @staticmethod
