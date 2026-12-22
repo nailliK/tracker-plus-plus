@@ -43,9 +43,6 @@ enum class TMod : uint8_t {
     Count
 };
 
-// `voices` (Tracker Cycles' own control): notes one sample track lets ring,
-// the new one included; the device has 3 players per track.
-constexpr int kMaxVoices = 3;
 
 enum class InstrKind : uint8_t { OneShot, Loop, Slice, Granular, Wavetable };
 

@@ -33,7 +33,9 @@ constexpr int kRingSize = 128;           // entries per slot (power of two)
 constexpr int kMaxMods = 10;
 constexpr int kMaxPendingOffs = 16;      // synth notes per slot (chords)
 static_assert(kMaxChordNotes <= kMaxPendingOffs, "the largest chord has room");
-constexpr int kMaxSampleOffs = 4;        // samples per slot, apart from those: at least its players
+// `voices` (Tracker Cycles' own control): notes one sample track lets ring, the new one included; upstream's 3.
+constexpr int kMaxVoices = 3;
+constexpr int kMaxSampleOffs = kMaxVoices;  // samples per slot, apart from those
 
 // Note: a sample; Synth: a synth note. Any slot can hold both.
 enum class EntryKind : uint8_t { Note, Synth };

@@ -61,7 +61,7 @@ void Scheduler::init(Program* live, Event* buf, int cap, Mapper* mapper, Entry* 
     bufCap_ = cap;
     mapper_ = mapper;
     hooks_ = hooks;
-    cap_ = 4;
+    cap_ = 4;  // upstream's (Tracker Cycles)
     players_ = 0;
     muted_ = 0;
     idleValid_ = false;
