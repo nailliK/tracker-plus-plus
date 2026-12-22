@@ -67,6 +67,8 @@ struct Entry {
     uint8_t voices;      // Note: samples the slot lets ring, this one included (1-3; `voices`, default 1)
     uint8_t pad[1];      // pad[0]: the scheduler's own: the version passed to evaluate()
                          // (while queueing, the entry's index before the sort)
+    uint16_t whole;      // the scheduler's own: the event's whole in blocks (follow mode: ticks), at most 65535;
+                         // what a note that plays out is lit for, as Tidal sends it as `delta`
 };
 static_assert(sizeof(Entry) == 48, "Entry must stay 48 bytes");
 
@@ -141,7 +143,7 @@ constexpr int kLitSrc = 4;     // steps kept per entry
 constexpr int kLitRing = 256;  // records between two takeLit() calls
 struct LitRecord {
     uint32_t block;   // onset block
-    uint16_t durBlocks;    // rounded up, at most 65535 (0 = plays out)
+    uint16_t durBlocks;    // the note's, or for one that plays out its event's whole: rounded up, at most 65535
     uint8_t slotAndCount;  // slot << 4 | src used
     uint8_t version;       // of the slot's text, as passed to evaluate()
     uint16_t src[kLitSrc];  // live program node ids

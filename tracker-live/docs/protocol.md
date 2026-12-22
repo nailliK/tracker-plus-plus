@@ -495,8 +495,9 @@ only writes will find its writes blocked). When it has no room for an event:
   (half-open); `AT` when it starts and `DUR` how long it sounds, both in ms.
 - A step with the same `AT` as `now` is sounding now; the host times it from
   `AT - now`, not from when the line arrived.
-- A sample that plays to its end has no length the device knows: its steps have
-  `DUR` 125.
+- A note that plays to its end (a sample without `legato` or `sustain`) has the
+  `DUR` of its event, as Tidal sends it as `delta`: `bd*4` at 0.5 cps, 500 ms. All
+  `DUR`s are whole audio blocks, rounded up.
 - Several steps per note are allowed (up to four ranges per note), separated by
   commas, with no spaces. The line must fit the line limit.
 - The device clock is in milliseconds and **wraps at 2^32**. Subtract with
@@ -612,7 +613,7 @@ How the device plays what `eval` accepts.
 < @3 ok slot=1 hash=f5841df5
 < @! slot slot=1 state=queued hash=00000000 next=f5841df5 muted=0
 < @! slot slot=1 state=playing hash=f5841df5 next=00000000 muted=0
-< @! lit now=2000 steps=1:f5841df5:8-12:2010:125
+< @! lit now=2000 steps=1:f5841df5:8-12:2010:501
 > 4 hush
 < @4 ok
 < @! slot slot=1 state=stopped hash=00000000 next=00000000 muted=0

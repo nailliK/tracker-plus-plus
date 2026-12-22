@@ -99,7 +99,7 @@ public:
     // `code`: protocol section 5. `slot`: the pattern slot; for "voices" the synth slot. `synth`: for "nopatch",
     // the synth slot without one; else -1.
     virtual void warn(const char* code, int slot, const char* msg, int synth) = 0;
-    // One step that sounded. A sample that plays to its end has no known length: kPlayOutMs.
+    // One step that sounded, for as long as its note; a sample that plays to its end, for its event's whole.
     virtual void lit(int slot, uint32_t hash, tc::SrcRange r, uint32_t atMs, uint32_t durMs) = 0;
 };
 
@@ -119,7 +119,6 @@ class Runtime {
 public:
     static constexpr int kMaxBody = 4096;        // bytes eval() accepts
     static constexpr float kMinBpm = 40, kMaxBpm = 800;  // `setcps`: CE's Sequencer::MIN_TEMPO and MAX_TEMPO
-    static constexpr uint32_t kPlayOutMs = 125;
 
     // `hooks` keep the interrupt out (device: disable / enable IRQs; they are never nested), and give the
     // host's clock. The pools are the engine's from now on (one Runtime at a time).

@@ -408,13 +408,17 @@ void testVersions() {
     LEXPECT(zero, "without the argument the version is 0");
 }
 
-// durBlocks: 0 only for "plays out", part blocks round up, long notes saturate.
+// durBlocks: the note's length; for one that plays out, its event's whole (Tidal's delta). Part blocks round up,
+// long notes saturate.
 void testDurBlocks() {
 #if TC_EVENT_SRC
+    reset(true);
+    const int64_t cycle = gS.sampleAt(Q{2, 1}) - gS.sampleAt(Q{1, 1});
+    const uint16_t whole = (uint16_t)(cycle / kBlockSamples + (cycle % kBlockSamples != 0));
     const struct {
         uint32_t dur;
         uint16_t want;
-    } cases[] = {{0, 0}, {1, 1}, {128, 1}, {129, 2}, {65535u * 128, 65535}, {65535u * 128 + 1, 65535}, {0xFFFFFFFFu, 65535}};
+    } cases[] = {{0, whole}, {1, 1}, {128, 1}, {129, 2}, {65535u * 128, 65535}, {65535u * 128 + 1, 65535}, {0xFFFFFFFFu, 65535}};
     for (auto& c : cases) {
         reset(true);
         gMapper.dur = c.dur;

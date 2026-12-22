@@ -497,6 +497,9 @@ bool Scheduler::queryWindow(int i, Q s, Q e) {
             memset(&out, 0, sizeof out);
             if (!mapper_->map(*live_, i, ev, spc, (float)len.n / (float)len.d * spc, out)) continue;
             out.block = (uint32_t)(follow_ ? smp : smp / kBlockSamples);
+            const float units = (float)len.n / (float)len.d * spc / (follow_ ? 1.0f : (float)kBlockSamples);
+            const uint32_t whole = units < 65535.0f ? (uint32_t)units : 65535;
+            out.whole = (uint16_t)(whole + (whole < 65535 && (float)whole < units));  // rounded up
             out.offset = (uint8_t)(follow_ ? 0 : smp % kBlockSamples);
             if (litSrc_) {  // its source steps, by its index before the sort (pad[0])
                 uint16_t* row = litSrc_ + (kSlots * kRingSize + cnt) * kLitSrc;
@@ -782,7 +785,7 @@ void Scheduler::play(Voice& v, const Now& n) {
                         offs[j].active = false;
                         nOff_[i]--;
                     }
-            uint32_t durSamples = e.dur;
+            uint32_t durSamples = e.dur, wholeSamples = (uint32_t)e.whole * kBlockSamples;
             uint16_t tag;
             if (follow_) {  // a copy with this block's time
                 Entry now = e;
@@ -790,6 +793,7 @@ void Scheduler::play(Voice& v, const Now& n) {
                 now.offset = offsetIn(n, e.block);
                 if (e.dur) now.dur = 1 + (uint32_t)((float)e.dur * kBlockSamples / n.step);
                 durSamples = now.dur;
+                wholeSamples = 1 + (uint32_t)((float)e.whole * kBlockSamples / n.step);
                 tag = v.noteOn(i, now, (uint32_t)late);
             } else {
                 tag = v.noteOn(i, e, (uint32_t)late);
@@ -800,7 +804,8 @@ void Scheduler::play(Voice& v, const Now& n) {
                 if (src[0]) {
                     LitRecord& l = litRing_[litTail_ & (kLitRing - 1)];
                     l.block = follow_ ? n.block : e.block;
-                    const uint32_t blocks = durSamples / kBlockSamples + (durSamples % kBlockSamples != 0);
+                    const uint32_t lit = durSamples ? durSamples : wholeSamples;
+                    const uint32_t blocks = lit / kBlockSamples + (lit % kBlockSamples != 0);
                     l.durBlocks = (uint16_t)(blocks < 65535 ? blocks : 65535);
                     l.version = e.pad[0];
                     int n = 0;

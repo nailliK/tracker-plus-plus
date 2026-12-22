@@ -41,7 +41,8 @@ ones, although their headers are unchanged. Every change to a vendored file is l
 - `core/scheduler.h`, `core/scheduler.cpp`: four lit steps per entry (`kLitSrc` was 2). `LitRecord`,
   still 16 bytes, has the duration in blocks, slot and step count in one byte, a `version`, and no
   `offset`. `evaluate` takes an optional `version`, kept per slot for the playing and the pending
-  pattern and put in `Entry::pad[0]` when the entry is queued.
+  pattern and put in `Entry::pad[0]` when the entry is queued. `Entry::whole`, in the two bytes the
+  entry had spare, keeps the event's whole: a note that plays out is lit for it, as Tidal's `delta`.
 - The pools are the host's: `core/tree.h`, `core/tree.cpp`: a `Program`'s nodes are caller storage (`setNodes`,
   `nodeCapacity`; `kMaxNodes` is 65535, the most 16-bit ids give; upstream had a pool of 4096 in the object), and
   `operator=` copies into the program's own pool. `core/check.h`, `core/check.cpp`: the checker's table of terms is

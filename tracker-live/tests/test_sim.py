@@ -189,7 +189,9 @@ def test_lit_steps_in_time(sim):
     assert len(steps) >= 6
     print(f"lit: {max(arrived - step.at for arrived, step in steps):.1f} ms after the note at most")
     for arrived, step in steps:
-        assert (step.slot, f"{step.hash:08x}", text[step.start : step.end], step.dur) == (1, fnv(text), "bd_01", 125)
+        # it plays out: lit for its event, a quarter of a cycle at 0.5 cps (Tidal's delta), rounded up to blocks
+        assert (step.slot, f"{step.hash:08x}", text[step.start : step.end]) == (1, fnv(text), "bd_01")
+        assert 500 <= step.dur <= 503, step.dur
         nearest = min(notes, key=lambda ms: abs(ms - step.at))
         assert abs(nearest - step.at) <= 10 and abs(arrived - nearest) <= 100
 

@@ -613,8 +613,7 @@ void Runtime::reportLit() {
             for (int j = 0; j < steps; j++)
                 for (int i = 0; i < v.nnodes; i++)
                     if (v.nodes[i].node == l.src[j]) {
-                        events_->lit(slot, v.hash, tc::SrcRange{v.nodes[i].start, v.nodes[i].end}, blockMs(l.block),
-                                     l.durBlocks ? ms : kPlayOutMs);
+                        events_->lit(slot, v.hash, tc::SrcRange{v.nodes[i].start, v.nodes[i].end}, blockMs(l.block), ms);
                         break;
                     }
         }

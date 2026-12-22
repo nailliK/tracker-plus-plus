@@ -812,7 +812,8 @@ void testLit() {
     for (const Lit& x : gRec.lits) {
         REXPECT(x.hash == fnv(x.at < 1999 ? a : b), "a step at %u ms names the wrong version", x.at);
         (x.at < 1999 ? early : late)++;
-        if (x.hash == fnv(b)) REXPECT(x.dur == tl::Runtime::kPlayOutMs, "plays out: %u ms", x.dur);
+        // plays out: lit for its event, 1/48 of a cycle (Tidal's delta), rounded up to blocks
+        if (x.hash == fnv(b)) REXPECT(x.dur >= 20 && x.dur <= 24, "plays out: %u ms", x.dur);
     }
     REXPECT(early >= 7 && late == 16, "%d steps before the switch, %d after", early, late);
     checkLit({{fnv(a), a}, {fnv(b), b}}, "a switch");

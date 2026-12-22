@@ -64,7 +64,7 @@ These decisions bind the firmware:
   of the checks is fixed, as the editor concludes from `check` that the synth isn't loading (section 4.5).
 - The device stops discarding input after 200 ms of silence, and the host waits 250 ms. The margin is needed, as neither
   main loop is exact.
-- A sample that plays to its end has no length that the device knows. Its `lit` steps say 125 ms.
+- A sample that plays to its end is lit for its event (Tidal's `delta`): `Entry::whole`, which the scheduler sets.
 - The names in the lists are shortened by the rule of section 8. The editor's copy of the rule is tested against the
   engine's (`tests/test_agreement.py`), so use `patchToken` and `sampleToken` and no other rule.
 
