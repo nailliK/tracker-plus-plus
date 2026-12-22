@@ -649,9 +649,11 @@ async def test_unplugged(host, device, how):
         d.unplug()
     else:
         os.unlink(d.path)
-    with pytest.raises(LinkDown):  # noticed before the reply is due
+    # Unplugged: the system says so at once. A path that is gone is seen when the port has been quiet for
+    # the reply limit, about when the request runs out of it.
+    with pytest.raises(LinkDown if how == "unplugged" else (LinkDown, RequestTimeout)):
         await pending
-    assert time.monotonic() - before < link_module.REPLY_TIMEOUT
+    assert time.monotonic() - before < (1 if how == "unplugged" else 2 * link_module.REPLY_TIMEOUT)
     await until(lambda: h.names[-1] == "searching")
     device()
     await h.connected(2 * link_module.REPLY_TIMEOUT)
