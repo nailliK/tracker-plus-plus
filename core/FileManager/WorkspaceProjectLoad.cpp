@@ -185,7 +185,7 @@ void WorkspaceProjectLoad::loadProjectFromWorkspaceFinish()
         {
             newFileManager.getSynth()->initSynthPartMacrosValues(part,
                                                                  mtProject.values.synthPart[part]);
-#if MT_HAS_MORESYNTHS // MT: a part past the third without a patch file: an Init patch, not the last project's
+#if MT_MODS // MT: a part past the third without a patch file: an Init patch, not the last project's
             if (part >= kSynthPartsInFile)
             {
                 newFileManager.getSynth()->initPatch(part);

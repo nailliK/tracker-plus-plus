@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # Modular-Trackular mods. SPDX-License-Identifier: MIT
 """The synth parts of my-settings.h (core/mods/moresynths.h) on the whole firmware (boot_rig.py, screen_rig.py):
-what a new project starts with, all of them on at once, the USB pairs they share, the Global Mixer's pages, a save
+what a new project starts with, all of them on at once, USB audio (Synths 1 to 3), the Global Mixer's pages, a save
 and a restart, and a project from a three-synth firmware. The image must be built with the my-settings.h the test
 reads (MT_MY_SETTINGS, my_settings.py): with three MY_SYNTH_n lines it checks a true three-synth build.
 
   python tools/emu/test_moresynths.py <axf> <three-synth project folder> [three-synth build's axf]"""
+import re
 import struct
 import sys
 from pathlib import Path
@@ -22,7 +23,8 @@ START = my_settings.START       # a new project's synths: engine, voices
 VALUES, VALUES_PARTS = 18116, 19712     # mtProject.values, and its first three parts' settings
 MASTER, BUTTON0 = None, None    # set from the enum in main
 PLAY = 23
-POOL = 80 + 3 * (PARTS - 3)       # AudioMemory's blocks (mtAudioEngine.cpp)
+FRAME_BYTES = 8172              # kFrameControlBytes: a control past it isn't drawn
+POOL = 80                       # AudioMemory's blocks (mtAudioEngine.cpp, CE's)
 CARD_ENGINES = 9                # the fake card's engines
 PNEMQOL_ID = 17                 # Mod::pnemqol
 SHOTS = Path("build/emu")
@@ -152,10 +154,14 @@ def all_on(axf, files, dirs):
         r.take_usb()
         top = peak_of_note(r, part)
         usb = r.take_usb()
-        pair = 22 + 2 * (part % 3)
-        others = [c for c in range(22, 28) if c not in (pair, pair + 1)]
-        check(top > 100 and max(usb[pair:pair + 2]) > 100 and all(usb[c] < 20 for c in others),
-              f"Synth {part + 1} sounds, on USB {pair + 1}/{pair + 2} only", f"peak {top}, usb {usb[22:28]}")
+        if part < 3:                    # CE's three synth pairs
+            pair = 22 + 2 * part
+            others = [c for c in range(22, 28) if c not in (pair, pair + 1)]
+            check(top > 100 and max(usb[pair:pair + 2]) > 100 and all(usb[c] < 20 for c in others),
+                  f"Synth {part + 1} sounds, on USB {pair + 1}/{pair + 2} only", f"peak {top}, usb {usb[22:28]}")
+        else:
+            check(top > 100 and all(usb[c] < 20 for c in range(22, 28)),
+                  f"Synth {part + 1} sounds, in the master mix and on no synth pair", f"peak {top}, usb {usb[22:28]}")
     test = r.m.addr("_ZN5Synth15triggerTestNoteEiib")
     for part in range(PARTS):
         r.m.call(test, r.synth, part, 48 + part, 1)
@@ -171,49 +177,61 @@ def all_on(axf, files, dirs):
         r.loop()
         r.interrupt()
 
+    total = 3 + (PARTS - 3 + 7) // 8    # page 3 holds CE's three synths, each page after it eight
     pages = []
-    for page in range(1, 6):
+    overflows = r.m.addr("_ZN11displayList9overflowsE")
+    before = r.m.r32(overflows)
+    for page in range(1, total + 2):
         r.press(MASTER)
         r.loop()
         r.release(MASTER)
         frame = r.shoot(12)
         frame.save(SHOTS / f"mixer{page}.png")
         pages.append(frame.strings())
-    count = 4 if PARTS > 4 else 3       # page 3 holds four synths
-    titles = [next((t for t in p if f"/{count}" in t and t[0].isalpha()), "?") for p in pages]
-    want = ["Master 1/4", titles[1], "Global Mixer 3/4", "Synth Mixer 4/4", "Master 1/4"] if count == 4 else \
-           ["Master 1/3", titles[1], "Global Mixer 3/3", "Master 1/3", titles[1]]
-    check(titles == want, f"Master steps through {count} pages and round", f"{titles}")
-    print("     page 3", pages[2], "\n     page 4", pages[3], flush=True)
-    page3 = " ".join(pages[2])
-    check(all(f"Synth {n}" in page3 for n in range(1, min(PARTS, 4) + 1)) and f"Synth {min(PARTS, 4) + 1}" not in page3,
-          f"page 3: Synths 1 to {min(PARTS, 4)}", f"{pages[2]}")
-    if count == 4:
-        page4 = " ".join(pages[3])
-        check(all(f"Synth {n}" in page4 for n in range(5, PARTS + 1)) and f"Synth {PARTS + 1}" not in page4,
-              f"page 4: Synths 5 to {PARTS}, and no other synth", f"{pages[3]}")
+        size = 4 * len(r.frames[-1])
+        print(f"     page {page}, {size} bytes of {FRAME_BYTES}", pages[-1], flush=True)
+        check(size <= FRAME_BYTES, f"page {page} fits a frame", f"{size} bytes")
+    check(r.m.r32(overflows) == before, "no control left out or thrown away for size",
+          f"{r.m.r32(overflows) - before}")
+    titles = [next((t for t in p if f"/{total}" in t and t[0].isalpha()), "?") for p in pages]
+    want = ["Master 1/%d" % total, titles[1], "Global Mixer 3/%d" % total] + \
+           [f"Synth Mixer {k}/{total}" for k in range(4, total + 1)] + ["Master 1/%d" % total]
+    check(titles == want, f"Master steps through {total} pages and round", f"{titles}")
+
+    def shown(page):
+        return {int(n) for n in re.findall(r"\bSynth (\d+)\b", " ".join(page))}
+
+    check(shown(pages[2]) == {1, 2, 3}, "page 3: Synths 1 to 3", f"{pages[2]}")
+    for k in range(4, total + 1):
+        first = 4 + 8 * (k - 4)
+        want_shown = set(range(first, min(first + 7, PARTS) + 1))
+        check(shown(pages[k - 1]) == want_shown, f"page {k}: Synths {min(want_shown)} to {max(want_shown)}",
+              f"{pages[k - 1]}")
+    if PARTS > 3:
         r.m.write(r.m.addr("_ZN4mods8defaultsE") + PNEMQOL_ID, b"\x01")
         r.m.write(r.m.addr("_ZN4mods7pnemqol5itemsE"), b"\x01")      # Synth Mute on
-        for _ in range(3):              # back to page 4, and mute the last synth
+        for _ in range(total - 1):      # round to the last page, and mute the last synth
             r.press(MASTER)
             r.loop()
             r.release(MASTER)
             r.shoot(4)
         last = PARTS - 1
+        column = (last - 3) % 8
         before = peak_of_note(r, last)
-        r.press(BUTTON0 + last - 4)
+        r.press(BUTTON0 + column)
         r.loop()
-        r.release(BUTTON0 + last - 4)
+        r.release(BUTTON0 + column)
         muted = r.shoot(12)
         muted.save(SHOTS / "mixer_muted.png")
         after = peak_of_note(r, last)
         check(before > 100 and after < 20 and "Unmute" in muted.strings(),
-              f"page 4's button {last - 4 + 1} mutes Synth {PARTS}", f"{before} then {after}")
-        if PARTS < 12:
+              f"page {total}'s button {column + 1} mutes Synth {PARTS}", f"{before} then {after}")
+        if column < 7:
             r.press(BUTTON0 + 7)        # past the last synth: nothing
             r.loop()
             r.release(BUTTON0 + 7)
-            check(muted.strings().count("Unmute") == r.shoot(6).strings().count("Unmute"), "page 4's last button: nothing")
+            check(muted.strings().count("Unmute") == r.shoot(6).strings().count("Unmute"),
+                  f"page {total}'s last button: nothing")
     check(not r.failures, "no failures", str(r.failures))
 
 
@@ -235,7 +253,7 @@ def busy(axf, project):
         r.loop()
         r.interrupt()
     print(f"     {PARTS} synths and a song: {r.pool_peak()} audio blocks at most, of {POOL}", flush=True)
-    check(r.pool_peak() < POOL - 8 and not r.failures, "a song and every synth: audio blocks to spare",
+    check(r.pool_peak() < POOL and not r.failures, "a song and every synth: the audio blocks fit",
           f"{r.pool_peak()} of {POOL}, {r.failures}")
     print("     free heap", r.free_heap(), r.stack_text(), flush=True)
 

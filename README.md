@@ -24,8 +24,9 @@ It gets the Arm compiler into `toolchain/` and Python for the tests into `venv/`
 
     ./build.sh
 
-Voices and starting synths are set in `my-settings.h`. As it comes, a new project starts with PERC, ACD, FAT,
-WTFM, VAP and DIRT on Synths 1 to 6, one voice each; a saved project keeps its own. The build's last lines say
+The synths, their voices and what a new project starts with are set in `my-settings.h`. As it comes, it has
+Polyend's values: three synths, PERC, ACD and FAT at one voice each, and 8 voices in all. A saved project
+keeps its own. The build's last lines say
 where the `.ptf` is.
 To install it, copy it to `/Firmware` on the Tracker's card and flash it from the Tracker.
 

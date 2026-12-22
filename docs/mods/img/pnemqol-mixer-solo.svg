@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="800" height="480" viewBox="0 0 800 480" font-family="'Roboto Mono', 'DejaVu Sans Mono', Consolas, monospace">
-<title>PNEM QoL: Synth Solo</title><desc>The Global Mixer's third page with Shift held: DIRT soloed (Unsolo), ACD 2, ACD 3 and FAT muted by the solo (Solo, gray)</desc>
+<title>PNEM QoL: Synth Solo</title><desc>The Global Mixer's third page with Shift held: PERC soloed (Unsolo), ACD and FAT muted by the solo (Solo, gray)</desc>
 <defs><linearGradient id="shadow" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0A0A0A"/><stop offset="1" stop-color="#000000"/></linearGradient><linearGradient id="barShade" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000000"/><stop offset="1" stop-color="#080808"/></linearGradient></defs>
 <rect x="0" y="0" width="800" height="480" fill="#000000"/>
 <rect x="0" y="0" width="800" height="28" fill="#080808"/>
 <line x1="0" y1="28.5" x2="800" y2="28.5" stroke="#FFFFFF" stroke-width="1"/>
-<text class="val" x="9" y="13" font-size="17" font-weight="700" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Global Mixer 3/4</text>
+<text class="val" x="9" y="13" font-size="17" font-weight="700" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Global Mixer 3/3</text>
 <rect x="1" y="425" width="797" height="54" fill="#0A0A0A"/>
 <line x1="100.5" y1="438.5" x2="100.5" y2="479" stroke="#777777" stroke-width="1"/>
 <line x1="200.5" y1="438.5" x2="200.5" y2="479" stroke="#777777" stroke-width="1"/>
@@ -100,7 +100,7 @@
 <rect x="462" y="75" width="8" height="334" fill="url(#barShade)"/>
 <rect x="463" y="215" width="25" height="193" fill="#30CB3F"/>
 <rect x="402" y="32" width="96" height="26" fill="#080808"/>
-<text class="val" x="450" y="45" font-size="17" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central" xml:space="preserve">DIRT</text>
+<text class="val" x="450" y="45" font-size="17" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central" xml:space="preserve">PERC</text>
 <text class="val" x="450" y="441" font-size="14" font-weight="400" fill="#777777" text-anchor="middle" dominant-baseline="central" xml:space="preserve">-9.00 dB</text>
 <text class="lbl" x="450" y="461" font-size="14" font-weight="400" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central" xml:space="preserve">Unsolo</text>
 <rect x="502" y="64" width="47" height="359" fill="#0A0A0A"/>
@@ -114,7 +114,7 @@
 <rect x="562" y="75" width="8" height="334" fill="url(#barShade)"/>
 <rect x="563" y="188" width="25" height="220" fill="#222222"/>
 <rect x="502" y="32" width="96" height="26" fill="#080808"/>
-<text class="val" x="550" y="45" font-size="17" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central" xml:space="preserve">ACD 2</text>
+<text class="val" x="550" y="45" font-size="17" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central" xml:space="preserve">ACD</text>
 <text class="val" x="550" y="441" font-size="14" font-weight="400" fill="#333333" text-anchor="middle" dominant-baseline="central" xml:space="preserve">-9.00 dB</text>
 <text class="lbl" x="550" y="461" font-size="14" font-weight="400" fill="#575757" text-anchor="middle" dominant-baseline="central" xml:space="preserve">Solo</text>
 <rect x="602" y="64" width="47" height="359" fill="#0A0A0A"/>
@@ -128,23 +128,11 @@
 <rect x="662" y="75" width="8" height="334" fill="url(#barShade)"/>
 <rect x="663" y="262" width="25" height="146" fill="#222222"/>
 <rect x="602" y="32" width="96" height="26" fill="#080808"/>
-<text class="val" x="650" y="45" font-size="17" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central" xml:space="preserve">ACD 3</text>
+<text class="val" x="650" y="45" font-size="17" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central" xml:space="preserve">FAT</text>
 <text class="val" x="650" y="441" font-size="14" font-weight="400" fill="#333333" text-anchor="middle" dominant-baseline="central" xml:space="preserve">-9.00 dB</text>
 <text class="lbl" x="650" y="461" font-size="14" font-weight="400" fill="#575757" text-anchor="middle" dominant-baseline="central" xml:space="preserve">Solo</text>
-<rect x="702" y="64" width="47" height="359" fill="#0A0A0A"/>
-<rect x="702" y="413" width="47" height="12" fill="url(#shadow)"/>
-<rect x="712" y="75" width="27" height="334" fill="#080808"/>
-<rect x="712" y="75" width="8" height="334" fill="url(#barShade)"/>
-<rect x="713" y="141" width="25" height="267" fill="#222222"/>
-<rect x="752" y="64" width="47" height="359" fill="#0A0A0A"/>
-<rect x="752" y="413" width="47" height="12" fill="url(#shadow)"/>
-<rect x="762" y="75" width="27" height="334" fill="#080808"/>
-<rect x="762" y="75" width="8" height="334" fill="url(#barShade)"/>
-<rect x="763" y="235" width="25" height="173" fill="#222222"/>
-<rect x="702" y="32" width="96" height="26" fill="#080808"/>
-<text class="val" x="750" y="45" font-size="17" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central" xml:space="preserve">FAT</text>
-<text class="val" x="750" y="441" font-size="14" font-weight="400" fill="#333333" text-anchor="middle" dominant-baseline="central" xml:space="preserve">-9.00 dB</text>
-<text class="lbl" x="750" y="461" font-size="14" font-weight="400" fill="#575757" text-anchor="middle" dominant-baseline="central" xml:space="preserve">Solo</text>
+<rect x="702" y="29" width="96" height="394" fill="#0A0A0A"/>
+<rect x="702" y="413" width="96" height="12" fill="url(#shadow)"/>
 <rect x="401" y="31" width="98" height="28" rx="3" fill="none" stroke="#2F9BFF" stroke-width="2.5" stroke-dasharray="7 4"/>
 <rect x="403" y="427" width="94" height="50" rx="3" fill="none" stroke="#2F9BFF" stroke-width="2.5" stroke-dasharray="7 4"/>
 <rect x="501" y="31" width="98" height="28" rx="3" fill="none" stroke="#2F9BFF" stroke-width="2.5" stroke-dasharray="7 4"/>
@@ -153,7 +141,4 @@
 <rect x="601" y="31" width="98" height="28" rx="3" fill="none" stroke="#2F9BFF" stroke-width="2.5" stroke-dasharray="7 4"/>
 <rect x="603" y="427" width="94" height="50" rx="3" fill="none" stroke="#2F9BFF" stroke-width="2.5" stroke-dasharray="7 4"/>
 <rect x="601" y="63" width="98" height="361" rx="3" fill="none" stroke="#2F9BFF" stroke-width="2.5" stroke-dasharray="7 4"/>
-<rect x="701" y="31" width="98" height="28" rx="3" fill="none" stroke="#2F9BFF" stroke-width="2.5" stroke-dasharray="7 4"/>
-<rect x="703" y="427" width="94" height="50" rx="3" fill="none" stroke="#2F9BFF" stroke-width="2.5" stroke-dasharray="7 4"/>
-<rect x="701" y="63" width="98" height="361" rx="3" fill="none" stroke="#2F9BFF" stroke-width="2.5" stroke-dasharray="7 4"/>
 </svg>

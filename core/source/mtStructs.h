@@ -69,11 +69,12 @@ const uint32_t SAMPLE_MEMORY_SIZE = (45 * 256 * 1024);     // 11,25 MB = 133.746
 const uint32_t EXTERAL_MEMORY_ADDRESS = 0x80000000;
 const uint32_t TOTAL_EXTERNAL_MEMORY = (64 * 1024 * 1024); // 64 MB
 const uint32_t PSYN_RAM_POOL_SIZE = (6 * 1024 * 1024);      // 6 MB for .psyn plugins & synth SamplePool
-#if MT_MODS // MT: 1 MiB goes to the mods' buffers. See docs/mt/CE_FIRMWARE_MAP.md section 15.
-#if MT_HAS_LIVE // MT: and Live mode's block (core/mods/live/liveMemory.h), as much as it measured.
-const uint32_t SAMPLE_MEMORY_SIZE = ((60 * 1024 - 64 - 96 - 32 - 1024 - MT_LIVE_SDRAM_KIB) * 1024) - PSYN_RAM_POOL_SIZE;
+#if MT_MODS // MT: and my-settings.h's share for the mods' buffers, and Live mode's
+#if MT_HAS_LIVE
+const uint32_t SAMPLE_MEMORY_SIZE =
+  ((60 * 1024 - 64 - 96 - 32 - MY_MODS_MEMORY_KIB - MY_LIVE_MEMORY_KIB) * 1024) - PSYN_RAM_POOL_SIZE;
 #else
-const uint32_t SAMPLE_MEMORY_SIZE = ((60 * 1024 - 64 - 96 - 32 - 1024) * 1024) - PSYN_RAM_POOL_SIZE;
+const uint32_t SAMPLE_MEMORY_SIZE = ((60 * 1024 - 64 - 96 - 32 - MY_MODS_MEMORY_KIB) * 1024) - PSYN_RAM_POOL_SIZE;
 #endif
 #else
 // ~54 MB: 60 MB minus 64 KB for pattern buffers, 96 KB for the display lists, 32 KB for USB audio TX buffer, and the pool above
@@ -83,7 +84,13 @@ const uint32_t SAMPLE_MEMORY_SIZE = ((60 * 1024 - 64 - 96 - 32) * 1024) - PSYN_R
 
 const uint32_t DELAY_MEMORY_SIZE = (3 * 512 * 1024);               // 1,5 MB
 const uint32_t REVERB_MEMORY_SIZE = 32768;                         // 32 KB
+#if MT_MODS // MT: and room for the export's buffer, CE's 70 blocks of 128 stereo samples for each stem, with
+            // a stem for each synth (mtAudioExport.h; mtAudioExport.cpp checks it)
+constexpr uint32_t kMtExportBytes = (8 + MT_SYNTH_PARTS + 3) * 70 * 128 * 2 * sizeof(int16_t);
+const uint32_t SHARED_SCRATCH_MEMORY_SIZE = kMtExportBytes > 768 * 1024 ? kMtExportBytes : 768 * 1024;
+#else
 const uint32_t SHARED_SCRATCH_MEMORY_SIZE = 768 * 1024; // 768 KB shared external scratch (.scratch_memory)
+#endif
 
 #ifdef PLATFORM_IMX
 const uint32_t EDIT_BUFF_SIZE = (15 * 256 * 1024); // 3,75 MB

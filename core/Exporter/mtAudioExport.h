@@ -19,14 +19,7 @@ enum enExportType
 };
 
 #include "modsBuild.h" // MT:
-#if MT_HAS_MORESYNTHS // MT: CE's 70 blocks a stem while every stem's fit in the scratch memory, as many as fit past that
-#include "mtStructs.h"
-constexpr uint32_t kMtStems = 8 + MT_SYNTH_PARTS + 3; // enStem: the tracks, the synths, reverb, delay, master
-constexpr uint32_t kMtStemBlocks = SHARED_SCRATCH_MEMORY_SIZE / (kMtStems * AUDIO_BLOCK_SAMPLES * 2 * sizeof(int16_t));
-const uint8_t numOfAudioBlocksInPacket = kMtStemBlocks < 70 ? kMtStemBlocks : 70;
-#else
 const uint8_t numOfAudioBlocksInPacket = 70; // ile blokow w buforze na 1 stem
-#endif
 
 class mtAudioExport
 {
@@ -70,7 +63,7 @@ class mtAudioExport
         stem_synth_1,
         stem_synth_2,
         stem_synth_3,
-#if MT_HAS_MORESYNTHS // MT: a stem for each synth part
+#if MT_MODS // MT: a stem for each synth part
         stem_synth_last = stem_synth_1 + MT_SYNTH_PARTS - 1,
 #endif
 #endif
@@ -82,9 +75,6 @@ class mtAudioExport
 
         stem_totalCount,
     };
-#if MT_HAS_MORESYNTHS // MT:
-    static_assert(stem_totalCount == kMtStems, "kMtStems counts the stems");
-#endif
 
   private:
     FileSystem* fileSystem = nullptr;

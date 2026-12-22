@@ -108,6 +108,9 @@ class Synth
     void validateSynthPartSettings(int part, SynthPartSettings& settings);
 
   private:
+#if MT_MODS // MT:
+    int startType(int part) const;
+#endif
     struct Part
     {
         polysynth::InstrumentTypeId instrumentTypeId = {};

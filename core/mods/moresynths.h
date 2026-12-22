@@ -1,16 +1,15 @@
 // Modular-Trackular mods. SPDX-License-Identifier: MIT
 //
-// As many synth parts as my-settings.h has MY_SYNTH_n lines (MT_SYNTH_PARTS, modsBuild.h), 3 to 12, and as
-// many voices as it says in place of 8, at most 8 of them on one part. The project file has room for three
-// parts' settings and no more (strMtValues is a fixed 1,792 bytes), so those from Synth 4 on live in
-// SynthPartsSettings::extra (mtStructs.h) and go into the project's mods.bin as a record of their own. Their
-// patches are Workspace/3.patch on, saved and copied by CE's own loops.
+// As many synth parts as my-settings.h has MY_SYNTH_n lines (MT_SYNTH_PARTS, modsBuild.h), and as many
+// voices as it says. The project file has room for three parts' settings and no more (strMtValues is a
+// fixed 1,792 bytes), so those from Synth 4 on live in SynthPartsSettings::extra (mtStructs.h) and go into
+// the project's mods.bin as a record of their own. Their patches are Workspace/3.patch on, saved and copied
+// by CE's own loops.
 //
 // A project never saved starts with the engines and voices of my-settings.h. A saved project without
-// the record is from a three-synth firmware: the parts past the third start Off, so it sounds as it did.
+// the record starts the parts past the third Off, as a three-synth firmware played it.
 //
-// USB: the 28 channels have three synth pairs, which the parts share: Synths 1, 4, 7 and 10 in the first,
-// 2, 5, 8 and 11 in the second, 3, 6, 9 and 12 in the third (UsbOutput.h).
+// USB: CE's three synth pairs carry Synths 1 to 3. The others are in the master mix only.
 
 #ifndef MODS_MORESYNTHS_H_
 #define MODS_MORESYNTHS_H_
@@ -19,6 +18,9 @@
 #include "modsStore.h"
 
 #include "../../my-settings.h"
+
+#include <array>
+#include <utility>
 
 namespace mods
 {
@@ -34,35 +36,8 @@ struct Start
     const char* engine;
     int voices;
 };
-constexpr Start kStart[MT_SYNTH_PARTS] = { // modsBuild.h counts the lines
-    { MY_SYNTH_1 }, { MY_SYNTH_2 }, { MY_SYNTH_3 },
-#ifdef MY_SYNTH_4
-    { MY_SYNTH_4 },
-#endif
-#ifdef MY_SYNTH_5
-    { MY_SYNTH_5 },
-#endif
-#ifdef MY_SYNTH_6
-    { MY_SYNTH_6 },
-#endif
-#ifdef MY_SYNTH_7
-    { MY_SYNTH_7 },
-#endif
-#ifdef MY_SYNTH_8
-    { MY_SYNTH_8 },
-#endif
-#ifdef MY_SYNTH_9
-    { MY_SYNTH_9 },
-#endif
-#ifdef MY_SYNTH_10
-    { MY_SYNTH_10 },
-#endif
-#ifdef MY_SYNTH_11
-    { MY_SYNTH_11 },
-#endif
-#ifdef MY_SYNTH_12
-    { MY_SYNTH_12 },
-#endif
+constexpr Start kStart[MT_SYNTH_PARTS] = {
+#include "mySynthsList.inc"
 };
 constexpr bool startFits()
 {
@@ -79,6 +54,37 @@ constexpr bool startFits()
 }
 static_assert(startFits(), "my-settings.h: a starting synth has more voices than MY_VOICES_PER_SYNTH, or "
                            "together they have more than MY_TOTAL_VOICES");
+
+// "Synth 1" on, as CE's Sidechain list names its three
+struct Name
+{
+    char text[sizeof("Synth 99")];
+};
+constexpr Name name(int part)
+{
+    Name out{};
+    int at = 0;
+    for (const char c : "Synth ")
+    {
+        if (c != 0)
+        {
+            out.text[at++] = c;
+        }
+    }
+    const int number = part + 1; // 1 to 99 (mySynthsCount.h)
+    if (number >= 10)
+    {
+        out.text[at++] = static_cast<char>('0' + number / 10);
+    }
+    out.text[at] = static_cast<char>('0' + number % 10);
+    return out;
+}
+template<int... part>
+constexpr std::array<Name, sizeof...(part)> names(std::integer_sequence<int, part...>)
+{
+    return { name(part)... };
+}
+inline constexpr auto kNames = names(std::make_integer_sequence<int, MT_SYNTH_PARTS>{});
 
 // The voices a part may have: what it asks for, within what the parts before it leave of max, and
 // at most perPart.

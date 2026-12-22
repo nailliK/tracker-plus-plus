@@ -151,62 +151,11 @@
 #undef MT_HAS_LIVE
 #define MT_HAS_LIVE 0
 #endif
-// KiB of SDRAM Live mode takes from SAMPLE_MEMORY_SIZE, in two parts, each rounded up to 64 KB:
-//  - MT_LIVE_BLOCK_KIB, its block (core/mods/live/liveMemory.h): the engine's sizeof(Parts) on ARM,
-//    1,025,312 B, plus the 36 KB of guard and stack. A static_assert in liveMemory.cpp checks it.
-//  - the engine's own buffers, which core/makefile places in SDRAM (TC_ENGINE_ARENA_ATTR, TC_CHECKER_ATTR,
-//    TC_FNINFO_ATTR): 173,176 B on ARM, 192 KiB. tools/emu/test_live.py checks it from the image's symbols.
-// At most 2048 in all (the user's limit; liveMemory.cpp).
-#define MT_LIVE_BLOCK_KIB 1088
-#define MT_LIVE_SDRAM_KIB (MT_LIVE_BLOCK_KIB + 192)
 
-// The synth parts: CE's three, or as many as my-settings.h has MY_SYNTH_n lines (moresynths.h).
-#ifndef MT_HAS_MORESYNTHS
-#define MT_HAS_MORESYNTHS MT_MODS
-#elif !MT_MODS
-#undef MT_HAS_MORESYNTHS
-#define MT_HAS_MORESYNTHS 0
-#endif
-#if MT_HAS_MORESYNTHS
+// The synth parts: as many as my-settings.h has MY_SYNTH_n lines. CE's three without the mods.
+#if MT_MODS
 #include "../../my-settings.h"
-#if defined(MY_SYNTH_13)
-#error "my-settings.h: at most 12 synths (MY_SYNTH_1 to MY_SYNTH_12): the Global Mixer shows 12"
-#elif defined(MY_SYNTH_12)
-#define MT_SYNTH_PARTS 12
-#elif defined(MY_SYNTH_11)
-#define MT_SYNTH_PARTS 11
-#elif defined(MY_SYNTH_10)
-#define MT_SYNTH_PARTS 10
-#elif defined(MY_SYNTH_9)
-#define MT_SYNTH_PARTS 9
-#elif defined(MY_SYNTH_8)
-#define MT_SYNTH_PARTS 8
-#elif defined(MY_SYNTH_7)
-#define MT_SYNTH_PARTS 7
-#elif defined(MY_SYNTH_6)
-#define MT_SYNTH_PARTS 6
-#elif defined(MY_SYNTH_5)
-#define MT_SYNTH_PARTS 5
-#elif defined(MY_SYNTH_4)
-#define MT_SYNTH_PARTS 4
-#elif defined(MY_SYNTH_3)
-#define MT_SYNTH_PARTS 3
-#else
-#error "my-settings.h: at least 3 synths (MY_SYNTH_1 to MY_SYNTH_3): a project file holds three"
-#endif
-#if (MT_SYNTH_PARTS > 1 && !defined(MY_SYNTH_1)) || \
-  (MT_SYNTH_PARTS > 2 && !defined(MY_SYNTH_2)) || \
-  (MT_SYNTH_PARTS > 3 && !defined(MY_SYNTH_3)) || \
-  (MT_SYNTH_PARTS > 4 && !defined(MY_SYNTH_4)) || \
-  (MT_SYNTH_PARTS > 5 && !defined(MY_SYNTH_5)) || \
-  (MT_SYNTH_PARTS > 6 && !defined(MY_SYNTH_6)) || \
-  (MT_SYNTH_PARTS > 7 && !defined(MY_SYNTH_7)) || \
-  (MT_SYNTH_PARTS > 8 && !defined(MY_SYNTH_8)) || \
-  (MT_SYNTH_PARTS > 9 && !defined(MY_SYNTH_9)) || \
-  (MT_SYNTH_PARTS > 10 && !defined(MY_SYNTH_10)) || \
-  (MT_SYNTH_PARTS > 11 && !defined(MY_SYNTH_11))
-#error "my-settings.h: a MY_SYNTH_n line is missing: the synths are numbered from 1 with none left out"
-#endif
+#include "mySynthsCount.h"
 #else
 #define MT_SYNTH_PARTS 3
 #endif

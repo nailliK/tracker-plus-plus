@@ -16,10 +16,9 @@
 #include <cstddef>
 #include <cstdint>
 
-// Not modsBuild.h's MT_HAS_MORESYNTHS: synth/ and platforms/ are compiled with PRODUCT_TRACKER_PLUS in
-// place of core's PLATFORM_IMX, so it is 0 there. This is the same in all three (moresynths.cpp checks it).
-#if (defined(PRODUCT_TRACKER_PLUS) || (defined(PLATFORM_IMX) && !defined(TRACKER_MINI))) &&     \
-  !defined(MT_NO_MODS) && (!defined(MT_HAS_MORESYNTHS) || MT_HAS_MORESYNTHS)
+// Not modsBuild.h's MT_MODS: synth/ and platforms/ are compiled with PRODUCT_TRACKER_PLUS in place of
+// core's PLATFORM_IMX. This is the same in all three (moresynths.cpp checks it).
+#if (defined(PRODUCT_TRACKER_PLUS) || (defined(PLATFORM_IMX) && !defined(TRACKER_MINI))) && !defined(MT_NO_MODS)
 #define MT_COLD_HEAP 1
 #else
 #define MT_COLD_HEAP 0

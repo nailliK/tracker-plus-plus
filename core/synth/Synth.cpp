@@ -102,15 +102,9 @@ static const std::array kDefaultSettings = {
                        .reverbSend = Synth::kSendDefaultValue,
                        .delaySend = Synth::kSendDefaultValue,
                        .macroValue = { 0 } },
-#if MT_HAS_MORESYNTHS // MT: every part past the third, Off until moresynths::load turns it on
-    SynthPartSettings{ .gainDb = Synth::kGainDefault,
-                       .voiceCount = 0,
-                       .synthType = 1,
-#else
     SynthPartSettings{ .gainDb = -95,
                        .voiceCount = 0,
                        .synthType = 0,
-#endif
                        .panning = 0,
                        .patchName = {},
                        .reverbSend = 0.0f,
@@ -118,10 +112,8 @@ static const std::array kDefaultSettings = {
                        .macroValue = { 0 } },
 };
 
-#if MT_HAS_MORESYNTHS // MT: the engines a new project starts with, by name: .synthType above is a place in
-                  // the alphabetical list of what's on the card, so it moves as synths are added. A
-                  // synth that isn't on the card leaves .synthType's.
-using mods::moresynths::kStart; // my-settings.h
+#if MT_MODS // MT: a new project's engines and voices are my-settings.h's
+using mods::moresynths::kStart;
 #endif
 
 static constexpr int kFirstSendCC = MidiAdapter::kTrackCCRange.first;
@@ -213,8 +205,8 @@ void Synth::init(Platform* platform, std::function<tiny_optional<float>()> getTe
         int partIdx = std::distance(parts.begin(), &part);
         auto& instrument = part.instrument;
 
-#if MT_HAS_MORESYNTHS // MT: the parts past the third start on the first engine, so boot loads no more engines than CE
-        part.instrumentTypeId = synthTypes[partIdx < kSynthPartsInFile ? partIdx % synthTypes.size() : 0];
+#if MT_MODS // MT:
+        part.instrumentTypeId = synthTypes[startType(partIdx)];
 #else
         part.instrumentTypeId = synthTypes[partIdx % synthTypes.size()];
 #endif
@@ -224,7 +216,11 @@ void Synth::init(Platform* platform, std::function<tiny_optional<float>()> getTe
         instrument = synth->createInstrument(partIdx);
         instrument->assignPatch(part.patch);
         instrument->connect(*midiAdapter);
-        instrument->setVoiceCount(partIdx < kSynthPartsInFile ? 1 : 0); // MT: the parts past CE's Off
+#if MT_MODS // MT:
+        instrument->setVoiceCount(kStart[partIdx].voices);
+#else
+        instrument->setVoiceCount(1);
+#endif
         instrument->setMidiChannel(partIdx);
 
         instruments[partIdx] = instrument;
@@ -1892,19 +1888,29 @@ void Synth::updateToSettings(const strMtValues& settings, bool resetAllVoices)
     }
 }
 
-void Synth::initSynthPartSettings(int part, SynthPartSettings& settings)
+#if MT_MODS // MT:
+// my-settings.h's engine for the part, by the name the Tracker shows; one not on the card: the first.
+int Synth::startType(int part) const
 {
-    settings = kDefaultSettings.at(std::min<int>(part, std::size(kDefaultSettings) - 1)); // MT: 4 entries
-#if MT_HAS_MORESYNTHS // MT:
-    settings.voiceCount = part < kSynthPartsInFile ? kStart[part].voices : 0; // the others: moresynths::load
     for (size_t i = 0; i < synthTypes.size(); i++)
     {
-        if (getInstrumentTypeName(static_cast<int>(i)) == kStart[part].engine)
+        if (synth->getInstrumentName(*synthTypes[i]) == kStart[part].engine)
         {
-            settings.synthType = static_cast<int>(i);
-            break;
+            return static_cast<int>(i);
         }
     }
+    return 0;
+}
+
+#endif
+void Synth::initSynthPartSettings(int part, SynthPartSettings& settings)
+{
+#if MT_MODS // MT: CE's Synths 1 to 3 differ only in .synthType
+    settings = kDefaultSettings.front();
+    settings.voiceCount = kStart[part].voices;
+    settings.synthType = startType(part);
+#else
+    settings = kDefaultSettings.at(part);
 #endif
     if (!synthTypes.empty() && settings.synthType >= static_cast<int>(synthTypes.size()))
     {

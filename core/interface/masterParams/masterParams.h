@@ -3,6 +3,7 @@
 
 #include "core/modulesBase.h"
 #include "modsBuild.h" // MT:
+#include "moresynths.h" // MT:
 #include "mtKeyboardManager.h"
 
 #include "mtStructs.h"
@@ -27,6 +28,12 @@ class cMasterParams : public ModuleBase
 
     cMasterParams()
     {
+#if defined(FEATURE_SYNTH) && MT_SYNTH_PARTS > 3 // MT:
+        for (int part = 3; part < kSynthParts; part++)
+        {
+            limiterSidechainListTxt[11 + part] = mods::moresynths::kNames[part].text;
+        }
+#endif
         //		label[8];
         //		barControl[8];
         //		editorInstrument;
@@ -124,7 +131,7 @@ class cMasterParams : public ModuleBase
 #ifdef FEATURE_SYNTH
         synthVolumeScreenPositionStart,
         synthVolumeScreenPositionEnd =
-          synthVolumeScreenPositionStart + (kSynthParts < 4 ? kSynthParts : 4) - 1, // MT: the others on page 4
+          synthVolumeScreenPositionStart + (kSynthParts < 3 ? kSynthParts : 3) - 1, // MT: the others on pages 4 on
 #endif
         screenPositionCount
     };
@@ -132,20 +139,30 @@ class cMasterParams : public ModuleBase
     static_assert(screenPositionCount <= 8);
 
 #ifdef FEATURE_SYNTH
-    // MT: the Global Mixer's pages. Page 3 has Delay to Line In and Synths 1 to 4, page 4 Synths 5 to 12
+    // MT: the Global Mixer's pages. Page 3 is CE's: Delay to Line In and Synths 1 to 3. The synths after
+    // them go eight to a page, a fader and a meter a column, on the pages after it (synthPage 1 on).
     static constexpr int kSynthColumns = 8; // meters for a page's synths: barControl's 8 and on
-    static constexpr int kSynthsOnFirstPage = kSynthParts < 4 ? kSynthParts : 4;
-    static_assert(kSynthParts - kSynthsOnFirstPage <= kSynthColumns);
-    uint8_t synthPage = 0; // 1: page 4
+    static constexpr int kSynthsOnFirstPage = kSynthParts < 3 ? kSynthParts : 3;
+    static constexpr int kSynthPages = (kSynthParts - kSynthsOnFirstPage + kSynthColumns - 1) / kSynthColumns;
+    static constexpr int kMixerPages = 3 + kSynthPages;
+    uint8_t synthPage = 0; // 0: page 3
     uint8_t synthPageBeforeMasterPress = 0;
-    int firstSynthShown() const { return synthPage != 0 ? kSynthsOnFirstPage : 0; }
-    int synthsShown() const { return synthPage != 0 ? kSynthParts - kSynthsOnFirstPage : kSynthsOnFirstPage; }
-    int synthColumn(int synthIdx) const // -1: on the other page
+    int firstSynthShown() const { return synthPage != 0 ? kSynthsOnFirstPage + (synthPage - 1) * kSynthColumns : 0; }
+    int synthsShown() const
+    {
+        const int left = kSynthParts - firstSynthShown();
+        return synthPage == 0 ? kSynthsOnFirstPage : (left < kSynthColumns ? left : kSynthColumns);
+    }
+    int synthColumn(int synthIdx) const // -1: on another page
     {
         const int at = synthIdx - firstSynthShown();
         return at < 0 || at >= synthsShown() ? -1 : at + (synthPage != 0 ? 0 : 4);
     }
+#if MT_SYNTH_PARTS > 3
     void showMoreSynthsScreen();
+    void setMixerTitle(const char* name, int page);
+    char mixerTitle[sizeof("Sample Track Mixer 99/99")];
+#endif
 #endif
 
     enum
@@ -381,7 +398,7 @@ class cMasterParams : public ModuleBase
         (char*)"1/12", (char*)"1/16", (char*)"1/24", (char*)"1/32",
     };
 #ifdef FEATURE_SYNTH
-    const char* const limiterSidechainListTxt[11 + kSynthParts] = {
+    const char* limiterSidechainListTxt[11 + kSynthParts] = {
         (char*)"Disable",
         (char*)&mtProject.values.TrackNames[0],
         (char*)&mtProject.values.TrackNames[1],
@@ -395,35 +412,7 @@ class cMasterParams : public ModuleBase
         (char*)"Line in R",
         (char*)"Synth 1",
         (char*)"Synth 2",
-        (char*)"Synth 3",
-// MT: the synths past the third, as many as the build has
-#if MT_SYNTH_PARTS >= 4
-        (char*)"Synth 4",
-#endif
-#if MT_SYNTH_PARTS >= 5
-        (char*)"Synth 5",
-#endif
-#if MT_SYNTH_PARTS >= 6
-        (char*)"Synth 6",
-#endif
-#if MT_SYNTH_PARTS >= 7
-        (char*)"Synth 7",
-#endif
-#if MT_SYNTH_PARTS >= 8
-        (char*)"Synth 8",
-#endif
-#if MT_SYNTH_PARTS >= 9
-        (char*)"Synth 9",
-#endif
-#if MT_SYNTH_PARTS >= 10
-        (char*)"Synth 10",
-#endif
-#if MT_SYNTH_PARTS >= 11
-        (char*)"Synth 11",
-#endif
-#if MT_SYNTH_PARTS >= 12
-        (char*)"Synth 12",
-#endif
+        (char*)"Synth 3", // MT: and the others' names, set by the constructor
     };
 #else
     const char* const limiterSidechainListTxt[11] = { (char*)"Disable",

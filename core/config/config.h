@@ -19,7 +19,7 @@ static constexpr int kMaxFileNameLen = 80;
 // definition
 #ifdef FEATURE_SYNTH
 #include "../mods/modsBuild.h" // MT:
-static constexpr int kSynthParts = MT_SYNTH_PARTS; // MT: CE has 3 (core/mods/moresynths.h)
+static constexpr int kSynthParts = MT_SYNTH_PARTS; // MT: my-settings.h's MY_SYNTH_n lines
 #else
 static constexpr int kSynthParts = 0;
 #endif
@@ -27,13 +27,13 @@ static constexpr int kSynthParts = 0;
 static constexpr int kRedFrameWidth = 24;
 
 static constexpr int kMidiChannelsPerPort = 16;
-#if MT_HAS_MORESYNTHS // MT: CE has 8. No array has this size: the CPU and the engines' memory are the limit
+#if MT_MODS // MT: my-settings.h's
 #include "../../my-settings.h"
 static constexpr int kSynthMaxVoices = MY_TOTAL_VOICES;
 static constexpr int kSynthMaxPartVoices = MY_VOICES_PER_SYNTH;
 static_assert(kSynthMaxPartVoices >= 1 && kSynthMaxPartVoices <= 8,
               "my-settings.h: MY_VOICES_PER_SYNTH must be 1 to 8"); // the synth library's kMaxInstrumentVoices
-static_assert(kSynthMaxVoices >= 1 && kSynthMaxVoices <= 96, "my-settings.h: MY_TOTAL_VOICES must be 1 to 96");
+static_assert(kSynthMaxVoices >= 1, "my-settings.h: MY_TOTAL_VOICES must be at least 1");
 #else
 static constexpr int kSynthMaxPartVoices = 8;
 static constexpr int kSynthMaxVoices = 8;

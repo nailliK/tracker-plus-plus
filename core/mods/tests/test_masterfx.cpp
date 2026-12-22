@@ -10,6 +10,7 @@
 // Build and run with `make -C core/mods/tests`.
 
 #include "masterfx.h"
+#include "moresynths.h"
 #include "modsProject.h"
 
 #include <algorithm>
@@ -356,9 +357,10 @@ void testPage()
 
     // The Ducks list: the master, or a set of tracks
     check(!canDuck(), "nothing installed: no Ducks list");
-    check(kDuckItems == 9 + MT_SYNTH_PARTS && strcmp(duckNames()[0], "Master") == 0 && strcmp(duckNames()[11], "Synth 3") == 0 &&
-            strcmp(duckNames()[12], "Synth 4") == 0,
-          "Master, 8 tracks, 4 synth parts");
+    check(kDuckItems == 9 + MT_SYNTH_PARTS && strcmp(duckNames()[0], "Master") == 0 &&
+            strcmp(duckNames()[8], "Track 8") == 0 && strcmp(duckNames()[11], "Synth 3") == 0 &&
+            strcmp(duckNames()[kDuckItems - 1], mods::moresynths::kNames[MT_SYNTH_PARTS - 1].text) == 0,
+          "Master, 8 tracks, a name for each synth part");
     check(ducked(0) && !ducked(1) && strcmp(ducksText(), "Master") == 0, "at first the master");
     toggleDuck(3);
     check(!ducked(0) && ducked(3) && settings.ducks == 0x4 && strcmp(ducksText(), "Track 3") == 0, "Track 3 marked");

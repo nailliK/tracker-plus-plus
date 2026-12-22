@@ -1,39 +1,43 @@
 // MY SETTINGS: change a value, save, then run ./build.sh
 //
 // Change only the numbers and the names in quotes. A value that can't work stops the build with a
-// message that says why.
+// message that says why. Each value says what Polyend's firmware has, or Tracker+'s where Polyend's has
+// nothing like it.
 
 #pragma once
 
 // ---- Voices --------------------------------------------------------------------------------------
 
-// Voices that all the synths share. 1 to 96. Polyend's firmware: 8.
+// Voices that all the synths share. Polyend's firmware: 8.
 // More doesn't slow anything down until they play. Past what the Tracker can keep up with, the synths
 // cut out for a moment.
-#define MY_TOTAL_VOICES 16
+#define MY_TOTAL_VOICES 8
 
-// The most that one synth can have. 1 to 8: the synth engines can't go past 8. Polyend's firmware: 8 (all of
-// the total).
+// The most that one synth can have. 1 to 8: the synth engines can't go past 8. Polyend's firmware: 8.
 #define MY_VOICES_PER_SYNTH 8
 
 // ---- What a new project starts with ---------------------------------------------------------------
 
 // The synths: one MY_SYNTH_n line for each, numbered from 1 with none left out. As many lines, as many
-// synths: 3 to 12. Not fewer than 3, because a project file holds three synths and CE's projects use all
-// three; not more than 12, because the Global Mixer shows 12 (4 on page 3 and 8 on page 4).
+// synths: at least 3, because a project file holds three synths, and at most 99, because the Pattern
+// screen shows a synth as S1 to S99. More synths take more memory: a build that doesn't fit stops.
+// The Global Mixer shows Synths 1 to 3 on its page 3, as Polyend's firmware does, and the others eight to
+// a page after it. USB audio carries Synths 1 to 3; the others are in the master mix.
 // Each line: the synth, then its voices. 0 voices = the synth is there but starts Off. A project saved
 // before keeps its own.
-// Polyend's firmware has 3 synths, at 1 voice each. It picks them by place in the Model list, which is in
-// alphabetical order: the 4th, the 1st and the 3rd. With only Polyend's engines on the card, that's PERC,
-// ACD and FAT. Polyend's 3 as settings here, three lines and no more:
-//   #define MY_SYNTH_1  "PERC", 1
-//   #define MY_SYNTH_2  "ACD",  1
-//   #define MY_SYNTH_3  "FAT",  1
-// PERC can have only 1 voice.
-// The name is the one the Tracker shows, in capitals. One that isn't on your card gets another synth.
+// The name is the one the Tracker shows, in capitals. One that isn't on your card gets the first synth in
+// the Model list. PERC can have only 1 voice.
+// Polyend's firmware: 3 synths, PERC, ACD and FAT, at 1 voice each.
 #define MY_SYNTH_1  "PERC", 1
 #define MY_SYNTH_2  "ACD",  1
 #define MY_SYNTH_3  "FAT",  1
-#define MY_SYNTH_4  "WTFM", 1
-#define MY_SYNTH_5  "VAP",  1
-#define MY_SYNTH_6  "DIRT", 1
+
+// ---- Memory ------------------------------------------------------------------------------------------
+
+// KiB of sample memory that the mods' own buffers take. Tracker+: 1024. Polyend's firmware gives all of it
+// to samples. A build where the mods' buffers don't fit stops.
+#define MY_MODS_MEMORY_KIB 1024
+
+// KiB of sample memory that Live mode takes, in a build with it. Tracker+: 1280. The engine's own
+// state comes first; the rest is its room for patterns. A build where that doesn't fit stops.
+#define MY_LIVE_MEMORY_KIB 1280

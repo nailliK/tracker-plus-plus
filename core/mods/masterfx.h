@@ -62,13 +62,15 @@ struct SlotSetting
 // d (0 to 7 the sample tracks, 8 on the synth parts); 0 is the master, as CE.
 constexpr uint8_t kDuckTracks = 8;
 constexpr uint8_t kDuckSynths = MT_SYNTH_PARTS;
-constexpr uint32_t kDuckAll = (1u << (kDuckTracks + kDuckSynths)) - 1u;
+static_assert(kDuckTracks + kDuckSynths <= 32, "my-settings.h: Master FX's Ducks list has room for 24 synths: "
+                                              "its record holds the tracks and synths in 32 bits");
+constexpr uint32_t kDuckAll = kDuckTracks + kDuckSynths == 32 ? ~0u : (1u << (kDuckTracks + kDuckSynths)) - 1u;
 
 // The record holds this.
 struct Settings
 {
     SlotSetting slot[kSlots];
-    uint32_t ducks;      // kDuckAll's bits; the upper two bytes were reserved, 0, with three synths
+    uint32_t ducks;      // kDuckAll's bits
 };
 
 extern Settings settings; // the open project's

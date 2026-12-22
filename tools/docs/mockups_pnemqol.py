@@ -103,11 +103,11 @@ def mark_synth(s: Screen, i: int, muted: bool) -> None:
 
 
 def mixer(title: str, shift: bool, muted: tuple[bool, ...], solo: int = -1) -> Screen:
-    """Global Mixer 3/4: Delay, Reverb, Dry Mix, Line In (muted in a new project), then Synths 1-4 (DIRT,
-    ACD, ACD, FAT in this project: two parts with one model get their number). muted: Synth Mute's state;
-    solo: the soloed part, for Shift's labels. The title is "Global Mixer 3/" MT_MIXER_PAGES."""
+    """Global Mixer 3/3, as CE's: Delay, Reverb, Dry Mix, Line In (muted in a new project), then Synths 1-3
+    (my-settings.h's PERC, ACD and FAT), the last column under blankSpaceCover[0]. muted: Synth Mute's state;
+    solo: the soloed part, for Shift's labels."""
     s = Screen(title)
-    s.title_bar("Global Mixer 3/4", title_kind="val")
+    s.title_bar("Global Mixer 3/3", title_kind="val")
     s.bottom_bar(255)
     heads = ["Delay", "Reverb", "Dry Mix", "Line In"]
     meters = [(30, 28), (52, 50), (64, 61), (0, 0)]
@@ -122,27 +122,28 @@ def mixer(title: str, shift: bool, muted: tuple[bool, ...], solo: int = -1) -> S
         word = "Solo" if shift else ("Unmute" if line_in else "Mute")
         s.button(i, MIX_DB, word, 1, color=GREY_33 if line_in else GREY_77, color2=GREY_57 if line_in else WHITE,
                  kind="val")
-    for k, (head, meter) in enumerate(zip(["DIRT", "ACD 2", "ACD 3", "FAT"], [58, 66, 44, 52])):
+    for k, (head, meter) in enumerate(zip(["PERC", "ACD", "FAT"], [58, 66, 44])):
         if shift:
             word = "Unsolo" if solo == k else "Solo"
         else:
             word = "Unmute" if muted[k] else "Mute"
         synth_column(s, 4 + k, head, muted[k], meter, word)
-    for k in range(4):
+    s.cover(COL * 7 + 2, 29, COL - 4, 394)
+    for k in range(3):
         mark_synth(s, 4 + k, muted[k])
     return s
 
 
-def mixer4(title: str, muted: tuple[bool, bool]) -> Screen:
-    """Synth Mixer 4/4 (showMoreSynthsScreen): Synths 5 and 6 (OXIDE, PERC in this project) in columns 0 and
-    1, the other six columns under blankSpaceCover[0] with no labels"""
+def mixer4(title: str, muted: tuple[bool, bool, bool]) -> Screen:
+    """Synth Mixer 4/4 (showMoreSynthsScreen) of a build with six MY_SYNTH_n lines: Synths 4 to 6 (OXIDE,
+    PERC and ACD here) in columns 0 to 2, the other five columns under blankSpaceCover[0] with no labels"""
     s = Screen(title)
     s.title_bar("Synth Mixer 4/4", title_kind="val")
     s.bottom_bar(255)
-    for k, (head, meter) in enumerate([("OXIDE", 55), ("PERC", 48)]):
+    for k, (head, meter) in enumerate([("OXIDE", 55), ("PERC 2", 48), ("ACD 2", 40)]):
         synth_column(s, k, head, muted[k], meter, "Unmute" if muted[k] else "Mute")
-    s.cover(COL * 2 + 2, 29, COL * 6 - 4, 394)
-    for k in range(2):
+    s.cover(COL * 3 + 2, 29, COL * 5 - 4, 394)
+    for k in range(3):
         mark_synth(s, k, muted[k])
     return s
 
@@ -239,15 +240,15 @@ def main() -> None:
           config_group("PNEM QoL: Project Settings", 0, "PNEM QoL", ["Transpose"], ["In scale"], 0,
                        TRANSPOSE_DESC),
           "Config, Project Settings, PNEM QoL: Transpose on In scale, with its description")
-    write("pnemqol-mixer.svg", mixer("PNEM QoL: Synth Mute", False, (False, True, False, False)),
-          "The Global Mixer's third page: the synths' headers DIRT, ACD 2, ACD 3 and FAT, ACD 2 muted (Unmute, its "
-          "level, fader and meter gray), Mute under the other three")
-    write("pnemqol-mixer-solo.svg", mixer("PNEM QoL: Synth Solo", True, (False, True, True, True), solo=0),
-          "The Global Mixer's third page with Shift held: DIRT soloed (Unsolo), ACD 2, ACD 3 and FAT muted by the "
-          "solo (Solo, gray)")
-    write("pnemqol-mixer4.svg", mixer4("PNEM QoL: Synth Mute, page 4", (False, True)),
-          "The Synth Mixer's fourth page: Synths 5 and 6 with their headers OXIDE and PERC, PERC muted (Unmute, its "
-          "level, fader and meter gray), Mute under OXIDE; the other six columns covered")
+    write("pnemqol-mixer.svg", mixer("PNEM QoL: Synth Mute", False, (False, True, False)),
+          "The Global Mixer's third page: the synths' headers PERC, ACD and FAT, ACD muted (Unmute, its level, fader "
+          "and meter gray), Mute under the other two")
+    write("pnemqol-mixer-solo.svg", mixer("PNEM QoL: Synth Solo", True, (False, True, True), solo=0),
+          "The Global Mixer's third page with Shift held: PERC soloed (Unsolo), ACD and FAT muted by the solo "
+          "(Solo, gray)")
+    write("pnemqol-mixer4.svg", mixer4("PNEM QoL: Synth Mute, page 4", (False, True, False)),
+          "The Synth Mixer's fourth page with six synths: Synths 4 to 6 with their headers OXIDE, PERC 2 and ACD 2, "
+          "PERC 2 muted (Unmute, its level, fader and meter gray); the other five columns covered")
     write("pnemqol-pattern4.svg", pattern4(),
           "The Pattern screen in the 4-track view on Track 7 to Midi 10, Shift held: the buttons mute Track 3 "
           "to Midi 10, the last button the last track on screen; Midi 10 muted")

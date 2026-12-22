@@ -33,6 +33,7 @@
 #ifndef MODS_SYNTHFX_SYNTHFXPLUGINS_H_
 #define MODS_SYNTHFX_SYNTHFXPLUGINS_H_
 
+#include "modsBuild.h"
 #include "modsFileIo.h"
 #include "plugins/pluginPack.h"
 #include "ptsfx.h"
@@ -54,7 +55,8 @@ constexpr char kMarker[] = "/SynthFX/.starting";
 constexpr size_t kCatalogSize = 64;       // files listed
 constexpr size_t kFileNameSize = 48;      // a file's name with its 0 (longer ones aren't listed)
 constexpr size_t kLoadedSize = 8;         // different plugins loaded at once
-constexpr size_t kInstanceCount = 56;     // 3 parts x 2 slots used; sized when WAVE's Placement Pre had 8 a slot
+// Sized when WAVE's Placement Pre had 8 a slot, and at least a slot's two for every synth part
+constexpr size_t kInstanceCount = 2 * MT_SYNTH_PARTS > 56 ? 2 * MT_SYNTH_PARTS : 56;
 
 constexpr uint32_t kCodePoolSize = 96u * 1024u;
 constexpr uint32_t kStatePoolSize = 192u * 1024u;

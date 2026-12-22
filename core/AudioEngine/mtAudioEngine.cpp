@@ -178,14 +178,7 @@ void audioEngine::init(Platform* platform, [[maybe_unused]] Synth* synth)
     usbAudio = platform->getUsbAudio();
 
 #ifdef PLATFORM_IMX
-#if MT_HAS_MORESYNTHS // MT: CE's 80, and 3 more for each synth past the third
-    // The busiest emulator test (test_moresynths.py busy: a song on eight tracks, every synth sounding) took 40 blocks
-    // with 3 synths, 49 with 6 and 67 with 12: 3 a synth. So every count keeps CE's 40 blocks of headroom.
-    static constexpr int kAudioBlocks = 80 + 3 * (kSynthParts - 3);
-    AudioMemory(kAudioBlocks);
-#else
     AudioMemory(80);
-#endif
 #else
     AudioMemory(70);
 #endif
@@ -647,20 +640,10 @@ void audioEngine::connectSynthToOutput(SynthVoice* synth, AudioOutput* output)
                               output->getLimiterSidechainMux(AudioOutput::OutputChannels::kRight),
                               kLimiterSidechainMuxInputIdx));
 
-#if MT_SYNTH_PARTS > 3 // MT: the parts past the third share the three's USB channels (UsbOutput.h)
-        if (synthPartIdx >= 3)
+        if (synthPartIdx >= UsbOutputStream::kUsbSynths) // MT: in the master mix only
         {
-            for (int side = 0; side < 2; side++)
-            {
-                connections.push_back(new AudioConnection(
-                  synth->getPanningAmplifier(synthPartIdx, static_cast<SynthVoice::Channels>(side)),
-                  0,
-                  output->getUsbStream(),
-                  UsbOutputStream::sharedSynthInput(synthPartIdx, side)));
-            }
             continue;
         }
-#endif
         static constexpr int kSynthUsbOffset = 20;
         int leftSynthUsbIdx =
           kSynthUsbOffset + AudioOutput::OutputChannels::kChannelsCount * synthPartIdx;

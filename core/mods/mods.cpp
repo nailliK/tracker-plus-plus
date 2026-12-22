@@ -545,7 +545,7 @@ void onWorkspaceLoaded()
     arpfill::setProjectKey(mtProject.values.padBoardRootNote, mtProject.values.padBoardScale);
     arpfill::cardChanged();
 #endif
-#if MT_HAS_MORESYNTHS
+#if MT_MODS
     for (int part = moresynths::load(projectStore, currentProjectFolder(path) == nullptr); part < kSynthParts; part++)
     {
         char patch[24]; // another project's: this one gets an Init patch
@@ -558,7 +558,7 @@ void onWorkspaceLoaded()
 
 void onWorkspaceSaved()
 {
-#if MT_HAS_MORESYNTHS
+#if MT_MODS
     if (moresynths::storeIfEdited(projectStore))
     {
         project::markForWorkspaceSave(); // CE marked the project when the setting was edited

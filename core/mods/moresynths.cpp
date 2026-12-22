@@ -1,7 +1,7 @@
 // Modular-Trackular mods. SPDX-License-Identifier: MIT
 #include "moresynths.h"
 
-#if MT_HAS_MORESYNTHS && !defined(MT_HOST_TEST)
+#if MT_MODS && !defined(MT_HOST_TEST)
 
 #include "Synth.h"
 #include "coldHeap.h"

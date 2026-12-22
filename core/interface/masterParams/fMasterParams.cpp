@@ -94,10 +94,7 @@ static void functSoloMuteDelayReverb(uint8_t state);
 static void functSelectSynth1(uint8_t state);
 static void functSelectSynth2(uint8_t state);
 static void functSelectSynth3(uint8_t state);
-#if MT_SYNTH_PARTS > 3 // MT:
-static void functSelectSynth4(uint8_t state);
-#endif
-#if MT_SYNTH_PARTS > 4 // MT: page 4
+#if MT_SYNTH_PARTS > 3 // MT: a synth page's
 template<int column>
 static void functSelectMoreSynth(uint8_t state);
 template<int... column>
@@ -105,9 +102,8 @@ static constexpr std::array<void (*)(uint8_t), sizeof...(column)> moreSynthButto
 {
     return { functSelectMoreSynth<column>... };
 }
-// Page 4's buttons, one a column
-static constexpr auto kMoreSynthButtons =
-  moreSynthButtons(std::make_integer_sequence<int, kSynthParts - cMasterParams::kSynthsOnFirstPage>{});
+// A synth page's buttons, one a column
+static constexpr auto kMoreSynthButtons = moreSynthButtons(std::make_integer_sequence<int, cMasterParams::kSynthColumns>{});
 #endif
 #endif
 
@@ -251,7 +247,7 @@ void cMasterParams::update()
     else if (displayType == displayMode::mixerDelayReverb && !keyboardManager.getState() &&
              !mtMenuPopup.isPopupVisible())
     {
-        const uint8_t mtSides = synthPage != 0 ? 0 : 2; // MT: page 4 has only synths
+        const uint8_t mtSides = synthPage != 0 ? 0 : 2; // MT: a synth page has only synths
         for (uint8_t i = 0; i < mtSides; i++)
         {
             if (delayLevel[i].value != delayLevel[i].lastValue)
@@ -1375,10 +1371,10 @@ void cMasterParams::switchScreen()
     {
         switchToMixer();
     }
-#if MT_SYNTH_PARTS > 4 // MT: page 4
-    else if (displayType == displayMode::mixerDelayReverb && synthPage == 0)
+#if MT_SYNTH_PARTS > 3 // MT: the synth pages
+    else if (displayType == displayMode::mixerDelayReverb && synthPage < cMasterParams::kSynthPages)
     {
-        synthPage = 1;
+        synthPage++;
         switchToMixerDelayReverb();
     }
 #endif
@@ -1497,11 +1493,8 @@ void cMasterParams::switchToMixerDelayReverb()
     ip->setButtonObj(interfaceButton4, functSelectSynth1);
     ip->setButtonObj(interfaceButton5, functSelectSynth2);
     ip->setButtonObj(interfaceButton6, functSelectSynth3);
-#if MT_SYNTH_PARTS > 3 // MT:
-    ip->setButtonObj(interfaceButton7, functSelectSynth4);
 #endif
-#endif
-#if MT_SYNTH_PARTS > 4 // MT: page 4's buttons; a button held on the page before is let go
+#if MT_SYNTH_PARTS > 3 // MT: a synth page's buttons; a button held on the page before is let go
     for (bool& edited : synthGainIsEdited)
     {
         edited = false;
@@ -1509,7 +1502,7 @@ void cMasterParams::switchToMixerDelayReverb()
     if (synthPage != 0)
     {
         ip->clearButtonsRange(interfaceButton0, interfaceButton7);
-        for (size_t column = 0; column < kMoreSynthButtons.size(); column++)
+        for (int column = 0; column < synthsShown(); column++)
         {
             ip->setButtonObj(interfaceButton0 + column, kMoreSynthButtons[column]);
         }
@@ -2407,49 +2400,26 @@ static void functSelectSynth3(uint8_t state)
     }
 }
 
-#if MT_SYNTH_PARTS > 3 // MT: as functSelectSynth3
-static void functSelectSynth4(uint8_t state)
-{
-    if (MP->displayType == cMasterParams::displayMode::masterValues)
-    {
-        return;
-    }
-
-    if (state == buttonPress)
-    {
-        MP->synthGainIsEdited[3] = true;
-    }
-    else if (state == buttonRelease)
-    {
-        MP->synthGainIsEdited[3] = false;
-#if MT_HAS_PNEMQOL // MT: Synth Mute: the release mutes or solos, unless the gain was turned
-        mods::pnemqol::synthButtonReleased(3);
-#endif
-    }
-}
-#endif
-
-#if MT_SYNTH_PARTS > 4 // MT:
-// Page 4's columns, the synths past page 3's
+#if MT_SYNTH_PARTS > 3 // MT:
+// A synth page's columns: as functSelectSynth3
 template<int column>
 static void functSelectMoreSynth(uint8_t state)
 {
-    constexpr int kSynth = cMasterParams::kSynthsOnFirstPage + column;
-    static_assert(kSynth < kSynthParts);
-    if (MP->displayType == cMasterParams::displayMode::masterValues)
+    const int synth = MP->firstSynthShown() + column;
+    if (MP->displayType == cMasterParams::displayMode::masterValues || synth >= kSynthParts)
     {
         return;
     }
 
     if (state == buttonPress)
     {
-        MP->synthGainIsEdited[kSynth] = true;
+        MP->synthGainIsEdited[synth] = true;
     }
     else if (state == buttonRelease)
     {
-        MP->synthGainIsEdited[kSynth] = false;
+        MP->synthGainIsEdited[synth] = false;
 #if MT_HAS_PNEMQOL // Synth Mute: the release mutes or solos, unless the gain was turned
-        mods::pnemqol::synthButtonReleased(kSynth);
+        mods::pnemqol::synthButtonReleased(synth);
 #endif
     }
 }

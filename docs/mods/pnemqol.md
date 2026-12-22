@@ -37,33 +37,34 @@ These switches belong to the unit, not to a project: they stay as you set them i
 
 ## Synth Mute
 
-On the **Global Mixer**'s third page (**Global Mixer 3/4**), Synths 1 to 4 are in columns 5–8:
+On the **Global Mixer**'s third page (**Global Mixer 3/3**), Synths 1 to 3 are in columns 5–7:
 
 1. Press and release the button under a synth to mute it. Its label says **Unmute**, and its level,
    fader and meter turn gray. Press it again to unmute.
-2. Hold **Shift**: the labels say **Solo**. Shift + a synth's button solos it: the other five are
-   muted. Shift + the same button again (now **Unsolo**) unmutes all six.
+2. Hold **Shift**: the labels say **Solo**. Shift + a synth's button solos it: the other synths are
+   muted. Shift + the same button again (now **Unsolo**) unmutes them all.
 3. Turning the encoder while you hold a synth's button changes its gain as in CE, and doesn't mute it
    when you let go.
 
-![The Global Mixer's third page: the synths' headers DIRT, ACD 2, ACD 3 and FAT, ACD 2 muted (Unmute, its level, fader and meter gray), Mute under the other three](img/pnemqol-mixer.svg)
+![The Global Mixer's third page: the synths' headers PERC, ACD and FAT, ACD muted (Unmute, its level, fader and meter gray), Mute under the other two](img/pnemqol-mixer.svg)
 
 *Synth 2 muted. Marked: the synths' headers, their Mute and Unmute labels, and the muted synth's
 grayed column.*
 
-![The Global Mixer's third page with Shift held: DIRT soloed (Unsolo), ACD 2, ACD 3 and FAT muted by the solo (Solo, gray)](img/pnemqol-mixer-solo.svg)
+![The Global Mixer's third page with Shift held: PERC soloed (Unsolo), ACD and FAT muted by the solo (Solo, gray)](img/pnemqol-mixer-solo.svg)
 
-*Shift held, Synth 1 soloed. Marked: the same. Synths 5 and 6, on the fourth page, are muted too.*
+*Shift held, Synth 1 soloed. Marked: the same.*
 
-The same works on the fourth page (**Synth Mixer 4/4**) for Synths 5 and 6, under the first two
-buttons. The other six buttons there do nothing.
+With more synths in `my-settings.h`, the Global Mixer has a page more for each eight of them after the
+third (**Synth Mixer 4/4** with six synths). The same works there, a synth under each button; a button
+with no synth above it does nothing.
 
-![The Synth Mixer's fourth page: Synths 5 and 6 with their headers OXIDE and PERC, PERC muted (Unmute, its level, fader and meter gray), Mute under OXIDE; the other six columns covered](img/pnemqol-mixer4.svg)
+![The Synth Mixer's fourth page with six synths: Synths 4 to 6 with their headers OXIDE, PERC 2 and ACD 2, PERC 2 muted (Unmute, its level, fader and meter gray); the other five columns covered](img/pnemqol-mixer4.svg)
 
-*Synth 6 muted. Marked: the two synths' headers, their Mute and Unmute labels, and the muted
+*Six synths, Synth 5 muted. Marked: the synths' headers, their Mute and Unmute labels, and the muted
 synth's grayed column.*
 
-- The headers show each synth's model instead of Synth 1–6. Two synths with the same model get
+- The headers show each synth's model instead of Synth 1, Synth 2 and so on. Two synths with the same model get
   their number after it (**ACD 2**, **ACD 3**). A synth with no model says **Off** and is gray.
 - A muted synth keeps playing silently, so it comes back at once, in time, when you unmute it. Its
   delay and reverb sends and its Synth FX are muted with it. The sound fades out and back in over

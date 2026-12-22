@@ -2,6 +2,7 @@
 
 #include "masterfx.h"
 #include "modsSdram.h"
+#include "moresynths.h"
 
 #if MT_HAS_MASTERFX
 
@@ -9,7 +10,9 @@
 #include "modsProject.h"
 #include "plugins/pluginKit.h"
 
+#include <array>
 #include <cstdio>
+#include <iterator>
 #include <cstring>
 
 #ifndef MT_HOST_TEST
@@ -499,12 +502,23 @@ void defaultOwnKnob(uint8_t slot, uint8_t knob)
 namespace
 {
 
-const char* const kDuckNames[] = {
-    "Master", "Track 1", "Track 2", "Track 3", "Track 4", "Track 5", "Track 6",
-    "Track 7", "Track 8", "Synth 1", "Synth 2", "Synth 3", "Synth 4", "Synth 5", "Synth 6",
-    "Synth 7", "Synth 8", "Synth 9", "Synth 10", "Synth 11", "Synth 12",
-};
-static_assert(sizeof(kDuckNames) / sizeof(kDuckNames[0]) >= kDuckItems, "a name for each synth");
+constexpr std::array<const char*, kDuckItems> duckNameList()
+{
+    constexpr const char* kTracks[] = { "Master",  "Track 1", "Track 2", "Track 3", "Track 4",
+                                        "Track 5", "Track 6", "Track 7", "Track 8" };
+    static_assert(std::size(kTracks) == 1 + kDuckTracks);
+    std::array<const char*, kDuckItems> out{};
+    for (size_t i = 0; i < std::size(kTracks); i++)
+    {
+        out[i] = kTracks[i];
+    }
+    for (int part = 0; part < kDuckSynths; part++)
+    {
+        out[1 + kDuckTracks + part] = moresynths::kNames[part].text;
+    }
+    return out;
+}
+constexpr auto kDuckNames = duckNameList();
 
 MT_SDRAM(char) ducksLine[16]; // main loop; written before use
 
@@ -530,7 +544,7 @@ bool canBus()
 
 const char* const* duckNames()
 {
-    return kDuckNames;
+    return kDuckNames.data();
 }
 
 bool ducked(uint8_t item)

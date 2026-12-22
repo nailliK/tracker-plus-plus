@@ -208,7 +208,7 @@ void mtAudioExport::start(const char* path, uint8_t mode)
                 break;
 #endif
 
-#if MT_HAS_MORESYNTHS // MT: the synths past the third
+#if MT_MODS // MT: the synths past the third
             default:
                 if (stemIdx > stem_synth_3 && stemIdx <= stem_synth_last)
                 {
@@ -322,12 +322,6 @@ bool mtAudioExport::isStemActive(int stemIdx)
             {
                 return stemIdx < getProjectActiveSampleTracks();
             }
-#if MT_HAS_MORESYNTHS // MT: a synth past the third only if it's on
-            if (stemIdx > stem_synth_3 && stemIdx <= stem_synth_last)
-            {
-                return mtProject.values.synthPart[stemIdx - stem_synth_1].voiceCount > 0;
-            }
-#endif
             return true; // all remaining stems are active
         }
         case enExportType::exportSong:

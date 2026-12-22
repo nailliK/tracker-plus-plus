@@ -78,13 +78,7 @@ include ../../devconsole.mk # MT:
 MT_LDFLAGS :=
 ifeq ($(PRODUCT), PLUS)
 ifeq ($(findstring MT_NO_MODS,$(CUSTOM_DEFINES)),)
-ifeq ($(findstring MT_HAS_MORESYNTHS=0,$(CUSTOM_DEFINES)),)
-# The synths of my-settings.h: 7,020 B more (0x1F6C with the 1 KB), for the audio pool's 27 blocks of 260 B past CE's 80
-# with 12 synths, the most (mtAudioEngine.cpp: 80 and 3 a synth past the third). Their descriptions are off the heap: coldHeap.h
-MT_LDFLAGS := -Xlinker --defsym=_MtHeapTrim=0x1F6C
-else
 MT_LDFLAGS := -Xlinker --defsym=_MtHeapTrim=0x400
-endif
 endif
 endif
 

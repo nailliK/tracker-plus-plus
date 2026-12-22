@@ -31,12 +31,6 @@ static const uint16_t framesPlaces[8][4] = {
     { (800 / 8) * 7 + 1, 31, 800 / 8 - 3, 391 },
 };
 
-#if MT_SYNTH_PARTS > 4 // MT: a page more, for Synths 5 on
-#define MT_MIXER_PAGES "4"
-#else
-#define MT_MIXER_PAGES "3"
-#endif
-
 const char* const saturationListTexts[5] = { "Hard Clip",
                                              "Soft Clip",
                                              "Saturate",
@@ -651,7 +645,11 @@ void cMasterParams::showMasterScreen()
     }
 
     titleBar->show();
-    titleBar->setTitle("Master 1/" MT_MIXER_PAGES);
+#if MT_SYNTH_PARTS > 3 // MT: the page count follows the synths
+    setMixerTitle("Master", 1);
+#else
+    titleBar->setTitle("Master 1/3");
+#endif
 
     display.setControlText(label[0], "Volume");
     display.setControlText(label[1], "Reverb");
@@ -1672,7 +1670,7 @@ void cMasterParams::resizeBarControl(displayMode val)
         }
 #endif
     }
-#if MT_SYNTH_PARTS > 4 // MT: page 4: a fader and a meter for each synth
+#if MT_SYNTH_PARTS > 3 // MT: a synth page: a fader and a meter for each synth
     else if (val == displayMode::mixerDelayReverb && synthPage != 0)
     {
         for (uint8_t i = 0; i < 8; i++)
@@ -1692,7 +1690,7 @@ void cMasterParams::resizeBarControl(displayMode val)
 #endif
     else if (val == displayMode::mixerDelayReverb)
     {
-#if MT_SYNTH_PARTS > 4 // MT: page 4's other meters
+#if MT_SYNTH_PARTS > 3 // MT: a synth page's other meters
         for (uint8_t i = 8 + kSynthsOnFirstPage; i < 8 + kSynthColumns; i++)
         {
             display.setControlHide(barControl[i]);
@@ -1990,10 +1988,12 @@ void cMasterParams::showMixerScreen()
     display.setControlHide(saturationList);
 
     titleBar->show();
-#ifdef FEATURE_SYNTH
-    titleBar->setTitle("Sample Track Mixer 2/" MT_MIXER_PAGES);
+#if MT_SYNTH_PARTS > 3 // MT:
+    setMixerTitle("Sample Track Mixer", 2);
+#elif defined(FEATURE_SYNTH)
+    titleBar->setTitle("Sample Track Mixer 2/3");
 #else
-    titleBar->setTitle("Track Mixer 2/" MT_MIXER_PAGES);
+    titleBar->setTitle("Track Mixer 2/3");
 #endif
 
     const uint8_t activeSampleTracks = getProjectActiveSampleTracks();
@@ -2079,7 +2079,7 @@ void cMasterParams::showMixerScreen()
 
 void cMasterParams::showMixerDelayReverbScreen()
 {
-#if MT_SYNTH_PARTS > 4 // MT:
+#if MT_SYNTH_PARTS > 3 // MT:
     if (synthPage != 0)
     {
         showMoreSynthsScreen();
@@ -2093,7 +2093,11 @@ void cMasterParams::showMixerDelayReverbScreen()
     display.setControlHide(saturationList);
 
     titleBar->show();
-    titleBar->setTitle("Global Mixer 3/" MT_MIXER_PAGES);
+#if MT_SYNTH_PARTS > 3 // MT:
+    setMixerTitle("Global Mixer", 3);
+#else
+    titleBar->setTitle("Global Mixer 3/3");
+#endif
 
     char* mixerLabelFormat = (char*)"%s";
 
@@ -2303,11 +2307,7 @@ void cMasterParams::showMixerDelayReverbScreen()
     display.setControlPosition(blankSpaceCover[0], (800 / 8) * 4 + 2, -1);
     display.setControlSize(blankSpaceCover[0], (800 / 8) * 4 - 4, -1);
 #endif
-#if MT_SYNTH_PARTS > 3 // MT: Synth 4 is in the last column: nothing to cover
-    display.setControlHide(blankSpaceCover[0]);
-#else
     display.setControlShow(blankSpaceCover[0]);
-#endif
     display.refreshControl(blankSpaceCover[0]);
 
     display.setControlHide(blankSpaceCover[1]);
@@ -2320,7 +2320,7 @@ void cMasterParams::showMixerDelayReverbScreen()
     lightUpPadBoard();
 }
 
-#if MT_SYNTH_PARTS > 4 // MT: the Global Mixer's page 4, Synths 5 on, each as page 3's synths
+#if MT_SYNTH_PARTS > 3 // MT: the Global Mixer's pages after page 3, eight synths each, as page 3's synths
 void cMasterParams::showMoreSynthsScreen()
 {
     display.setControlHide(delayPingpongEnableList);
@@ -2330,7 +2330,7 @@ void cMasterParams::showMoreSynthsScreen()
     display.setControlHide(saturationList);
 
     titleBar->show();
-    titleBar->setTitle("Synth Mixer 4/" MT_MIXER_PAGES);
+    setMixerTitle("Synth Mixer", 3 + synthPage);
 
     for (int synthIdx = firstSynthShown(); synthIdx < firstSynthShown() + synthsShown(); synthIdx++)
     {
@@ -2351,6 +2351,7 @@ void cMasterParams::showMoreSynthsScreen()
         display.refreshControl(trackNameLabel[column]);
         display.setControlColors(trackVolumeBar[column], display.getTheme().activeBarColors);
         showSynthGain(synthIdx);
+        display.setControlShow(barControl[8 + column]);
 
         display.setControlValue(label[column], 1);
         display.setControlText2(label[column], mixerLabel[column]);
@@ -2401,6 +2402,14 @@ void cMasterParams::showMoreSynthsScreen()
     }
     display.synchronizeRefresh();
     lightUpPadBoard();
+}
+#endif
+
+#if MT_SYNTH_PARTS > 3 // MT: CE's "<name> <page>/3", with as many pages as the synths take
+void cMasterParams::setMixerTitle(const char* name, int page)
+{
+    snprintf(mixerTitle, sizeof(mixerTitle), "%s %d/%d", name, page, kMixerPages);
+    titleBar->setTitle(mixerTitle);
 }
 #endif
 
@@ -2475,7 +2484,7 @@ void cMasterParams::showLevelBar(uint8_t n, strTrackLevel* level)
             if (mtProject.values.lineInMute)
                 barData[n].value = display.getTheme().grey_22;
         }
-#if MT_HAS_PNEMQOL // MT: Synth Mute: a muted synth's meter grays (the synths' meters are 8-10)
+#if MT_HAS_PNEMQOL // MT: Synth Mute: a muted synth's meter grays (the synths' meters are 8 on)
         else if (n >= 8 && n < 8 + kSynthColumns)
         {
             if (mods::pnemqol::synthGrey(firstSynthShown() + n - 8))
@@ -2802,7 +2811,7 @@ void cMasterParams::refreshAllTracksMixerVolume()
 }
 void cMasterParams::refreshOtherMixerVolume()
 {
-#if MT_SYNTH_PARTS > 4 // MT: those columns are on page 3
+#if MT_SYNTH_PARTS > 3 // MT: those columns are on page 3
     if (synthPage != 0)
     {
         return;
@@ -2831,7 +2840,8 @@ void cMasterParams::hideControlUnderMenu()
 {
     if (displayType == displayMode::mixerDelayReverb)
     {
-        for (int idx = 0; idx < screenPositionCount; idx++) // MT: 7 with three synths
+        const int mtColumns = synthPage != 0 ? 8 : screenPositionCount; // MT: a synth page fills all 8
+        for (int idx = 0; idx < mtColumns; idx++)
         {
             display.setControlHide(trackNameLabel[idx]);
             display.setControlHide(trackVolumeBar[idx]);
