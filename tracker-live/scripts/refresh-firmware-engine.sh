@@ -1,14 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copy tracker-live's engine into a firmware worktree: core/mods/live/engine/.
-# Usage: scripts/refresh-firmware-engine.sh <firmware-worktree>
+# Copy tracker-live's engine into the firmware: core/mods/live/engine/ of the repo it is in, or of TARGET.
+# Usage: scripts/refresh-firmware-engine.sh [TARGET]
 # Touches nothing else in the target and never commits there.
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 
-[ $# -eq 1 ] || { echo "usage: $0 <firmware-worktree>" >&2; exit 2; }
-target=$1
+[ $# -le 1 ] || { echo "usage: $0 [TARGET]" >&2; exit 2; }
+target=${1:-$here/..}
 
 [ -d "$target/core/mods" ] || { echo "$target has no core/mods/" >&2; exit 1; }
 
