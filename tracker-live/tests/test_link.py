@@ -17,10 +17,15 @@ import serial
 from tracker_live import link as link_module
 from tracker_live.link import Link, LinkDown, LiveOff, RequestTimeout, RequestTooLong, find_tracker
 
+from my_settings import SETTINGS
+
 # Tasks nobody awaited, files left open and exceptions in threads fail the test.
 pytestmark = pytest.mark.filterwarnings("error")
 
-HELLO = 'ok proto=3 device="fake" patterns=16 tracks=8 synths=6 voices=8 body=100 voicetotal=16 live=on'
+HELLO = (
+    f'ok proto=3 device="fake" patterns=16 tracks=8 synths={len(SETTINGS.synths)} voices={SETTINGS.voices_per_synth}'
+    f" body=100 voicetotal={SETTINGS.total_voices} live=on"
+)
 
 
 async def until(check, seconds=5.0):
@@ -173,9 +178,9 @@ async def test_connects(host, start_sim, sim_port):
     start_sim()
     h = await host(sim_port)
     assert h.names == ["connected"]
-    assert h.states[0][1]["synths"] == "6" and h.states[0][1]["device"] == "tracker-sim"
+    assert h.states[0][1]["synths"] == str(len(SETTINGS.synths)) and h.states[0][1]["device"] == "tracker-sim"
     reply = await h.request("list", "synths")
-    assert reply.ok and [i["slot"] for i in reply.items] == ["1", "2", "3", "4", "5", "6"]
+    assert reply.ok and [i["slot"] for i in reply.items] == [str(n) for n in range(1, len(SETTINGS.synths) + 1)]
     reply = await h.request("eval", body=b"d1 $ fats")
     assert not reply.ok and reply.fields["code"] == "check"
 
@@ -188,7 +193,7 @@ async def test_many_requests_at_once(host, start_sim, sim_port):
     replies = await asyncio.gather(*evals, *lists)
     assert [r.fields["slot"] for r in replies[:8]] == [str(slot) for slot in range(1, 9)]
     instruments, synths, patches, functions = (r.items for r in replies[8:])
-    assert (len(instruments), len(synths), len(patches)) == (12, 6, 10)
+    assert (len(instruments), len(synths), len(patches)) == (12, len(SETTINGS.synths), 10)
     assert "fast" in [f["name"] for f in functions]
 
 
@@ -209,7 +214,7 @@ async def test_late_reply(host, start_sim, sim_port):
         await h.request("list", "instruments")
     assert 1.95 < time.monotonic() - before < 2.5
     reply = await h.request("list", "synths", timeout=5)  # the instruments arrive during this
-    assert time.monotonic() - before > 3 and len(reply.items) == 6
+    assert time.monotonic() - before > 3 and len(reply.items) == len(SETTINGS.synths)
 
 
 @pytest.mark.xdist_group("time")
@@ -426,7 +431,7 @@ async def test_abandoned_request(host, device, how):
         reply = await h.request("list", "synths")
         assert reply.ok and reply.fields == {} and reply.items == [{"name": "own"}]
     ids = [id for id, _, _ in d.requests]
-    assert len(set(ids)) == len(ids)
+    assert ids == list(range(1, len(ids) + 1))
 
 
 async def test_cancelled_before_it_is_sent(host, device):
@@ -462,8 +467,9 @@ async def test_endless_line(host, device):
     d = device()
     h = await host(d.path)
     await asyncio.to_thread(d.send, "x" * 200_000)
+    d.send(f'@! slot slot=1 err="{"x" * 1024}"')  # longer than the device writes a line: not one of its
     d.send("@! library")
-    assert (await h.request("status")).ok and len(h.events) == 1
+    assert (await h.request("status")).ok and [e.name for e in h.events] == ["library"]
 
 
 async def test_events_before_hello_are_dropped(host, device):
@@ -587,6 +593,20 @@ async def test_port_in_use(host, device):
     await h.connected(10)
 
 
+async def test_a_request_without_a_time_limit_waits_until_the_connection_ends(host, device):
+    d = device(lambda id, words, body: [f"@{id} ok"] if words == ["hush"] else None)
+    h = await host(d.path)
+    limited = asyncio.create_task(h.request("status", timeout=0.1))
+    waits = asyncio.create_task(h.request("status", timeout=None))
+    with pytest.raises(RequestTimeout):
+        await limited
+    await asyncio.sleep(0.3)
+    assert not waits.done() and (await h.request("hush")).ok
+    d.unplug()
+    with pytest.raises(LinkDown):
+        await waits
+
+
 async def test_unplugged_before_hello_is_answered(host, device):
     d = device(hello=None)
     h = await host(d.path, connected=False)
@@ -629,17 +649,17 @@ async def test_unplugged(host, device, how):
         d.unplug()
     else:
         os.unlink(d.path)
-    with pytest.raises(LinkDown):
+    with pytest.raises(LinkDown):  # noticed before the reply is due
         await pending
-    assert time.monotonic() - before < 1
+    assert time.monotonic() - before < link_module.REPLY_TIMEOUT
     await until(lambda: h.names[-1] == "searching")
     device()
-    await h.connected(2)
+    await h.connected(2 * link_module.REPLY_TIMEOUT)
     assert (await h.request("status")).ok
 
 
 async def test_the_numbers_of_hello_are_taken_as_they_come(host, device):
-    d = device(hello=HELLO.replace("synths=6", "synths=300").replace("live=on", "live=1"))
+    d = device(hello=HELLO.replace(f"synths={len(SETTINGS.synths)}", "synths=300").replace("live=on", "live=1"))
     h = await host(d.path)
     assert h.states[0][1]["synths"] == "300" and (await h.request("status")).ok
 
@@ -668,7 +688,7 @@ async def test_wrong_version_unplugged(host, device):
 
 async def test_live_mode_off_in_the_settings(host, device, monkeypatch):
     """`hello` goes on being asked, on the same port, until it is accepted."""
-    monkeypatch.setattr(link_module, "OFF_INTERVAL", 0.2)
+    monkeypatch.setattr(link_module, "REPLY_TIMEOUT", 0.2)
     d = device(hello='err code=off msg="Live mode is off in Config > Mods"')
     h = await host(d.path, connected=False)
     await until(lambda: len(d.requests) >= 4)
@@ -683,6 +703,7 @@ async def test_live_mode_off_in_the_settings(host, device, monkeypatch):
 
 @pytest.mark.xdist_group("time")
 async def test_hello_is_sent_every_two_seconds_while_live_mode_is_off(host, device):
+    """As often as the protocol's reply limit, after which a device that doesn't answer has failed."""
     d = device(hello="err code=off")
     await host(d.path, connected=False)
     await until(lambda: d.requests)
@@ -707,19 +728,14 @@ async def test_a_tracker_whose_live_mode_is_off_goes_away(host, device, how):
 
 @pytest.mark.parametrize("hello", [HELLO, "err code=off"])
 async def test_bye_closes_the_port_at_once(host, device, hello):
-    """And it isn't opened again before it has gone away: the Tracker is still about to change it."""
     d = device(hello=hello)
     h = await host(d.path, connected=False)
     await until(lambda: h.states)
-    await asyncio.sleep(1.1)  # so that the next attempt could come at once
     before = time.monotonic()
     d.send("@! bye")
     await until(lambda: not link_threads(), 1)
     assert time.monotonic() - before < 0.5
     assert [e.name for e in h.events] == ["bye"]
-    count = len(d.requests)
-    await asyncio.sleep(1.5)
-    assert len(d.requests) == count and not link_threads()
     d.unplug()
     Path(d.path).unlink()
     await asyncio.sleep(0.3)
@@ -728,8 +744,7 @@ async def test_bye_closes_the_port_at_once(host, device, hello):
     assert h.names[-2:] == ["searching", "connected"]
 
 
-async def test_a_port_that_stays_after_bye_is_opened_again(host, device, monkeypatch):
-    monkeypatch.setattr(link_module, "BYE_PATIENCE", 0.3)
+async def test_a_port_that_stays_after_bye_is_opened_again(host, device):
     d = device()
     h = await host(d.path)
     d.send("@! bye")

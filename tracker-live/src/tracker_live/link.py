@@ -11,7 +11,6 @@ import asyncio
 import errno
 import logging
 import os
-import random
 import threading
 from collections.abc import Callable
 from contextlib import suppress
@@ -26,16 +25,14 @@ from tracker_live.protocol import MAX_ID, PROTOCOL_VERSION, Message, encode_requ
 LinkState = Literal["searching", "connected", "version_mismatch", "port_in_use", "off"]
 
 USB_IDS = {(0x16D0, 0x1119)}
-MAX_LINE = 1024  # bytes, including the LF
+MAX_LINE = 1024  # bytes, including the LF, either way: the device's kMaxLine (engine/live/server.h)
 
-REPLY_TIMEOUT = 2.0  # seconds, all of these
-WRITE_TIMEOUT = 2.0  # a device that takes no input for so long is lost
-RETRY_INTERVAL = 1.0
-OFF_INTERVAL = 2.0  # between two `hello`s while Live mode is off in the Tracker's settings
-BYE_PATIENCE = 5.0  # for the port to go away after `bye`
-SILENCE = 0.25  # after a reply that says the device discards its input
-PATH_CHECK_INTERVAL = 0.5
-CLOSE_TIMEOUT = 2.0
+# Seconds, from docs/protocol.md: a device that doesn't answer for this long has failed, and the silence after
+# a reply that says the device discards its input. The reply limit also bounds what the protocol has no figure
+# for: a write the device doesn't take, a port that doesn't close, how often the port is looked for or `hello`
+# asked again, and how soon a port that went away is noticed.
+REPLY_TIMEOUT = 2.0
+SILENCE = 0.25
 
 DISCARDING_CODES = {"timeout", "toolong"}
 
@@ -70,10 +67,10 @@ class RequestTimeout(Exception):
 
 
 def find_tracker() -> str | None:
-    """The Tracker's port, by USB ID; the first by name if there are several. Opens nothing."""
-    return min(
+    """The Tracker's port, by USB ID; the first one listed if there are several. Opens nothing."""
+    return next(
         (p.device for p in list_ports.comports() if (p.vid, p.pid) in USB_IDS and p.device.startswith("/dev/cu.")),
-        default=None,
+        None,
     )
 
 
@@ -82,8 +79,6 @@ class _Port:
 
     The callbacks run on the event loop. `on_lost` is the last one, also if the port can't be opened.
     """
-
-    _MAX_REST = 65536
 
     def __init__(
         self,
@@ -119,7 +114,7 @@ class _Port:
 
     async def closed(self) -> None:
         # With a limit: a driver that hangs must not keep the editor from ending.
-        await asyncio.to_thread(self._thread.join, CLOSE_TIMEOUT)
+        await asyncio.to_thread(self._thread.join, REPLY_TIMEOUT)
 
     def _post(self, callback: Callable[..., object], *args: object) -> None:
         with suppress(RuntimeError):  # the event loop has ended
@@ -130,7 +125,7 @@ class _Port:
         # and others through when a device disappears.
         try:
             port = serial.Serial(
-                self._path, exclusive=True, timeout=PATH_CHECK_INTERVAL, write_timeout=WRITE_TIMEOUT
+                self._path, exclusive=True, timeout=REPLY_TIMEOUT, write_timeout=REPLY_TIMEOUT
             )
         except Exception as e:
             in_use = isinstance(e, OSError) and e.errno in (errno.EWOULDBLOCK, errno.EBUSY)
@@ -161,9 +156,10 @@ class _Port:
             data = port.read(port.in_waiting or 1)
             if data:
                 *lines, rest = (rest + data).split(b"\n")
+                lines = [line for line in lines if len(line) < MAX_LINE]  # a longer one is not the device's
                 if lines:
                     self._post(self._on_lines, lines)
-                if len(rest) > self._MAX_REST:
+                if len(rest) >= MAX_LINE:
                     rest = b"?"  # whatever the line goes on with, it is ignored as a log line
             elif not os.path.exists(self._path):
                 raise OSError(f"{self._path} is gone")
@@ -173,7 +169,7 @@ class _Port:
 class _Request:
     command: str
     data: bytes
-    timeout: float
+    timeout: float | None
     reply: asyncio.Future[Reply]
     items: list[dict[str, str]] = field(default_factory=list)
     timer: asyncio.TimerHandle | None = None  # runs from when the request has been written
@@ -224,7 +220,9 @@ class _Connection:
         self._port = _Port(path, self._opened.set, self._receive, self.lose)
         self._writer = asyncio.create_task(self._write_requests())
 
-    async def request(self, command: str, *args: object, body: bytes | None = None, timeout: float) -> Reply:
+    async def request(
+        self, command: str, *args: object, body: bytes | None = None, timeout: float | None
+    ) -> Reply:
         if self.lost.is_set():
             raise LinkDown(self.reason)
         if body is not None and len(body) > self.body_limit:
@@ -277,7 +275,7 @@ class _Connection:
                 self.lose(str(e))
                 return
             self._silence.since = self._loop.time()
-            if not request.reply.done():
+            if not request.reply.done() and request.timeout is not None:
                 request.timer = self._loop.call_later(request.timeout, request.expire)
 
     def _receive(self, lines: list[bytes]) -> None:
@@ -326,9 +324,7 @@ class Link:
         self._state: LinkState = "searching"
         self._connection: _Connection | None = None  # only while connected
         self._task: asyncio.Task[None] | None = None
-        # Ids go on over reconnects, and don't start where the last run of the editor did: a late
-        # reply must not fit a new request.
-        self._id = random.randrange(MAX_ID)
+        self._id = 0  # ids go on over reconnects
         self._silence = _Silence()
 
     async def start(self) -> None:
@@ -350,12 +346,12 @@ class Link:
             self._task = None
 
     async def request(
-        self, command: str, *args: object, body: bytes | None = None, timeout: float = REPLY_TIMEOUT
+        self, command: str, *args: object, body: bytes | None = None, timeout: float | None = REPLY_TIMEOUT
     ) -> Reply:
         """Send a request and wait for its reply, `ok` or `err`. Nothing is sent twice.
 
-        `timeout` runs from when the request has been written. Raises LinkDown, RequestTimeout, or
-        RequestTooLong.
+        `timeout` runs from when the request has been written; None: until the reply or the end of the
+        connection. Raises LinkDown, RequestTimeout, or RequestTooLong.
         """
         if self._connection is None:
             raise LiveOff("Live mode is off") if self._state == "off" else LinkDown("not connected to a Tracker")
@@ -375,7 +371,7 @@ class Link:
             except Exception:  # find_port's, above all: try again
                 _log.exception("the link failed")
                 self._set_state("searching")
-            await asyncio.sleep(started + RETRY_INTERVAL - loop.time())
+            await asyncio.sleep(started + REPLY_TIMEOUT - loop.time())
 
     async def _connect(self) -> None:
         """One attempt. Returns when there is no connection, or no longer one."""
@@ -397,15 +393,6 @@ class Link:
             except asyncio.CancelledError:  # `stop` returns when the port is closed
                 await asyncio.wait([closing])
                 raise
-        if connection.reason == BYE:
-            await self._gone(path)
-
-    async def _gone(self, path: str) -> None:
-        """Wait until the port has gone away: it is still there for a moment after `bye`, and must not be used."""
-        with suppress(TimeoutError):
-            async with asyncio.timeout(BYE_PATIENCE):
-                while os.path.exists(path):
-                    await asyncio.sleep(0.05)
 
     async def _use(self, connection: _Connection, path: str) -> None:
         while True:
@@ -413,7 +400,7 @@ class Link:
             if hello.ok or hello.fields.get("code") != "off":
                 break
             self._set_state("off")
-            if await self._is_over(connection, path, OFF_INTERVAL):
+            if await self._is_over(connection, path, REPLY_TIMEOUT):
                 return
         if hello.ok:
             connection.body_limit = hello_numbers(hello.fields).get("body", 0)
@@ -425,7 +412,7 @@ class Link:
             self._set_state("version_mismatch", hello.fields)
         else:
             return
-        while not await self._is_over(connection, path, RETRY_INTERVAL):
+        while not await self._is_over(connection, path, REPLY_TIMEOUT):
             pass
 
     async def _is_over(self, connection: _Connection, path: str, seconds: float) -> bool:

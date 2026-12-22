@@ -13,11 +13,10 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Self
 
+from tracker_live.link import REPLY_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[2]
 PROGRAM = ROOT / "build" / "tracker-sim"
-
-START_TIMEOUT = 10.0  # seconds
-STOP_TIMEOUT = 2.0
 
 
 class SimError(Exception):
@@ -83,14 +82,10 @@ class SimProcess:
             raise SimError(f"{PROGRAM} is missing. Build it with `make sim` in {ROOT}") from None
         except OSError as e:
             raise SimError(f"can't run {PROGRAM}: {e}") from e
-        try:
-            async with asyncio.timeout(START_TIMEOUT):
-                line = await process.stdout.readline()
-                if not line.startswith(b"port "):
-                    message = (await process.stderr.read()).decode(errors="replace").strip()
-                    raise SimError(message or f"tracker-sim ended with code {await process.wait()}")
-        except TimeoutError:
-            raise SimError(f"tracker-sim wasn't ready after {START_TIMEOUT:g} s") from None
+        line = await process.stdout.readline()
+        if not line.startswith(b"port "):
+            message = (await process.stderr.read()).decode(errors="replace").strip()
+            raise SimError(message or f"tracker-sim ended with code {await process.wait()}")
         # Nobody needs the rest, such as notes, but a full pipe would stop the simulator.
         self._drains = [asyncio.create_task(_drain(stream)) for stream in (process.stdout, process.stderr)]
 
@@ -101,7 +96,8 @@ class SimProcess:
             return
         process.stdin.close()  # --exit-with-stdin
         try:
-            await asyncio.wait_for(process.wait(), STOP_TIMEOUT)
+            # As long as a Tracker may take to answer: one that takes longer has failed.
+            await asyncio.wait_for(process.wait(), REPLY_TIMEOUT)
         except TimeoutError:
             with suppress(ProcessLookupError):
                 process.kill()
@@ -122,5 +118,5 @@ def _has_ended(process: Process) -> bool:
 
 
 async def _drain(stream: asyncio.StreamReader) -> None:
-    while await stream.read(65536):
+    while await stream.read(2**16):  # asyncio's default limit for a stream's buffer
         pass
