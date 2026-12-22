@@ -116,9 +116,10 @@ reply = "@" id SP ("ok" / "item" / "err") *(SP field) LF
 - If the device has not replied within 2 seconds, the host reports the request as
   failed and does not retry it. (`synth` replies at once; its load result is an
   event, so the 2 s limit does not cover loading.)
-- The exceptions are `status` and `list`, which change nothing: the host MAY ask
-  for them again, as without them it doesn't know what plays and which names there
-  are.
+- The exceptions are `status` and `list`, which change nothing. The host asks for
+  `status` and each list once: when it syncs, at a `library` or `tracks` event and
+  at a reconnect, and it asks `status` once more after a request timed out. It
+  waits for their replies with no time limit.
 
 ### 4.1 hello
 
