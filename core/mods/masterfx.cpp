@@ -13,8 +13,7 @@
 #include <cstring>
 
 #ifndef MT_HOST_TEST
-#include "Platform.h"
-#include "Tracker.h"
+#include "modsTime.h"
 #include "masterfxDsp.h"
 #include "mods.h" // cardIsLent
 #include "configEditor/configMenuDefs.h"
@@ -502,12 +501,10 @@ namespace
 
 const char* const kDuckNames[] = {
     "Master", "Track 1", "Track 2", "Track 3", "Track 4", "Track 5", "Track 6",
-    "Track 7", "Track 8", "Synth 1", "Synth 2", "Synth 3",
-#if MT_HAS_MORESYNTHS
-    "Synth 4", "Synth 5", "Synth 6",
-#endif
+    "Track 7", "Track 8", "Synth 1", "Synth 2", "Synth 3", "Synth 4", "Synth 5", "Synth 6",
+    "Synth 7", "Synth 8", "Synth 9", "Synth 10", "Synth 11", "Synth 12",
 };
-static_assert(sizeof(kDuckNames) / sizeof(kDuckNames[0]) == kDuckItems, "a name for each synth");
+static_assert(sizeof(kDuckNames) / sizeof(kDuckNames[0]) >= kDuckItems, "a name for each synth");
 
 MT_SDRAM(char) ducksLine[16]; // main loop; written before use
 
@@ -641,11 +638,6 @@ constexpr uint32_t kApplyWaitMs = 150;
 bool hasStarted = false;
 bool applyPending = false;
 uint32_t applyAskedAt = 0;
-
-uint32_t nowMs()
-{
-    return Tracker::getInstance()->getPlatform()->getTimer()->millis();
-}
 
 // Nothing of ours runs in the slot from here. The reverb and delay objects are stopped (CE's clear
 // lets them run again). The limiter isn't, since the dry master goes through it: its hook passes

@@ -36,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from masterfx_runtime import DELAY_FILES, REVERB_FILES, START, has_plugins  # noqa: E402
 from sound_rig import REPO, PlayRig, SoundRig, find_project_path, peak, set_names  # noqa: E402
 from machine import after_hooked_store  # noqa: E402
+from my_settings import SYNTHS  # noqa: E402
 from unicorn import UC_HOOK_MEM_WRITE  # noqa: E402
 from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_S0  # noqa: E402
 
@@ -1817,14 +1818,14 @@ def ducks_page(mods):
     check(ducks() == (1 << 2) | (1 << 8) and now[1] == "2 tracks", f"Synth 1 too: 2 tracks ({ducks():#x}, {now})")
     p.encoder(20)
     p.press("eq")
-    check(ducks() == (1 << 2) | (1 << 8) | (1 << 13), f"the cursor stops on Synth 6, the last ({ducks():#x})")
+    check(ducks() == (1 << 2) | (1 << 8) | (1 << (7 + SYNTHS)), f"the cursor stops on Synth {SYNTHS}, the last ({ducks():#x})")
     p.take_log()
     p.press("delete")
     now = said(p.take_log())
     check(ducks() == 0 and now[1] == "Master", f"Delete: back to the master {now}")
     p.press("up")
     p.press("eq")
-    check(ducks() == 1 << 12, f"Up then its button: Synth 5 ({ducks():#x})")
+    check(ducks() == 1 << (6 + SYNTHS), f"Up then its button: Synth {SYNTHS - 1} ({ducks():#x})")
     p.press("left")
     check(p.place(frame) == 3, "Left: the Sidechain list")
     p.press("right")
@@ -1834,8 +1835,8 @@ def ducks_page(mods):
     p.press("limiter")
     log = p.take_log()
     now = said(log)
-    check(now == ("Ducks", "Synth 5") and said(log, label3)[0] == "Sidechain",
-          f"opened again: Sidechain in 3, the Ducks list in 4, Synth 5 marked {now}")
+    check(now == ("Ducks", f"Synth {SYNTHS - 1}") and said(log, label3)[0] == "Sidechain",
+          f"opened again: Sidechain in 3, the Ducks list in 4, Synth {SYNTHS - 1} marked {now}")
     check(not p.r.failures, "no asserts")
 
     # Stock: Shift + column 4 is CE's

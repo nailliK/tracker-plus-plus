@@ -16,7 +16,16 @@ namespace mods
 std::array<uint8_t, kModCount> switches{};
 std::array<uint8_t, kModCount> defaults{};
 
-// As templatesOn() (mods.cpp), but here so the host tests link it: the unit's switch only.
+// The device-wide mods: the unit's switch only.
+bool templatesOn()
+{
+#if MT_HAS_TEMPLATES
+    return defaults[static_cast<size_t>(Mod::templates)] != 0;
+#else
+    return false;
+#endif
+}
+
 bool liveOn()
 {
 #if MT_HAS_LIVE
@@ -38,8 +47,7 @@ void readSwitches(const Store& store, uint8_t* values, size_t count)
 
 bool writeSwitches(Store& store, const uint8_t* values, size_t count)
 {
-    // Mod ids are 8-bit, so a switches record never holds more than 256 bytes.
-    uint8_t bytes[256] = {};
+    uint8_t bytes[kSwitchesMaxSize] = {};
     if (count > sizeof(bytes))
     {
         count = sizeof(bytes);

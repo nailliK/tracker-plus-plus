@@ -30,8 +30,6 @@ Settings settings;
 namespace
 {
 
-constexpr uint16_t kRecordSize = 1;
-
 // resample.bin from the 1.2.0 patch, 12 bytes: "RSM1", the settings byte, three zero bytes,
 // then a little-endian FNV-1a over bytes 4 to 7.
 constexpr char kSideFileName[] = "resample.bin";

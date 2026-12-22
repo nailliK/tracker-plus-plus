@@ -41,6 +41,7 @@ namespace pnemqol
 // The same id in both files: mods.cfg holds the items, mods.bin the project's Transpose.
 constexpr uint8_t kRecord = static_cast<uint8_t>(Mod::pnemqol) + 1;
 constexpr uint8_t kRecordVersion = 1;
+constexpr size_t kRecordSize = 1;
 
 enum Item : uint8_t
 {

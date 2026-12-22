@@ -132,7 +132,7 @@ class cMasterParams : public ModuleBase
     static_assert(screenPositionCount <= 8);
 
 #ifdef FEATURE_SYNTH
-    // MT: the Global Mixer's pages. Page 3 has Delay to Line In and Synths 1 to 4, page 4 Synths 5 and 6
+    // MT: the Global Mixer's pages. Page 3 has Delay to Line In and Synths 1 to 4, page 4 Synths 5 to 12
     static constexpr int kSynthColumns = 8; // meters for a page's synths: barControl's 8 and on
     static constexpr int kSynthsOnFirstPage = kSynthParts < 4 ? kSynthParts : 4;
     static_assert(kSynthParts - kSynthsOnFirstPage <= kSynthColumns);
@@ -396,10 +396,33 @@ class cMasterParams : public ModuleBase
         (char*)"Synth 1",
         (char*)"Synth 2",
         (char*)"Synth 3",
-#if MT_HAS_MORESYNTHS // MT:
+// MT: the synths past the third, as many as the build has
+#if MT_SYNTH_PARTS >= 4
         (char*)"Synth 4",
+#endif
+#if MT_SYNTH_PARTS >= 5
         (char*)"Synth 5",
+#endif
+#if MT_SYNTH_PARTS >= 6
         (char*)"Synth 6",
+#endif
+#if MT_SYNTH_PARTS >= 7
+        (char*)"Synth 7",
+#endif
+#if MT_SYNTH_PARTS >= 8
+        (char*)"Synth 8",
+#endif
+#if MT_SYNTH_PARTS >= 9
+        (char*)"Synth 9",
+#endif
+#if MT_SYNTH_PARTS >= 10
+        (char*)"Synth 10",
+#endif
+#if MT_SYNTH_PARTS >= 11
+        (char*)"Synth 11",
+#endif
+#if MT_SYNTH_PARTS >= 12
+        (char*)"Synth 12",
 #endif
     };
 #else

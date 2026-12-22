@@ -48,7 +48,7 @@ AUDIO_CORE_RAM void UsbOutputStream::syncActive()
     }
 }
 
-#if MT_HAS_MORESYNTHS // MT:
+#if MT_SYNTH_PARTS > 3 // MT:
 // One of the three synth pairs: the parts that share it summed, held at full scale, and sent. False:
 // none of the sharing parts sent a block, so the channel goes out as CE's.
 AUDIO_CORE_RAM bool UsbOutputStream::addSharedSynths(int channel, const audio_block_t* block)
@@ -103,7 +103,7 @@ AUDIO_CORE_RAM void UsbOutputStream::update()
     {
         audio_block_t* block = receiveReadOnly(usbChannelToInput[channel]);
 
-#if MT_HAS_MORESYNTHS // MT: a synth pair with more than one part in it
+#if MT_SYNTH_PARTS > 3 // MT: a synth pair with more than one part in it
         if (channel >= kFirstSynthUsbChannel && channel < kFirstSynthUsbChannel + 2 * kUsbSynths &&
             addSharedSynths(channel, block))
         {

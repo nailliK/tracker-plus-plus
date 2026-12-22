@@ -18,6 +18,8 @@
 #include "math.h"
 #include "mtMasterEnhancer.h"
 #include "util_math.h"
+#include <array>      // MT:
+#include <utility>    // MT:
 #ifdef FEATURE_SYNTH
 #include "Synth.h"
 #endif
@@ -92,10 +94,20 @@ static void functSoloMuteDelayReverb(uint8_t state);
 static void functSelectSynth1(uint8_t state);
 static void functSelectSynth2(uint8_t state);
 static void functSelectSynth3(uint8_t state);
-#if MT_HAS_MORESYNTHS // MT:
+#if MT_SYNTH_PARTS > 3 // MT:
 static void functSelectSynth4(uint8_t state);
+#endif
+#if MT_SYNTH_PARTS > 4 // MT: page 4
 template<int column>
 static void functSelectMoreSynth(uint8_t state);
+template<int... column>
+static constexpr std::array<void (*)(uint8_t), sizeof...(column)> moreSynthButtons(std::integer_sequence<int, column...>)
+{
+    return { functSelectMoreSynth<column>... };
+}
+// Page 4's buttons, one a column
+static constexpr auto kMoreSynthButtons =
+  moreSynthButtons(std::make_integer_sequence<int, kSynthParts - cMasterParams::kSynthsOnFirstPage>{});
 #endif
 #endif
 
@@ -1363,7 +1375,7 @@ void cMasterParams::switchScreen()
     {
         switchToMixer();
     }
-#if MT_HAS_MORESYNTHS // MT: page 4
+#if MT_SYNTH_PARTS > 4 // MT: page 4
     else if (displayType == displayMode::mixerDelayReverb && synthPage == 0)
     {
         synthPage = 1;
@@ -1485,11 +1497,11 @@ void cMasterParams::switchToMixerDelayReverb()
     ip->setButtonObj(interfaceButton4, functSelectSynth1);
     ip->setButtonObj(interfaceButton5, functSelectSynth2);
     ip->setButtonObj(interfaceButton6, functSelectSynth3);
-#if MT_HAS_MORESYNTHS // MT:
+#if MT_SYNTH_PARTS > 3 // MT:
     ip->setButtonObj(interfaceButton7, functSelectSynth4);
 #endif
 #endif
-#if MT_HAS_MORESYNTHS // MT: page 4's buttons; a button held on the page before is let go
+#if MT_SYNTH_PARTS > 4 // MT: page 4's buttons; a button held on the page before is let go
     for (bool& edited : synthGainIsEdited)
     {
         edited = false;
@@ -1497,9 +1509,10 @@ void cMasterParams::switchToMixerDelayReverb()
     if (synthPage != 0)
     {
         ip->clearButtonsRange(interfaceButton0, interfaceButton7);
-        static_assert(kSynthParts - cMasterParams::kSynthsOnFirstPage == 2, "page 4: Synths 5 and 6");
-        ip->setButtonObj(interfaceButton0, functSelectMoreSynth<0>);
-        ip->setButtonObj(interfaceButton1, functSelectMoreSynth<1>); // the other buttons do nothing there
+        for (size_t column = 0; column < kMoreSynthButtons.size(); column++)
+        {
+            ip->setButtonObj(interfaceButton0 + column, kMoreSynthButtons[column]);
+        }
     }
 #endif
     ip->setButtonObj(interfaceButtonShift, functSoloMuteDelayReverb);
@@ -2394,7 +2407,7 @@ static void functSelectSynth3(uint8_t state)
     }
 }
 
-#if MT_HAS_MORESYNTHS // MT: as functSelectSynth3
+#if MT_SYNTH_PARTS > 3 // MT: as functSelectSynth3
 static void functSelectSynth4(uint8_t state)
 {
     if (MP->displayType == cMasterParams::displayMode::masterValues)
@@ -2414,8 +2427,10 @@ static void functSelectSynth4(uint8_t state)
 #endif
     }
 }
+#endif
 
-// Page 4's columns, Synths 5 and 6
+#if MT_SYNTH_PARTS > 4 // MT:
+// Page 4's columns, the synths past page 3's
 template<int column>
 static void functSelectMoreSynth(uint8_t state)
 {

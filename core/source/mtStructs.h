@@ -851,8 +851,8 @@ typedef struct
 
 } SynthPartSettings;
 
-#if MT_HAS_MORESYNTHS // MT: the parts' settings as CE indexes them: three in the project file's own
-                  // bytes, unchanged, and the others outside it (core/mods/moresynths.h)
+#if MT_SYNTH_PARTS > 3 // MT: the parts' settings as CE indexes them: three in the project file's own
+                    // bytes, unchanged, and the others outside it (core/mods/moresynths.h)
 struct SynthPartsSettings
 {
     SynthPartSettings inFile[kSynthPartsInFile];
@@ -1004,7 +1004,7 @@ struct strMtValues
     uint8_t allPatternsBitmaskMidi[PATTERN_INDEX_MAX];
     uint8_t midiTrackMute[kMaxMidiTracksInTrackers] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 
-#if MT_HAS_MORESYNTHS // MT:
+#if MT_SYNTH_PARTS > 3 // MT:
     SynthPartsSettings synthPart;
 #else
     SynthPartSettings synthPart[kSynthInstrumentsCount];

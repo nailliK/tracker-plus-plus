@@ -9,8 +9,7 @@
 
 #ifndef MT_HOST_TEST
 #include "mtStructs.h"
-#include "Platform.h"
-#include "Tracker.h"
+#include "modsTime.h"
 #endif
 
 namespace mods
@@ -363,7 +362,7 @@ bool store(Store& target)
         target.remove(kRecord);
         return true;
     }
-    uint8_t data[2 + kMaxGrouped * kEntrySize];
+    uint8_t data[kMaxRecordSize];
     const uint16_t length = toRecord(data, sizeof(data));
     return length != 0 && target.put(kRecord, kRecordVersion, data, length);
 }
@@ -371,7 +370,7 @@ bool store(Store& target)
 #ifndef MT_HOST_TEST
 void apply()
 {
-    const uint32_t ms = Tracker::getInstance()->getPlatform()->getTimer()->millis();
+    const uint32_t ms = nowMs();
     seed(ms * 2654435761u ^ 0x5bd1e995u);
     bool changed = false;
     for (size_t i = 0; i < kInstruments; i++)

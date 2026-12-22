@@ -71,20 +71,17 @@ else
 $(error Invalid PRODUCT value $(PRODUCT))
 endif
 
+include ../../devconsole.mk # MT:
+
 # MT: a mods build (Tracker+ without MT_NO_MODS, as core/mods/modsBuild.h) gives 1 KB of CE's
 # heap to the free DTCM between the heap and the stack. docs/mt/CE_FIRMWARE_MAP.md section 15.
 MT_LDFLAGS :=
 ifeq ($(PRODUCT), PLUS)
 ifeq ($(findstring MT_NO_MODS,$(CUSTOM_DEFINES)),)
-# MT: the USB serial port (the dev console, docs/developer_guide.md section 6) is in mods builds. It is still
-# turned on only by /.develop on the card; without that file the USB device is as CE's. core/makefile has the same line.
-ifeq ($(findstring MT_LOCKUP_RECORDER,$(CUSTOM_DEFINES)),)
-# (the lockup recorder build has its own fault handlers, which the console's would replace)
-DEFINES += -DENABLE_DEV_CONSOLE
-endif
 ifeq ($(findstring MT_HAS_MORESYNTHS=0,$(CUSTOM_DEFINES)),)
-# More synth parts than CE (six): 8 KB more, for 32 more audio blocks, raised for twelve (their descriptions are off the heap: coldHeap.h)
-MT_LDFLAGS := -Xlinker --defsym=_MtHeapTrim=0x2480
+# The synths of my-settings.h: 7,020 B more (0x1F6C with the 1 KB), for the audio pool's 27 blocks of 260 B past CE's 80
+# with 12 synths, the most (mtAudioEngine.cpp: 80 and 3 a synth past the third). Their descriptions are off the heap: coldHeap.h
+MT_LDFLAGS := -Xlinker --defsym=_MtHeapTrim=0x1F6C
 else
 MT_LDFLAGS := -Xlinker --defsym=_MtHeapTrim=0x400
 endif

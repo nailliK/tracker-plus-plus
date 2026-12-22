@@ -213,7 +213,7 @@ void Synth::init(Platform* platform, std::function<tiny_optional<float>()> getTe
         int partIdx = std::distance(parts.begin(), &part);
         auto& instrument = part.instrument;
 
-#if MT_HAS_MORESYNTHS // MT: not a different engine for each part past the third: with twelve the arena filled at boot
+#if MT_HAS_MORESYNTHS // MT: the parts past the third start on the first engine, so boot loads no more engines than CE
         part.instrumentTypeId = synthTypes[partIdx < kSynthPartsInFile ? partIdx % synthTypes.size() : 0];
 #else
         part.instrumentTypeId = synthTypes[partIdx % synthTypes.size()];

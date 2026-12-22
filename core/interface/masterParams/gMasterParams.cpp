@@ -17,7 +17,7 @@
 #endif
 
 // Rows a list in the parameter area (394 px high) shows, as CE's Sync Rate list: a longer one (the
-// limiter's Sidechain and Ducks lists, with six synths) scrolls instead of running under the labels.
+// limiter's Sidechain and Ducks lists, with more synths) scrolls instead of running under the labels.
 static constexpr uint8_t kListRowsShown = 14;
 
 static const uint16_t framesPlaces[8][4] = {
@@ -31,7 +31,7 @@ static const uint16_t framesPlaces[8][4] = {
     { (800 / 8) * 7 + 1, 31, 800 / 8 - 3, 391 },
 };
 
-#if MT_HAS_MORESYNTHS // MT: a page more, for Synths 5 and 6
+#if MT_SYNTH_PARTS > 4 // MT: a page more, for Synths 5 on
 #define MT_MIXER_PAGES "4"
 #else
 #define MT_MIXER_PAGES "3"
@@ -1672,7 +1672,7 @@ void cMasterParams::resizeBarControl(displayMode val)
         }
 #endif
     }
-#if MT_HAS_MORESYNTHS // MT: page 4: a fader and a meter for each synth
+#if MT_SYNTH_PARTS > 4 // MT: page 4: a fader and a meter for each synth
     else if (val == displayMode::mixerDelayReverb && synthPage != 0)
     {
         for (uint8_t i = 0; i < 8; i++)
@@ -1692,7 +1692,7 @@ void cMasterParams::resizeBarControl(displayMode val)
 #endif
     else if (val == displayMode::mixerDelayReverb)
     {
-#if MT_HAS_MORESYNTHS // MT: page 4's other meters
+#if MT_SYNTH_PARTS > 4 // MT: page 4's other meters
         for (uint8_t i = 8 + kSynthsOnFirstPage; i < 8 + kSynthColumns; i++)
         {
             display.setControlHide(barControl[i]);
@@ -2079,7 +2079,7 @@ void cMasterParams::showMixerScreen()
 
 void cMasterParams::showMixerDelayReverbScreen()
 {
-#if MT_HAS_MORESYNTHS // MT:
+#if MT_SYNTH_PARTS > 4 // MT:
     if (synthPage != 0)
     {
         showMoreSynthsScreen();
@@ -2303,7 +2303,7 @@ void cMasterParams::showMixerDelayReverbScreen()
     display.setControlPosition(blankSpaceCover[0], (800 / 8) * 4 + 2, -1);
     display.setControlSize(blankSpaceCover[0], (800 / 8) * 4 - 4, -1);
 #endif
-#if MT_HAS_MORESYNTHS // MT: Synth 4 is in the last column: nothing to cover
+#if MT_SYNTH_PARTS > 3 // MT: Synth 4 is in the last column: nothing to cover
     display.setControlHide(blankSpaceCover[0]);
 #else
     display.setControlShow(blankSpaceCover[0]);
@@ -2320,7 +2320,7 @@ void cMasterParams::showMixerDelayReverbScreen()
     lightUpPadBoard();
 }
 
-#if MT_HAS_MORESYNTHS // MT: the Global Mixer's page 4, Synths 5 and 6, each as page 3's synths
+#if MT_SYNTH_PARTS > 4 // MT: the Global Mixer's page 4, Synths 5 on, each as page 3's synths
 void cMasterParams::showMoreSynthsScreen()
 {
     display.setControlHide(delayPingpongEnableList);
@@ -2802,7 +2802,7 @@ void cMasterParams::refreshAllTracksMixerVolume()
 }
 void cMasterParams::refreshOtherMixerVolume()
 {
-#if MT_HAS_MORESYNTHS // MT: those columns are on page 3
+#if MT_SYNTH_PARTS > 4 // MT: those columns are on page 3
     if (synthPage != 0)
     {
         return;

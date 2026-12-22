@@ -290,6 +290,7 @@ void testRecord()
     check(kept != nullptr && kept[kRecordSizeV2] == 0 && kept[kRecordSizeV2 + 1] == 0 && kept[kRecordSizeV2 + 3] == 0,
           "and every Placement byte written 0");
 
+#if MT_SYNTH_PARTS > 3
     // Synth 4: version 4 only while it has an effect, so other projects still read on three-synth builds
     clearAll();
     setSlotFile(0, 0, "Chorus.ptsfx");
@@ -313,64 +314,21 @@ void testRecord()
     load(empty);
     check(strcmp(slots[0][0].file, "Chorus.ptsfx") == 0 && slotEmpty(3, 1), "Synth 4 empty, the others kept");
 
-    static_assert(kParts == 6, "six synth parts");
-    setSlotFile(5, 1, "Delay.ptsfx");
-    check(storeIfEdited(empty), "an effect on Synth 6: stored");
+    constexpr int last = kParts - 1;
+    setSlotFile(last, 1, "Delay.ptsfx");
+    check(storeIfEdited(empty), "an effect on the last synth: stored");
     empty.find(kRecord, &version, &length);
-    check(version == 4 && length == 582 + 3 * 192, "version 4, up to Synth 6's slots");
+    check(version == 4 && length == 582 + (kParts - 3) * 192, "version 4, up to the last synth's slots");
     clearAll();
     load(empty);
-    check(strcmp(slots[5][1].file, "Delay.ptsfx") == 0 && slotEmpty(5, 0) && slotEmpty(3, 1), "and it loads");
-
-    // The twelve-synth build's record: version 3's bytes, then Synth 4's to Synth 12's slots. This build
-    // keeps Synth 1 to 6's effects and drops 7 to 12's.
-    {
-        static uint8_t twelve[582 + 9 * 192];
-        memset(twelve, 0, sizeof twelve);
-        const auto put = [](uint8_t* at, const char* file, float knob)
-        {
-            memcpy(at, file, strlen(file));
-            memcpy(at + kFileSize, &knob, sizeof knob);
-            for (size_t k = 1; k < kKnobs; k++)
-            {
-                const float none = std::numeric_limits<float>::quiet_NaN();
-                memcpy(at + kFileSize + 4 * k, &none, sizeof none);
-            }
-        };
-        put(twelve, "Chorus.ptsfx", 3.0f);                                // Synth 1, FX1
-        put(twelve + 582 + (2 * 2 + 1) * kSlotBytes, "Phaser.ptsfx", 4.0f); // Synth 6, FX2
-        put(twelve + 582 + (8 * 2 + 0) * kSlotBytes, "Delay.ptsfx", 5.0f);  // Synth 12, FX1
-        Store old(buffer, sizeof(buffer), "TEST");
-        check(old.put(kRecord, kRecordVersionV4, twelve, sizeof twelve), "(a twelve-synth build's record)");
-        clearAll();
-        load(old);
-        check(strcmp(slots[0][0].file, "Chorus.ptsfx") == 0 && knobsAre(0, 0, { 3 }) &&
-                strcmp(slots[5][1].file, "Phaser.ptsfx") == 0 && knobsAre(5, 1, { 4 }) && slotEmpty(3, 0) &&
-                slotEmpty(4, 1),
-              "a twelve-synth build's record: Synth 1 to 6's effects kept");
-        check(!storeIfEdited(old), "and not written again until an edit");
-        slots[0][0].knobs[0] = 6.0f;
-        check(storeIfEdited(old), "edited: stored");
-        old.find(kRecord, &version, &length);
-        check(version == 4 && length == 582 + 3 * 192, "as this build's version 4, Synth 7 to 12 gone");
-    }
+    check(strcmp(slots[last][1].file, "Delay.ptsfx") == 0 && slotEmpty(last, 0) && (last == 3 || slotEmpty(3, 1)),
+          "and it loads");
+#endif
 
     using mods::moresynths::voicesLeft;
     check(voicesLeft(1, 3, 16, 8) == 1 && voicesLeft(4, 14, 16, 8) == 2 && voicesLeft(1, 16, 16, 8) == 0 &&
             voicesLeft(1, 19, 16, 8) == 0 && voicesLeft(-3, 2, 16, 8) == 0 && voicesLeft(12, 0, 16, 8) == 8,
           "a part's voices: never more than the others leave of the 16, nor than 8");
-
-    // The moresynths record (mods.bin 239): version 2 is the parts from Synth 4 on, as many as its length
-    // holds. This build has three of them; the twelve-synth build has nine.
-    using mods::moresynths::partsInRecord;
-    check(partsInRecord(2, 9 * 64, 3) == 3, "this build, a twelve-synth record: Synths 4 to 6, 7 to 12 dropped");
-    check(partsInRecord(2, 3 * 64, 3) == 3, "this build, its own record");
-    check(partsInRecord(2, 3 * 64, 9) == 3, "a twelve-synth build, this build's record: Synths 4 to 6, 7 to 12 Off");
-    check(partsInRecord(2, 9 * 64, 9) == 9, "a twelve-synth build, its own record");
-    check(partsInRecord(1, 64, 3) == 1 && partsInRecord(1, 64, 9) == 1, "version 1: Synth 4's settings");
-    check(partsInRecord(2, 0, 3) == 0 && partsInRecord(2, 100, 3) == 0 && partsInRecord(1, 128, 3) == 0 &&
-            partsInRecord(3, 64, 3) == 0,
-          "a length that isn't whole parts, or another version: none");
 }
 
 void testDamaged()

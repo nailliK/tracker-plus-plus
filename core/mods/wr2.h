@@ -43,6 +43,7 @@ constexpr size_t kMaxGrouped = 255;
 // The record, little-endian: a u16 count, then count entries of 4 bytes: instrument, slice, its
 // group's master slice, weight. Only grouped slices are written.
 constexpr size_t kEntrySize = 4;
+constexpr size_t kMaxRecordSize = 2 + kMaxGrouped * kEntrySize;
 
 // --- Main loop ---------------------------------------------------------------------------------
 

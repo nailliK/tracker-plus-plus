@@ -24,7 +24,6 @@ Settings settings;
 namespace
 {
 
-constexpr size_t kRecordSize = 5;
 static_assert(sizeof(Settings) == kRecordSize);
 
 // humanize.bin from the 1.2.0 patch: magic, the values, a checksum. The values are

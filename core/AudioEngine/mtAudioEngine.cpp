@@ -178,8 +178,11 @@ void audioEngine::init(Platform* platform, [[maybe_unused]] Synth* synth)
     usbAudio = platform->getUsbAudio();
 
 #ifdef PLATFORM_IMX
-#if MT_HAS_MORESYNTHS // MT: a busy song and twelve synths took 79 of CE's 80; kept for six
-    AudioMemory(112);
+#if MT_HAS_MORESYNTHS // MT: CE's 80, and 3 more for each synth past the third
+    // The busiest emulator test (test_moresynths.py busy: a song on eight tracks, every synth sounding) took 40 blocks
+    // with 3 synths, 49 with 6 and 67 with 12: 3 a synth. So every count keeps CE's 40 blocks of headroom.
+    static constexpr int kAudioBlocks = 80 + 3 * (kSynthParts - 3);
+    AudioMemory(kAudioBlocks);
 #else
     AudioMemory(80);
 #endif
@@ -644,7 +647,7 @@ void audioEngine::connectSynthToOutput(SynthVoice* synth, AudioOutput* output)
                               output->getLimiterSidechainMux(AudioOutput::OutputChannels::kRight),
                               kLimiterSidechainMuxInputIdx));
 
-#if MT_HAS_MORESYNTHS // MT: the parts past the third share the three's USB channels (UsbOutput.h)
+#if MT_SYNTH_PARTS > 3 // MT: the parts past the third share the three's USB channels (UsbOutput.h)
         if (synthPartIdx >= 3)
         {
             for (int side = 0; side < 2; side++)

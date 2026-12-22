@@ -18,23 +18,16 @@ namespace moresynths
 {
 
 static_assert(kSynthPartsInFile == kFirstPart && kSynthParts == MT_SYNTH_PARTS);
+static_assert(MT_COLD_HEAP == 1, "the descriptions go to the cold heap (coldHeap.h)");
+#if MT_SYNTH_PARTS > 3
 constexpr int kParts = kSynthParts - kFirstPart;
 constexpr uint16_t kSize = kParts * sizeof(SynthPartSettings);
-static_assert(sizeof(SynthPartSettings) == kPartBytes);
-static_assert(sizeof(SynthPartsSettings::extra) == kSize && sizeof(kStart) / sizeof(kStart[0]) == kSynthParts);
-static_assert(MT_COLD_HEAP == 1, "the descriptions go to the cold heap (coldHeap.h)");
+static_assert(sizeof(SynthPartsSettings::extra) == kSize);
+#endif
 
 int load(const Store& store, bool neverSaved)
 {
-    uint8_t version = 0;
-    uint16_t length = 0;
-    const uint8_t* data = store.find(kRecord, &version, &length);
-    // the twelve-synth build's record has nine parts: Synths 4 to 6 kept, 7 to 12 dropped
-    const int found = data != nullptr ? partsInRecord(version, length, kParts) : 0;
-
-    // The total is MY_TOTAL_VOICES, from Synth 1 on: the twelve-synth build's total was 32, so its first
-    // parts may have more than this build's 16 between them. A three-synth firmware may also have given
-    // them more voices since the record was written.
+    // The parts hold to MY_TOTAL_VOICES from Synth 1 on: Synth::setVoiceCount asserts on more.
     int voices = 0;
     for (int part = 0; part < kFirstPart; part++)
     {
@@ -45,6 +38,11 @@ int load(const Store& store, bool neverSaved)
             voices += first.voiceCount;
         }
     }
+#if MT_SYNTH_PARTS > 3
+    uint8_t version = 0;
+    uint16_t length = 0;
+    const uint8_t* data = store.find(kRecord, &version, &length);
+    const int found = data != nullptr && version == kRecordVersion && length == kSize ? kParts : 0;
     for (int i = 0; i < kParts; i++)
     {
         SynthPartSettings& mine = SynthPartsSettings::extra[i];
@@ -62,10 +60,16 @@ int load(const Store& store, bool neverSaved)
         voices += mine.voiceCount;
     }
     return kFirstPart + found;
+#else
+    (void)store;
+    (void)neverSaved;
+    return kFirstPart;
+#endif
 }
 
 bool storeIfEdited(Store& store)
 {
+#if MT_SYNTH_PARTS > 3
     uint8_t version = 0;
     uint16_t length = 0;
     const uint8_t* data = store.find(kRecord, &version, &length);
@@ -75,6 +79,10 @@ bool storeIfEdited(Store& store)
         return false;
     }
     return store.put(kRecord, kRecordVersion, SynthPartsSettings::extra, kSize);
+#else
+    (void)store;
+    return false;
+#endif
 }
 
 } // namespace moresynths

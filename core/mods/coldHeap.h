@@ -1,10 +1,9 @@
 // Modular-Trackular mods. SPDX-License-Identifier: MIT
 //
 // A second heap, in SDRAM, for what a synth patch describes itself with: the names, ranges and editor
-// layout of its parameters (Patch::Metadata), some 6 KB for each part. CE keeps them on the main heap,
-// which had room for about seven parts' and not for the twelve this build once had. The six of
-// MT_SYNTH_PARTS might fit it, with little to spare; they stay here. The values the voices
-// play from stay on the main heap, in fast memory.
+// layout of its parameters (Patch::Metadata), some 6 KB for each part. CE keeps them on the main heap;
+// here they are off it, so the main heap, in fast memory, keeps its room for the values the voices
+// play from.
 //
 // PatchImpl::updateMetadata opens a Scope; operator new (cpp_config.cpp) takes from here while one is
 // open, and operator delete gives back by address. CE can rebuild a description in the audio interrupt

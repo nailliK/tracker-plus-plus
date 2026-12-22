@@ -14,6 +14,7 @@ namespace mods
 
 constexpr uint8_t kSwitchesRecord = 0;
 constexpr uint8_t kSwitchesVersion = 1;
+constexpr size_t kSwitchesMaxSize = 256; // one byte a mod id
 
 // Fills values[0..count) from store's switches record. A mod the record doesn't
 // cover is Off.

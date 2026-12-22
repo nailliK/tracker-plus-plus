@@ -14,6 +14,7 @@
 
 #include "colorsong.h"
 #include "copypattern.h"
+#include "humanize.h"
 #include "live/live.h"
 #include "lockupRecorder.h"
 #include "masterfx.h"
@@ -173,9 +174,35 @@ MT_SDRAM(char) CeFileIo::listNames[CeFileIo::kListMax * (CeFileIo::kListNameMax 
 MT_SDRAM(char*) CeFileIo::listEntries[CeFileIo::kListMax];
 
 constexpr size_t kConfigBufferSize = 512;
-// Color Song's record is the largest, up to 5,124, then Variable Track Length's, up to 4,335.
-// 12,800: room for the twelve-synth build's records too (Synth FX's 2,310 and moresynths' 576), whose projects still open.
-constexpr size_t kProjectBufferSize = 12800;
+
+// mods.bin with every record this build writes at its largest.
+constexpr size_t kProjectRecordSizes[] = {
+    kSwitchesMaxSize,
+    sizeof(project::Imports),
+    humanize::kRecordSize,
+    swing::kRecordSize,
+    sizeof(masterfx::Settings),
+    synthfx::kRecordSizeV4,
+    pnemqol::kRecordSize,
+    arpfill::kRecordSize,
+    acidfill::kRecordSize,
+    colorsong::kMaxRecordSize,
+    tracklen::kMaxRecordSize,
+    slicethru::kRecordSize,
+    resample::kRecordSize,
+    wr2::kMaxRecordSize,
+    (kSynthParts - moresynths::kFirstPart) * sizeof(SynthPartSettings),
+};
+constexpr size_t projectBufferSize()
+{
+    size_t size = Store::kHeaderSize;
+    for (size_t record : kProjectRecordSizes)
+    {
+        size += Store::kRecordHeaderSize + record;
+    }
+    return size;
+}
+constexpr size_t kProjectBufferSize = projectBufferSize();
 
 MT_SDRAM(uint8_t) configBuffer[kConfigBufferSize];
 MT_SDRAM(uint8_t) projectBuffer[kProjectBufferSize];
@@ -574,15 +601,6 @@ void pnemqol::itemsChanged()
     config::save(fileIo, configStore, defaults.data(), kModCount);
 }
 #endif
-
-bool templatesOn()
-{
-#if MT_HAS_TEMPLATES
-    return defaults[static_cast<size_t>(Mod::templates)] != 0;
-#else
-    return false;
-#endif
-}
 
 void onProjectCopySaved(const char* folder, bool withNotes)
 {

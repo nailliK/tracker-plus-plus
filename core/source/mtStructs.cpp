@@ -1,5 +1,5 @@
 #include "mtStructs.h"
-#if MT_HAS_MORESYNTHS // MT: main loop only; Synth::init fills it
+#if MT_SYNTH_PARTS > 3 // MT: main loop only; Synth::init fills it
 #include "modsSdram.h"
 MT_SDRAM(SynthPartSettings) SynthPartsSettings::extra[kSynthInstrumentsCount - kSynthPartsInFile];
 #endif

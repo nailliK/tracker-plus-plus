@@ -204,16 +204,24 @@ void mtAudioExport::start(const char* path, uint8_t mode)
             case stem_synth_1:
             case stem_synth_2:
             case stem_synth_3:
-#if MT_HAS_MORESYNTHS // MT:
-            case stem_synth_4:
-            case stem_synth_5:
-            case stem_synth_6:
-#endif
                 sprintf(stemsPaths[stemIdx], "%s/synth_%d.wav", path, stemIdx - stem_synth_1 + 1);
                 break;
 #endif
 
+#if MT_HAS_MORESYNTHS // MT: the synths past the third
+            default:
+                if (stemIdx > stem_synth_3 && stemIdx <= stem_synth_last)
+                {
+                    sprintf(stemsPaths[stemIdx], "%s/synth_%d.wav", path, stemIdx - stem_synth_1 + 1);
+                }
+                else
+                {
+                    sprintf(stemsPaths[stemIdx], "%s/track%d.wav", path, stemIdx + 1);
+                }
+                break;
+#else
             default: sprintf(stemsPaths[stemIdx], "%s/track%d.wav", path, stemIdx + 1); break;
+#endif
         }
 
         if (EXPORT_DEBUG)
@@ -315,7 +323,7 @@ bool mtAudioExport::isStemActive(int stemIdx)
                 return stemIdx < getProjectActiveSampleTracks();
             }
 #if MT_HAS_MORESYNTHS // MT: a synth past the third only if it's on
-            if (stemIdx > stem_synth_3 && stemIdx <= stem_synth_6)
+            if (stemIdx > stem_synth_3 && stemIdx <= stem_synth_last)
             {
                 return mtProject.values.synthPart[stemIdx - stem_synth_1].voiceCount > 0;
             }

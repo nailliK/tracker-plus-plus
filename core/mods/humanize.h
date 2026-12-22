@@ -35,6 +35,7 @@ namespace humanize
 
 constexpr uint8_t kRecord = static_cast<uint8_t>(Mod::humanize) + 1;
 constexpr uint8_t kRecordVersion = 1;
+constexpr size_t kRecordSize = 5;
 
 // Edited directly by Config -> Project Settings -> Humanize. The record holds these
 // five bytes in this order. Numbers are 0..99, shown and used as 1..100: CE's list

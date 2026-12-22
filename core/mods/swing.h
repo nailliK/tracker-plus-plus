@@ -37,6 +37,7 @@ namespace swing
 
 constexpr uint8_t kRecord = static_cast<uint8_t>(Mod::swing) + 1;
 constexpr uint8_t kRecordVersion = 1;
+constexpr size_t kRecordSize = 1;
 constexpr uint8_t kMinAmount = 25;
 constexpr uint8_t kMaxAmount = 75;
 constexpr uint8_t kNoSwing = 50;

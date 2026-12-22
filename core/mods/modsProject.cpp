@@ -73,7 +73,7 @@ bool runImporters(FileIo& io,
                   uint8_t* switches,
                   size_t count)
 {
-    uint32_t done = 0;
+    Imports done = 0;
     uint16_t length = 0;
     const uint8_t* record = store.find(kImportsRecord, nullptr, &length);
     if (record != nullptr && length == sizeof(done))
@@ -81,7 +81,7 @@ bool runImporters(FileIo& io,
         memcpy(&done, record, sizeof(done));
     }
 
-    uint32_t now = done;
+    Imports now = done;
     for (size_t i = 0; i < importerCount; i++)
     {
         const ImporterEntry& entry = importers[i];

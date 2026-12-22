@@ -28,6 +28,7 @@ constexpr size_t kPathSize = 256;
 
 // Bit n set: mod n's importer has had its turn in this project.
 constexpr uint8_t kImportsRecord = 240;
+using Imports = uint32_t;
 
 // Reads one 1.2.0 side file from projectFolder into store's records. True if the
 // project used the mod, which then starts On.

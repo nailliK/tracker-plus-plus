@@ -23,7 +23,6 @@ Settings settings;
 namespace
 {
 
-constexpr size_t kRecordSize = 1;
 static_assert(sizeof(Settings) == kRecordSize);
 constexpr uint8_t kMaxStored = kMaxAmount - kMinAmount;
 

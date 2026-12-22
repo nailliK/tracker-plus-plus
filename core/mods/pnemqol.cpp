@@ -36,8 +36,7 @@ State state; // DTCM, zero at start-up: every part plays
 namespace
 {
 
-constexpr size_t kSettingsSize = 1;
-static_assert(sizeof(Settings) == kSettingsSize);
+static_assert(sizeof(Settings) == kRecordSize);
 
 constexpr int kNoteMax = 127;
 
@@ -92,7 +91,7 @@ Settings readSettings(const Store& project)
     Settings s;
     uint16_t length = 0;
     const uint8_t* data = project.find(kRecord, nullptr, &length);
-    if (data != nullptr && length == kSettingsSize && data[0] <= 1)
+    if (data != nullptr && length == kRecordSize && data[0] <= 1)
     {
         s.transpose = data[0];
     }
@@ -111,7 +110,7 @@ bool storeIfEdited(Store& project)
         return false;
     }
     Settings copy = settings;
-    return project.put(kRecord, kRecordVersion, &copy, kSettingsSize);
+    return project.put(kRecord, kRecordVersion, &copy, kRecordSize);
 }
 
 // ---- the Pattern screen's rules -----------------------------------------------------------------

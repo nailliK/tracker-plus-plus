@@ -29,6 +29,7 @@ namespace resample
 
 constexpr uint8_t kRecord = static_cast<uint8_t>(Mod::resample) + 1;
 constexpr uint8_t kRecordVersion = 1;
+constexpr uint16_t kRecordSize = 1;
 
 // The record's one byte, as 1.2.0's resample.bin had it.
 constexpr uint8_t kTrkAudioBit = 1u << 0;
