@@ -29,7 +29,7 @@ namespace acidfill
 constexpr uint8_t kRecord = static_cast<uint8_t>(Mod::acidfill) + 1;
 constexpr uint8_t kRecordVersion = 1;
 
-constexpr uint8_t kMaxSteps = 128;               // the Tracker's longest pattern
+constexpr uint8_t kMaxSteps = 128;               // CE's longest pattern, Sequencer::MAXSTEP + 1 (acidfillCe.cpp checks)
 constexpr uint8_t kMaxCarry = kMaxSteps - 1;     // the notes' group never holds a full line
 
 struct Settings

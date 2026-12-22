@@ -668,6 +668,7 @@ static_assert(Sequencer::strFxConsts::FX_TYPE_VOLUME == 18 && Sequencer::strFxCo
               "Volume, Glide and Gate Length are CE's FX 18, 19 and 20");
 static_assert(kNoteEmpty == Sequencer::STEP_NOTE_EMPTY && kNoteOff == Sequencer::STEP_NOTE_OFF_DEFAULT,
               "acidfill.h's notes are CE's");
+static_assert(kMaxSteps == Sequencer::MAXSTEP + 1, "acidfill.h's kMaxSteps is CE's longest pattern");
 
 bool isOpen()
 {
