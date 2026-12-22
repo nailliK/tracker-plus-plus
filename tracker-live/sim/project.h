@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "mysettings.h"
 #include "runtime.h"
 
 namespace tl {
@@ -38,6 +39,12 @@ bool parseProject(const std::string& text, const std::string& name, Project& out
 const char* defaultProject();
 // The patches that `name`, or engine/name, can mean, shortened or not.
 std::vector<int> findPatches(const Project& project, const std::string& name);
+// The simulator's Model list: the engines of the project's patches, sorted as CE's
+// sortSynthTypesAlphabetically sorts the Tracker's.
+std::vector<std::string> synthModels(const Project& project);
+// The engine a my-settings.h line names: its own name, or the model at its place (the first for a place
+// past the list, as on the Tracker).
+std::string startEngine(const MySynth& line, const Project& project);
 
 // The Tracker+ that has this project, with ../my-settings.h's synths and voices. Patches take a while to
 // load, and one can be made to fail.

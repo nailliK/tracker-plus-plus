@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "project.h"
 
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 
 #include <algorithm>
 #include <iomanip>
 #include <sstream>
-
-#include "mysettings.h"
 
 namespace tl {
 
@@ -137,6 +136,27 @@ std::vector<int> findPatches(const Project& project, const std::string& name) {
     return out;
 }
 
+std::vector<std::string> synthModels(const Project& project) {
+    std::vector<std::string> models;
+    for (const Project::Patch& p : project.patches)
+        if (std::find(models.begin(), models.end(), p.engine) == models.end()) models.push_back(p.engine);
+    std::stable_sort(models.begin(), models.end(), [](const std::string& a, const std::string& b) {
+        for (size_t i = 0; i < a.size() && i < b.size(); i++) {
+            const int ca = tolower((unsigned char)a[i]), cb = tolower((unsigned char)b[i]);
+            if (ca != cb) return ca < cb;
+        }
+        return a.size() < b.size();
+    });
+    return models;
+}
+
+std::string startEngine(const MySynth& line, const Project& project) {
+    if (line.engine) return line.engine;
+    const std::vector<std::string> models = synthModels(project);
+    if (models.empty()) return "";
+    return line.place >= 1 && line.place <= (int)models.size() ? models[(size_t)line.place - 1] : models[0];
+}
+
 // ---- the host ------------------------------------------------------------------------------------
 
 const int ProjectHost::kVoiceTotal = kMyTotalVoices;
@@ -149,8 +169,9 @@ void ProjectHost::init(const Project& project, uint32_t loadMs, const std::strin
     loading_.assign((size_t)kSynths, Loading{});
     for (int i = 0; i < kSynths; i++) {  // the engine's name is the patch's, as the Tracker shows it
         SynthState& s = synths_[(size_t)i];
-        snprintf(s.engine, sizeof s.engine, "%s", kMySynths[i].engine);
-        snprintf(s.patch, sizeof s.patch, "%s", kMySynths[i].engine);
+        const std::string engine = startEngine(kMySynths[i], project);
+        snprintf(s.engine, sizeof s.engine, "%s", engine.c_str());
+        snprintf(s.patch, sizeof s.patch, "%s", engine.c_str());
         tc::patchToken(s.patch, s.name, sizeof s.name);
         setVoices(i, kMySynths[i].voices);
     }

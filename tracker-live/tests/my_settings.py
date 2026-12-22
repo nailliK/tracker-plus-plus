@@ -6,19 +6,29 @@ from dataclasses import dataclass
 from pathlib import Path
 
 FILE = Path(__file__).resolve().parents[2] / "my-settings.h"
+_PROJECT = Path(__file__).resolve().parents[1] / "sim" / "default.project"
+
+# The simulator's Model list: the engines of its project's patches, sorted as CE sorts the Tracker's
+# (sim/project.cpp's synthModels).
+MODELS = sorted(dict.fromkeys(re.findall(r"^patch\s+(\S+)", _PROJECT.read_text(), re.M)), key=str.lower)
 
 
 @dataclass(frozen=True)
 class Settings:
-    synths: list[tuple[str, int]]  # (engine, voices), in MY_SYNTH_n order
+    synths: list[tuple[str, int]]  # (engine, voices), in MY_SYNTH_n order; by place: the simulator's
     total_voices: int  # MY_TOTAL_VOICES
     voices_per_synth: int  # MY_VOICES_PER_SYNTH
 
 
 def _read(text: str) -> Settings:
+    def engine(name: str, place: str) -> str:  # a place past the list is the first, as on the Tracker
+        return name or (MODELS[int(place) - 1] if 1 <= int(place) <= len(MODELS) else MODELS[0])
+
     lines = {
-        int(n): (engine, int(voices))
-        for n, engine, voices in re.findall(r'^#define MY_SYNTH_(\d+)\s+"(\w+)",\s*(\d+)', text, re.M)
+        int(n): (engine(name, place), int(voices))
+        for n, name, place, voices in re.findall(
+            r'^#define MY_SYNTH_(\d+)\s+(?:"(\w+)"|(\d+)),\s*(\d+)', text, re.M
+        )
     }
 
     def number(name: str) -> int:

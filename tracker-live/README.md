@@ -133,7 +133,8 @@ with the patch and voices it has.
 
 The name of a loaded patch works as well: `sound "glass_pad"`. `^P` lists all names. The simulated Tracker begins with
 the synths of a new project, as `MY_SYNTH_1` and the lines after it in `my-settings.h` set them, so `syn1` and on work at
-once, and so do the names of their engines in small letters, such as `perc`.
+once, and so do the names of their engines in small letters. A line that gives a place in the Tracker's Model list gets
+the simulated Tracker's engine at that place: the engines of its patches, in alphabetical order.
 
 ## Following the Tidal how-tos
 

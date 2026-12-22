@@ -49,7 +49,8 @@ token: $(BUILD)/token
 
 sim tracker-sim: $(BUILD)/tracker-sim
 
-$(BUILD)/engine_tests: $(CORE_OBJ) $(LIVE_OBJ) $(TEST_OBJ)
+# The simulator's project (sim/project.cpp) is tested too.
+$(BUILD)/engine_tests: $(CORE_OBJ) $(LIVE_OBJ) $(TEST_OBJ) $(BUILD)/sim/project.o
 	$(CXX) $(BASEFLAGS) $(CXXFLAGS) -o $@ $^
 
 $(BUILD)/blocks: $(CORE_OBJ) $(BUILD)/engine/tests/blocks_main.o

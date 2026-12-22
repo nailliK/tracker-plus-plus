@@ -212,9 +212,14 @@
 
 namespace tl {
 
+// A MY_SYNTH_n line: the engine by its place in the Tracker's Model list (as CE picks a new project's
+// synths) or by name, and its voices.
 struct MySynth {
-    const char* engine;
-    int voices;  // 0: off
+    constexpr MySynth(int modelPlace, int voiceCount) : engine(nullptr), place(modelPlace), voices(voiceCount) {}
+    constexpr MySynth(const char* name, int voiceCount) : engine(name), place(0), voices(voiceCount) {}
+    const char* engine;  // nullptr: by place
+    int place;           // 1 = the first engine in the Tracker's Model list (CE's Synth::synthTypes order)
+    int voices;          // 0: off
 };
 
 // What a new project's synths start with, in order.
