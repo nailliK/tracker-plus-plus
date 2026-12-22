@@ -232,7 +232,7 @@ async def test_only_typing_opens_it(tmp_path, clipboard):
     path.write_text('d1 $ s "bd')
     lost = Recovery(tmp_path / "state" / "recovery")
     lost.write(path, 'd1 $ s "sn')
-    lost.close()
+    lost.close(lost.written)
     clipboard.write_text('d1 $ s "bd')
     async with alone(tmp_path, path) as d:
         give(d, library())

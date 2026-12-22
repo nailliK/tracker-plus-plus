@@ -218,9 +218,11 @@ When the Tracker changes its USB mode, the editor says so, lets go of the port, 
 
 ## Files and recovery
 
-Your sets are ordinary text files. `^O` saves and `^R` opens. Text that isn't saved yet is also kept in a recovery file, about
-once a second. If the editor ends without saving, the text is offered the next time you open the same file. Text that never
-had a file name is offered when you start without one; until then, every start with a file name says that it is there.
+Your sets are ordinary text files. `^O` saves and `^R` opens. Saving writes the text to a new file and then gives it the
+set's name, so the file always has the old text or the new one, never part of it. A file keeps its line endings; if it
+has both kinds, it gets the more common one. Text that isn't saved yet is also kept in a recovery file, about once a
+second. If the editor ends without saving, the text is offered the next time you open the same file. Text that never had
+a file name is offered when you start without one; until then, every start with a file name says that it is there.
 
 If the cable is pulled, you can write on. The editor connects again by itself and shows what still plays. It never evaluates
 anything by itself. After a restart of the Tracker, press `^A` to bring your set back.

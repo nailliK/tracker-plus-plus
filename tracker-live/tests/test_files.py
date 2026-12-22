@@ -4,21 +4,15 @@
 import errno
 import os
 import stat
-import subprocess
-import sys
 
 import pytest
 
 from tracker_live import files
-from tracker_live.files import Conflict, NotOpened, NotSaved, Style, load, save
+from tracker_live.files import Conflict, NotOpened, NotSaved, load, save
 
 
-def no_need():
-    pytest.fail("a recovery file isn't needed")
-
-
-def put(path, text, style=Style(), known=None, secure=no_need):
-    return save(path, text, style, known, secure)
+def put(path, text, newline="\n", known=None):
+    return save(path, text, newline, known)
 
 
 @pytest.fixture
@@ -37,26 +31,25 @@ def only(path):
 
 
 @pytest.mark.parametrize(
-    "data, text, style, mixed",
+    "data, text, newline",
     [
-        (b"", "", Style(), False),
-        (b"a\nb\n", "a\nb\n", Style(), False),
-        (b"a\r\nb\r\n", "a\nb\n", Style("\r\n"), False),
-        (b"\xef\xbb\xbfa\r\nb", "a\nb", Style("\r\n", bom=True), False),
-        (b"a\r\nb\r\nc\n", "a\nb\nc\n", Style("\r\n"), True),
-        (b"a\nb\r\nc\n", "a\nb\nc\n", Style("\n"), True),
-        (b"a\rb\x0cc\xc2\x85d\xe2\x80\xa8e\n", "a\rb\x0cc\x85d\u2028e\n", Style(), False),
-        ("d1 $ s \"é😀\"".encode(), 'd1 $ s "é😀"', Style(), False),
+        (b"", "", "\n"),
+        (b"a\nb\n", "a\nb\n", "\n"),
+        (b"a\r\nb\r\n", "a\nb\n", "\r\n"),
+        (b"a\r\nb", "a\nb", "\r\n"),
+        (b"a\r\nb\r\nc\n", "a\nb\nc\n", "\r\n"),  # mixed: the most common one
+        (b"a\nb\r\nc\n", "a\nb\nc\n", "\n"),
+        (b"a\rb\x0cc\xc2\x85d\xe2\x80\xa8e\n", "a\rb\x0cc\x85d\u2028e\n", "\n"),
+        ("d1 $ s \"é😀\"".encode(), 'd1 $ s "é😀"', "\n"),
     ],
 )
-def test_load(tmp_path, data, text, style, mixed):
+def test_load(tmp_path, data, text, newline):
     path = tmp_path / "a.tidal"
     path.write_bytes(data)
     opened = load(path)
-    assert (opened.text, opened.style, opened.mixed, opened.data) == (text, style, mixed, data)
-    if not mixed:
-        save(path, text, style, opened.data, no_need)
-        assert path.read_bytes() == (data if not data or data.endswith(b"\n") else data + style.newline.encode())
+    assert (opened.text, opened.newline, opened.data) == (text, newline, data)
+    save(path, text, newline, opened.data)
+    assert path.read_text(newline="") == text.replace("\n", newline) + ("" if not text or text.endswith("\n") else newline)
 
 
 def test_a_file_that_is_not_there(tmp_path):
@@ -128,7 +121,7 @@ def test_something_else_in_the_file_is_not_overwritten(old):
 
 
 def test_a_folder_that_is_not_there_is_not_made(tmp_path):
-    with pytest.raises(NotSaved, match="there is no folder .*no"):
+    with pytest.raises(NotSaved, match="No such file or directory"):
         put(tmp_path / "no" / "a.tidal", "a")
     assert not (tmp_path / "no").exists()
 
@@ -139,11 +132,10 @@ def test_places_that_are_no_files(tmp_path):
             put(path, "a")
 
 
-def test_a_read_only_file(old):
+def test_a_read_only_file_is_replaced_and_stays_read_only(old):
     old.chmod(0o444)
-    with pytest.raises(NotSaved, match="Permission denied"):
-        put(old, "new", known=b"old\n")
-    assert old.read_bytes() == b"old\n" and only(old)
+    put(old, "new", known=b"old\n")
+    assert old.read_bytes() == b"new\n" and only(old) and stat.S_IMODE(old.stat().st_mode) == 0o444
 
 
 @pytest.mark.parametrize("call", ["open", "write", "flush", "replace"])
@@ -153,7 +145,7 @@ def test_a_failure_on_the_way(old, monkeypatch, call, number):
         raise OSError(number, os.strerror(number))
 
     if call == "flush":
-        monkeypatch.setattr(files, "flush", fails)
+        monkeypatch.setattr(files, "_flush", fails)
     else:
         monkeypatch.setattr(files.os, call, fails)
     with pytest.raises(NotSaved, match=os.strerror(number)):
@@ -175,136 +167,27 @@ def test_a_disk_that_fills_up_in_the_middle(old, monkeypatch):
     assert old.read_bytes() == b"old\n" and only(old)
 
 
-@pytest.fixture
-def closed_folder(old):
+def test_a_read_only_folder(old):
     old.parent.chmod(0o555)
-    yield old
-    old.parent.chmod(0o755)
+    try:
+        with pytest.raises(NotSaved, match="Permission denied"):
+            put(old, "new", known=b"old\n")
+    finally:
+        old.parent.chmod(0o755)
+    assert old.read_bytes() == b"old\n" and only(old)
 
 
-def test_a_read_only_folder(closed_folder):
-    """The file is written in place, but only when the text is safe somewhere else."""
-    safe = []
-
-    def secure():
-        assert closed_folder.read_bytes() == b"old\n"
-        safe.append(1)
-
-    put(closed_folder, "new", known=b"old\n", secure=secure)
-    assert closed_folder.read_bytes() == b"new\n" and safe == [1]
-    with pytest.raises(NotSaved):
-        put(closed_folder.parent / "b.tidal", "b")
-
-
-def test_a_read_only_folder_without_a_recovery_file(closed_folder):
-    def secure():
-        raise OSError(errno.ENOSPC, "No space left on device")
-
-    with pytest.raises(NotSaved, match="No space"):
-        put(closed_folder, "new", known=b"old\n", secure=secure)
-    assert closed_folder.read_bytes() == b"old\n"
-
-
-def test_writing_in_place_that_fails_puts_the_old_text_back(closed_folder, monkeypatch):
-    right, calls = os.write, []
-
-    def full_once(fd, data):
-        calls.append(1)
-        if len(calls) == 2:
-            raise OSError(errno.ENOSPC, "No space left on device")
-        return right(fd, data[:1])
-
-    monkeypatch.setattr(files.os, "write", full_once)
-    with pytest.raises(NotSaved, match="No space"):
-        put(closed_folder, "something new", known=b"old\n", secure=lambda: None)
-    monkeypatch.undo()
-    assert closed_folder.read_bytes() == b"old\n"
-
-
-def test_a_file_system_that_counts_no_links(old, monkeypatch):
-    class Stat:
-        st_nlink = 0
-
-        def __init__(self, real):
-            self._real = real
-
-        def __getattr__(self, name):
-            return getattr(self._real, name)
-
-    real = files.Path.stat
-    monkeypatch.setattr(files.Path, "stat", lambda self, **kw: Stat(real(self, **kw)))
-    put(old, "new", known=b"old\n")  # not in place
-    assert old.read_bytes() == b"new\n"
-
-
-def test_hard_links_stay_together(old):
-    """Written in place, so only when the text is safe somewhere else."""
-    other, safe = old.parent / "other.tidal", []
+def test_a_hard_link_gets_a_file_of_its_own(old):
+    other = old.parent / "other.tidal"
     os.link(old, other)
-
-    def secure():
-        assert old.read_bytes() == b"old\n"
-        safe.append(1)
-
-    put(old, "new", known=b"old\n", secure=secure)
-    assert other.read_bytes() == old.read_bytes() == b"new\n" and safe == [1]
-    assert os.path.samefile(old, other)
-
-    def full():
-        raise OSError(errno.ENOSPC, "No space left on device")
-
-    with pytest.raises(NotSaved, match="No space"):
-        put(old, "newer", known=b"new\n", secure=full)
-    assert other.read_bytes() == old.read_bytes() == b"new\n"
-
-
-# ---- what a kill leaves ------------------------------------------------------------------------
-
-KILLED = """
-import os, signal, sys
-from pathlib import Path
-from tracker_live import files
-files.flush = lambda fd: os.kill(os.getpid(), signal.SIGKILL)
-files.save(Path(sys.argv[1]), "half", files.Style(), None, lambda: None)
-"""
-
-
-def killed_while_saving(path):
-    """The temporary file that is left."""
-    before = set(path.parent.iterdir())
-    subprocess.run([sys.executable, "-c", KILLED, str(path)])
-    (left,) = set(path.parent.iterdir()) - before
-    return left
-
-
-def test_the_next_save_removes_what_a_kill_left(tmp_path):
-    path = tmp_path / "a.tidal"
-    killed_while_saving(path)
-    killed_while_saving(path)
-    of_others = {killed_while_saving(tmp_path / name) for name in ("b.tidal", "A.tidal")}
-    put(path, "new")
-    assert set(tmp_path.iterdir()) == {path, *of_others}
-
-
-def test_nothing_else_is_removed(tmp_path):
-    path = tmp_path / "a.tidal"
-    name = killed_while_saving(path).name
-    key, number = name.removesuffix(".tmp").rsplit("-", 1)
-    kept = [f"{key}-{number}.tmp.bak", f"{key}-{number}x.tmp", f"{key}-.tmp", f"x{name}", ".tracker-live-mine.tmp"]
-    for other in kept:
-        (tmp_path / other).write_text("mine")
-    (tmp_path / f"{key}-{'0' * len(number)}.tmp").mkdir()
-    (tmp_path / f"{key}-{'1' * len(number)}.tmp").symlink_to("a.tidal")
-    os.mkfifo(tmp_path / f"{key}-{'2' * len(number)}.tmp")
-    before = {p.name for p in tmp_path.iterdir()} - {name}
-    put(path, "new")
-    assert {p.name for p in tmp_path.iterdir()} == before | {"a.tidal"}
+    put(old, "new", known=b"old\n")
+    assert old.read_bytes() == b"new\n" and other.read_bytes() == b"old\n"
 
 
 def test_the_temporary_file_of_a_running_editor_is_left_alone(old, monkeypatch):
     """Also in the moment before it gets its name."""
-    for name in ("flush", "replace"):
-        holder = files if name == "flush" else files.os
+    for name in ("_flush", "replace"):
+        holder = files if name == "_flush" else files.os
         right, done = getattr(holder, name), []
 
         def meanwhile(*args, holder=holder, name=name, right=right, done=done):

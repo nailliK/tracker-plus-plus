@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import logging
 import traceback
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 
 from textual import events
@@ -26,15 +26,6 @@ _log = logging.getLogger(__name__)
 def fault(error: BaseException, asked: bool = False) -> None:
     """Log an exception that nobody expected. `asked`: a key caused it, and the user is told every time."""
     _log.error("unexpected", exc_info=error, extra={"asked": asked})
-
-
-@contextmanager
-def guarded(asked: bool = False) -> Iterator[None]:
-    """Log an exception and go on behind the block."""
-    try:
-        yield
-    except Exception as error:
-        fault(error, asked)
 
 
 def is_key(message: Message) -> bool:

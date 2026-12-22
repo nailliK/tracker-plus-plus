@@ -10,8 +10,6 @@ import asyncio
 import os
 import subprocess
 
-from tracker_live.background import in_thread
-
 TIMEOUT = 5.0  # seconds
 
 
@@ -20,18 +18,16 @@ class Clipboard:
 
     def __init__(self) -> None:
         self._turn = asyncio.Lock()
-        self._not_shared = False  # the system didn't take the last copy
 
     async def copy(self, text: str) -> bool:
         """False if the system's clipboard can't be used."""
         async with self._turn:
-            self._not_shared = await in_thread(_run, "pbcopy", text) is None
-            return not self._not_shared
+            return await asyncio.to_thread(_run, "pbcopy", text) is not None
 
     async def paste(self) -> str | None:
-        """None if the system's clipboard can't be used, or doesn't have what was copied last."""
+        """None if the system's clipboard can't be used."""
         async with self._turn:
-            return None if self._not_shared else await in_thread(_run, "pbpaste")
+            return await asyncio.to_thread(_run, "pbpaste")
 
 
 def _run(program: str, text: str = "") -> str | None:

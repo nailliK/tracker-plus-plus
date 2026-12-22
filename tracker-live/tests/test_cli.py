@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The command line. What needs a terminal runs in a pseudo-terminal."""
 
-import asyncio
 import fcntl
 import json
 import os
@@ -283,7 +282,7 @@ def test_after_a_kill_the_text_is_offered(terminal, tmp_path):
     t.wait_for(RECOVER)
     t.type(b"y")
     t.wait_for("new")
-    wait_until(lambda: texts_kept(tmp_path) == ["new old"] * 2)  # the one that was offered stays until a save
+    wait_until(lambda: texts_kept(tmp_path) == ["new old"])  # now in this editor's recovery file
     t.type(b"\x0f")  # ^O
     t.wait_for("Saved set1.tidal")
     assert path.read_text() == "new old\n"
@@ -331,79 +330,3 @@ def test_invalid_bytes_on_the_keyboard_do_no_harm(terminal, tmp_path):
     assert t.ended() == 0 and t.is_clean()
     assert texts_kept(tmp_path) == []
 
-
-SLOW = """
-import os, threading, time
-from tracker_live import files
-write, seen = os.write, []
-def slow(fd, data):
-    if threading.current_thread().name == "save" and data[:8] != b'{"path":':
-        write(fd, data[:1])
-        time.sleep(60)
-    return write(fd, data)
-os.write = slow
-"""
-
-
-@pytest.mark.parametrize("sig", SIGNALS)
-def test_a_signal_during_a_save_leaves_no_temporary_file(terminal, tmp_path, sig):
-    folder = tmp_path / "sets"
-    folder.mkdir()
-    path = folder / "set1.tidal"
-    path.write_text("old")
-    t = terminal("--port", "/dev/ptmx", str(path), code=SLOW + MAIN)
-    t.wait_for("set1.tidal")
-    t.type(b"x\x0f")
-    wait_until(lambda: len(list(folder.iterdir())) == 2)
-    t.process.send_signal(sig)
-    assert t.ended() == 128 + sig and t.is_clean()
-    assert list(folder.iterdir()) == [path] and path.read_text() == "old"
-    assert texts_kept(tmp_path) == ["xold"]
-
-
-HANGS = """
-import threading, time
-from tracker_live import files
-right = files.flush
-files.flush = lambda fd: time.sleep(600) if threading.current_thread().name == "save" else right(fd)
-"""
-
-
-def test_leaving_with_no_while_the_disk_hangs_keeps_the_newest_text(terminal, tmp_path):
-    path = tmp_path / "set1.tidal"
-    path.write_text("old")
-    t = terminal("--port", "/dev/ptmx", str(path), code=HANGS + MAIN)
-    t.wait_for("set1.tidal")
-    t.type(b"a\x0fbc\x18")
-    t.wait_for("Save changes? (Still writing; No keeps a copy if it fails)")
-    t.type(b"n")
-    assert t.ended() == 0 and t.is_clean()
-    assert path.read_text() == "old" and texts_kept(tmp_path) == ["abcold"]
-    assert not list(tmp_path.glob(".tracker-live-*"))
-    t = terminal("--port", "/dev/ptmx", str(path))
-    t.wait_for(RECOVER)
-
-
-def test_leaving_with_no_when_no_copy_can_be_kept(terminal, tmp_path):
-    path, folder = tmp_path / "set1.tidal", tmp_path / ".local/state/tracker-live/recovery"
-    path.write_text("old")
-    folder.mkdir(parents=True)
-    folder.chmod(0o555)
-    t = terminal("--port", "/dev/ptmx", str(path), code=HANGS + MAIN)
-    t.wait_for("set1.tidal")
-    t.type(b"a\x0fbc\x18")
-    t.wait_for("Save changes? (Still writing; no copy can be kept)")
-    t.type(b"n")
-    assert t.ended() == 0 and t.is_clean()
-    assert path.read_text() == "old" and not list(folder.iterdir())
-
-
-def test_a_signal_when_every_disk_hangs(terminal, tmp_path):
-    (tmp_path / "set1.tidal").write_text("old")
-    code = "import time\nfrom tracker_live import files\nfiles.flush = lambda fd: time.sleep(600)\n"
-    t = terminal("--port", "/dev/ptmx", str(tmp_path / "set1.tidal"), code=code + MAIN)
-    t.wait_for("set1.tidal")
-    t.type(b"a\x0fb")
-    t.wait_for("set1.tidal *")
-    t.process.send_signal(signal.SIGTERM)
-    assert t.ended() == 128 + signal.SIGTERM and t.is_clean()

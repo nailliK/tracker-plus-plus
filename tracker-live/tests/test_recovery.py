@@ -11,7 +11,7 @@ import pytest
 from desk import until
 
 from tracker_live import recovery
-from tracker_live.recovery import Keeper, Outdated, Recovery
+from tracker_live.recovery import Keeper, Recovery
 
 
 @pytest.fixture
@@ -24,7 +24,12 @@ def editor(tmp_path):
 
     yield start
     for r in started:
-        r.close()
+        end(r)
+
+
+def end(r):
+    """The editor ends: what is in the file stays."""
+    r.close(r.written)
 
 
 def files_in(tmp_path):
@@ -36,7 +41,7 @@ def test_the_text_of_an_editor_that_ended_is_found(tmp_path, editor):
     before = time.time()
     a.write(path, "one")
     a.write(path, "two 😀\x0c")
-    a.close()
+    end(a)
     claim = editor().find(path)
     assert (claim.path, claim.text) == (path, "two 😀\x0c") and before <= claim.time <= time.time()
     assert editor().find(tmp_path / "set2.tidal") is None
@@ -56,7 +61,7 @@ def test_the_text_of_a_running_editor_is_not_offered_nor_overwritten(tmp_path, e
     b.write(path, "b")
     c = editor()
     assert a.find(path) is None and c.find(path) is None
-    a.close()
+    end(a)
     claim = c.find(path)
     assert claim.text == "a"
     assert editor().find(path) is None  # it is being offered already
@@ -69,7 +74,7 @@ def test_the_newest_document_without_a_name(tmp_path, editor, monkeypatch):
         monkeypatch.setattr(recovery.time, "time", lambda n=n: [100.0, 300.0, 200.0][n])
         a = editor()
         a.write(None, text)
-        a.close()
+        end(a)
     b = editor()
     for text in ("third", "second", "first"):
         claim = b.find(None)
@@ -96,7 +101,7 @@ def test_other_names_of_the_same_file(tmp_path, editor):
     (tmp_path / "link").symlink_to("Set.tidal")
     a = editor()
     a.write(tmp_path / "link", "one")
-    a.close()
+    end(a)
     claim = editor().find(tmp_path / "Set.tidal")
     assert claim.text == "one"
 
@@ -105,7 +110,7 @@ def test_a_damaged_file_is_passed_over(tmp_path, editor):
     for text in ("one", "two"):
         a = editor()
         a.write(None, text)
-        a.close()
+        end(a)
     first = next((tmp_path / "state" / "recovery").glob("*.json"))
     for junk in ("{", "[]", '{"text": 3, "time": "x", "path": null}'):
         first.write_text(junk)
@@ -127,18 +132,25 @@ def test_a_failure_leaves_the_last_one(tmp_path, editor, monkeypatch):
             with pytest.raises(OSError):
                 a.write(None, "two")
     assert len(files_in(tmp_path)) == 2
-    a.close()
+    end(a)
     assert editor().find(None).text == "one"
 
 
 def test_nothing_is_written_after_the_end(tmp_path, editor):
     a = editor()
-    a.write(None, "last")
-    a.close()
-    with pytest.raises(OSError):
-        a.write(None, "a thread that was late")
+    a.write(None, "one")
+    a.close((None, "last"))
+    a.write(None, "a thread that was late")
     a.remove()
+    a.close(None)
     assert editor().find(None).text == "last"
+
+
+def test_closing_without_a_text_leaves_nothing(tmp_path, editor):
+    a = editor()
+    a.write(tmp_path / "a", "one")
+    a.close(None)
+    assert files_in(tmp_path) == []
 
 
 class Text:
@@ -168,7 +180,7 @@ def in_virtual_time(work):
 
 
 def test_the_keeper_writes_soon_and_not_too_often(tmp_path, editor, monkeypatch):
-    async def at_once(function, *args, name=""):
+    async def at_once(function, *args):
         return function(*args)
 
     async def work(clock):
@@ -189,61 +201,10 @@ def test_the_keeper_writes_soon_and_not_too_often(tmp_path, editor, monkeypatch)
         keeper.changed()
         await asyncio.sleep(1)
         assert files_in(tmp_path) == []
-        keeper.close()
+        keeper.close(None)
 
-    monkeypatch.setattr(recovery, "in_thread", at_once)
+    monkeypatch.setattr(recovery.asyncio, "to_thread", at_once)
     in_virtual_time(work)
-
-
-def test_what_a_kill_left_half_written_is_removed(tmp_path, editor):
-    a = editor()
-    a.write(None, "one")
-    folder = tmp_path / "state" / "recovery"
-    left, other = folder / "12x0123abcd-0123abcd.tmp", folder / "mine.tmp"
-    for do in (lambda: editor().find(None), lambda: editor().write(None, "two")):
-        left.write_text('{"path"')
-        other.write_text("mine")
-        do()
-        assert not left.exists() and other.exists()
-
-
-def test_an_older_text_that_comes_late_does_not_count(tmp_path, editor):
-    a = editor()
-    first, second, third = (a.next_order() for _ in range(3))
-    a.write(None, "second", second)
-    a.write(None, "first", first)
-    a.saved(first)
-    assert a.written == (None, "second")
-    a.saved(third)
-    a.write(None, "second", second)
-    assert a.written is None and files_in(tmp_path) == []
-
-
-def test_an_older_text_is_not_ensured(tmp_path, editor):
-    a = editor()
-    first, second, third, fourth = (a.next_order() for _ in range(4))
-    a.write(None, "second", second)
-    with pytest.raises(Outdated):
-        a.ensure(None, "first", first)
-    assert a.written == (None, "second")
-    a.ensure(None, "second", first)  # it is there, and nothing newer
-    a.ensure(None, "third", third)
-    a.saved(third)
-    for text, order in (("second", second), ("third", third)):
-        with pytest.raises(Outdated):
-            a.ensure(None, text, order)
-    assert a.written is None and files_in(tmp_path) == []
-    a.ensure(None, "fourth", fourth)
-    assert a.written == (None, "fourth")
-
-
-def test_a_text_that_is_there_already_counts_as_the_newest(tmp_path, editor):
-    a = editor()
-    first, second, third = (a.next_order() for _ in range(3))
-    a.write(None, "A", first)
-    a.ensure(None, "A", third)
-    a.write(None, "B", second)
-    assert a.written == (None, "A")
 
 
 async def test_the_keeper_says_once_that_it_cannot_write_and_goes_on_trying(tmp_path, editor, monkeypatch):
@@ -258,7 +219,7 @@ async def test_the_keeper_says_once_that_it_cannot_write_and_goes_on_trying(tmp_
     assert len(said) == 1
     (tmp_path / "state").unlink()
     await until(lambda: r.written == (None, "one"))
-    keeper.close()
+    keeper.close(None)
 
 
 @pytest.mark.parametrize("unsaved", [True, False])
@@ -269,23 +230,8 @@ async def test_the_end(tmp_path, editor, unsaved):
     keeper.changed()
     await until(lambda: r.written)
     text.now = "two" if unsaved else None
-    keeper.close()
+    keeper.keep()
     text.now = "three"
-    keeper.close()  # only the first one counts
+    keeper.keep()  # only the first one counts
     claim = editor().find(None)
     assert claim.text == "two" if unsaved else claim is None and files_in(tmp_path) == []
-
-
-def test_what_was_replaced_goes_along(tmp_path, editor):
-    outside = tmp_path / "state" / "x-1x00000000.json"
-    for n, replaces in enumerate(["", "0", "1"]):
-        a = editor()
-        names = [f.name for f in (tmp_path / "state" / "recovery").glob("*.json") if f"text {replaces}" in f.read_text()]
-        a.write(None, f"text {n}", replaces=(*(names if replaces else ()), "../x-1x00000000.json"))
-        a.close()
-    outside.write_text('{"path": null, "time": 1, "text": "mine"}')
-    b = editor()
-    claim = b.find(None)
-    assert claim.text == "text 2"
-    claim.delete()
-    assert files_in(tmp_path) == [] and outside.exists()

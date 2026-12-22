@@ -35,7 +35,7 @@ def lost(tmp_path):
             if when:
                 m.setattr(recovery.time, "time", when.timestamp)
             r.write(path, text)
-        r.close()
+        r.close((path, text))
 
     return leave
 
@@ -82,10 +82,7 @@ async def test_names_count_from_the_folder_of_the_open_file(tmp_path, monkeypatc
     path.write_text("a")
     async with alone(tmp_path, path, text="b") as d:
         for typed, folder in (("b.tidal", "sets"), ("~/c.tidal", "home"), ("../d.tidal", ".")):
-            path.chmod(0o444)
-            d.app.filing.doc.path = path
-            await d.press("ctrl+o")
-            await until(lambda: "a.tidal was not saved: Permission denied" in d.message)
+            d.app.filing.doc.path, d.app.filing.doc.offered_name = path, "a.tidal"  # as after a failed save
             await d.press("ctrl+o")
             await d.asked("Save as: a.tidal")
             await d.press("ctrl+u", *typed, "enter")
@@ -101,7 +98,7 @@ async def test_a_missing_folder_is_reported(tmp_path, monkeypatch):
         await d.press("ctrl+o")
         await d.asked("Save as:")
         await d.press(*"no/a.tidal", "enter")
-        await until(lambda: "there is no folder" in d.message)
+        await until(lambda: "a.tidal was not saved: No such file or directory" in d.message)
         assert not (tmp_path / "no").exists() and d.app.path is None and d.area.text == "abc"
         await d.press("ctrl+o")
         await d.asked("Save as: no/a.tidal")
@@ -153,25 +150,24 @@ async def test_a_file_that_changed_on_disk(tmp_path):
         await until(lambda: path.read_text() == "minex\n")
 
 
-async def test_line_ends_and_the_byte_order_mark_stay(tmp_path):
+async def test_windows_line_ends_stay(tmp_path):
     path = tmp_path / "a.tidal"
-    path.write_bytes(b"\xef\xbb\xbfone\r\ntwo\x0c\r\n")
+    path.write_bytes(b"one\r\ntwo\x0c\r\n")
     async with alone(tmp_path, path) as d:
         assert "*" not in d.header and d.message == ""
         assert d.area.document.line_count == 3 and "two" in d.row(1)
         await d.press("x", "enter", "ctrl+o")
         await d.says("Saved a.tidal")
-        assert path.read_bytes() == b"\xef\xbb\xbfx\r\none\r\ntwo\x0c\r\n"
+        assert path.read_bytes() == b"x\r\none\r\ntwo\x0c\r\n"
 
 
-async def test_mixed_line_ends_are_mentioned(tmp_path):
+async def test_mixed_line_ends_become_the_most_common_one(tmp_path):
     path = tmp_path / "a.tidal"
     path.write_bytes(b"one\r\ntwo\r\nthree\n")
     async with alone(tmp_path, path) as d:
-        assert d.message == "a.tidal has mixed line endings; saving makes them all CRLF"
-        await d.press("ctrl+o")
+        await d.press("x", "ctrl+o")
         await d.says("Saved a.tidal")
-        assert path.read_bytes() == b"one\r\ntwo\r\nthree\r\n"
+        assert path.read_bytes() == b"xone\r\ntwo\r\nthree\r\n"
 
 
 async def test_characters_that_are_no_line_breaks_to_the_engine_stay(tmp_path):
@@ -195,7 +191,7 @@ async def test_a_full_disk(tmp_path, monkeypatch):
             raise OSError(errno.ENOSPC, "No space left on device")
 
         with monkeypatch.context() as m:
-            m.setattr(files, "flush", full)
+            m.setattr(files, "_flush", full)
             await d.press("ctrl+o")
             await d.says("a.tidal was not saved: No space left on device")
         assert path.read_text() == "old" and d.area.text == "new" and "*" in d.header
@@ -206,6 +202,7 @@ async def test_a_full_disk(tmp_path, monkeypatch):
 
 
 async def test_in_a_read_only_folder(tmp_path):
+    """The new text goes into a new file of the same name, and the folder doesn't take one."""
     folder = tmp_path / "closed"
     folder.mkdir()
     path = folder / "a.tidal"
@@ -214,9 +211,8 @@ async def test_in_a_read_only_folder(tmp_path):
     try:
         async with alone(tmp_path, path, text="new") as d:
             await d.press("ctrl+o")
-            await d.says("Saved a.tidal")
-            assert path.read_text() == "new\n"
-            await until(lambda: not d.recovery_files())
+            await d.says("a.tidal was not saved: Permission denied")
+            assert path.read_text() == "old" and "*" in d.header
     finally:
         folder.chmod(0o755)
 
@@ -224,9 +220,9 @@ async def test_in_a_read_only_folder(tmp_path):
 async def test_typing_goes_on_while_a_file_is_written(tmp_path, monkeypatch):
     path, gate = tmp_path / "a.tidal", threading.Event()
     path.write_text("old")
-    right = files.flush
+    right = files._flush
     async with alone(tmp_path, path, text="new") as d:
-        monkeypatch.setattr(files, "flush", lambda fd: (gate.wait(10), right(fd)))
+        monkeypatch.setattr(files, "_flush", lambda fd: (gate.wait(10), right(fd)))
         await d.press("ctrl+o", "x")
         assert d.area.text == "newx"
         gate.set()
@@ -441,7 +437,7 @@ async def test_the_name_of_a_folder(tmp_path, monkeypatch):
     async with alone(tmp_path, text="a") as d:
         for typed, says in (
             ("sets", "sets was not saved: it is a folder"),
-            ("file/b", f"b was not saved: there is no folder {os.path.realpath(tmp_path)}/file"),
+            ("file/b", "b was not saved: Not a directory"),
         ):
             await d.press("ctrl+o")
             await d.asked("Save as:")
@@ -467,7 +463,7 @@ async def test_text_from_another_day_comes_with_the_date(tmp_path, lost):
         await d.asked(f"from {when:%Y-%m-%d %H:%M}? Yes / No")
 
 
-async def test_a_file_that_was_cut_off_while_it_was_written_in_place(tmp_path, lost):
+async def test_text_recovered_for_a_file_that_cannot_be_read(tmp_path, lost):
     path = tmp_path / "set1.tidal"
     path.write_bytes("é".encode()[:1])
     lost(path, "é")
@@ -600,44 +596,34 @@ async def test_saving_on_the_way_out(tmp_path, monkeypatch):
 
 
 async def test_if_saving_fails_the_editor_stays(tmp_path):
-    path = tmp_path / "a.tidal"
+    folder = tmp_path / "closed"
+    folder.mkdir()
+    path = folder / "a.tidal"
     path.write_text("old")
-    path.chmod(0o444)
-    async with alone(tmp_path, path, text="new") as d:
-        await d.press("ctrl+x")
-        await d.asked("Save changes?")
-        await d.press("y")
-        await d.says("a.tidal was not saved: Permission denied")
-        await closed(d)
-        assert d.app.is_running and d.area.text == "new"
+    folder.chmod(0o555)
+    try:
+        async with alone(tmp_path, path, text="new") as d:
+            await d.press("ctrl+x")
+            await d.asked("Save changes?")
+            await d.press("y")
+            await d.says("a.tidal was not saved: Permission denied")
+            await closed(d)
+            assert d.app.is_running and d.area.text == "new"
+    finally:
+        folder.chmod(0o755)
 
 
 async def test_save_and_leave_in_one_go(tmp_path, monkeypatch):
-    path, right = tmp_path / "a.tidal", files.flush
+    path, right = tmp_path / "a.tidal", files._flush
     path.write_text("old")
     gate = threading.Event()
     async with alone(tmp_path, path, text="new") as d:
-        monkeypatch.setattr(files, "flush", lambda fd: (gate.wait(10), right(fd)))
+        monkeypatch.setattr(files, "_flush", lambda fd: (gate.wait(10), right(fd)))
         await d.press("ctrl+o", "ctrl+x")
         assert d.app.is_running
         gate.set()
         await ended(d)
     assert path.read_text() == "new\n"
-
-
-async def test_a_disk_that_hangs_does_not_keep_the_editor(tmp_path, monkeypatch):
-    path, gate = tmp_path / "a.tidal", threading.Event()
-    path.write_text("old")
-    async with alone(tmp_path, path, text="new") as d:
-        right = files.flush
-        monkeypatch.setattr(files, "flush", lambda fd: gate.wait(60) if threading.current_thread().name == "save" else right(fd))
-        await d.press("ctrl+o", "ctrl+x")
-        await d.asked("Save changes?")
-        await d.press("y", "ctrl+x")  # that hangs as well
-        await d.asked("Save changes?")
-        await d.press("n")
-        await ended(d)
-        gate.set()
 
 
 async def playing(d):

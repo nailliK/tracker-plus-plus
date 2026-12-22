@@ -228,8 +228,8 @@ class TrackerLiveApp(App):
     async def on_mount(self) -> None:
         logging.getLogger(LOGGER).addHandler(self._faults)
         self._refresh_header()
-        if self.filing.problem or self.filing.note:
-            self._show(self.filing.problem or self.filing.note, error=bool(self.filing.problem))
+        if self.filing.problem:
+            self._show(self.filing.problem, error=True)
         self.filing.start()
         await self.link.start()
 
