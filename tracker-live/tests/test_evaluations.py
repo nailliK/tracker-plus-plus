@@ -2,6 +2,7 @@
 """The queue of evaluations, and finding blocks again after the text changed."""
 
 import asyncio
+import logging
 
 import pytest
 
@@ -16,7 +17,7 @@ BAD = Outcome(False, "no", (0, 2))
 class Bench:
     """Evaluations whose outcomes the test decides: `answer(body, outcome)`, in any order."""
 
-    def __init__(self, *blocks):
+    def __init__(self, *blocks, evaluate_all=None):
         self.sent: list[str] = []
         self.finished: list[tuple[str, int | None, Outcome]] = []
         self.pending: dict[str, asyncio.Future] = {}
@@ -27,13 +28,24 @@ class Bench:
         self.e = Evaluations(
             self.evaluate,
             lambda ev, outcome: self.finished.append((ev.block.body, ev.index, outcome)),
-            lambda coroutine: self.tasks.append(asyncio.create_task(coroutine)),
-            evaluate_all=self.evaluate_all,
+            self.spawn,
+            evaluate_all=evaluate_all or self.evaluate_all,
             answered=lambda ev, outcome: self.answered.append((ev.block.body, ev.index, outcome)),
             progress=lambda blocks: self.on_way.append([b.body for b in blocks]),
             all_finished=lambda results: self.all.append([(ev.block.body, o) for ev, o in results]),
         )
         self.write(*blocks)
+
+    def spawn(self, coroutine):
+        """As the program does: an exception is logged by the guard at the top of every task."""
+
+        async def guarded():
+            try:
+                await coroutine
+            except Exception:
+                logging.getLogger("tracker_live").exception("unexpected")
+
+        self.tasks.append(asyncio.create_task(guarded()))
 
     def write(self, *blocks):
         self.e.set_text("\n\n".join(blocks))
@@ -255,7 +267,7 @@ async def test_all_waits_for_what_is_on_its_way_and_replaces_what_waits():
     await b.answer(A + "3")
     await b.answer(B)
     assert b.sent == [A, A + "3", B]
-    assert b.all == [[(A + "3", OK), (B, OK)]] and b.e._all is None
+    assert b.all == [[(A + "3", OK), (B, OK)]]
 
 
 async def test_all_leaves_a_waiting_block_alone_that_it_does_not_replace():
@@ -320,7 +332,7 @@ async def test_a_block_evaluated_after_the_second_press_wins_over_both():
     await b.answer(A + "2")
     await b.answer(SYNTH)
     await b.answer(SYNTH)
-    assert b.sent == [SYNTH, A + "2", SYNTH] and b.e._all is None
+    assert b.sent == [SYNTH, A + "2", SYNTH]
 
 
 async def test_hush_cancels_all_that_is_not_sent():
@@ -329,7 +341,7 @@ async def test_hush_cancels_all_that_is_not_sent():
     await b.press_all()
     b.e.drop_for_hush()
     await b.answer(SYNTH)
-    assert b.sent == [SYNTH] and b.all == [] and b.e._all is None
+    assert b.sent == [SYNTH] and b.all == []
     assert b.on_way == [[], [SYNTH], [SYNTH]]  # for each press; and nothing is shown over the hush's own message
     await b.submit(1)
     assert b.sent == [SYNTH, A]
@@ -337,7 +349,7 @@ async def test_hush_cancels_all_that_is_not_sent():
     await b.press_all()  # waits for that one
     b.e.drop_for_hush()
     await b.answer(A)
-    assert b.sent == [SYNTH, A] and b.all == [] and b.e._all is None
+    assert b.sent == [SYNTH, A] and b.all == []
 
 
 async def test_after_a_hush_a_load_that_fails_is_still_told():
@@ -359,14 +371,12 @@ async def test_the_marks_of_all_follow_the_text():
 
 
 async def test_a_synth_that_is_right_already_loses_its_mark():
-    b = Bench(SYNTH)
-    await b.submit(0)
-    await b.answer(SYNTH, BAD)
-
     async def nothing_to_do(blocks, may_send, report):
         report(blocks[0], Outcome(True, "ok", unchanged=True))
 
-    b.e._evaluate_all = nothing_to_do
+    b = Bench(SYNTH, evaluate_all=nothing_to_do)
+    await b.submit(0)
+    await b.answer(SYNTH, BAD)
     await b.press_all()
     assert b.e.rejected == {} and b.sent == [SYNTH]
 
@@ -400,24 +410,24 @@ async def test_after_all_of_it_fails_the_next_one_and_single_blocks_go_on(caplog
     assert "RuntimeError: bug" in caplog.text and b.sent == [SYNTH, two]
     for body in (SYNTH, two, A):
         await b.answer(body)
-    assert b.e._all is None and b.e._running == {}
     assert len(b.all) == 1
+    await b.submit(1)  # nothing is under way any more
+    assert b.sent[-1] == two
 
 
 @pytest.mark.faults("RuntimeError: bug")
-async def test_a_fault_in_what_shows_an_outcome_does_not_stop_the_rest(caplog):
-    def boom(*args):
-        raise RuntimeError("bug")
+async def test_a_fault_in_what_shows_an_outcome_frees_the_slot(caplog):
+    class Broken(list):
+        def append(self, item):
+            raise RuntimeError("bug")
 
-    b = Bench(SYNTH, A)
-    b.e._answered = b.e._progress = b.e._all_finished = b.e._finished = boom
-    await b.press_all()
-    await b.answer(SYNTH)
+    b = Bench(A)
+    b.finished = Broken()
+    await b.submit(0)
     await b.answer(A)
-    assert b.sent == [SYNTH, A] and b.e._all is None and b.e._running == {}
-    await b.submit(1)
-    await b.answer(A)
-    assert b.e._running == {} and "RuntimeError: bug" in caplog.text
+    assert "RuntimeError: bug" in caplog.text
+    await b.submit(0)
+    assert b.sent == [A, A]
 
 
 async def test_all_shows_at_once_that_it_waits_for_a_cancelled_one():
@@ -432,10 +442,3 @@ async def test_all_shows_at_once_that_it_waits_for_a_cancelled_one():
 def test_set_text_says_where_the_blocks_went():
     b = Bench(A, B, C)
     assert b.e.set_text("\n\n".join([C, A + "x", B, C])) == {1: 2, 2: 3}
-
-
-@pytest.mark.faults("ZeroDivisionError")
-def test_marks_are_lost_but_not_the_text_if_blocks_cannot_be_followed(monkeypatch):
-    b = Bench(A)
-    monkeypatch.setattr("tracker_live.evaluations._follow", lambda *a: 1 / 0)
-    assert b.e.set_text(B) == {} and [x.body for x in b.e.blocks] == [B]

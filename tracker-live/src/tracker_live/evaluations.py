@@ -15,7 +15,6 @@ from weakref import WeakSet
 
 from tracker_live.background import at_once
 from tracker_live.document import Block, split_blocks, synth_slot
-from tracker_live.faults import guarded
 from tracker_live.session import Outcome
 
 type _Key = tuple[str, int | None]
@@ -94,12 +93,9 @@ class Evaluations:
     that changes and at each press, `answered` each outcome, and `all_finished` all of them, in the order of
     the text.
 
-    The order on the wire decides what plays after a hush. The task of a slot can be older than the hush and
-    take over what is evaluated after it, and the order of the tasks says nothing. So whoever hushes puts the
-    request in the link's queue and calls `drop_for_hush` without waiting in between. A block that is a hush is
-    sent within `submit`, and waits for nothing.
-
-    An exception, also one of these functions, is logged, and the next evaluation goes on.
+    An evaluation is in the link's queue as soon as it starts, so the order on the wire is the order in which
+    they start. Whoever hushes calls `drop_for_hush` right after putting the hush in the queue, so that nothing
+    that waits starts behind it. A block that is a hush starts within `submit`, and waits for nothing.
     """
 
     def __init__(
@@ -126,7 +122,7 @@ class Evaluations:
         self._answered = answered
         self._progress = progress
         self._all_finished = all_finished
-        self._running: dict[_Key, Evaluation | None] = {}  # None: about to take the one that waits
+        self._running: dict[_Key, Evaluation] = {}
         self._waiting: dict[_Key, Evaluation] = {}
         self._followed: WeakSet[Evaluation] = WeakSet()  # as long as somebody has them
         self._all: _All | None = None  # the one that runs, or waits for older evaluations
@@ -141,9 +137,7 @@ class Evaluations:
         if text == self.text:
             return {i: i for i in range(len(self.blocks))}
         blocks = split_blocks(text)
-        moved: dict[int, int] = {}
-        with guarded():  # without it the marks are lost, but what is evaluated is right
-            moved = _follow(self.blocks, blocks)
+        moved = _follow(self.blocks, blocks)
         self.text, self.blocks = text, blocks
         self.rejected = {moved[i]: span for i, span in self.rejected.items() if i in moved}
         new = set(range(len(self.blocks))) - set(moved.values())
@@ -160,7 +154,7 @@ class Evaluations:
         evaluation = Evaluation(self.blocks[index], index, cursor)
         self._followed.add(evaluation)
         if evaluation.block.kind == "hush":
-            self._spawn(self._finish_hush(evaluation, at_once(self._evaluate(evaluation.block))))
+            self._spawn(self._finish(evaluation, at_once(self._evaluate(evaluation.block))))
             return
         key = _key(evaluation.block)
         for earlier in (self._all, self._next_all):
@@ -177,15 +171,17 @@ class Evaluations:
             return False
         self._followed.update(evaluations.values())
         self._waiting = {key: e for key, e in self._waiting.items() if key not in keys}
-        older = [*(e for e in self._running.values() if e), *self._waiting.values()]
+        older = [*self._running.values(), *self._waiting.values()]
         this = _All(evaluations, older, keys)
         if self._all:
             self._next_all = this
             self._show_progress(self._all)
         else:
             self._all = this
-            self._show_progress(this)  # first: the task can start at once, and end at once without a Tracker
-            self._spawn(self._run_all())
+            try:
+                self._show_progress(this)  # first: the task can start at once, and end at once without a Tracker
+            finally:
+                self._spawn(self._run_all(this))
         return True
 
     def drop_for_hush(self) -> None:
@@ -204,28 +200,19 @@ class Evaluations:
     # ---- one block -----------------------------------------------------------------------------
 
     def _start(self, key: _Key) -> None:
-        if key in self._waiting and key not in self._running:
-            self._running[key] = None
-            self._spawn(self._run(key))
+        if key in self._running or (evaluation := self._waiting.pop(key, None)) is None:
+            return
+        self._running[key] = evaluation
+        self._moved_on.set()
+        self._spawn(self._finish(evaluation, at_once(self._evaluate(evaluation.block))))
 
-    async def _run(self, key: _Key) -> None:
+    async def _finish(self, evaluation: Evaluation, answer: Awaitable[Outcome]) -> None:
         try:
-            while evaluation := self._waiting.pop(key, None):
-                self._running[key] = evaluation
-                self._moved_on.set()
-                with guarded(asked=True):
-                    outcome = await self._evaluate(evaluation.block)
-                    if self._take(evaluation, outcome, later=(self._all, self._next_all)):
-                        self._finished(evaluation, outcome)
-        finally:
-            del self._running[key]
-            self._moved_on.set()
-
-    async def _finish_hush(self, evaluation: Evaluation, answer: Awaitable[Outcome]) -> None:
-        with guarded(asked=True):
             outcome = await answer
-            if self._take(evaluation, outcome, later=()):
+            if self._take(evaluation, outcome, later=(self._all, self._next_all)):
                 self._finished(evaluation, outcome)
+        finally:
+            self._release(evaluation)
 
     def _take(self, evaluation: Evaluation, outcome: Outcome, later: tuple[_All | None, ...]) -> bool:
         """Mark the block as rejected or not. False if the outcome doesn't matter: a newer one will come."""
@@ -239,20 +226,30 @@ class Evaluations:
                 self.rejected[evaluation.index] = outcome.span
         return True
 
+    def _release(self, evaluation: Evaluation) -> None:
+        """Its slot is free for the next one."""
+        key = _key(evaluation.block)
+        if self._running.get(key) is evaluation:
+            del self._running[key]
+            self._moved_on.set()
+            self._start(key)
+
     # ---- the whole text ------------------------------------------------------------------------
 
-    async def _run_all(self) -> None:
+    async def _run_all(self, this: _All) -> None:
         try:
-            while this := self._all:
-                with guarded(asked=True):
-                    await self._run_this(this)
-                this.left.clear()  # if it failed, a part of it may still go on: it must not send anything
-                while this.sent:
-                    self._release(this.sent.pop())
-                self._all, self._next_all = self._next_all, None
+            await self._run_this(this)
         except asyncio.CancelledError:  # the program ends: nothing more is to be started
             self._waiting.clear()
+            self._next_all = None
             raise
+        finally:
+            this.left.clear()  # if it failed, a part of it may still go on: it must not send anything
+            while this.sent:
+                self._release(this.sent.pop())
+            self._all, self._next_all = self._next_all, None
+            if self._all:
+                self._spawn(self._run_all(self._all))
 
     async def _run_this(self, this: _All) -> None:
         while not this.hushed and self._must_wait(this):
@@ -268,12 +265,11 @@ class Evaluations:
             self._all_finished(results)
 
     def _show_progress(self, this: _All) -> None:
-        with guarded():
-            self._progress([e.block for e in this.sent] if not this.hushed else [])
+        self._progress([e.block for e in this.sent] if not this.hushed else [])
 
     def _must_wait(self, this: _All) -> bool:
         under_way = [*self._running.values(), *self._waiting.values()]
-        return None in under_way or any(e in under_way for e in this.older)
+        return any(e in under_way for e in this.older)
 
     def _may_send(self, this: _All, block: Block) -> bool:
         evaluation = this.evaluations[id(block)]
@@ -296,17 +292,9 @@ class Evaluations:
             return  # it is no longer ours to tell
         if self._take(evaluation, outcome, later=(self._next_all,)):
             this.results.append((evaluation, outcome))
-            with guarded():
-                self._answered(evaluation, outcome)
+            self._answered(evaluation, outcome)
         if was_sent:
             this.sent.remove(evaluation)
             self._release(evaluation)
             if this.sent and not this.hushed:
                 self._show_progress(this)
-
-    def _release(self, evaluation: Evaluation) -> None:
-        """Its slot is free for the next one."""
-        key = _key(evaluation.block)
-        if self._running.get(key) is evaluation:
-            del self._running[key]
-            self._start(key)
