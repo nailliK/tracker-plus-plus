@@ -18,7 +18,7 @@ import serial
 
 from tracker_live import link as link_module
 from tracker_live import simproc
-from tracker_live.link import Link, LinkDown, LiveOff, RequestTimeout, find_tracker
+from tracker_live.link import Link, LinkDown, LiveOff, RequestTimeout, RequestTooLong, find_tracker
 from tracker_live.simproc import SimError, SimProcess
 
 # Tasks nobody awaited, files left open and exceptions in threads fail the test.
@@ -352,9 +352,9 @@ async def test_limits(host, device):
     d = device()
     h = await host(d.path)
     assert (await h.request("eval", body=b"x" * 100)).ok
-    with pytest.raises(ValueError, match="101 bytes.*100"):
+    with pytest.raises(RequestTooLong, match="101 bytes.*100"):
         await h.request("eval", body=b"x" * 101)
-    with pytest.raises(ValueError, match="1024"):
+    with pytest.raises(RequestTooLong, match="1024"):
         await h.request("x" * 1024)
     assert (await h.request("x" * 1000)).ok
     assert d.commands() == ["hello", "eval", "x" * 1000]

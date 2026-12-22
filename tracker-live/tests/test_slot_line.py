@@ -196,15 +196,9 @@ async def test_the_same_version_again_is_not_waited_for(session):  # noqa: F811
 
 async def test_nothing_is_claimed_before_the_status_is_known(session, fake, monkeypatch):  # noqa: F811
     """Every other way but an answer leaves all slots unknown, whatever is known of one; then it is asked again."""
-    monkeypatch.setattr("tracker_live.session.STATUS_PAUSE", 0.01)
+    monkeypatch.setattr("tracker_live.session.RETRY_PAUSE", 0.01)
     assert session.slot_states([], {}) == {}
-    answers, timeouts, gate = [err(code="busy"), RequestTimeout("late"), RequestTimeout("late")], [], asyncio.Event()
-    request = session._request
-
-    async def timed(command, *args, **kw):
-        if command == "status":
-            timeouts.append(kw.get("timeout"))
-        return await request(command, *args, **kw)
+    answers, gate = [err(code="busy"), RequestTimeout("late"), RequestTimeout("late")], asyncio.Event()
 
     async def status(args, body):
         assert session.slot_states(split_blocks(A), {0: "error"}) == {}
@@ -213,7 +207,6 @@ async def test_nothing_is_claimed_before_the_status_is_known(session, fake, monk
         await gate.wait()
         return ok({"slot": 1, "state": "playing", "hash": "1", "next": "0", "muted": 0}, cps=1)
 
-    session._request = timed
     fake.handlers["status"] = status
     learning = asyncio.create_task(know(session))
     await until(lambda: fake.commands().count("status") == 4)
@@ -223,7 +216,6 @@ async def test_nothing_is_claimed_before_the_status_is_known(session, fake, monk
     assert (await session.hush()).ok  # nothing waits for it
     await asyncio.sleep(0.1)
     assert fake.commands().count("status") == 4  # one at a time
-    assert timeouts == sorted(timeouts) and timeouts[0] < timeouts[-1] <= 10  # more patience with a slow device
     session.on_event(slot_event(2, hash=5))
     gate.set()
     await learning
@@ -236,7 +228,7 @@ async def test_nothing_is_claimed_before_the_status_is_known(session, fake, monk
 
 @pytest.mark.parametrize("how", ["disconnected", "another status"])
 async def test_the_status_is_not_asked_for_longer_than_needed(session, fake, monkeypatch, how):  # noqa: F811
-    monkeypatch.setattr("tracker_live.session.STATUS_PAUSE", 0.05)
+    monkeypatch.setattr("tracker_live.session.RETRY_PAUSE", 0.05)
     fake.handlers["status"] = lambda args, body: RequestTimeout("late")
     learning = asyncio.create_task(know(session))
     await until(lambda: fake.commands().count("status") == 2)

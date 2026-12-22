@@ -61,6 +61,10 @@ class LiveOff(LinkDown):
     """There is a Tracker, but Live mode is switched off in its settings."""
 
 
+class RequestTooLong(Exception):
+    """The request is longer than the protocol or the device allows. Nothing was sent."""
+
+
 class RequestTimeout(Exception):
     """The device didn't reply in time. It may still have carried out the request."""
 
@@ -224,12 +228,12 @@ class _Connection:
         if self.lost.is_set():
             raise LinkDown(self.reason)
         if body is not None and len(body) > self.body_limit:
-            raise ValueError(f"body of {len(body)} bytes; this device takes at most {self.body_limit}")
+            raise RequestTooLong(f"body of {len(body)} bytes; this device takes at most {self.body_limit}")
         id = self._next_id()
         data = encode_request(id, command, *args, body=body)
         line = len(data) - len(body or b"")
         if line > MAX_LINE:
-            raise ValueError(f"request line of {line} bytes; at most {MAX_LINE} are allowed")
+            raise RequestTooLong(f"request line of {line} bytes; at most {MAX_LINE} are allowed")
         request = _Request(command, data, timeout, self._loop.create_future())
         self._requests[id] = request
         self._unsent.put_nowait(request)
@@ -351,7 +355,7 @@ class Link:
         """Send a request and wait for its reply, `ok` or `err`. Nothing is sent twice.
 
         `timeout` runs from when the request has been written. Raises LinkDown, RequestTimeout, or
-        ValueError for a request that breaks the protocol's or the device's limits.
+        RequestTooLong.
         """
         if self._connection is None:
             raise LiveOff("Live mode is off") if self._state == "off" else LinkDown("not connected to a Tracker")
