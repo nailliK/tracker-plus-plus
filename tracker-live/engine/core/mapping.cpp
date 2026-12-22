@@ -124,11 +124,11 @@ const CtlRule kCtlRules[] = {
     {"s", kBoth, nullptr},          {"sound", kBoth, nullptr},      {"n", kBoth, nullptr},
     {"note", kBoth, nullptr},       {"up", kBoth, nullptr},         {"gain", kBoth, nullptr},
     {"amp", kBoth, nullptr},        {"velocity", kBoth, nullptr},   {"legato", kBoth, nullptr},
-    {"sustain", kBoth, nullptr},    {"nudge", kBoth, nullptr},      {"pan", kSample, nullptr},
+    {"sustain", kBoth, nullptr},    {"nudge", kBoth, nullptr},      {"pan", kBoth, nullptr},
     {"cutoff", kSample, nullptr},   {"lpf", kSample, nullptr},      {"resonance", kSample, nullptr},
     {"lpq", kSample, nullptr},      {"hpf", kSample, nullptr},      {"hresonance", kSample, nullptr},
     {"hpq", kSample, nullptr},      {"bandf", kSample, nullptr},    {"bpf", kSample, nullptr},
-    {"delay", kSample, nullptr},    {"room", kSample, nullptr},     {"crush", kSample, nullptr},
+    {"delay", kBoth, nullptr},      {"room", kBoth, nullptr},       {"crush", kSample, nullptr},
     {"shape", kSample, nullptr},    {"distort", kSample, nullptr},  {"begin", kSample, nullptr},
     {"end", kSample, nullptr},      {"speed", kSample, nullptr},    {"attack", kSample, nullptr},
     {"att", kSample, nullptr},      {"release", kSample, nullptr},  {"rel", kSample, nullptr},
@@ -138,6 +138,8 @@ const CtlRule kCtlRules[] = {
     {"delayt", kSample, nullptr},   {"delayfeedback", kSample, nullptr}, {"delayfb", kSample, nullptr},
     {"djf", kSample, nullptr},
     {"hcutoff", kSample, nullptr},  // what hpf sets
+    {"macro1", kSynth, nullptr},    {"macro2", kSynth, nullptr},    {"macro3", kSynth, nullptr},
+    {"macro4", kSynth, nullptr},    {"macro5", kSynth, nullptr},    {"macro6", kSynth, nullptr},
     {"coarse", kNowhere, "isn't available on the Tracker (no sample-rate reduction: use crush)"},
     {"orbit", kNowhere, "isn't available on the Tracker (one effects bus)"},
     {"unit", kNowhere, "isn't available on the Tracker (no cycle-relative speed)"},
@@ -231,6 +233,7 @@ void TrackerMapper::init(const TrackerHost* host, float sampleRate) {
     kDelayTime_ = controlKey("delaytime");
     kDelayFb_ = controlKey("delayfeedback");
     kDjf_ = controlKey("djf");
+    kMacro1_ = controlKey("macro1");
     sampleOnly_ = synthOnly_ = 0;
     for (const CtlRule& r : kCtlRules) {
         const int k = controlKey(r.name);
@@ -347,6 +350,8 @@ bool TrackerMapper::map(const Program& p, int slot, const Event& e, float, float
     float voices = 1;
     float res = 0, hres = 0, pan = 0.5f, drive = 0, crush = 16, room = 0, delay = 0, begin = 0, end = 1, attack = 0,
           release = 0, legato = 1, sustain = 0;
+    float macro[6] = {};
+    bool hasMacro[6] = {};
     for (int i = 0; i < e.nctl; i++) {
         const Ctl& c = e.ctl[i];
         const int k = c.key;
@@ -407,6 +412,8 @@ bool TrackerMapper::map(const Program& p, int slot, const Event& e, float, float
             delayFb = v, hasDelayFb = true;
         } else if (k == kDjf_) {
             djf = v, hasDjf = true;
+        } else if (k >= kMacro1_ && k < kMacro1_ + 6) {
+            macro[k - kMacro1_] = v, hasMacro[k - kMacro1_] = true;
         }
     }
     const float ratio = (amp / kDefaultAmp) * powf(clampf(gain, 0.0f, 2.0f), 4.0f) * velocity;
@@ -444,6 +451,11 @@ bool TrackerMapper::map(const Program& p, int slot, const Event& e, float, float
         out.vel = (uint8_t)(int)fminf(fmaxf(kMaxVelocity * kDefaultAmp * ratio, 0.0f), kMaxVelocity);
         float len = hasLegato ? lenSamples * legato : hasSustain ? sustain * fs_ : lenSamples;
         out.dur = len > 1.0f ? (uint32_t)len : 1;
+        if (hasPan) m.set(TMod::Pan, percent(pan));
+        if (hasRoom) m.set(TMod::Reverb, percent(room));
+        if (hasDelay) m.set(TMod::Delay, percent(delay));
+        for (int i = 0; i < 6; i++)
+            if (hasMacro[i]) m.set((TMod)((int)TMod::Macro1 + i), unit16(clampf(macro[i], 0.0f, 1.0f)));
     } else {  // ---- sample track
         const int instr = sound.index;
         if (speed == 0.0f) return false;  // rate 0: nothing plays

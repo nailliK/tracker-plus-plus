@@ -299,10 +299,11 @@ def test_own_project(sim, tmp_path, built):
 def test_synth_notes_in_the_log(sim):
     s = sim()
     c = s.connect()
-    c.eval('d3 $ n "4" # s "syn1" # legato 0.5')
+    c.eval('d3 $ n "4" # s "syn1" # legato 0.5 # pan 0 # room 0.5 # delay 0.25 # macro1 1 # macro6 0.5')
     ms, slot, rest = wait_for(s.notes, 10)[0]
     first = SETTINGS.synths[0][0].lower()
-    m = re.fullmatch(rf"synth 1 track=3 {first} note=\d+ vel=50 dur=(\d+)", rest)
+    mods = "pan=0 room=50 delay=25 macro1=65535 macro6=32768"
+    m = re.fullmatch(rf"synth 1 track=3 {first} note=\d+ vel=50 dur=(\d+) {mods}", rest)
     assert slot == "d3" and m and abs(int(m[1]) - CYCLE_MS / 2) <= 6, rest  # half a cycle
 
 

@@ -26,6 +26,9 @@ class Server : public RuntimeEvents {
 public:
     static constexpr int kProtocol = 3;    // docs/protocol.md's version
     static constexpr int kMaxLine = 1024;  // bytes, LF included
+    static constexpr uint32_t kBodyMs = 1000;  // a body may stop for this long
+    static constexpr uint32_t kQuietMs = 200;  // silence that ends SkipAll; a host waits for 250
+    static constexpr int64_t kMaxId = 2147483647;
 
     // After Runtime::init(). Keeps the pointers.
     void init(Runtime* runtime, LiveHost* host, const DeviceInfo& info);

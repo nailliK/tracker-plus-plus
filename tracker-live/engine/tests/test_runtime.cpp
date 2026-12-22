@@ -624,13 +624,13 @@ void testWarnings() {
     good("setcps 1");
     good("d1 $ s \"[nope,nada]*16\"");
     good("d2 $ s \"syn2*8\" # cutoff 300");
-    good("d3 $ s \"syn2*8\" # room 0.3");
+    good("d3 $ s \"kick*8\" # macro1 1");
     good("d4 $ n \"[0,1,2]*8\" # s \"syn2\"");
     good("d5 $ s \"kick*8\"");
     good("d6 $ n \"0\"");
     runTo(6000);
     REXPECT(gRec.warned("name", 0, "'nope'") && gRec.warned("name", 0, "'nada'"), "every unknown name is reported");
-    REXPECT(gRec.warned("ignored", 1, "cutoff") && gRec.warned("ignored", 2, "room"), "controls without effect");
+    REXPECT(gRec.warned("ignored", 1, "cutoff") && gRec.warned("ignored", 2, "macro1"), "controls without effect");
     REXPECT(gRec.warned("ignored", 5, "s"), "a note without a sound");
     REXPECT(gRec.warned("voices", 1, "synth 2 ran out of voices (2), so older notes were cut off") && !gRec.warned("voices", 3, ""),
             "voices: the synth slot");

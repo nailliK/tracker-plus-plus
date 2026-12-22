@@ -1484,10 +1484,18 @@ void testBindings() {
 void testSynthControls() {
     resetMap();
     LEXPECT(controlCount() <= 64 && libCount() <= 256, "%d controls, %d library entries", controlCount(), libCount());
-    // a synth note has no mixer controls of its own: those are the track's
-    std::vector<Entry> v = mapped(0, "s \"syn4\" # pan 0 # room 1 # delay 0.25");
-    LEXPECT(v.size() == 1 && v[0].nmods == 0 && gMap.warnings(0).ignored == 3, "pan, room, delay: %d mods",
-            v.empty() ? -1 : v[0].nmods);
+    std::vector<Entry> v = mapped(0, "s \"syn4\" # macro1 0.5 # pan 0 # room 1 # delay 0.25");
+    LEXPECT(v.size() == 1 && v[0].nmods == 4 && modOf(v[0], TMod::Macro1) == 32768 && modOf(v[0], TMod::Pan) == 0 &&
+                modOf(v[0], TMod::Reverb) == 100 && modOf(v[0], TMod::Delay) == 25 && gMap.warnings(0).ignored == 0,
+            "macro1, pan, room, delay: %d mods", v.empty() ? -1 : v[0].nmods);
+    v = mapped(0, "s \"syn4\" # macro1 0 # macro2 0.2 # macro3 0.4 # macro4 0.6 # macro5 1 # macro6 7 # pan 1 # room 0 # delay 0");
+    const int want[6] = {0, 13107, 26214, 39321, 65535, 65535};
+    for (int k = 0; k < 6; k++)
+        LEXPECT(modOf(v[0], (TMod)((int)TMod::Macro1 + k)) == want[k], "macro%d is %d, want %d", k + 1,
+                modOf(v[0], (TMod)((int)TMod::Macro1 + k)), want[k]);
+    LEXPECT(v[0].nmods == 9 && modOf(v[0], TMod::Pan) == 100 && gMap.warnings(0).droppedMods == 0 &&
+                gMap.warnings(0).ignored == 0,
+            "all nine fit");
     v = mapped(0, "s \"kick\" # pan 0 # room 1 # delay 0.25");
     LEXPECT(v.size() == 1 && v[0].nmods == 3 && modOf(v[0], TMod::Pan) == 0 && modOf(v[0], TMod::Reverb) == 100 &&
                 modOf(v[0], TMod::Delay) == 25,
@@ -1515,8 +1523,8 @@ void testSynthControls() {
     } none[] = {{"s \"syn4\" # cutoff 800", "cutoff", EntryKind::Synth},   {"s \"syn4\" # lpf 800", "cutoff", EntryKind::Synth},
                 {"s \"syn4\" # hpf 800", "hpf", EntryKind::Synth},         {"s \"syn4\" # crush 4", "crush", EntryKind::Synth},
                 {"s \"syn4\" # speed 0", "speed", EntryKind::Synth},
-                {"loopAt 1 $ s \"syn4\"", "speed", EntryKind::Synth},      {"s \"syn4\" # pan 0", "pan", EntryKind::Synth},
-                {"s \"syn4\" # room 1", "room", EntryKind::Synth},         {"s \"syn4\" # delay 0.5", "delay", EntryKind::Synth}};
+                {"loopAt 1 $ s \"syn4\"", "speed", EntryKind::Synth},      {"s \"kick\" # macro1 1", "macro1", EntryKind::Note},
+                {"s \"kick\" # macro6 1", "macro6", EntryKind::Note}};
     for (const auto& c : none) {
         gMap.resetWarnings();
         v = mapped(9, c.code);

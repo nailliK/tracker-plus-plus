@@ -18,10 +18,7 @@ struct Num {
     explicit Num(float v) { tc::formatG(s, (int)sizeof s, v, 6); }
 };
 
-constexpr uint32_t kBodyMs = 1000;   // a body may stop for this long
-constexpr uint32_t kQuietMs = 200;   // silence that ends SkipAll; a host waits for 250
 constexpr uint32_t kHeldUpMs = 10;   // since the last poll(): longer, and input may have waited meanwhile
-constexpr int64_t kMaxId = 2147483647;
 constexpr int kListText = 440;       // longest name in a list item, as sent: two fit in a line with the rest
 
 // Bytes of the UTF-8 character at `s`; 1 for a byte that isn't part of one, 0 if the text ends inside it.

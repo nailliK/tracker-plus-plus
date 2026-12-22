@@ -190,8 +190,8 @@ d1 $ n "c'maj e'min" # sound "syn1" # legato 2
 - some functions and effects, such as `chop`, `striate`, `vowel`, `squiz` and `orbit`
 - MIDI notes and controls, such as `ccn` and `midichan`, for now
 
-Effects for samples, such as `pan`, `room`, `cutoff` and `crush`, do nothing on a synth, as they would change its settings
-in the project. `gain` works on both.
+On a synth, `gain`, `pan`, `room`, `delay` and `macro1` to `macro6` work, as in Tidal. Effects for samples, such as
+`cutoff` and `crush`, do nothing on a synth, as they would change its settings in the project.
 
 ## On the Tracker+
 

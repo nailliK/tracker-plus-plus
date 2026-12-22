@@ -77,7 +77,8 @@ const char* modName(tc::TMod m) {
     static const char* const kNames[] = {"none",      "slice", "finetune", "cutoff",   "hcutoff", "bandf",     "pan",
                                          "begin",     "end",   "reverse",  "resonance", "release", "attack",    "drive",
                                          "crush",     "room",  "delay",    "cc",       "bend",    "size",      "delaytime",
-                                         "delayfeedback", "program", "touch"};
+                                         "delayfeedback", "program", "touch", "macro1", "macro2",  "macro3",    "macro4",
+                                         "macro5",    "macro6"};
     static_assert(sizeof kNames / sizeof kNames[0] == (size_t)tc::TMod::Count, "a name for every one");
     return kNames[(int)m];
 }

@@ -546,11 +546,13 @@ How the device plays what `eval` accepts.
   new patch. The old name is unknown the next time the block is evaluated.
 
 **Controls**
-- On a synth, `gain` works. Other sound controls (`pan`, `room`, `cutoff`, `crush`
-  and so on) are ignored with `warn code=ignored`, and the note still plays: they
-  would change the synth's own settings in the project. A synth note's velocity is
-  SuperDirt's for a MIDI note: 127 × `amp` × min(`gain`, 2)⁴ × `velocity`, whole, so 50
-  without them (`amp` 0.4).
+- On a synth, `gain`, `pan`, `room`, `delay` and `macro1` to `macro6` work, through
+  the synth's own part controls: `pan`, `room` and `delay` as on a sample, the macros
+  from 0 to 1. The other sound controls (`cutoff`, `crush` and so on) are ignored
+  with `warn code=ignored`, and the note still plays: they would change the synth's
+  own settings in the project. On a sample, the macros are ignored the same way.
+  A synth note's velocity is SuperDirt's for a MIDI note: 127 × `amp` ×
+  min(`gain`, 2)⁴ × `velocity`, whole, so 50 without them (`amp` 0.4).
 - `size`, `delaytime` and `delayfeedback` are refused with `err code=check`: they would
   change the project's one reverb and delay. So are `voices` (a track plays one
   sample at a time) and the controls the device doesn't map, such as `ccn` and

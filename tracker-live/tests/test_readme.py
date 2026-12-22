@@ -132,7 +132,7 @@ REFUSED = {
 
 
 async def test_what_is_not_supported_is_refused(desk):
-    assert names_in("**Not supported**", "Effects for samples") == list(REFUSED)
+    assert names_in("**Not supported**", "On a synth,") == list(REFUSED)
     async with desk() as d:
         for code in REFUSED.values():
             d.write(code)
@@ -142,16 +142,18 @@ async def test_what_is_not_supported_is_refused(desk):
 
 
 async def test_effects_on_a_synth(desk):
-    effects = names_in("Effects for samples", "\n## On the Tracker+")
-    assert effects == ["pan", "room", "cutoff", "crush", "gain"]
+    working = names_in("On a synth,", "Effects for samples")
+    assert working == ["gain", "pan", "room", "delay", "macro1", "macro6"]
+    ignored = names_in("Effects for samples", "\n## On the Tracker+")
+    assert ignored == ["cutoff", "crush"]
     async with desk(text="setcps 2") as d:
         warnings = listen(d)
         await d.press("ctrl+e")
-        for effect in effects:
+        for effect in working + ignored:
             d.write(f'd1 $ n "0*4" # s "syn1" # {effect} 0.5')
             await d.press("ctrl+e")
             await until(lambda: d.marker(0) == "▶ playing")
-            if effect != "gain":
+            if effect in ignored:
                 await until(lambda: any(effect in w for w in warnings))
             else:
                 await d.goes_on(1, 8)
