@@ -34,7 +34,10 @@ constexpr int kMaxSampleOffs = 4;        // samples per slot, apart from those: 
 // Note: a sample; Synth: a synth note. Any slot can hold both.
 enum class EntryKind : uint8_t { Note, Synth };
 
-constexpr int32_t kTicksPerCycle = 9216;  // the Tracker's sequencer: 576 a step, 16 steps a bar
+// The Tracker's sequencer, CE's Sequencer (mtSequencer.h): kTicksInStep and kStepsPerBeat. A cycle is
+// Tidal's four beats (bpm = cps * 240).
+constexpr int32_t kTicksInStep = 576, kStepsPerBeat = 4, kBeatsPerCycle = 4;
+constexpr int32_t kTicksPerCycle = kTicksInStep * kStepsPerBeat * kBeatsPerCycle;
 struct Transport {
     bool playing;
     int32_t ticks;  // since the first bar line after Play; negative before it
@@ -364,8 +367,6 @@ private:
         float span;         // ticks that this block plays: `step`, but with an external clock other ones
     };
     static constexpr int32_t kStopped = INT32_MIN;
-    // The host's position only goes back when it starts again. Less than this (5 ms at 120 bpm) is no start.
-    static constexpr int32_t kBackTicks = 24;
 
     void play(Voice& v, const Now& n);
     int32_t lateBy(const Now& n, uint32_t at) const;

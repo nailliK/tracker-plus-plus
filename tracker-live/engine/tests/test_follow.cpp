@@ -516,11 +516,13 @@ void testJumps() {
     good("d1 $ n \"c\" # s \"pad\" # legato 0.9");
     play();
     playTo(2000);
-    gR.tick(Transport{true, (int32_t)gSeq.pos - 20, 120});
-    FEXPECT(gRec.ringing.size() == 1, "a few ticks back is no new start");
     gSeq.pos += 3 * 9216;
     block();
     FEXPECT(gRec.ringing.empty(), "bars ahead: what rang ends");
+    playTo(gSeq.pos + 9216 + 2000);
+    FEXPECT(gRec.ringing.size() == 1, "rings again in the next cycle");
+    gR.tick(Transport{true, (int32_t)gSeq.pos - 20, 120});
+    FEXPECT(gRec.ringing.empty(), "a step back is a new start: the host's position steps back at a Play only");
 }
 
 void testSetcps() {

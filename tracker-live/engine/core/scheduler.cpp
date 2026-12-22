@@ -671,7 +671,7 @@ void Scheduler::tickFollow(Voice& v, const Transport& t) {
         }
         tick_ = kStopped;
     } else {
-        const bool jump = was && (t.ticks < host_ - kBackTicks || t.ticks - tick_ > kTicksPerCycle);
+        const bool jump = was && (t.ticks < host_ || t.ticks - tick_ > kTicksPerCycle);  // it steps back at a Play only
         int32_t bar = t.ticks / kTicksPerCycle;
         if (bar * kTicksPerCycle > t.ticks) bar--;
         if (jump || (!was && t.ticks >= kTicksPerCycle)) start = t.ticks < 0 ? 0 : t.ticks - t.ticks % kTicksPerCycle;
