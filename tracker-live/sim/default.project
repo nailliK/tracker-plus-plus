@@ -16,13 +16,20 @@ instrument granular "Choir.wav" 3000
 instrument wavetable "Saw Table.wav" 1000
 
 # patch ENGINE MOST-VOICES "NAME"
+# The Tracker's factory engines (synth/prebuilt), each with its Init patch. MOST-VOICES is the engine's
+# (Synth::getMaxVoiceCount): PERC 1, the others 8.
+patch ACD 8 "Init"
+patch DIRT 8 "Init"
+patch FAT 8 "Init"
+patch PERC 1 "Init"
+patch PHZ 8 "Init"
+patch VAP 8 "Init"
+patch WTFM 8 "Init"
+# patches the tests load
 patch FAT 8 "Glass Pad"
 patch FAT 8 "Warm Strings"
-patch FAT 4 "Big Lead"
-patch VAP 6 "Glass Pad"
-patch VAP 6 "Neon Keys"
-patch VAP 6 "Night Drive"
-patch ACD 4 "Acid"
-patch ACD 1 "Rubber Bass"
-patch PRC 8 "Tin Drum"
-patch PRC 8 "Deep Tom"
+patch VAP 8 "Glass Pad"
+patch VAP 8 "Neon Keys"
+patch ACD 8 "Acid"
+patch ACD 8 "Rubber Bass"
+patch PERC 1 "Deep Tom"

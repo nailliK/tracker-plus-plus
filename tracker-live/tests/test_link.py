@@ -4,6 +4,7 @@
 import asyncio
 import fcntl
 import os
+import re
 import select
 import subprocess
 import threading
@@ -18,6 +19,9 @@ from tracker_live import link as link_module
 from tracker_live.link import Link, LinkDown, LiveOff, RequestTimeout, RequestTooLong, find_tracker
 
 from my_settings import SETTINGS
+
+# the patches of the simulator's default project
+PATCHES = len(re.findall(r"^patch ", (Path(__file__).resolve().parents[1] / "sim" / "default.project").read_text(), re.M))
 
 # Tasks nobody awaited, files left open and exceptions in threads fail the test.
 pytestmark = pytest.mark.filterwarnings("error")
@@ -193,7 +197,7 @@ async def test_many_requests_at_once(host, start_sim, sim_port):
     replies = await asyncio.gather(*evals, *lists)
     assert [r.fields["slot"] for r in replies[:8]] == [str(slot) for slot in range(1, 9)]
     instruments, synths, patches, functions = (r.items for r in replies[8:])
-    assert (len(instruments), len(synths), len(patches)) == (12, len(SETTINGS.synths), 10)
+    assert (len(instruments), len(synths), len(patches)) == (12, len(SETTINGS.synths), PATCHES)
     assert "fast" in [f["name"] for f in functions]
 
 
@@ -201,7 +205,7 @@ async def test_noise(host, start_sim, sim_port):
     start_sim("--noise")
     h = await host(sim_port)
     for _ in range(20):
-        assert len((await h.request("list", "patches")).items) == 10
+        assert len((await h.request("list", "patches")).items) == PATCHES
         await asyncio.sleep(0.01)
 
 
