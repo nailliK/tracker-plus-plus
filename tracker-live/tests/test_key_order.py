@@ -143,7 +143,7 @@ async def test_nothing_that_was_evaluated_before_a_hush_plays_after_it(desk):
 
 E, A, K = "ctrl+e", "ctrl+a", "ctrl+k"
 TWO = 'd1 $ s "bd_01*8"\n\nd2 $ s "sn_01*8"'
-SYNTH = 'synth 4 "acid"\n\n'
+SYNTH = 'synth 2 "acid"\n\n'
 
 
 @pytest.mark.parametrize(
@@ -242,7 +242,7 @@ class Player:
 async def test_a_burst_does_what_the_same_keys_do_one_at_a_time(tmp_path, seed, clipboard):
     """After each burst: the text, the cursor, the selection, the clipboard, the popup, and what plays."""
     random = Random(seed)
-    first = 'synth 4 "gl"\n\nd1 $ s "bd sn" # fast 2\n  # s "kick"\n'
+    first = 'synth 2 "gl"\n\nd1 $ s "bd sn" # fast 2\n  # s "kick"\n'
     bursts = []
     for _ in range(12):
         keys = random.choices(KEYS, k=random.randint(2, 12))

@@ -7,7 +7,7 @@ import signal
 from statistics import median
 
 import pytest
-from desk import alone, until
+from desk import alone, loaded, until
 from test_slot_line import drawn, states_of
 
 from tracker_live.session import LIVE_OFF, Library
@@ -18,9 +18,9 @@ LONG = 'setcps 0.25\n\nd1 $ n "0" # s "syn1"'  # one note for the four seconds o
 NOTE = "0syn1"  # what is lit of it
 SET = """setcps 2
 
-synth 4 "acid"
+synth 2 "acid"
 
-synth 5 "deep_tom"
+synth 3 "deep_tom"
 
 d1 $ s "bd_01*4"
 
@@ -128,35 +128,34 @@ async def test_words_light_up_again_after_a_reconnect(desk):
 
 
 async def test_a_synth_loads_with_feedback(desk):
-    async with desk(text='synth 4 "Acid"') as d:
+    async with desk(text='synth 2 "Acid"') as d:
         said = d.messages()
         await d.press("ctrl+e")
-        await d.says("synth 4: loading…")
-        await d.says("synth 4: acid, 1 voice")
-        assert said == ["synth 4: loading…", "synth 4: acid, 1 voice"]
-        d.write('synth 4 "rubber_bass" 1')
+        await d.says("synth 2: loading…")
+        await d.says(loaded(2, "acid"))
+        assert said == ["synth 2: loading…", loaded(2, "acid")]
+        d.write('synth 2 "rubber_bass" 1')
         await d.press("ctrl+e")
-        await d.says("synth 4: rubber_bass, 1 voice")
+        await d.says("synth 2: rubber_bass, 1 voice")
 
 
 async def test_a_synth_that_cannot_be_loaded(desk):
-    async with desk("--fail-load", "acid", text='synth 4 "nosuch"') as d:
+    async with desk("--fail-load", "acid", text='synth 2 "nosuch"') as d:
         await d.press("ctrl+e")
-        await d.says("synth 4: no patch 'nosuch'")
+        await d.says("synth 2: no patch 'nosuch'")
         assert d.marker(0) == "error"
-        d.write('synth 4 "acid"')
+        d.write('synth 2 "acid"')
         await d.press("ctrl+e")
         await until(lambda: d.marker(0) == "error")
-        assert d.message.startswith("synth 4: ") and "acid" in d.message
+        assert d.message.startswith("synth 2: ") and "acid" in d.message
 
 
-async def test_pressed_again_while_it_loads_it_loads_again_afterwards(desk):
-    async with desk(text='synth 4 "acid"') as d:
-        sent, said = d.count_requests(), d.messages()
+async def test_pressed_again_while_it_loads_the_tracker_says_so(desk):
+    async with desk(text='synth 2 "acid"') as d:
+        sent = d.count_requests()
         await d.press("ctrl+e", "ctrl+e", "ctrl+e")
-        await d.says("synth 4: acid, 1 voice")
-        assert [s[0] for s in sent] == ["synth", "synth"]
-        assert said == ["synth 4: loading…"] * 2 + ["synth 4: acid, 1 voice"]
+        await d.says("synth 2 is still loading")
+        assert [s[0] for s in sent] == ["synth"] * 3
 
 
 # ---- evaluate all ------------------------------------------------------------------------------
@@ -168,7 +167,7 @@ async def test_evaluate_all_plays_the_whole_set(desk):
         flash = d.area.flash
         d.area.flash = lambda *args: (flashes.append(args[:3]), flash(*args))
         await d.press("ctrl+a")
-        await until(lambda: 'Loading synth 4: acid…' in said)
+        await until(lambda: 'Loading synth 2: acid…' in said)
         await d.says("All: 3 patterns, 2 synths loaded")
         assert [s[0] for s in sent] == ["eval", "synth", "synth", "eval", "eval", "eval"]
         assert len(flashes) == 6 and all(ok for _, _, ok in flashes)
@@ -178,14 +177,14 @@ async def test_evaluate_all_plays_the_whole_set(desk):
         assert "2 cps" in d.header and d.area.cursor_location == (3, 0)
         sent.clear()
         await d.press("ctrl+a")
-        await d.says("All: 3 patterns")
-        assert [s[0] for s in sent] == ["eval"] * 4
+        await d.says("All: 3 patterns, 2 synths loaded")
+        assert [s[0] for s in sent] == ["eval", "synth", "synth", "eval", "eval", "eval"]
 
 
 async def test_a_patch_that_fails_does_not_keep_the_patterns_from_playing(desk):
     async with desk("--fail-load", "acid", text=SET, cursor=(8, 3)) as d:
         await d.press("ctrl+a")
-        await until(lambda: d.message.startswith("synth 4: ") and "acid" in d.message)
+        await until(lambda: d.message.startswith("synth 2: ") and "acid" in d.message)
         assert "more problem" not in d.message
         await d.goes_on(1)
         await d.goes_on(3)
@@ -194,12 +193,12 @@ async def test_a_patch_that_fails_does_not_keep_the_patterns_from_playing(desk):
 
 
 async def test_several_mistakes_are_counted_and_each_is_marked(desk):
-    text = 'synth 4 "nosuch"\n\nd1 $ s "bd_01*4"\n\nd2 $ s "bd_01" # fats 3\n\nwhat is this\n\n-- here'
+    text = 'synth 2 "nosuch"\n\nd1 $ s "bd_01*4"\n\nd2 $ s "bd_01" # fats 3\n\nwhat is this\n\n-- here'
     async with desk(text=text) as d:
         flashes, flash = [], d.area.flash
         d.area.flash = lambda *args: (flashes.append(args[:3]), flash(*args), d.area._flash_timer.pause())
         await d.press("ctrl+a")
-        await d.says("synth 4: no patch 'nosuch' · 2 more problems")
+        await d.says("synth 2: no patch 'nosuch' · 2 more problems")
         assert [d.marker(y) for y in (0, 4, 6)] == ["error"] * 3
         assert d.area.cursor_location == (8, 7)
         assert sorted(ok for _, _, ok in flashes) == [False, False, False, True]
@@ -228,26 +227,22 @@ async def test_evaluate_all_that_ends_at_once(tmp_path, text, says):
             assert said == ["Evaluating all…", says]
 
 
-async def test_hush_cancels_the_rest(desk):
+async def test_hush_stops_what_was_sent_before_it(desk):
     async with desk("--load-time", "1000", text=SET) as d:
         sent = d.count_requests()
         await d.press("ctrl+a")
-        await d.says("Loading synth 4: acid…")
-        await d.press("ctrl+a", "ctrl+k")
-        await d.says("hush ok")
-        synths = d.app.session.library
-        await until(lambda: {"4", "5"} <= {s["slot"] for s in synths.synths})
+        await d.says("Loading synth 2: acid…")
+        await d.press("ctrl+k")
         await until(lambda: not d.app._evaluations.all_under_way)
         await d.pilot.pause()
-        assert [s[0] for s in sent] == ["eval", "synth", "synth", "hush"]
-        assert d.message == "hush ok"
+        assert [s[0] for s in sent] == ["eval", "synth", "synth", "eval", "eval", "eval", "hush"]
         assert all(slot.state == "stopped" for slot in d.app.session.slots.values())
 
 
 async def test_mute_and_a_newer_version_during_evaluate_all(desk):
     async with desk("--load-time", "1000", text=SET, cursor=(6, 0)) as d:
         await d.press("ctrl+a")
-        await d.says("Loading synth 4: acid…")
+        await d.says("Loading synth 2: acid…")
         await d.press("ctrl+t")
         await d.says("d1 muted")
         await d.press("ctrl+t")
@@ -255,7 +250,7 @@ async def test_mute_and_a_newer_version_during_evaluate_all(desk):
         d.area.replace("sn_01", (6, 8), (6, 13))
         await d.press("ctrl+e")
         await d.says("d1 ok")
-        await d.says("All: 2 patterns, 2 synths loaded")
+        await d.says("All: 3 patterns, 2 synths loaded")
         await until(lambda: [d.marker(y) for y in (6, 8, 10)] == ["▶ playing"] * 3)
 
 
@@ -263,12 +258,12 @@ async def test_losing_the_tracker_ends_it(desk):
     async with desk("--load-time", "5000", text=SET) as d:
         sent = d.count_requests()
         await d.press("ctrl+a")
-        await d.says("Loading synth 4: acid…")
+        await d.says("Loading synth 2: acid…")
         await d.kill()
         await d.says("Not connected to a Tracker")
         await d.start()
         await until(lambda: "● tracker-sim" in d.header and d.app.session.cps)
-        assert [s[0] for s in sent if s[0] in ("eval", "synth")] == ["eval", "synth", "synth"]
+        assert [s[0] for s in sent if s[0] in ("eval", "synth")] == ["eval", "synth", "synth", "eval", "eval", "eval"]
         assert d.message == "Not connected to a Tracker"
         assert [d.marker(y) for y in (2, 4, 6, 8, 10)] == [""] * 5
 
@@ -285,7 +280,7 @@ async def test_many_mistakes_do_not_hold_up_the_editor(tmp_path):
 
 
 async def test_indented_synth_lines(desk):
-    text = '  synth 4 "acid"\n\n  synth 5 "deep_tom"\n\nd1 $ s "bd_01"'
+    text = '  synth 2 "acid"\n\n  synth 3 "deep_tom"\n\nd1 $ s "bd_01"'
     async with desk(text=text, cursor=(0, 0)) as d:
         await d.press("ctrl+a")
         await d.says("All: 1 pattern, 2 synths loaded")
@@ -293,14 +288,13 @@ async def test_indented_synth_lines(desk):
         await d.press("ctrl+e", "ctrl+e")
         d.area.move_cursor((2, 0))
         await d.press("ctrl+e")
-        await until(lambda: [s[1] for s in sent] == [4, 5, 4])  # 5 doesn't wait for 4
-        await d.says("synth 4: acid, 1 voice")
+        await until(lambda: [s[1] for s in sent] == [2, 2, 3])  # each press at once
 
 
 async def test_the_error_of_a_block_evaluated_meanwhile_stays_on_the_line(desk):
     async with desk("--load-time", "1000", text=SET, cursor=(6, 0)) as d:
         await d.press("ctrl+a")
-        await d.says("Loading synth 4: acid…")
+        await d.says("Loading synth 2: acid…")
         d.area.replace("xx ", (6, 3), (6, 5))
         await d.press("ctrl+e")
         await until(lambda: "'xx'" in d.message)
@@ -309,27 +303,9 @@ async def test_the_error_of_a_block_evaluated_meanwhile_stays_on_the_line(desk):
         await until(lambda: not d.app._evaluations.all_under_way)
         assert d.message == error and set(said) <= {error}
         await d.press("ctrl+a")  # a new press is to be seen, whatever was there
-        assert "Evaluating all…" in said
+        assert said[-1] != error
         await until(lambda: not d.app._evaluations.all_under_way)
         assert d.message == error
-
-
-async def test_all_after_a_hush_shows_at_once_that_it_is_waiting(desk):
-    async with desk("--load-time", "1500", text=SET) as d:
-        await d.press("ctrl+a")
-        await d.says("Loading synth 4: acid…")
-        await d.press("ctrl+k")
-        await d.says("hush ok")
-        await d.press("ctrl+a")
-        assert d.message == "Evaluating all…" and d.app._evaluations._all.hushed
-        await d.says("All: 3 patterns")
-
-
-async def test_a_long_first_mistake_leaves_room_for_the_count(desk):
-    async with desk(text="synth four\n\nsynth five") as d:
-        await d.press("ctrl+a")
-        await until(lambda: d.message.endswith("… · 1 more problem"))
-        assert len(d.message) <= 78
 
 
 # ---- a Tracker that does not answer at first ------------------------------------------------------
@@ -364,9 +340,9 @@ async def test_tracks_that_the_project_does_not_have(desk):
 
 
 async def test_a_patch_is_loaded_into_a_synth_of_the_project(desk):
-    async with desk(text='synth 4 "acid"') as d:
+    async with desk(text='synth 2 "acid"') as d:
         await d.press("ctrl+e")
-        await d.says("synth 4: acid, 1 voice")
+        await d.says(loaded(2, "acid"))
 
 
 async def test_an_overload_is_shown(desk):

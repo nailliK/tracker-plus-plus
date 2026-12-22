@@ -132,7 +132,7 @@ async def test_the_offer_says_when_the_file_is_newer(tmp_path, monkeypatch, name
         lose(tmp_path, a, "an hour")
     async with alone(tmp_path, a) as d:
         await d.asked("(the file is newer)? Yes / No")
-        assert d.bottom.startswith("Recover ") and f"text of {name[:7]}" in d.bottom
+        assert d.bottom.startswith(f"Recover unsaved text of {name[0]}")
 
 
 # ---- a kill at any moment ----------------------------------------------------------------------

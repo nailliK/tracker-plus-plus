@@ -72,7 +72,7 @@ def test_only_the_terminals_own_colours_are_sent(terminal, tmp_path, monkeypatch
     sent(4, 7, *colour(35), since=0)  # lit
     do(b"\x1b[B\x1b[B\x05", None, 1, 7, *colour(31))
     sent(1, 4, *colour(31), since=0)  # the mark
-    do(b"\x01", "more problem")
+    do(b"\x01", "unsupported statement")
     do(b"\x1b[1;2B\x1b[1;2C", None, 1, 4)  # selection, with the cursor at its end
     do(b"\x1b[A\x1b[H", None, 4)  # a bracket and its partner
     do(b"\x1b[A\x1b[A\x14", "muted")  # the marker

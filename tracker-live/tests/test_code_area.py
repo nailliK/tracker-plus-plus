@@ -437,7 +437,7 @@ async def test_markers_are_whole_with_and_without_a_scrollbar(width):
         top, edge = area.content_region.y, area.scrollable_content_region.right
         shown = texts[: area.scrollable_content_region.height]
         rows = ["".join(s.text for s in strip)[:edge] for strip in strips[top : top + len(shown)]]
-        assert len(shown) > 1 and all(row.endswith("  " + text) for row, text in zip(rows, shown)), rows
+        assert len(shown) > 1 and all(row.endswith(text) for row, text in zip(rows, shown)), rows
 
     async with app.run_test(size=(width, 12)) as pilot:
         area = app.query_one(CodeArea)
@@ -458,7 +458,7 @@ async def test_markers_are_whole_with_and_without_a_scrollbar(width):
         await seen(False)
         area.load_text(many)
         await seen(True)
-        fits = area.scrollable_content_region.width - len(texts[0]) - 2  # cells between the code and its marker
+        fits = area.scrollable_content_region.width - len(texts[0])  # the code and its marker fill the row
         area.replace("x" * fits, (0, 0), (0, 1))
         await seen(True)
         area.replace("xx", (0, 0), (0, 1))  # no room: no marker, rather than a part of one

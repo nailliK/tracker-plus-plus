@@ -115,13 +115,6 @@ def block_at(blocks: list[Block], offset: int) -> Block | None:
     return found
 
 
-def last_patterns(blocks: list[Block]) -> list[Block]:
-    """The last pattern block per dN slot, in document order."""
-    last = {b.slot: b for b in blocks if b.kind == "pattern" and b.slot is not None}
-    keep = {id(b) for b in last.values()}
-    return [b for b in blocks if id(b) in keep]
-
-
 _SYNTH = re.compile(r'\s*synth\s+([0-9]+)\s+"([^"\r\n]+)"(?:\s+([0-9]+))?\s*', re.ASCII)
 
 

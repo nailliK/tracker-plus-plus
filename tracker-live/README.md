@@ -27,7 +27,7 @@ d1 $ sound "bd_01*4"
 ```
 
 Press `^E`, which is Ctrl and E. At the next cycle `▶ playing` appears beside the line, and `bd_01` lights up whenever it
-would sound. Now change the `4` to an `8` and press `^E` again. `^K` stops everything, and `^X` leaves.
+would sound. Now change the `4` to an `8` and press `^E` again. `^K` stops everything, and `^X` leaves: the music stops with it.
 
 | Start with | |
 |---|---|
@@ -70,7 +70,7 @@ d3 $ every 4 (fast 2) $ sound "hh_closed*8"
 | `^A` | Evaluate all: the tempo, the synths, then the last block of each dN |
 | `^T` | Mute / unmute the slot under the cursor |
 | `^K` | Hush: stop everything now, no confirmation |
-| `Tab` | Accept a completion, otherwise insert two spaces |
+| `Tab` | Accept a completion, otherwise indent to the next tab stop |
 | `^P` | Browse instruments and patches; Enter inserts the name |
 | `^F` | Find; Enter goes to the next match |
 | `^Z ^Y` | Undo / redo |
@@ -121,23 +121,19 @@ synth N "engine/patch" VOICES
 many notes the synth can play at once, and can be left out too. A pattern plays the synth as `synN`:
 
 ```haskell
-synth 4 "fat/glass_pad" 6
+synth 3 "fat/glass_pad" 6
 
-d1 $ n "<c'maj e'min>" # sound "syn4"
+d1 $ n "<c'maj e'min>" # sound "syn3"
 ```
 
-**Press `^A` here, not `^E`.** `^E` evaluates only the block under the cursor. On the pattern it plays synth 4 as it is,
-with its one voice, and the message line says that the chords are cut short:
-
-```text
-synth 4 ran out of voices (1), so older notes were cut off
-```
+**Press `^A` here, not `^E`.** `^E` evaluates only the block under the cursor. On the pattern it plays synth 3 as it is,
+with the patch and voices it has.
 
 `^A` evaluates everything: it loads the synths first, then starts the patterns. Or press `^E` twice, once on each block.
 
 The name of a loaded patch works as well: `sound "glass_pad"`. `^P` lists all names. The simulated Tracker begins with
-the synths of a new project, each with one voice: PERC, ACD, FAT, WTFM, VAP and DIRT, so `syn1` to `syn6` work at once,
-and so do `perc`, `acd` and the other names.
+the synths of a new project, as `MY_SYNTH_1` and the lines after it in `my-settings.h` set them, so `syn1` and on work at
+once, and so do the names of their engines in small letters, such as `perc`.
 
 ## Following the Tidal how-tos
 
@@ -170,14 +166,17 @@ for a single note, so `d1 $ arp "pinkyup" $ n "c e" # sound "syn1"` is silent. G
 chord begins while the last one still sounds, and that makes six:
 
 ```haskell
+synth 1 "fat/glass_pad" 3
+
 d1 $ n "c'maj e'min" # sound "syn1" # legato 2
 ```
 
 ```text
-synth 1 ran out of voices (1), so older notes were cut off
+synth 1 ran out of voices (3), so older notes were cut off
 ```
 
-Give the synth more voices, and press `^A`. Eight is the most, and some engines have fewer:
+Give the synth more voices, and press `^A`. `MY_VOICES_PER_SYNTH` in `my-settings.h` is the most, and some engines have
+fewer:
 
 ```haskell
 synth 1 "fat/glass_pad" 8

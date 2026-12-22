@@ -158,8 +158,6 @@ def test_with_the_simulator(built, terminal, tmp_path):
     t.type(b"\x18")
     t.wait_for("Save changes?")
     t.type(b"n")
-    t.wait_for("Stop the music?")
-    t.type(b"y")
     assert t.ended() == 0 and t.is_clean()
 
 

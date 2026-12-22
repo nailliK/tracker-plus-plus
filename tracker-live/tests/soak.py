@@ -35,10 +35,11 @@ from statistics import median
 
 import conftest  # first: from here on the home folder and the clipboard are not the user's
 from desk import Desk, as_in_the_program, header, message, until
+from my_settings import SETTINGS
 from textual import events
 
 from tracker_live import link
-from tracker_live.document import fnv1a, last_patterns, split_blocks
+from tracker_live.document import fnv1a, split_blocks
 from tracker_live.simproc import SimProcess
 from tracker_live.ui.app import TrackerLiveApp
 
@@ -46,7 +47,7 @@ SIGNS = {"playing": "▶", "queued": "…", "edited": "●", "muted": "■", "er
 MARKERS = {"playing": "▶ playing", "queued": "… queued", "edited": "● edited", "muted": "muted", "error": "error"}
 KEY_NAMES = {" ": "space", "\n": "enter"}
 PATIENCE = 45.0  # seconds until editor and Tracker must agree: lists and `status` are asked for in pauses
-FIRST = 'setcps 1\n\nsynth 4 "acid"\n\nd1 $ s "bd_01*4"\n\nd2 $ n "0 3" # s "syn4"\n'
+FIRST = 'setcps 1\n\nsynth 2 "acid"\n\nd1 $ s "bd_01*4"\n\nd2 $ n "0 3" # s "syn2"\n'
 
 # What is played, and how many cycles there are at most from one note to the next.
 GOOD = [
@@ -72,7 +73,6 @@ GOOD = [
     ('s "bd_01*2" # crush 4 -- é, 音 and 🎛\n  # room 0.1', 1),
 ]
 BAD = [
-    "n \"c'mni7\" # s \"syn1\"",
     "n \"c'maj'x\" # s \"syn1\"",
     'arp "upp" $ n "c\'maj" # s "syn1"',
     's "bd_01*4" # fats 3',
@@ -80,7 +80,8 @@ BAD = [
     's "bd_01" # ccn 1',
     "",
 ]
-# Accepted, and fails after some cycles.
+# Accepted, and fails when it plays: at once or after some cycles. The one before plays on, as in Tidal.
+FAILS = "n \"c'mni7\" # s \"syn1\""
 LATE = "n \"<{zeros} c'mni7>\" # s \"syn1\""
 PATCHES = ["acid", "fat/glass_pad", "vap/glass_pad", "warm_strings", "rubber_bass", "deep_tom", "neon_keys"]
 NO_PATCH = "nosuch"
@@ -278,13 +279,13 @@ class Soak:
             return f"setcps {r.choice([0.5, 0.8, 1, 1.5, 2])}"
         if kind < 0.22:
             voices = r.choice(["", " 1", " 4"])
-            return f'synth {r.randint(1, 8)} "{r.choice([*PATCHES, NO_PATCH])}"{voices}'
+            return f'synth {r.randint(1, len(SETTINGS.synths) + 1)} "{r.choice([*PATCHES, NO_PATCH])}"{voices}'
         start = r.choice([f"d{n} $ "] * 6 + [f"jumpIn {n} 2 $ ", f"jumpMod {n} 4 $ "])
         if kind < 0.34:
             return start + r.choice(BAD)
         if kind < 0.40:
-            return start + LATE.format(zeros=" ".join("0" * r.randint(4, 12)))
-        return start + r.choice(GOOD)[0].format(m=r.randint(1, 8))
+            return start + r.choice([FAILS, LATE.format(zeros=" ".join("0" * r.randint(4, 12)))])
+        return start + r.choice(GOOD)[0].format(m=r.randint(1, len(SETTINGS.synths)))
 
     async def do_new_block(self):
         self.cursor_to(len(self.text))
@@ -367,7 +368,7 @@ class Soak:
         await self.keys(*self.random.choices(keys, k=8))
         await self.keys(*self.random.choice([
             ["ctrl+f", "b", "d", "enter", "escape"], ["ctrl+g", "down", "escape"], ["ctrl+p", "a", "down", "escape"],
-            ["ctrl+o", "x", "escape"] if self.app.filing.asks_name else ["ctrl+c"], ["ctrl+r", "escape", "escape"],
+            ["ctrl+o", "x", "escape"] if self.app.filing.path is None else ["ctrl+c"], ["ctrl+r", "escape", "escape"],
         ]))  # fmt: skip
         while len(self.app.screen_stack) > 1:
             await self.keys("escape")
@@ -387,7 +388,7 @@ class Soak:
         end = time.monotonic() + PATIENCE
         while time.monotonic() < end:
             mine, connection = self.app._evaluations, self.app.link._connection
-            if not (mine._running or mine._waiting or mine._all or (connection and connection._requests)):
+            if not (mine.all_under_way or (connection and connection._requests)):
                 await self.d.pilot.pause()
                 return
             await asyncio.sleep(0.01)
@@ -409,8 +410,7 @@ class Soak:
             return
         h, kept = fnv1a(block.body), self.ledger.wanted.get(block.slot)
         if block.body in self.ledger.refused:
-            # One that fails after some cycles is also refused right before that cycle, while it still plays.
-            need(kept != h or "c'mni7" in block.body, "refused, and yet it plays:", block.body)
+            need(kept != h, "refused, and yet it plays:", block.body)
             places = [i for i, b in enumerate(split_blocks(self.text)) if b.body == block.body]
             need(any(i in self.app._evaluations.rejected for i in places), "no mark on", block.body)
             self.done["blocks refused"] += 1
@@ -425,7 +425,8 @@ class Soak:
         if self.trouble:
             return
         await self.settled()
-        for block in last_patterns(split_blocks(self.text)):
+        last = {b.slot: b for b in split_blocks(self.text) if b.kind == "pattern" and b.slot is not None}
+        for block in last.values():
             if block.slot in range(1, 17) and block.body not in self.ledger.refused and "c'mni7" not in block.body:
                 need(self.ledger.wanted.get(block.slot) == fnv1a(block.body), "^A left out", block.body)
 

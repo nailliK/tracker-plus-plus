@@ -32,7 +32,7 @@ HELP = [
     ("^A", "Evaluate all: the tempo, the synths, then the last block of each dN"),
     ("^T", "Mute / unmute the slot under the cursor"),
     ("^K", "Hush: stop everything now, no confirmation"),
-    ("Tab", "Accept a completion, otherwise insert two spaces"),
+    ("Tab", "Accept a completion, otherwise indent to the next tab stop"),
     ("^P", "Browse instruments and patches; Enter inserts the name"),
     ("^F", "Find; Enter goes to the next match"),
     ("^Z ^Y", "Undo / redo"),

@@ -52,10 +52,7 @@ CURSOR_STYLES = [
     Style.parse("default on default not reverse not bold not underline"),
 ]
 BRACKET_STYLE = Style.parse("underline")
-FLASH_SECONDS = 0.2
-
-# Gap kept between the code and a row marker.
-MARKER_GAP = 2
+FLASH_SECONDS = 0.25  # as long as vscode-tidalcycles flashes what it evaluates (its `feedback`)
 
 
 # Control characters are drawn as a sign: they would move the terminal's cursor, or worse.
@@ -384,7 +381,7 @@ class CodeArea(Guarded, TextArea):
         width = self.scrollable_content_region.width  # `size` counts the cells under the scrollbar too
         code_width = cell_len(self.document.get_line(row).expandtabs(self.indent_width))
         marker_width = cell_len(text)
-        if code_width + MARKER_GAP + marker_width > width:
+        if code_width + marker_width > width:
             return strip
         left = strip.crop(0, width - marker_width)
         return Strip([*left, Segment(text, Style(color=colour, bgcolor="default"))], width)

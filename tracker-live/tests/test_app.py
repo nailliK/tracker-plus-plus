@@ -176,7 +176,7 @@ async def test_nothing_to_evaluate(desk):
 
 
 async def test_errors_of_several_blocks_stay_until_each_is_dealt_with(desk):
-    text = BAD + "\n\nd2 $ nope\n\nsynth 4 oops"
+    text = BAD + "\n\nd2 $ nope\n\nsynth 2 oops"
     async with desk(text=text) as d:
         for row in (0, 2, 4):
             d.app._show("")
@@ -220,9 +220,9 @@ async def test_a_mistake_in_a_chord_is_marked_at_its_modifier(desk):
         await until(lambda: "'x' is not a chord modifier" in d.message)
         assert d.area.cursor_location == (0, 18)
         d.write("""d1 $ n "0 c'mni7'4 e" # s "syn1\"""", (0, 0))
-        await d.press("ctrl+e")
-        await until(lambda: "no chord is named" in d.message)
-        assert d.area.cursor_location == (0, 12)
+        await d.press("ctrl+e")  # accepted, and it fails when it plays: as in Tidal, the one before plays on
+        await until(lambda: d.message == "d1: no chord is named 'mni7'" and d.marker(0) == "error")
+        assert d.area.cursor_location == (0, 0)
 
 
 async def test_a_chord_is_lit_with_its_modifiers(desk):
@@ -234,13 +234,13 @@ async def test_a_chord_is_lit_with_its_modifiers(desk):
 
 async def test_a_synth_without_a_patch(desk):
     """The user's first try: the pattern was evaluated, but not the line above it that loads the patch."""
-    missing = 'synth 4 has no patch loaded: evaluate synth 4 "…"'
-    async with desk("--load-time", "300", text='synth 4 "fat/glass_pad" 6\n\nd1 $ n "c\'maj" # s "syn4"', cursor=(2, 0), quick=True) as d:
-        d.control("voices 4 0")  # off in the project
-        await until(lambda: all(s["slot"] != "4" for s in d.app.session.library.synths))
+    missing = 'synth 2 has no patch loaded: evaluate synth 2 "…"'
+    async with desk("--load-time", "300", text='synth 2 "fat/glass_pad" 6\n\nd1 $ n "c\'maj" # s "syn2"', cursor=(2, 0), quick=True) as d:
+        d.control("voices 2 0")  # off in the project
+        await until(lambda: all(s["slot"] != "2" for s in d.app.session.library.synths))
         await d.press("ctrl+e")
         await d.says(missing)
-        await d.app.link.request("synth", 4, 6, body=b"fat/glass_pad")  # not with a key, which has an answer itself
+        await d.app.link.request("synth", 2, 6, body=b"fat/glass_pad")  # not with a key, which has an answer itself
         await until(lambda: d.message == "")
         await d.goes_on(1)
         assert d.message == ""
@@ -547,7 +547,7 @@ async def restart(d):
     await d.start()
 
 
-async def test_after_a_restart_of_the_tracker_nothing_plays(desk):
+async def test_after_a_restart_of_the_tracker_or_a_new_connection_nothing_plays(desk):
     async with desk(text=GOOD, quick=True) as d:
         await d.press("ctrl+a")
         await d.says("All: 1 pattern")
@@ -560,10 +560,8 @@ async def test_after_a_restart_of_the_tracker_nothing_plays(desk):
         await d.goes_on(1)
         lost = d.app.link._connection
         lost.lose("pulled out")
-        said = d.messages()
         await until(lambda: d.app.link._connection not in (None, lost) and "● tracker-sim" in d.header)
-        await until(lambda: d.marker(0) == "▶ playing")
-        assert said == []  # it plays on
+        await until(lambda: d.app.session.status_known and d.marker(0) == "")  # its session ended: nothing plays
 
 
 async def test_a_port_that_is_in_use_is_told(desk, tmp_path):
@@ -575,7 +573,8 @@ async def test_a_port_that_is_in_use_is_told(desk, tmp_path):
             await until(lambda: "● tracker-sim" in d.header)
 
 
-async def test_the_tracker_plays_on_after_exit(built, tmp_path):
+async def test_the_music_stops_when_the_editor_leaves(built, tmp_path):
+    """As when Tidal's process ends: the Tracker hushes when the connection ends."""
     built("tracker-sim")
     notes = tmp_path / "notes"
     async with SimProcess("--notes", str(notes)) as sim:
@@ -589,10 +588,11 @@ async def test_the_tracker_plays_on_after_exit(built, tmp_path):
             await d.press("ctrl+x")
             await d.asked("Save changes?")
             await d.press("n")
-            await d.asked("Stop the music?")
-            await d.press("n")
             await until(lambda: not app.is_running)
-        await d.goes_on(1)
+        await asyncio.sleep(0.5)  # what was on its way
+        played = d.notes(1)
+        await asyncio.sleep(2.0)  # GOOD's four notes a cycle, and a cycle is shorter at the default tempo
+        assert d.notes(1) == played
 
 
 # ---- the screen, files and keys ----------------------------------------------------------------
@@ -607,8 +607,9 @@ async def test_layout(tmp_path, size):
             "".join(s.text for s in strip) for strip in d.app.screen._compositor.render_strips(d.app.size)
         ]
         assert len(lines) == size[1]
-        assert lines[0].startswith(" tracker-live  a-rather" if size[0] == 120 else " a-r") and " * " in lines[0]
-        assert lines[0].rstrip().endswith("○ Looking for a Tracker…")
+        assert lines[0].startswith(" tracker-live  " + ("a-r" if size[0] >= 80 else " * "))
+        if size[0] >= 80:
+            assert " * " in lines[0] and lines[0].rstrip().endswith("○ Looking for a Tracker…")
         assert set(lines[1]) == set(lines[-4]) == {"─"}
         assert lines[-1].rstrip() == KEYS[: size[0]].rstrip()
 

@@ -27,8 +27,7 @@ from tracker_live.session import Library
 from tracker_live.ui.cells import cut
 from tracker_live.ui.code_area import CodeArea
 
-POPUP_ROWS = 8
-POPUP_WIDTH = 60
+ROWS = 12  # at most: as many as Textual's Select shows (its `max-height`)
 
 
 def _cell(text: str, width: int) -> str:
@@ -111,14 +110,14 @@ class CompletionPopup(Names):
     def put(self, view: Region, cursor: Offset, word: int) -> bool:
         """Show it next to the cursor, inside `view`, with the names below the column `word`. False: no room."""
         rooms = {True: cursor.y - view.y, False: view.bottom - cursor.y - 1}
-        wanted = min(len(self.rows), POPUP_ROWS)
+        wanted = min(len(self.rows), ROWS)
         if self._above is None or not rooms[self._above]:
             self._above = rooms[False] < wanted and rooms[True] > rooms[False]
         height = min(wanted, rooms[self._above])
-        if height <= 0 or view.width < 3:
+        if height <= 0 or view.width <= 0:
             return False
         natural = self._name_width + 4 + max(cell_len(row.detail) for row in self.rows)
-        width = min(natural, POPUP_WIDTH, view.width)
+        width = min(natural, view.width)
         x = max(view.x, min(word - 1, view.right - width))
         self.styles.offset = x, cursor.y - height if self._above else cursor.y + 1
         self.styles.width, self.styles.height = width, height
@@ -169,7 +168,7 @@ class CompletingArea(CodeArea):
                     self.close_popup()
                     return True
         elif key == "tab":
-            self._replace_via_keyboard("  ", *self.selection)
+            self._replace_via_keyboard(" " * self._find_columns_to_next_tab_stop(), *self.selection)
             return True
         return False
 

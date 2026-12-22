@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable, Coroutine
@@ -15,6 +14,7 @@ from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult, RenderResult
 from textual.binding import Binding
+from textual.constants import MAX_FPS
 from textual.theme import Theme
 from textual.timer import Timer
 from textual.widget import Widget
@@ -37,7 +37,7 @@ from tracker_live.ui.filing import Filing
 from tracker_live.ui.finding import Finding
 from tracker_live.ui.popup import CompletingArea
 from tracker_live.ui.screens import HelpScreen, Over
-from tracker_live.ui.slot_line import LEAST_HEIGHT, STATES, SlotLine
+from tracker_live.ui.slot_line import STATES, SlotLine
 
 KEYS = " ^E Eval  ^A All  ^T Mute  ^K Hush  ^O Save  ^X Exit  ^G Help"
 SEARCHING = "○ Looking for a Tracker…"
@@ -45,8 +45,6 @@ IN_USE = "○ The Tracker's port is in use"
 SEPARATOR = " · "
 NOTHING_HERE = "Nothing to evaluate here"
 EVALUATING_ALL = "Evaluating all…"
-
-LIT_INTERVAL = 1 / 30  # seconds between two pictures while something is lit
 
 _log = logging.getLogger(__name__)
 
@@ -56,7 +54,7 @@ def _count(n: int, thing: str) -> str:
 
 
 class _Header(Widget):
-    """Name and state. If there is too little room the program's and the file's name give way."""
+    """Name and state. If there is too little room the file's name is cut."""
 
     TITLE = "tracker-live  "
 
@@ -81,10 +79,7 @@ class _Header(Widget):
 
     def render(self) -> RenderResult:
         start, name, end, state = " " + self.TITLE, self.file_name, f"{self._star}  ", self._state + " "
-        room = self.size.width - cell_len(start + end + state)
-        if room < cell_len(name):
-            start, room = " ", room + cell_len(self.TITLE)
-        room = max(0, room)
+        room = max(0, self.size.width - cell_len(start + end + state))
         name = cut(name, room)
         return Text(start + name + end + " " * (room - cell_len(name)) + state, no_wrap=True)
 
@@ -202,9 +197,6 @@ class TrackerLiveApp(App):
         yield self._message
         yield Static(KEYS, id="keys", markup=False)
 
-    def on_resize(self, event: events.Resize) -> None:
-        self._slot_line.display = event.size.height >= LEAST_HEIGHT
-
     async def on_mount(self) -> None:
         logging.getLogger(LOGGER).addHandler(self._faults)
         self._refresh_header()
@@ -304,7 +296,7 @@ class TrackerLiveApp(App):
         blocks = self._evaluations.blocks
         self._lighting.add(self.session.lit_spans(message, blocks), blocks, came)
         if self._lighting and self._lit_timer is None:
-            self._lit_timer = self.set_interval(LIT_INTERVAL, self._next_picture)
+            self._lit_timer = self.set_interval(1 / MAX_FPS, self._next_picture)
 
     def _next_picture(self) -> None:
         self.text_changed()
@@ -504,15 +496,11 @@ class TrackerLiveApp(App):
         self._show(self._first_of(problems), error=True)
 
     def _first_of(self, problems: list[str]) -> str:
-        """The first one and how many more there are, which must not be cut off."""
+        """The first one and how many more there are."""
         first = " ".join(problems[0].split())
         if len(problems) == 1:
             return first
-        more = f"{SEPARATOR}{_count(len(problems) - 1, 'more problem')}"
-        room = self._message.content_size.width - cell_len(more)
-        if 0 < room < cell_len(first):
-            first = cut(first, room)
-        return first + more
+        return f"{first}{SEPARATOR}{_count(len(problems) - 1, 'more problem')}"
 
     def _cursor_is_still_at(self, evaluation: Evaluation, block: Block) -> bool:
         """In the block, or where it was at the evaluation: that can be a blank line below the block."""
@@ -596,20 +584,6 @@ class TrackerLiveApp(App):
     def document_renamed(self) -> None:
         """Its name is another one, or what is in the file."""
         self._refresh_header()
-
-    def music_plays(self) -> bool:
-        return self.session.plays()
-
-    async def stop_the_music(self, patience: float) -> bool:
-        """Hush. If the Tracker doesn't confirm it in time, say so."""
-        hush = self.session.hush()
-        await asyncio.wait([hush], timeout=patience)
-        if not hush.done():
-            self.show("The Tracker did not answer: the music may still be playing", error=True)
-            return False
-        if not hush.result().ok:
-            self.show(f"The music may still be playing: {hush.result().message}", error=True)
-        return hush.result().ok
 
     def copy_to_clipboard(self, text: str) -> None:
         if not text:

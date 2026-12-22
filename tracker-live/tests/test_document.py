@@ -8,7 +8,6 @@ from tracker_live.document import (
     block_at,
     byte_to_char,
     fnv1a,
-    last_patterns,
     parse_synth,
     split_blocks,
 )
@@ -71,11 +70,6 @@ def test_block_at():
     assert block_at(split_blocks('\n\nd1 $ s "a"'), 0) is None
 
 
-def test_last_patterns_keeps_last_per_slot_in_document_order():
-    bs = split_blocks('d1 $ s "a"\n\nd2 $ s "b"\n\nd1 $ s "c"\n\nhush')
-    assert [b.body for b in last_patterns(bs)] == ['d2 $ s "b"', 'd1 $ s "c"']
-
-
 def test_fnv1a_vectors():
     assert (fnv1a(""), fnv1a("a"), fnv1a("foobar")) == (0x811C9DC5, 0xE40C292C, 0xBF9CF968)
 
@@ -104,10 +98,6 @@ def test_jump_slot_is_one_to_four_ascii_digits_then_space_dollar_or_end():
     for body in ("jumpMod 12345 4", "jumpMod 3x 4", "jumpMod 3\u0663 4", "jumpIn x", "jumpMod 3\u00a04"):
         assert bodies(body) == [("pattern", None, body)], body
 
-
-def test_jump_without_slot_is_left_out_of_last_patterns():
-    bs = split_blocks('d1 $ s "a"\n\njumpMod x 4 $ s "b"\n\njumpMod 12345 4')
-    assert [b.body for b in last_patterns(bs)] == ['d1 $ s "a"']
 
 
 def test_vertical_tab_and_form_feed_make_a_line_blank():

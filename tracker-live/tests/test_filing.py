@@ -631,72 +631,15 @@ async def playing(d):
     await d.goes_on(1)
 
 
-async def test_leaving_the_music_on(desk, tmp_path):
+async def test_leaving_asks_nothing_about_the_music(desk, tmp_path):
     path = tmp_path / "a.tidal"
     path.write_text(GOOD)
     async with desk(path=path, quick=True) as d:
         await playing(d)
         sent = d.count_requests()
-        for cancel in ("c", "ctrl+x", "escape"):
-            await d.press("ctrl+x")
-            await d.asked("Stop the music? Yes / No / Cancel")
-            await d.press(cancel)
-            await closed(d)
         await d.press("ctrl+x")
-        await d.asked("Stop the music?")
-        await d.press("n")
         await ended(d)
-        await d.goes_on(1, 8)
         assert sent == []
-
-
-async def test_stopping_the_music(desk, tmp_path):
-    path = tmp_path / "a.tidal"
-    path.write_text(GOOD)
-    async with desk(path=path, quick=True) as d:
-        await playing(d)
-        sent = d.count_requests()
-        await d.press("ctrl+x")
-        await d.asked("Stop the music?")
-        await d.press("y")
-        await ended(d)
-        assert sent == [("hush",)]
-
-
-async def test_a_tracker_that_does_not_answer_the_hush(desk, tmp_path):
-    path = tmp_path / "a.tidal"
-    path.write_text(GOOD)
-    async with desk(path=path, quick=True) as d:
-        await playing(d)
-        request, gate = d.app.session._request, threading.Event()
-
-        async def silent(command, *args, **kw):
-            while command == "hush" and not gate.is_set():
-                await until(gate.is_set, 60)
-            return await request(command, *args, **kw)
-
-        d.app.session._request = silent
-        await d.press("ctrl+x")
-        await d.asked("Stop the music?")
-        await d.press("y")
-        await until(lambda: "did not answer" in d.message)
-        assert d.app.is_running
-        gate.set()
-
-
-async def test_a_queued_pattern_counts_as_music_and_a_lost_tracker_does_not(desk, tmp_path):
-    path = tmp_path / "a.tidal"
-    path.write_text("jumpIn 1 8 $ s \"bd_01*4\"")
-    async with desk(path=path) as d:
-        await d.press("ctrl+e")
-        await until(lambda: d.marker(0) == "… queued")
-        await d.press("ctrl+x")
-        await d.asked("Stop the music?")
-        await d.press("c")
-        await closed(d)
-        d.app.session.disconnected()
-        await d.press("ctrl+x")
-        await ended(d)
 
 
 async def test_hush_works_in_every_prompt_and_leaves_it_open(desk, tmp_path):
@@ -727,7 +670,7 @@ def boom(*args, **kw):
 
 
 @pytest.mark.faults("injected")
-@pytest.mark.parametrize("what", ["ChoiceScreen", "unsaved", "plays"])
+@pytest.mark.parametrize("what", ["ChoiceScreen", "unsaved"])
 async def test_leaving_works_even_if_it_cannot_ask(tmp_path, monkeypatch, what):
     async with alone(tmp_path, text="abc") as d:
         if what == "ChoiceScreen":
@@ -735,12 +678,7 @@ async def test_leaving_works_even_if_it_cannot_ask(tmp_path, monkeypatch, what):
         elif what == "unsaved":
             await until(d.recovery_files)
             monkeypatch.setattr(type(d.app.filing), "unsaved", property(boom))
-        else:
-            monkeypatch.setattr(d.app.session, "plays", boom)
         await d.press("ctrl+x")
-        if what == "plays":
-            await d.asked("Save changes?")
-            await d.press("n")
         await until(lambda: "Something went wrong" in d.message)
         await d.press("ctrl+x")
         await ended(d)

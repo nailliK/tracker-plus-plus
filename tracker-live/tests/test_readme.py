@@ -7,17 +7,17 @@ import re
 import pytest
 from conftest import ROOT
 from desk import until
+from my_settings import SETTINGS
 
 from tracker_live import cli
 from tracker_live.complete import ARP_MODES
-from tracker_live.document import last_patterns, split_blocks
+from tracker_live.document import split_blocks
 from tracker_live.session import LIVE_OFF, PROJECT_SYNTHS
 from tracker_live.ui.screens import HELP
 from tracker_live.ui.slot_line import NOTHING, STATES, UNKNOWN
 
 README = (ROOT / "README.md").read_text()
 FENCED = re.findall(r"^```(\w*)\n(.*?)^```$", README, re.M | re.S)
-FIRST_E = "ran out of voices (1)"  # the message for ^E on the pattern, before its synth is loaded
 # Each with the message that the README shows behind it, if any.
 EXAMPLES = [
     (text, after[1].strip() if after[0] == "text" else "")
@@ -51,7 +51,7 @@ def listen(d):
 
 
 def test_there_are_examples():
-    assert len(EXAMPLES) >= 6 and sum(bool(message) for _, message in EXAMPLES) == 2
+    assert len(EXAMPLES) >= 6 and sum(bool(message) for _, message in EXAMPLES) == 1
     assert {kind for kind, _ in FENCED} <= {"sh", "haskell", "text", ""}
 
 
@@ -59,21 +59,16 @@ def test_there_are_examples():
 async def test_an_example_plays(desk, text, message):
     async with desk(text=text, cursor=(0, 0)) as d:
         warnings = listen(d)
-        first_e = FIRST_E in message and text.startswith("synth")
-        if first_e:
-            d.area.move_cursor((2, 0))
-            await d.press("ctrl+e")
-            await d.says(message)
         await d.press("ctrl+a")
         await until(lambda: not d.app._evaluations.all_under_way)
         assert not d.app._evaluations.rejected
         warnings.clear()
-        for block in last_patterns(split_blocks(text)):
+        for block in {b.slot: b for b in split_blocks(text) if b.kind == "pattern" and b.slot}.values():
             await d.goes_on(block.slot, 8)
-        if message and not first_e:
+        if message:
             await d.says(message)
         else:
-            assert not [w for w in warnings if FIRST_E not in w]  # one can still be under way
+            assert not warnings
 
 
 async def test_the_first_pattern_as_it_is_told(desk):
@@ -177,9 +172,9 @@ def test_the_signs():
 async def test_the_synths_that_are_there_at_first(desk):
     async with desk() as d:
         library = d.app.session.library
-        assert [s["slot"] for s in library.synths] == ["1", "2", "3", "4", "5", "6"] and library.synths[0]["name"] == "perc"
-        voices = {int(p["voices"]) for p in library.patches}
-        assert max(voices) == d.app.session.limits["voices"] == 8 and min(voices) < 8
+        engines = [engine.lower() for engine, _ in SETTINGS.synths]
+        assert [(s["slot"], s["name"]) for s in library.synths] == [(str(n), e) for n, e in enumerate(engines, 1)]
+        assert d.app.session.limits["voices"] == SETTINGS.voices_per_synth
         assert d.app.session.limits["patterns"] == 16
 
 

@@ -32,20 +32,20 @@ def states(count=16, **names):
     return dict.fromkeys(range(1, count + 1)) | {n: name for name, numbers in names.items() for n in numbers}
 
 
-# ---- states and a width to a line ---------------------------------------------------------------
+# ---- states to a line -----------------------------------------------------------------------
 
 
 def test_the_agreed_sketch():
-    assert slot_line(states(playing=[1, 2, 3, 9], error=[4], muted=[7]), 78).plain == SKETCH
+    assert slot_line(states(playing=[1, 2, 3, 9], error=[4], muted=[7])).plain == SKETCH
 
 
 @pytest.mark.parametrize("state, sign", SIGNS.items())
 def test_each_state_has_its_sign(state, sign):
-    assert slot_line({3: state}, 78).plain == f"3{sign}"
+    assert slot_line({3: state}).plain == f"3{sign}"
 
 
 def test_the_colours_are_those_of_the_markers():
-    line = slot_line({1: "playing", 2: "queued", 3: "edited", 4: "muted", 5: "error", 6: None}, 78)
+    line = slot_line({1: "playing", 2: "queued", 3: "edited", 4: "muted", 5: "error", 6: None})
     colours = {line.plain[s.start : s.end]: str(s.style) for s in line.spans}
     looks = {"1▶": "playing", "2…": "queued", "3●": "edited", "4■": "muted", "5!": "error"}
     assert colours == {text: STATES[name].colour for text, name in looks.items()} | {"6·": "default"}
@@ -53,56 +53,15 @@ def test_the_colours_are_those_of_the_markers():
 
 @pytest.mark.parametrize("count", [1, 8, 24, 100])
 def test_as_many_slots_as_there_are(count):
-    assert states_of(slot_line(states(count), 1000).plain) == states(count)
-
-
-@pytest.mark.parametrize("state", SIGNS)
-def test_sixteen_slots_fit_in_eighty_columns(state):
-    assert len(states_of(slot_line(dict.fromkeys(range(1, 17), state), 78).plain)) == 16
-
-
-@pytest.mark.parametrize(
-    "width, names, text",
-    [
-        (54, {"playing": [1, 2, 3, 9], "error": [4], "muted": [7]}, SKETCH),
-        (53, {"playing": [1, 2, 3, 9], "error": [4], "muted": [7]}, "1▶ 2▶ 3▶ 4! 7■ 9▶"),
-        (17, {"playing": [1, 2, 3, 9], "error": [4], "muted": [7]}, "1▶ 2▶ 3▶ 4! 7■ 9▶"),
-        (16, {"playing": [1, 2, 3, 9], "error": [4], "muted": [7]}, "1▶ 2▶ 3▶ 4! 9▶ …"),
-        (10, {"playing": [1, 2, 3], "error": [16]}, "1▶ 16! …"),
-        (10, {}, "1· 2· 3· …"),
-        (3, {"playing": [12]}, "12▶"),
-        (2, {"playing": [12]}, "…"),
-        (0, {"playing": [12]}, ""),
-    ],
-)
-def test_narrow(width, names, text):
-    assert slot_line(states(**names), width).plain == text
-
-
-@pytest.mark.parametrize("seed", range(50))
-def test_whatever_is_left_out_matters_less(seed):
-    rng = random.Random(seed)
-    rank = ["error", "playing", "edited", "queued", "muted", None]
-    for _ in range(40):
-        all_of_them = {n: rng.choice([*rank, None, None]) for n in range(1, rng.randint(2, 40))}
-        width = rng.randint(1, 120)
-        line = slot_line(all_of_them, width).plain
-        shown = states_of(line)
-        assert cell_len(line) <= width
-        assert list(shown) == sorted(shown) and shown.items() <= all_of_them.items()
-        left_out = [rank.index(state) for n, state in all_of_them.items() if n not in shown]
-        assert not shown or not left_out or max(map(rank.index, shown.values())) <= min(left_out)
-        if any(all_of_them[n] for n in all_of_them if n not in shown):
-            assert line.endswith("…") and not line[-2:-1].isdigit()
+    assert states_of(slot_line(states(count)).plain) == states(count)
 
 
 def test_slots_without_a_track_are_left_out():
-    assert slot_line(states(4, playing=[1]) | {3: "unavailable", 4: "unavailable"}, 78).plain == "1▶ 2·"
+    assert slot_line(states(4, playing=[1]) | {3: "unavailable", 4: "unavailable"}).plain == "1▶ 2·"
 
 
 def test_nothing_known():
-    assert slot_line({}, 78).plain == UNKNOWN and not states_of(UNKNOWN)
-    assert [cell_len(slot_line({}, width).plain) for width in (0, 1, 5)] == [0, 1, 5]
+    assert slot_line({}).plain == UNKNOWN and not states_of(UNKNOWN)
 
 
 # ---- the session: from the markers to the slots -------------------------------------------------
@@ -315,7 +274,7 @@ async def test_a_tracker_that_is_silent_after_hello(desk):
 
         await until(complete)
         assert seen_lines - {f" {UNKNOWN}"} == {drawn(d)}
-        await says(d, playing=[1, 2, 3])
+        await says(d, playing=[2])  # the session ended with the connection: only what came after plays
 
 
 def agrees(d):
@@ -408,29 +367,17 @@ async def test_its_place(tmp_path, size):
         assert "^E Eval" in d.screen()[-1]
 
 
-async def test_a_low_window_shows_text_instead(tmp_path):
-    long = "x" * 200  # with a scrollbar below it
-    async with alone(tmp_path, text=f"{long}\n" * 50, size=(40, 24)) as d:
-        for height in (10, 8, 7, 6, 8, 5, 24, 7):
-            await d.pilot.resize_terminal(40, height)
-            await d.pilot.pause()
-            assert bool(drawn(d)) == (height >= 8)
-            rows = d.area.scrollable_content_region.height
-            assert rows >= 1 or height < 7, height
-            assert "^E Eval" in d.screen()[-1]
-        await d.press("ctrl+g")  # and if the window changes while something is over the editor
-        await d.pilot.resize_terminal(40, 24)
-        await d.press("escape")
-        await until(lambda: len(d.app.screen_stack) == 1)
+async def test_a_narrow_window_cuts_it_off(tmp_path):
+    async with alone(tmp_path, size=(12, 10)) as d:
         await d.pilot.pause()
-        assert drawn(d) and slots(d).region.y == 21
+        assert f" {UNKNOWN}".startswith(drawn(d)) and len(drawn(d)) < len(f" {UNKNOWN}")  # cut as Textual cuts
 
 
 async def test_it_takes_no_focus(tmp_path):
     async with alone(tmp_path, text="abc") as d:
         await d.pilot.click(SlotLine)
         await d.press("tab", "x")
-        assert d.app.focused is d.area and d.area.text == "abc  x"
+        assert d.app.focused is d.area and d.area.text == "abc x"  # to the next of Textual's tab stops
         assert not d.app.screen.get_selected_text()
 
 
@@ -444,10 +391,10 @@ async def test_the_popup_does_not_cover_it(tmp_path, size):
             await d.pilot.pause()
             line = slots(d).region
             assert region(d) is None or region(d).bottom < size[1] - 2 - line.height
-            assert drawn(d) == (f" {UNKNOWN}" if size[1] >= 8 else "")
+            assert drawn(d) == f" {UNKNOWN}"
 
 
-@pytest.mark.parametrize("size", [(80, 24), (40, 10), (40, 8), (40, 7)])
+@pytest.mark.parametrize("size", [(80, 24), (40, 10), (40, 8)])
 async def test_the_browser_leaves_it_in_sight(tmp_path, size):
     async with alone(tmp_path, size=size) as d:
         give(d, library())
@@ -457,14 +404,13 @@ async def test_the_browser_leaves_it_in_sight(tmp_path, size):
         assert d.app.screen._names.region.height >= 1 and "›bd_01" in d.screen()[3]
         under = d.app.screen_stack[0]._compositor.render_strips(d.app.size)
         box = d.app.screen._names.parent.region
-        assert box.bottom + 1 == size[1] - 2 + (0 if size[1] >= 8 else 1)
-        if size[1] >= 8:
-            assert UNKNOWN in "".join(s.text for s in under[box.bottom])
-            assert UNKNOWN in d.screen()[box.bottom]
+        assert box.bottom + 1 == size[1] - 2
+        assert UNKNOWN in "".join(s.text for s in under[box.bottom])
+        assert UNKNOWN in d.screen()[box.bottom]
         for height in (24, 7, 10):
             await d.pilot.resize_terminal(40, height)
             await d.pilot.pause()
-            assert d.app.screen._names.parent.region.bottom == height - (3 if height >= 8 else 2)
+            assert d.app.screen._names.parent.region.bottom == height - 3
 
 
 @pytest.mark.parametrize("keys, asks", [("ctrl+f", "Find:"), ("ctrl+o", "Save as:"), ("ctrl+x", "Save")])

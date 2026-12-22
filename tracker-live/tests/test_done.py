@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 from statistics import median
 
 import pytest
-from desk import Desk, header, until
+from desk import Desk, header, loaded, until
 from test_cli import terminal  # noqa: F401
 
 from tracker_live.ui.app import TrackerLiveApp
@@ -66,8 +66,6 @@ def test_1_a_typed_block_plays(built, terminal, tmp_path):  # noqa: F811
     t.type(b"\x18")
     t.wait_for("Save changes?")
     t.type(b"n")
-    t.wait_for("Stop the music?")
-    t.type(b"y")
     assert t.ended() == 0 and t.is_clean()
 
 
@@ -105,22 +103,22 @@ async def test_3_a_mistyped_chord_never_silences(desk, tmp_path):
         assert len(notes) > 100 and set(gaps(notes)) <= {62, 63}
 
 
-# 4. Instruments and patches complete by name, and `synth 4 "..."` works.
+# 4. Instruments and patches complete by name, and `synth 2 "..."` works.
 async def test_4_names_complete_and_a_synth_loads(desk):
     async with desk(text="") as d:
-        await d.press(*'synth 4 "warm', "tab", *'"', "ctrl+e")
-        await d.says("synth 4: warm_strings, 1 voice")
+        await d.press(*'synth 2 "warm', "tab", *'"', "ctrl+e")
+        await d.says(loaded(2, "warm_strings"))
         await d.press("enter", "enter", *'d1 $ s "cl', "tab", *'"', "ctrl+e")
         await d.goes_on(1)
         await d.press("enter", "enter", *'d2 $ n "0*4" # s "warm', "tab", *'"', "ctrl+e")
         await d.goes_on(2)
-        await d.press("enter", "enter", *'d3 $ n "0*4" # s "syn4"', "ctrl+e")
+        await d.press("enter", "enter", *'d3 $ n "0*4" # s "syn2"', "ctrl+e")
         await d.goes_on(3)
         assert d.area.text.split("\n\n") == [
-            'synth 4 "warm_strings"', 'd1 $ s "clap"', 'd2 $ n "0*4" # s "warm_strings"', 'd3 $ n "0*4" # s "syn4"',
+            'synth 2 "warm_strings"', 'd1 $ s "clap"', 'd2 $ n "0*4" # s "warm_strings"', 'd3 $ n "0*4" # s "syn2"',
         ]
         log = d._notes_file.read_text()
-        assert " sample " in log and len(re.findall(r" d[23] synth 4 track=[23] warm_strings ", log)) >= 6
+        assert " sample " in log and len(re.findall(r" d[23] synth 2 track=[23] warm_strings ", log)) >= 6
 
 
 # 5. Steps light up within 100 ms of the note log. From the line in the log to the bytes for the terminal.
@@ -170,7 +168,7 @@ async def by_itself(program, link, notes):
 
 async def test_6_killing_and_restarting_the_simulator(built, tmp_path):
     program, port, path = built("tracker-sim"), tmp_path / "port", tmp_path / "set.tidal"
-    path.write_text('synth 4 "acid"\n\nd1 $ s "bd_01*4"\n\nd2 $ n "0*4" # s "syn4"\n')
+    path.write_text('synth 2 "acid"\n\nd1 $ s "bd_01*4"\n\nd2 $ n "0*4" # s "syn2"\n')
     app = TrackerLiveApp(path, lambda: str(port) if port.exists() else None, tmp_path / "state")
     async with app.run_test() as pilot:
         async with by_itself(program, port, tmp_path / "before") as first:

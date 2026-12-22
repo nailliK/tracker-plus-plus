@@ -19,7 +19,6 @@ from rich.cells import cell_len
 
 from tracker_live import files
 from tracker_live.files import Conflict, NotOpened, NotSaved, Opened
-from tracker_live.link import REPLY_TIMEOUT
 from tracker_live.recovery import Claim, Keeper, Recovery
 from tracker_live.ui.cells import cut
 from tracker_live.ui.screens import ChoiceScreen, Over, PromptScreen
@@ -283,7 +282,7 @@ class Filing:
     # ---- leaving -------------------------------------------------------------------------------
 
     def leave(self) -> None:
-        """Leave, after the questions there are. Waits at most REPLY_TIMEOUT, the protocol's reply limit, for a save or the Tracker."""
+        """Leave, after the questions there are, once what has the turn is done."""
         if self._cannot_ask:
             self._app.leave_at_once(0)
         elif self._leaving is None or self._leaving.is_finished:
@@ -297,16 +296,10 @@ class Filing:
             raise
 
     async def _leave(self) -> None:
-        has_turn = False
-        with suppress(TimeoutError):
-            has_turn = await asyncio.wait_for(self._turn.acquire(), REPLY_TIMEOUT)
-        try:
+        async with self._turn:
             if await self._may_leave():
                 self._close()
                 self._app.exit()
-        finally:
-            if has_turn:
-                self._turn.release()
 
     async def _may_leave(self) -> bool:
         given_up: str | None = None  # the text that No was the answer for
@@ -318,12 +311,6 @@ class Filing:
                     given_up = text
                 elif answer != "y" or not await self._save():
                     return False
-            if self._app.music_plays():
-                answer = await self.ask(ChoiceScreen("Stop the music?", YES_NO_CANCEL))
-                if answer == "y" and not await self._app.stop_the_music(REPLY_TIMEOUT):
-                    return False
-                if answer not in ("y", "n"):
-                    return False
-            # While it waited for the disk or the Tracker, something may have been typed.
+            # While it waited for the disk, something may have been typed.
             if not self.unsaved or self._app.document_text == given_up:
                 return True

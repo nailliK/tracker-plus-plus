@@ -7,6 +7,8 @@ import signal
 import time
 from contextlib import asynccontextmanager
 
+from my_settings import SETTINGS
+
 from tracker_live.simproc import SimProcess
 from tracker_live.ui.app import TrackerLiveApp
 from tracker_live.ui.code_area import ERROR_STYLE, LIT_STYLE, CodeArea
@@ -27,6 +29,12 @@ async def until(check, seconds=LIMIT):
         assert time.monotonic() < end, "waited too long"
         await asyncio.sleep(0.005)
     return value
+
+
+def loaded(slot, patch):
+    """What the message line says of a patch loaded without a count of voices: the synth keeps those it has."""
+    voices = SETTINGS.synths[slot - 1][1]
+    return f"synth {slot}: {patch}, {voices} voice{'' if voices == 1 else 's'}"
 
 
 def header(app):
