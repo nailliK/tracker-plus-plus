@@ -85,7 +85,7 @@ def setup(title: str, source: int, monitor: int, trk_audio: bool | None, trk_rec
     return s
 
 
-SYNTH_NAMES = ["Synth 1 (WAVE)", "Synth 2 (PHASE)", "Synth 3 (Off)"]   # getSynthName: demo engines
+SYNTH_NAMES = ["Synth 1 (WAVE)", "Synth 2 (PHASE)"] + [f"Synth {i} (Off)" for i in range(3, 7)]  # getSynthName: demo engines, six parts
 SAMPLE_NAMES = ["kick.wav", "snare.wav", "hat closed.wav", "hat open.wav", "clap.wav", "bass C1.wav",
                 "pad Am.wav", "vox chop.wav", "perc 1.wav", "perc 2.wav", "fx riser.wav"]  # a project's
 MIDI_ROWS = [f"{48 + i + 3}. MIDI Channel {i + 1}" for i in range(16)]
@@ -122,7 +122,7 @@ def instruments_screen(title: str, trk_audio: bool) -> Screen:
                 [(f"{i + 1}. {SAMPLE_NAMES[i]}" if i < len(SAMPLE_NAMES) else f"{i + 1}. ", "demo")
                  for i in range(48)] +
                 [(n, "val") for n in MIDI_ROWS])
-        instrument_list(s, rows, len(rows), 3)                          # sample 1 picked
+        instrument_list(s, rows, len(rows), len(SYNTH_NAMES))           # sample 1 picked
         s.mark(603, 31, 194, 444)
     else:
         instrument_list(s, [(n, "val") for n in MIDI_ROWS], 16, 0)

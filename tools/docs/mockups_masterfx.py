@@ -7,7 +7,8 @@ The screens are CE's (core/interface/masterParams/gMasterParams.cpp: showMasterS
 showReverbScreen, showLimiterScreen and the framesPlaces), with Master FX's additions from the same
 file (showMasterfxLists, showMasterfxOwnKnobs, showMasterfxLimiterColumn, showMasterfxDucks). The lists are CE's cList
 (core/libs/NewDisplay/list.cpp) in activeListColors: rows of 27 px, a white outline on the choice,
-marked rows in red. The lists' rows are masterfx::refreshChoices' (Stock, the pack in its order, then
+marked rows in red. The Sidechain and Ducks (Tracks) lists show kListRowsShown rows (14, gMasterParams.cpp)
+and scroll, with cList's scroll bar; the Ducks list draws its cursor row in red as well. The lists' rows are masterfx::refreshChoices' (Stock, the pack in its order, then
 the card's files), the labels and knobs the plugins' own (masterfx-sdk/pack/pack.cpp, glue.cpp,
 compressor.cpp), and the values CE's defaults as its show functions print them, or the plugins'
 defaults as their format() prints them. An own knob's bar is masterfx::ownKnobPercent: its step
@@ -19,7 +20,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from svgscreen import COL, GREY_33, GREY_57, GREY_77, RED, WHITE, Screen
+from svgscreen import BLACK, COL, GREY_33, GREY_57, GREY_77, RED, WHITE, Screen
 
 OUT = Path(__file__).resolve().parents[2] / "docs" / "mods" / "img"
 
@@ -30,10 +31,12 @@ LIMITERS = ["Stock", "Glue", "Compressor"]
 
 # The Limiter page's Ducks list, and Glue's Tracks list (masterfx.cpp kDuckNames) and CE's Sidechain list (masterParams.h
 # limiterSidechainListTxt: the tracks' names are the project's, "Track 1" to "Track 8" in a new one)
-DUCKS = ["Master"] + [f"Track {n}" for n in range(1, 9)] + ["Synth 1", "Synth 2", "Synth 3"]
-SIDECHAIN = ["Disable"] + [f"Track {n}" for n in range(1, 9)] + ["Line in L", "Line in R",
-                                                                 "Synth 1", "Synth 2", "Synth 3"]
-SIDECHAIN_KINDS = ["lbl"] + ["demo"] * 8 + ["lbl"] * 5
+SYNTHS = [f"Synth {n}" for n in range(1, 7)]          # MT_SYNTH_PARTS
+DUCKS = ["Master"] + [f"Track {n}" for n in range(1, 9)] + SYNTHS
+SIDECHAIN = ["Disable"] + [f"Track {n}" for n in range(1, 9)] + ["Line in L", "Line in R"] + SYNTHS
+SIDECHAIN_KINDS = ["lbl"] + ["demo"] * 8 + ["lbl"] * (2 + len(SYNTHS))
+ROWS_SHOWN = 14                 # gMasterParams.cpp kListRowsShown: longer lists scroll
+ROW_H = 27
 
 LIST_Y, LIST_H = 29, 394        # the lists and bars of the Master pages
 FRAME_Y, FRAME_H = 31, 391      # framesPlaces
@@ -59,8 +62,43 @@ def cover(s: Screen, first: int, columns: int) -> None:
     s.cover(column_x(first), LIST_Y, COL * columns - 3, LIST_H)
 
 
-def clist(s: Screen, i: int, rows: list[str], at: int, kinds=None, marked=()) -> list[tuple]:
+def scrolling_list(s: Screen, i: int, rows: list[str], at: int, kinds, marked, cursor: str) -> list[tuple]:
+    """cList::update with more rows than ROWS_SHOWN: the rows from cList::setData's textListPos, the
+    outline on row `at` (barPos), w_bar = width - 13, and the scroll bar (colors[6] track, colors[2]
+    thumb) at width - 6, its thumb placed by the cursor"""
+    x, y, w, h = column_x(i), LIST_Y, COL - 3, LIST_H
+    n, lines = len(rows), ROWS_SHOWN
+    if at <= lines - 2:
+        first = 0
+    elif at >= n - 2:
+        first = n - lines
+    else:
+        first = at - (lines - 2)
+    s.cover(x, y, w, h)
+    top, w_bar = y + 4, w - 13
+    s.outline(x + 3, top + (at - first) * ROW_H, w_bar, ROW_H, WHITE, 1)
+    clip = f"clip{len(s.parts)}"
+    s.parts.append(f'<clipPath id="{clip}"><rect x="{x:g}" y="{top:g}" width="{w_bar:g}" '
+                   f'height="{ROW_H * lines:g}"/></clipPath>')
+    s.parts.append(f'<g clip-path="url(#{clip})">')
+    boxes = []
+    for r in range(first, first + lines):
+        color = RED if r in marked else cursor if r == at else WHITE
+        s.text(x + 13, top + (r - first) * ROW_H + ROW_H / 2, rows[r], 1, color,
+               kind=kinds[r] if kinds else "lbl")
+        boxes.append((x + 3, top + (r - first) * ROW_H, w_bar, ROW_H))
+    s.parts.append("</g>")
+    track = h - 14
+    thumb = max(2, track * lines // n)
+    s.rect(x + w - 6, top + 4, 3, (top + h - 10) - (top + 4), BLACK)
+    s.rect(x + w - 5, top + 6 + at * (track - thumb) // n, 2, thumb, GREY_57)
+    return boxes
+
+
+def clist(s: Screen, i: int, rows: list[str], at: int, kinds=None, marked=(), cursor: str = WHITE) -> list[tuple]:
     """A cList in column i: the outline on row `at`, marked rows red (its selectTab)"""
+    if len(rows) > ROWS_SHOWN:
+        return scrolling_list(s, i, rows, at, kinds, marked, cursor)
     colors = [RED if r in marked else WHITE for r in range(len(rows))]
     if kinds is None:
         return s.new_list(column_x(i), LIST_Y, COL - 3, LIST_H, rows, selected=at, lines=len(rows),
@@ -96,7 +134,7 @@ def mark_column(s: Screen, i: int, columns: int = 1, label_too: bool = True) -> 
 def master_page(title: str, choices=(0, 0, 0), texts=None, lists=None, place: int = 1) -> Screen:
     """showMasterScreen with the mod On: the Reverb, Delay and Limiter lists in columns 1 to 3"""
     s = Screen(title)
-    s.title_bar("Master 1/3")
+    s.title_bar("Master 1/4", title_kind="val")     # "Master 1/" MT_MIXER_PAGES
     s.bottom_bar()
     bar(s, 0, 81)                                           # MASTER_VOLUME_DEFAULT
     lists = lists or (REVERBS, DELAYS, LIMITERS)
@@ -154,10 +192,10 @@ def limiter_page(title: str, title_kind: str, words, column4, own=(), place: int
         label(s, 3, "Gain Reduce")
     else:
         rows, at, kinds, marked, word, text, text_kind = column3
-        clist(s, 3, rows, at, kinds, marked)
+        clist(s, 3, rows, at, kinds, marked, RED if rows is DUCKS else WHITE)
         label(s, 3, word, text, kind2=text_kind)
     rows, at, kinds, marked, word, text, text_kind = column4
-    clist(s, 4, rows, at, kinds, marked)
+    clist(s, 4, rows, at, kinds, marked, RED if rows is DUCKS else WHITE)
     label(s, 4, word, text, kind2=text_kind)
     for k, (name, v, text) in enumerate(own):
         bar(s, 5 + k, v)

@@ -6,7 +6,7 @@ Small workflow features for the Global Mixer and the Pattern screen. Designed an
 
 | Item | What it does | Starts |
 |---|---|---|
-| **Synth Mute** | The button under Synth 1–3 on the Global Mixer's third page mutes that synth; Shift + the button solos it. | On |
+| **Synth Mute** | The button under a synth on the Global Mixer's pages 3 and 4 mutes that synth; Shift + the button solos it. | On |
 | **Align mute keys** | Shift + a button under the screen mutes the tracks you can see, not always tracks 1–8. | Off |
 | **Track wrap** | Left on the first track goes to the last one; Right on the last track goes to the first. | Off |
 | **Navigate within track** | Left and Right go through a track's columns before moving on to the next track. | Off |
@@ -37,25 +37,33 @@ These switches belong to the unit, not to a project: they stay as you set them i
 
 ## Synth Mute
 
-On the **Global Mixer**'s third page (**Global Mixer 3/3**):
+On the **Global Mixer**'s third page (**Global Mixer 3/4**), Synths 1 to 4 are in columns 5–8:
 
-1. Press and release the button under a synth (columns 5–7) to mute it. Its label says **Unmute**,
-   and its level, fader and meter turn gray. Press it again to unmute.
-2. Hold **Shift**: the labels say **Solo**. Shift + a synth's button solos it: the other two are
-   muted. Shift + the same button again (now **Unsolo**) unmutes all three.
+1. Press and release the button under a synth to mute it. Its label says **Unmute**, and its level,
+   fader and meter turn gray. Press it again to unmute.
+2. Hold **Shift**: the labels say **Solo**. Shift + a synth's button solos it: the other five are
+   muted. Shift + the same button again (now **Unsolo**) unmutes all six.
 3. Turning the encoder while you hold a synth's button changes its gain as in CE, and doesn't mute it
    when you let go.
 
-![The Global Mixer's third page: the synths' headers DIRT, ACD 2 and ACD 3, ACD 2 muted (Unmute, its level, fader and meter gray), Mute under the other two](img/pnemqol-mixer.svg)
+![The Global Mixer's third page: the synths' headers DIRT, ACD 2, ACD 3 and FAT, ACD 2 muted (Unmute, its level, fader and meter gray), Mute under the other three](img/pnemqol-mixer.svg)
 
 *Synth 2 muted. Marked: the synths' headers, their Mute and Unmute labels, and the muted synth's
 grayed column.*
 
-![The Global Mixer's third page with Shift held: DIRT soloed (Unsolo), ACD 2 and ACD 3 muted by the solo (Solo, gray)](img/pnemqol-mixer-solo.svg)
+![The Global Mixer's third page with Shift held: DIRT soloed (Unsolo), ACD 2, ACD 3 and FAT muted by the solo (Solo, gray)](img/pnemqol-mixer-solo.svg)
 
-*Shift held, Synth 1 soloed. Marked: the same.*
+*Shift held, Synth 1 soloed. Marked: the same. Synths 5 and 6, on the fourth page, are muted too.*
 
-- The headers show each synth's model instead of Synth 1–3. Two synths with the same model get
+The same works on the fourth page (**Synth Mixer 4/4**) for Synths 5 and 6, under the first two
+buttons. The other six buttons there do nothing.
+
+![The Synth Mixer's fourth page: Synths 5 and 6 with their headers OXIDE and PERC, PERC muted (Unmute, its level, fader and meter gray), Mute under OXIDE; the other six columns covered](img/pnemqol-mixer4.svg)
+
+*Synth 6 muted. Marked: the two synths' headers, their Mute and Unmute labels, and the muted
+synth's grayed column.*
+
+- The headers show each synth's model instead of Synth 1–6. Two synths with the same model get
   their number after it (**ACD 2**, **ACD 3**). A synth with no model says **Off** and is gray.
 - A muted synth keeps playing silently, so it comes back at once, in time, when you unmute it. Its
   delay and reverb sends and its Synth FX are muted with it. The sound fades out and back in over

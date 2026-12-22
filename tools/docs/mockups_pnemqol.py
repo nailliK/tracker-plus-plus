@@ -7,8 +7,9 @@
   name and label 3 the group's own (refreshConfigMenu); the selected item's description is in columns
   7-8 (descriptionTextBox), as in mockups_legato.py.
 - The Global Mixer's third page (cMasterParams::showMixerDelayReverbScreen, gMasterParams.cpp): Delay,
-  Reverb, Dry Mix and Line In with a fader and two meters each (resizeBarControl's mixerDelayReverb), the
-  three synths with a fader and a meter, column 8 covered. Synth Mute's headers, labels and grays.
+  Reverb, Dry Mix and Line In with a fader and two meters each (resizeBarControl's mixerDelayReverb), then
+  Synths 1-4 with a fader and a meter each; and the fourth page (showMoreSynthsScreen) with Synths 5 and 6
+  and the other six columns covered. Synth Mute's headers, labels and grays.
 - The Pattern screen with Shift held (showMuteButtons): Align mute keys' buttons, in the 4-track view
   (tools/docs/patternscreen.py) and the 8-track view (tracker.cpp with displayMode 0b0011: eight tracks
   of 93 px, Note and Instr only, twoParamsOffsetFirst / twoParamsOffsetSecond).
@@ -76,43 +77,73 @@ def level(s: Screen, x, w, value: int, color: str) -> None:
     s.rect(bx + 1, by + fill_y, bw - 2, bh - fill_y, color)
 
 
-def mixer(title: str, shift: bool, muted: tuple[bool, bool, bool], solo: int = -1) -> Screen:
-    """Delay, Reverb, Dry Mix, Line In, then Synth 1-3 (DIRT, ACD, ACD in this project: two parts with
-    one model get their number). muted: Synth Mute's state; solo: the soloed part, for Shift's labels."""
+SYNTH_DB = "-9.00 dB"       # a synth's level in a new project, as the page prints it
+MIX_DB = "0.00 dB"
+
+
+def synth_column(s: Screen, i: int, head: str, muted: bool, meter: int, word: str) -> None:
+    """A synth's column: its fader and meter (gray while muted, the meter still moving), its header (the
+    model), the level over Mute / Unmute / Solo / Unsolo"""
+    x = COL * i + 2
+    level(s, x, COL // 2 - 3, 80, GREY_22 if muted else WHITE)
+    level(s, x + COL // 2, COL // 2 - 3, meter, GREY_22 if muted else GREEN)
+    # trackNameLabel: font 4, white on grey 08, at y 32, h 26
+    s.rect(COL * i + 2, 32, COL - 4, 26, GREY_08)
+    s.text(COL * i + COL / 2, 45, head, 4, WHITE, "middle", "val")
+    s.button(i, SYNTH_DB, word, 1, color=GREY_33 if muted else GREY_77, color2=GREY_57 if muted else WHITE,
+             kind="val")
+
+
+def mark_synth(s: Screen, i: int, muted: bool) -> None:
+    """Synth Mute's: the header, the label, and a muted synth's grays"""
+    s.mark(COL * i + 2, 32, COL - 4, 26, pad=1)
+    s.mark(COL * i + 4, 428, COL - 8, 48, pad=1)
+    if muted:
+        s.mark(COL * i + 2, 64, COL - 4, 359, pad=1)
+
+
+def mixer(title: str, shift: bool, muted: tuple[bool, ...], solo: int = -1) -> Screen:
+    """Global Mixer 3/4: Delay, Reverb, Dry Mix, Line In (muted in a new project), then Synths 1-4 (DIRT,
+    ACD, ACD, FAT in this project: two parts with one model get their number). muted: Synth Mute's state;
+    solo: the soloed part, for Shift's labels. The title is "Global Mixer 3/" MT_MIXER_PAGES."""
     s = Screen(title)
-    s.title_bar("Global Mixer 3/3")
-    heads = ["Delay", "Reverb", "Dry Mix", "Line In", "DIRT", "ACD 2", "ACD 3"]
-    head_kinds = ["lbl"] * 4 + ["val"] * 3
-    meters = [(30, 28), (52, 50), (64, 61), (0, 0), (58, None), (66, None), (44, None)]
+    s.title_bar("Global Mixer 3/4", title_kind="val")
     s.bottom_bar(255)
-    for i in range(7):
+    heads = ["Delay", "Reverb", "Dry Mix", "Line In"]
+    meters = [(30, 28), (52, 50), (64, 61), (0, 0)]
+    for i in range(4):
         x = COL * i + 2
-        grey = i >= 4 and muted[i - 4]
-        if i < 4:
-            level(s, x, 32, 80, WHITE)
-            level(s, x + 32, 32, meters[i][0], GREEN)
-            level(s, x + 64, 32, meters[i][1], GREEN)
-        else:
-            level(s, x, COL // 2 - 3, 80, GREY_22 if grey else WHITE)
-            level(s, x + COL // 2, COL // 2 - 3, 0 if grey else meters[i][0], GREEN)
-        # trackNameLabel: font 4, white on grey 08, at y 32, h 26
+        line_in = i == 3
+        level(s, x, 32, 86, GREY_22 if line_in else WHITE)
+        level(s, x + 32, 32, meters[i][0], GREEN)
+        level(s, x + 64, 32, meters[i][1], GREEN)
         s.rect(COL * i + 2, 32, COL - 4, 26, GREY_08)
-        s.text(COL * i + COL / 2, 45, heads[i], 4, WHITE, "middle", head_kinds[i])
-        # label: the level above, Mute / Solo under it
-        if shift:
-            word = ("Unsolo" if solo == i - 4 else "Solo") if i >= 4 else "Solo"
-        else:
-            word = ("Unmute" if grey else "Mute") if i >= 4 else "Mute"
-        s.button(i, "0.00 dB", word, 1, color=GREY_33 if grey else GREY_77, color2=GREY_57 if grey else WHITE,
+        s.text(COL * i + COL / 2, 45, heads[i], 4, WHITE, "middle", "lbl")
+        word = "Solo" if shift else ("Unmute" if line_in else "Mute")
+        s.button(i, MIX_DB, word, 1, color=GREY_33 if line_in else GREY_77, color2=GREY_57 if line_in else WHITE,
                  kind="val")
-    s.cover(COL * 7 + 2, 29, COL - 4, 394)
-    # Synth Mute's: the headers, the three labels and the grays
-    for i in range(4, 7):
-        s.mark(COL * i + 2, 32, COL - 4, 26, pad=1)
-        s.mark(COL * i + 4, 428, COL - 8, 48, pad=1)
-    for i in range(4, 7):
-        if muted[i - 4]:
-            s.mark(COL * i + 2, 64, COL - 4, 359, pad=1)
+    for k, (head, meter) in enumerate(zip(["DIRT", "ACD 2", "ACD 3", "FAT"], [58, 66, 44, 52])):
+        if shift:
+            word = "Unsolo" if solo == k else "Solo"
+        else:
+            word = "Unmute" if muted[k] else "Mute"
+        synth_column(s, 4 + k, head, muted[k], meter, word)
+    for k in range(4):
+        mark_synth(s, 4 + k, muted[k])
+    return s
+
+
+def mixer4(title: str, muted: tuple[bool, bool]) -> Screen:
+    """Synth Mixer 4/4 (showMoreSynthsScreen): Synths 5 and 6 (OXIDE, PERC in this project) in columns 0 and
+    1, the other six columns under blankSpaceCover[0] with no labels"""
+    s = Screen(title)
+    s.title_bar("Synth Mixer 4/4", title_kind="val")
+    s.bottom_bar(255)
+    for k, (head, meter) in enumerate([("OXIDE", 55), ("PERC", 48)]):
+        synth_column(s, k, head, muted[k], meter, "Unmute" if muted[k] else "Mute")
+    s.cover(COL * 2 + 2, 29, COL * 6 - 4, 394)
+    for k in range(2):
+        mark_synth(s, k, muted[k])
     return s
 
 
@@ -208,12 +239,15 @@ def main() -> None:
           config_group("PNEM QoL: Project Settings", 0, "PNEM QoL", ["Transpose"], ["In scale"], 0,
                        TRANSPOSE_DESC),
           "Config, Project Settings, PNEM QoL: Transpose on In scale, with its description")
-    write("pnemqol-mixer.svg", mixer("PNEM QoL: Synth Mute", False, (False, True, False)),
-          "The Global Mixer's third page: the synths' headers DIRT, ACD 2 and ACD 3, ACD 2 muted (Unmute, "
-          "its level, fader and meter gray), Mute under the other two")
-    write("pnemqol-mixer-solo.svg", mixer("PNEM QoL: Synth Solo", True, (False, True, True), solo=0),
-          "The Global Mixer's third page with Shift held: DIRT soloed (Unsolo), ACD 2 and ACD 3 muted by the "
+    write("pnemqol-mixer.svg", mixer("PNEM QoL: Synth Mute", False, (False, True, False, False)),
+          "The Global Mixer's third page: the synths' headers DIRT, ACD 2, ACD 3 and FAT, ACD 2 muted (Unmute, its "
+          "level, fader and meter gray), Mute under the other three")
+    write("pnemqol-mixer-solo.svg", mixer("PNEM QoL: Synth Solo", True, (False, True, True, True), solo=0),
+          "The Global Mixer's third page with Shift held: DIRT soloed (Unsolo), ACD 2, ACD 3 and FAT muted by the "
           "solo (Solo, gray)")
+    write("pnemqol-mixer4.svg", mixer4("PNEM QoL: Synth Mute, page 4", (False, True)),
+          "The Synth Mixer's fourth page: Synths 5 and 6 with their headers OXIDE and PERC, PERC muted (Unmute, its "
+          "level, fader and meter gray), Mute under OXIDE; the other six columns covered")
     write("pnemqol-pattern4.svg", pattern4(),
           "The Pattern screen in the 4-track view on Track 7 to Midi 10, Shift held: the buttons mute Track 3 "
           "to Midi 10, the last button the last track on screen; Midi 10 muted")

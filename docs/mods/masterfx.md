@@ -84,7 +84,7 @@ whole master. It follows the key you pick in CE's **Sidechain** list, for exampl
 1. On the Limiter page, pick the key in the **Sidechain** list, the column after **Threshold**. Its
    button works as on CE's Limiter page: the first press selects the list, the next ones step it.
 2. Press the button under **Ducks**, the next column, to select the **Ducks** list: what the key
-   turns down. It lists **Master**, **Track 1** to **Track 8** and **Synth 1** to **Synth 3**.
+   turns down. It lists **Master**, **Track 1** to **Track 8** and **Synth 1** to **Synth 6**.
 3. Move the cursor with the jog wheel or Up and Down, and press the button under **Ducks** to mark
    or unmark the item under it. Marked items are red.
 4. Under the column is what is ducked: **Master**, the one track, or the number of tracks.
@@ -134,7 +134,7 @@ A track's sends to the reverb and delay aren't compressed. Picking another Limit
 list back to **Master**.
 
 On chosen tracks, Glue works where the tracks are mixed, before the mix's **Saturation** (on the
-**Master 1/3** page). So the project's Saturation shapes the compressed tracks the same way it
+**Master 1/4** page). So the project's Saturation shapes the compressed tracks the same way it
 shapes the rest of the mix.
 
 ## The default plugins
@@ -274,7 +274,7 @@ louder side, so the stereo picture stays put, and it pays little attention to th
 | Attack | How fast it turns down when the level rises. | 0.10 ms to 100 ms, 20 steps a tenfold | 10.0 ms |
 | Release | How fast it comes back up when the level falls. | 50 ms to 2.00 s, 6 steps a doubling | 200 ms |
 | Threshold | The level it starts turning down at; the change starts gently, 3 dB below it. | -40.0 dB to 0.0 dB, in 0.5 dB steps | -12.0 dB |
-| Tracks | Master: the whole mix. Marked tracks: only those, together. | Master, Track 1 to Track 8, Synth 1 to Synth 3 | Master |
+| Tracks | Master: the whole mix. Marked tracks: only those, together. | Master, Track 1 to Track 8, Synth 1 to Synth 6 | Master |
 | Ratio | How strongly it turns down past Threshold: 1.0:1 does nothing, 10.0:1 is strong. | 1.0:1 to 10.0:1, in 0.1 steps | 4.0:1 |
 | Makeup | Lifts the result. On the master nothing limits it after that: past full scale the sound clips. On chosen tracks the result goes through the mix's Saturation, as the tracks do. | +0.0 dB to +12.0 dB, in 0.5 dB steps | +0.0 dB |
 
@@ -296,8 +296,8 @@ put, and it pays little attention to the lowest bass.
 | Attack (CE's LimiterAtt) | How fast it turns down when the level rises. | 0.001 s to 1.000 s | 0.100 s |
 | Release (CE's LimiterRls) | How fast it comes back up when the level falls. | 0.001 s to 1.000 s | 0.001 s |
 | Threshold (CE's LimiterThr) | The level it starts turning down at; the change starts gently, 3 dB below it. | up to 0.00 dB | −6.00 dB |
-| Sidechain (CE's) | Disable: it follows the mix. Anything else: it follows that (the key), and the key keeps its own level. | Disable, the eight tracks, Line in L, Line in R, Synth 1 to Synth 3 | Disable |
-| Ducks | Master: it turns the whole mix down. Marked tracks: the key turns only those down (see [Duck chosen tracks](#duck-chosen-tracks)). | Master, Track 1 to Track 8, Synth 1 to Synth 3 | Master |
+| Sidechain (CE's) | Disable: it follows the mix. Anything else: it follows that (the key), and the key keeps its own level. | Disable, the eight tracks, Line in L, Line in R, Synth 1 to Synth 6 | Disable |
+| Ducks | Master: it turns the whole mix down. Marked tracks: the key turns only those down (see [Duck chosen tracks](#duck-chosen-tracks)). | Master, Track 1 to Track 8, Synth 1 to Synth 6 | Master |
 | Ratio | How strongly it turns down past Threshold: 1.0:1 does nothing, 20.0:1 is nearly a limiter. | 1.0:1 to 20.0:1, in 0.5 steps | 4.0:1 |
 | Makeup | Lifts the result. Nothing limits it after that: past full scale the sound clips. | +0.0 dB to +12.0 dB, in 0.5 dB steps | +0.0 dB |
 

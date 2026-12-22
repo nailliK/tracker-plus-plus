@@ -69,23 +69,23 @@
 <rect x="602" y="29" width="200" height="450" fill="#0A0A0A"/>
 <rect x="601" y="0" width="200" height="26" fill="#FFFFFF"/>
 <text class="lbl" x="601" y="13" font-size="17" font-weight="700" fill="#000000" text-anchor="start" dominant-baseline="central" xml:space="preserve">  Instruments</text>
-<rect x="603" y="115" width="187" height="27" fill="none" stroke="#FFFFFF" stroke-width="1.5"/>
+<rect x="603" y="196" width="187" height="27" fill="none" stroke="#FFFFFF" stroke-width="1.5"/>
 <text class="val" x="613" y="47.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Synth 1 (WAVE)</text>
 <text class="val" x="613" y="74.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Synth 2 (PHASE)</text>
 <text class="val" x="613" y="101.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Synth 3 (Off)</text>
-<text class="demo" x="613" y="128.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">1. kick.wav</text>
-<text class="demo" x="613" y="155.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">2. snare.wav</text>
-<text class="demo" x="613" y="182.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">3. hat closed.wav</text>
-<text class="demo" x="613" y="209.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">4. hat open.wav</text>
-<text class="demo" x="613" y="236.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">5. clap.wav</text>
-<text class="demo" x="613" y="263.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">6. bass C1.wav</text>
-<text class="demo" x="613" y="290.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">7. pad Am.wav</text>
-<text class="demo" x="613" y="317.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">8. vox chop.wav</text>
-<text class="demo" x="613" y="344.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">9. perc 1.wav</text>
-<text class="demo" x="613" y="371.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">10. perc 2.wav</text>
-<text class="demo" x="613" y="398.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">11. fx riser.wav</text>
+<text class="val" x="613" y="128.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Synth 4 (Off)</text>
+<text class="val" x="613" y="155.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Synth 5 (Off)</text>
+<text class="val" x="613" y="182.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Synth 6 (Off)</text>
+<text class="demo" x="613" y="209.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">1. kick.wav</text>
+<text class="demo" x="613" y="236.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">2. snare.wav</text>
+<text class="demo" x="613" y="263.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">3. hat closed.wav</text>
+<text class="demo" x="613" y="290.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">4. hat open.wav</text>
+<text class="demo" x="613" y="317.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">5. clap.wav</text>
+<text class="demo" x="613" y="344.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">6. bass C1.wav</text>
+<text class="demo" x="613" y="371.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">7. pad Am.wav</text>
+<text class="demo" x="613" y="398.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">8. vox chop.wav</text>
 <rect x="794" y="34" width="3" height="376" fill="#000000"/>
-<rect x="795" y="53" width="2" height="78" fill="#575757"/>
+<rect x="795" y="65" width="2" height="75" fill="#575757"/>
 <rect x="101" y="425" width="198" height="54" rx="3" fill="none" stroke="#2F9BFF" stroke-width="2.5" stroke-dasharray="7 4"/>
 <rect x="601" y="29" width="198" height="448" rx="3" fill="none" stroke="#2F9BFF" stroke-width="2.5" stroke-dasharray="7 4"/>
 </svg>

@@ -36,10 +36,9 @@
 <text class="val" x="250" y="461" font-size="17" font-weight="300" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central" xml:space="preserve">-6.00 dB</text>
 <rect x="302" y="29" width="97" height="394" fill="#0A0A0A"/>
 <rect x="302" y="413" width="97" height="12" fill="url(#shadow)"/>
-<rect x="305" y="33" width="91" height="27" fill="none" stroke="#FFFFFF" stroke-width="1"/>
-<clipPath id="clip36"><rect x="315" y="33" width="74" height="378"/></clipPath>
+<rect x="305" y="33" width="84" height="27" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+<clipPath id="clip36"><rect x="302" y="33" width="84" height="378"/></clipPath>
 <g clip-path="url(#clip36)">
-</g>
 <text class="lbl" x="315" y="46.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Disable</text>
 <text class="demo" x="315" y="73.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Track 1</text>
 <text class="demo" x="315" y="100.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Track 2</text>
@@ -54,14 +53,17 @@
 <text class="lbl" x="315" y="343.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Synth 1</text>
 <text class="lbl" x="315" y="370.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Synth 2</text>
 <text class="lbl" x="315" y="397.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Synth 3</text>
+</g>
+<rect x="393" y="37" width="3" height="380" fill="#000000"/>
+<rect x="394" y="39" width="2" height="312" fill="#575757"/>
 <text class="lbl" x="350" y="441" font-size="14" font-weight="400" fill="#777777" text-anchor="middle" dominant-baseline="central" xml:space="preserve">Sidechain</text>
 <text class="lbl" x="350" y="461" font-size="17" font-weight="300" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central" xml:space="preserve">Disable</text>
 <rect x="402" y="29" width="97" height="394" fill="#0A0A0A"/>
 <rect x="402" y="413" width="97" height="12" fill="url(#shadow)"/>
-<rect x="405" y="33" width="91" height="27" fill="none" stroke="#FFFFFF" stroke-width="1"/>
-<clipPath id="clip58"><rect x="415" y="33" width="74" height="324"/></clipPath>
-<g clip-path="url(#clip58)">
-<text class="lbl" x="415" y="46.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Master</text>
+<rect x="405" y="33" width="84" height="27" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+<clipPath id="clip60"><rect x="402" y="33" width="84" height="378"/></clipPath>
+<g clip-path="url(#clip60)">
+<text class="lbl" x="415" y="46.5" font-size="14" font-weight="300" fill="#CD1818" text-anchor="start" dominant-baseline="central" xml:space="preserve">Master</text>
 <text class="lbl" x="415" y="73.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Track 1</text>
 <text class="lbl" x="415" y="100.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Track 2</text>
 <text class="lbl" x="415" y="127.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Track 3</text>
@@ -73,7 +75,11 @@
 <text class="lbl" x="415" y="289.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Synth 1</text>
 <text class="lbl" x="415" y="316.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Synth 2</text>
 <text class="lbl" x="415" y="343.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Synth 3</text>
+<text class="lbl" x="415" y="370.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Synth 4</text>
+<text class="lbl" x="415" y="397.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Synth 5</text>
 </g>
+<rect x="493" y="37" width="3" height="380" fill="#000000"/>
+<rect x="494" y="39" width="2" height="354" fill="#575757"/>
 <text class="lbl" x="450" y="441" font-size="14" font-weight="400" fill="#777777" text-anchor="middle" dominant-baseline="central" xml:space="preserve">Ducks</text>
 <text class="val" x="450" y="461" font-size="17" font-weight="300" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central" xml:space="preserve">Master</text>
 <rect x="502" y="29" width="97" height="394" fill="#0A0A0A"/>
