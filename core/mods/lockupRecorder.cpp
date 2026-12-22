@@ -11,6 +11,7 @@
 #include "Platform.h"
 #include "Profiler.h"
 #include "TrackerImpl.h"
+#include "modsTime.h"
 #include "arpfill.h"
 #include "fileManager.h"
 #include "masterfx.h"
@@ -374,7 +375,7 @@ void describeRecord()
 }
 
 // The mods that are On, by the names Config shows, e.g. "Master FX, Synths", or "none". Templates and
-// PNEM QoL are device-wide, so their Config -> Mods switch counts rather than the project's (mods.cpp,
+// PNEM QoL are device-wide, so their Config -> Mods switch counts rather than the project's (modsSwitches.cpp,
 // templatesOn; pnemqol.cpp, on).
 void modsOnText(char* out, size_t size)
 {
@@ -842,7 +843,7 @@ void arm()
 
 void update()
 {
-    const uint32_t nowMs = TrackerImpl::getInstance()->getPlatform()->getTimer()->millis();
+    const uint32_t nowMs = mods::nowMs();
     watchAudio(nowMs);
 
     if (!armed)

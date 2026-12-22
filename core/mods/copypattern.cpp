@@ -11,8 +11,7 @@
 #include <cr_section_macros.h>
 #include "modsSdram.h"
 
-#include "Platform.h"
-#include "Tracker.h"
+#include "modsTime.h"
 #include "core/interfacePopups.h"
 #include "fileManager.h"
 #include "fileManagerDefs.h"
@@ -208,7 +207,7 @@ class CeSide : public Ce
 
     bool playing() override { return sequencer.isPlay(); }
 
-    uint32_t nowMs() override { return Tracker::getInstance()->getPlatform()->getTimer()->millis(); }
+    uint32_t nowMs() override { return mods::nowMs(); }
 
     bool usedInRam(uint8_t pattern) override
     {

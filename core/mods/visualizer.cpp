@@ -13,8 +13,7 @@
 #include <cr_section_macros.h>
 #include "modsSdram.h"
 
-#include "Platform.h"
-#include "Tracker.h"
+#include "modsTime.h"
 #include "fileManager.h"
 #include "mtPadsBacklight.h"
 #include "mtSequencer.h"
@@ -259,11 +258,6 @@ struct State
 
 MT_SDRAM(State) state;
 
-uint32_t nowMs()
-{
-    return Tracker::getInstance()->getPlatform()->getTimer()->millis();
-}
-
 void markDirty(uint8_t pad)
 {
     const uint8_t slot = static_cast<uint8_t>(pad + pad / kPadCols * 4);
@@ -500,7 +494,7 @@ extern "C"
         {
             return 0;
         }
-        const uint32_t now = nowMs();
+        const uint32_t now = mods::nowMs();
         if (now - state.lastCheckMs >= kCheckMs)
         {
             state.lastCheckMs = now;

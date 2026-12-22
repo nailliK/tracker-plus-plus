@@ -4276,13 +4276,6 @@ bool Sequencer::copyBufferToBufferPattern(uint8_t* srcBuff)
     return true;
 }
 
-#if MT_HAS_ACIDFILL // MT: the pattern a save writes, without Acid Fill's preview (fileManagerPattern.cpp, fileManagerSong.cpp)
-Sequencer::strPattern* Sequencer::getPatternToSaveToFile()
-{
-    return static_cast<strPattern*>(const_cast<void*>(mods::acidfill::patternToSave(currentPattern)));
-}
-#endif
-
 bool Sequencer::copyCurrentPatternToBuff(uint8_t* destBuff)
 {
 #if MT_HAS_ARPFILL // MT: an autosave with Arp Fill open saves the pattern without its preview

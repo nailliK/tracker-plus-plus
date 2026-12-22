@@ -37,10 +37,10 @@
 #include "mtStructs.h"
 #include "patternEditor/patternEditor.h"
 #include "scales.h"
-#include "Tracker.h"
 
 #include <cr_section_macros.h>
 #include "modsSdram.h"
+#include "modsTime.h"
 #include <cstdio>
 #include <cstring>
 
@@ -113,11 +113,6 @@ MT_SDRAM(Pattern) copy;
 MT_SDRAM(Tables) tables;
 MT_SDRAM(acidfill::Step) line[kMaxSteps];
 MT_SDRAM(uint8_t) carryOut[kMaxCarry];
-
-uint32_t nowMs()
-{
-    return Tracker::getInstance()->getPlatform()->getTimer()->millis();
-}
 
 // ---- the region and the writing ----------------------------------------------------------------------
 

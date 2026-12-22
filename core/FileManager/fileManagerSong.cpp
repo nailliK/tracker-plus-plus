@@ -1,3 +1,4 @@
+#include "acidfill.h" // MT:
 #include "arpfill.h" // MT:
 #include "colorsong.h" // MT:
 #include "songloop.h" // MT:
@@ -230,7 +231,12 @@ void cFileManager::updateActualPatternBitmask()
 {
     assert(mtProject.values.actualPattern > 0);
 
-#if MT_HAS_ARPFILL // MT: the pattern without Arp Fill's preview
+#if MT_HAS_ACIDFILL // MT: the pattern without Arp Fill's and Acid Fill's previews
+    if (updatePatternBitmask(mtProject.values.actualPattern,
+                             static_cast<Sequencer::strPattern*>(
+                               mods::acidfill::patternToSave(
+                                 mods::arpfill::patternToSave(sequencer.getPatternToSaveToFile())))))
+#elif MT_HAS_ARPFILL // MT: the pattern without Arp Fill's preview
     if (updatePatternBitmask(mtProject.values.actualPattern,
                              static_cast<Sequencer::strPattern*>(
                                mods::arpfill::patternToSave(sequencer.getPatternToSaveToFile()))))
