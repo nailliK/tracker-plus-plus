@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import os
 import shutil
 import tempfile
@@ -19,9 +18,6 @@ PROGRAM = ROOT / "build" / "tracker-sim"
 
 START_TIMEOUT = 10.0  # seconds
 STOP_TIMEOUT = 2.0
-RESTART_INTERVAL = 1.0  # at most one start in this time, if it keeps dying
-
-_log = logging.getLogger(__name__)
 
 
 class SimError(Exception):
@@ -29,7 +25,8 @@ class SimError(Exception):
 
 
 class SimProcess:
-    """`async with SimProcess(*args) as sim` runs tracker-sim and restarts it if it dies.
+    """`async with SimProcess(*args) as sim` runs tracker-sim. One that dies is not started again: as with a
+    Tracker that is unplugged, the editor goes on searching.
 
     `sim.port` can be used from entering on and stays the same: a link in a private folder. A simulator
     that is killed can't remove it, and macOS soon gives the name it points to to another terminal. So
@@ -63,12 +60,9 @@ class SimProcess:
         except BaseException:
             await self._clean_up()
             raise
-        self._keep_running_task = self._spawn(self._keep_running())
         return self
 
     async def __aexit__(self, *exc: object) -> None:
-        self._keep_running_task.cancel()
-        await asyncio.wait([self._keep_running_task])
         await self._clean_up()
 
     async def _clean_up(self) -> None:
@@ -106,24 +100,6 @@ class SimProcess:
         # Nobody needs the rest, such as notes, but a full pipe would stop the simulator.
         self._spawn(_drain(process.stdout))
         self._spawn(_drain(process.stderr))
-
-    async def _keep_running(self) -> None:
-        loop = asyncio.get_running_loop()
-        started = loop.time()
-        while True:
-            if self._process:
-                await self._process.wait()
-                await self._stop_process()
-            await asyncio.sleep(started + RESTART_INTERVAL - loop.time())
-            started = loop.time()
-            try:
-                await self._start()
-            except SimError as e:
-                _log.error("can't restart the simulator: %s", e)
-                await self._stop_process()
-            except Exception:
-                _log.exception("can't restart the simulator")
-                await self._stop_process()
 
     async def _stop_process(self) -> None:
         """End the process, if it hasn't ended yet, and remove its link."""

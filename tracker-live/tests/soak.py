@@ -159,7 +159,8 @@ class Ledger:
             self.loading.append(now)
         elif message.name == "warn":
             self.counts[f"warning: {f['code']}"] += 1
-            if f["code"] in ("name", "nopatch") and "slot" in f:
+            silences = f["code"] in ("name", "nopatch") or "can't play samples" in f.get("msg", "")  # on tracks 9-16
+            if silences and "slot" in f:
                 self.warned.setdefault(int(f["slot"]), deque(maxlen=20)).append((now, f["code"]))
 
 
@@ -507,6 +508,7 @@ class Soak:
         await until(lambda: self.app.link._connection is None)
         self.ledger.restarted()
         await self.some_actions()
+        await self.sim._start()  # plugged in again
 
     async def some_actions(self):
         """With a Tracker that is in trouble. Nothing may be lost, and nothing may get stuck."""

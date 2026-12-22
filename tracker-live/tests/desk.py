@@ -2,6 +2,8 @@
 """The running app as the tests use it, with the real simulator."""
 
 import asyncio
+import os
+import signal
 import time
 from contextlib import asynccontextmanager
 
@@ -39,6 +41,15 @@ class Desk:
         self.app, self.pilot, self.sim, self._notes_file = app, pilot, sim, notes_file
         self.area = app.screen_stack[0].query_one(CodeArea)  # a question can be over it
         self.press = pilot.press
+
+    async def kill(self):
+        """The simulator dies, as a Tracker that is unplugged; `start` brings another on the same port."""
+        process = self.sim._process
+        os.kill(process.pid, signal.SIGKILL)
+        await process.wait()
+
+    async def start(self):
+        await self.sim._start()
 
     def write(self, text, cursor=None):
         """Replace the text, as a paste would; the cursor goes to the end or to `cursor`."""
@@ -110,7 +121,7 @@ class Desk:
         return said
 
     def control(self, line):
-        """What the user does on a Tracker+ (--tracker-plus)."""
+        """What the user does on the Tracker+."""
         self.sim._process.stdin.write(f"{line}\n".encode())
 
     async def says(self, text):
@@ -191,10 +202,11 @@ class Desk:
 async def at_the_simulator(
     tmp_path, *args, path=None, text=None, cursor=None, size=(80, 24), connected=True, quick=False
 ):
-    """`quick`: a cycle takes 0.25 s at first, not 1.74 s, for a test that only waits for the next one."""
-    args = (*args, "--cps", "4") if quick else args
+    """`quick`: a cycle takes 0.3 s at first (800 bpm), not 2 s, for a test that only waits for the next one."""
     notes = tmp_path / "notes"
     async with SimProcess("--notes", str(notes), *args) as sim:
+        if quick:
+            sim._process.stdin.write(b"bpm 800\n")
         app = TrackerLiveApp(path, lambda: sim.port, tmp_path / "state")
         async with app.run_test(size=size) as pilot:
             d = Desk(app, pilot, sim, notes)

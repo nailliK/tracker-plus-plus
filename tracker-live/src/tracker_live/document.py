@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Literal
 
+from tracker_live.protocol import number
+
 # C isspace() in the "C" locale.
 _SPACE = " \t\n\v\f\r"
 _WORD = re.compile(r"[A-Za-z0-9_]+")
@@ -50,12 +52,6 @@ def starts_statement(line: str) -> bool:
     return line.startswith(("jumpMod", "jumpIn", "setcps", "hush", "synth"))
 
 
-def _number(digits: str) -> int | None:
-    """None if it is too large for the engine's `int`, and so for a slot. Any number of leading zeros is fine."""
-    digits = digits.lstrip("0") or "0"
-    return int(digits) if len(digits) <= 9 else None
-
-
 def _classify(body: str) -> tuple[str, int | None]:
     # After a key press all blocks but one are the same. Every version of a long one would fill the memory.
     return _classify_short(body) if len(body) <= 200 else _classify_any(body)
@@ -73,9 +69,9 @@ def _classify_any(body: str) -> tuple[str, int | None]:
         return "synth", None
     if word in ("jumpMod", "jumpIn"):
         s = _SLOT.match(rest)
-        return "pattern", _number(s.group(1)) if s else None
+        return "pattern", number(s.group(1)) if s else None
     if re.fullmatch(r"d[0-9]+", word):
-        return "pattern", _number(word[1:])
+        return "pattern", number(word[1:])
     return "other", None
 
 
@@ -142,13 +138,13 @@ _SYNTH = re.compile(_SYNTH_SLOT + r'\s+"([^"\r\n]+)"(?:\s+([0-9]+))?\s*', re.ASC
 def synth_slot(body: str) -> int | None:
     """The slot that a synth line is about, also if there is a mistake further on."""
     m = re.match(_SYNTH_SLOT, body, re.ASCII)
-    return _number(m[1]) if m else None
+    return number(m[1]) if m else None
 
 
 def parse_synth(body: str) -> SynthLine:
     m = _SYNTH.fullmatch(body)
     if m:
-        slot, voices = _number(m[1]), _number(m[3]) if m[3] else None
+        slot, voices = number(m[1]), number(m[3]) if m[3] else None
         if slot and (voices or not m[3]):
             return SynthLine(slot, m[2], voices)
     raise ValueError('expected: synth 4 "name" or synth 4 "name" 3 (slot, quoted name, optional voices)')

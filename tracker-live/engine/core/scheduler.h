@@ -31,10 +31,8 @@ constexpr int kMaxPendingOffs = 16;      // synth notes per slot (chords)
 static_assert(kMaxChordNotes <= kMaxPendingOffs, "the largest chord has room");
 constexpr int kMaxSampleOffs = 4;        // samples per slot, apart from those: at least its players
 
-// Note: a sample; Synth: a synth note. Any slot can hold both. Control:
-// ignored, plays nothing and cuts nothing (a mapper's commit() makes them to
-// take a note out; upstream: MIDI messages without a note).
-enum class EntryKind : uint8_t { Note = 0, Control = 1, Synth = 2 };
+// Note: a sample; Synth: a synth note. Any slot can hold both.
+enum class EntryKind : uint8_t { Note, Synth };
 
 constexpr int32_t kTicksPerCycle = 9216;  // the Tracker's sequencer: 576 a step, 16 steps a bar
 struct Transport {
@@ -78,9 +76,10 @@ public:
     // begin() before each query attempt's map() calls, with the version (as
     // passed to evaluate()) of the pattern queried, also when that is the one
     // the slot went back to; commit() with the sorted entries just before they
-    // are queued (may rewrite them).
+    // are queued (may rewrite them, or take some out by moving the rest up).
+    // Returns how many of them are queued.
     virtual void begin(int slot, uint8_t version) { (void)slot, (void)version; }
-    virtual void commit(int slot, Entry* e, int n) { (void)slot, (void)e, (void)n; }
+    virtual int commit(int slot, Entry* e, int n) { return (void)slot, (void)e, n; }
     // Follow mode, from update(): Stop, or a jump of the song, emptied the
     // rings; every pattern starts again at tick `at`.
     virtual void restarted(int64_t at) { (void)at; }

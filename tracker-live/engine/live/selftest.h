@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Patterns the firmware evaluates at start-up, on the 32 KB stack it gives the engine. If either
-// fails or overflows, Live mode stays off. docs/firmware-notes.md ("Memory") says why [1] is there.
+// fails or overflows, Live mode stays off.
 #pragma once
 
 namespace tl {

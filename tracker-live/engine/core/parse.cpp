@@ -759,6 +759,7 @@ struct ExprParser {
                     int n = t.len < 31 ? t.len : 31;
                     memcpy(name, s + t.pos, n);
                     name[n] = 0;
+                    if (!err.failed) err.unknownName = true;  // set() keeps the first error
                     err.set(base + t.pos, "unknown or unsupported function '%s'", name);
                     return 0;
                 }
@@ -986,6 +987,7 @@ struct ExprParser {
                 int n = cur.len < 15 ? cur.len : 15;
                 memcpy(name, s + cur.pos, n);
                 name[n] = 0;
+                if (!err.failed) err.unknownName = true;
                 err.set(base + cur.pos, "unknown or unsupported operator '%s'", name);
                 break;
             }

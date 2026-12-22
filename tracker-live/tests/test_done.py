@@ -28,7 +28,7 @@ simproc.SimProcess.__init__ = lambda self, *args: start(self, *args, "--notes", 
 sys.exit(cli.main(sys.argv[1:]))
 """
 
-NOTE = re.compile(r"(\d+) d(\d+) (?:sample|synth) \d+ (\S+) note=(-?\d+) ")
+NOTE = re.compile(r"(\d+) d(\d+) (?:sample \d+|synth \d+ track=\d+) (\S+) note=(-?\d+) ")
 
 
 def logged(file, slot):
@@ -109,7 +109,7 @@ async def test_3_a_mistyped_chord_never_silences(desk, tmp_path):
 async def test_4_names_complete_and_a_synth_loads(desk):
     async with desk(text="") as d:
         await d.press(*'synth 4 "warm', "tab", *'"', "ctrl+e")
-        await d.says("synth 4: warm_strings, 4 voices")
+        await d.says("synth 4: warm_strings, 1 voice")
         await d.press("enter", "enter", *'d1 $ s "cl', "tab", *'"', "ctrl+e")
         await d.goes_on(1)
         await d.press("enter", "enter", *'d2 $ n "0*4" # s "warm', "tab", *'"', "ctrl+e")
@@ -120,7 +120,7 @@ async def test_4_names_complete_and_a_synth_loads(desk):
             'synth 4 "warm_strings"', 'd1 $ s "clap"', 'd2 $ n "0*4" # s "warm_strings"', 'd3 $ n "0*4" # s "syn4"',
         ]
         log = d._notes_file.read_text()
-        assert " sample " in log and len(re.findall(r" d[23] synth 4 warm_strings ", log)) >= 6
+        assert " sample " in log and len(re.findall(r" d[23] synth 4 track=[23] warm_strings ", log)) >= 6
 
 
 # 5. Steps light up within 100 ms of the note log. From the line in the log to the bytes for the terminal.

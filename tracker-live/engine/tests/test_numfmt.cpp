@@ -13,7 +13,7 @@
 #include "numfmt.h"
 #include "parse.h"
 #include "render.h"
-#include "runtime.h"
+#include "fakes.h"
 #include "selftest.h"
 
 namespace {
@@ -82,25 +82,6 @@ bool truncatesLikeSnprintf(float v, int d, int cap) {
 
 tl::Runtime gRuntime;  // about 1 MB: not on a stack
 
-struct Host : tl::LiveHost, tl::VoiceSink, tl::RuntimeEvents {
-    tl::SynthState st{};
-    int instrumentCount() const override { return 3; }
-    tc::InstrumentInfo instrument(int) const override { return tc::InstrumentInfo{true, tc::InstrKind::OneShot, 0, "bd.wav"}; }
-    uint8_t volumeStep(int, float) const override { return 50; }
-    int synthSlots() const override { return 1; }
-    int patchCount() const override { return 0; }
-    bool patch(int, const char*&, const char*&, int&) const override { return false; }
-    const tl::SynthState& synth(int) const override { return st; }
-    void startLoad(int, int, int) override {}
-    void start(const tl::NoteStart&) override {}
-    void stop(bool, int, uint32_t) override {}
-    void dropped(int, char) override {}
-    void slotChanged(int, const tl::SlotStatus&) override {}
-    void synthChanged(int, bool, const char*) override {}
-    void warn(const char*, int, const char*, int) override {}
-    void lit(int, uint32_t, tc::SrcRange, uint32_t, uint32_t) override {}
-};
-
 struct Job {
     const char* text;
     bool ok = false;
@@ -109,8 +90,14 @@ struct Job {
 
 void* runJob(void* p) {
     Job& j = *(Job*)p;
-    static Host host;
-    gRuntime.init(&host, &host, &host, 4);
+    static fake::FakeHost host;
+    static fake::Recorder rec;
+    static fake::Sequencer seq;
+    host.instruments = {fake::sample("bd.wav"), fake::sample("bd.wav"), fake::sample("bd.wav")};
+    host.synths.assign(1, tl::SynthState{});
+    rec = fake::Recorder();
+    seq = fake::Sequencer();
+    gRuntime.init(&host, &rec, &rec, 4, fake::hooks());
     const tl::EvalResult r = gRuntime.eval(j.text, (int)strlen(j.text));  // parse, check, trial
     if (!r.ok) {
         printf("eval of %s: %s %s\n", j.text, r.code ? r.code : "-", r.msg);
@@ -120,7 +107,7 @@ void* runJob(void* p) {
     const int blocks = (int)(cycles * 2.0f / gRuntime.cps() * 44100.0f / tc::kBlockSamples) + 2000;
     for (int i = 0; i < blocks; i++) {
         gRuntime.update();
-        gRuntime.tick();
+        seq.tick(gRuntime);
     }
     j.blocks = blocks;
     j.ok = true;

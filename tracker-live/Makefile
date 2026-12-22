@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # tracker-live: engine tests and tools. Output goes to build/.
 #   make test-engine   build and run the engine tests (from inside engine/)
-#   make test          run the Python tests, in four processes; ARGS=... gives pytest more options
+#   make test          run the Python tests, one process per core; ARGS=... gives pytest more options
 #   make blocks        build build/blocks FILE (prints "start end" bytes per block)
 #   make token         build build/token FILE (prints patchToken for each line)
-#   make sim           build build/tracker-sim, the simulated Tracker (also: make tracker-sim)
+#   make sim           build build/tracker-sim, the simulated Tracker+ (also: make tracker-sim)
 #
 # To add a tool: copy the `blocks` phony target and the $(BUILD)/blocks link rule for its main
-# file, add the target to .PHONY and the main file's .d to the -include line at the end.
+# file, and add the target to .PHONY.
 
 CXX      ?= c++
 BUILD    := build
@@ -26,20 +26,18 @@ CORE_OBJ := $(CORE_SRC:%.cpp=$(BUILD)/%.o)
 # Our own code (not vendored): every engine/live/*.cpp is built into the tests.
 LIVE_SRC := $(wildcard engine/live/*.cpp)
 LIVE_OBJ := $(LIVE_SRC:%.cpp=$(BUILD)/%.o)
-TEST_SRC := engine/tests/test_core.cpp engine/tests/test_scheduler.cpp engine/tests/test_mapping.cpp \
-            engine/tests/test_live.cpp engine/tests/test_voices.cpp engine/tests/test_runtime.cpp \
-            engine/tests/test_server.cpp engine/tests/test_numfmt.cpp engine/tests/test_profile.cpp engine/tests/test_follow.cpp
+TEST_SRC := $(filter-out %_main.cpp,$(wildcard engine/tests/*.cpp))
 TEST_OBJ := $(TEST_SRC:%.cpp=$(BUILD)/%.o)
 
 SIM_SRC  := $(wildcard sim/*.cpp)
 SIM_OBJ  := $(SIM_SRC:%.cpp=$(BUILD)/%.o)
 
 .PHONY: all test test-engine blocks token sim tracker-sim clean
-all: test-engine
+all: test-engine sim
 
-# Light on the processor, as the tests mostly wait. Those that measure time run one after the other (loadgroup).
+# One process per core. The tests that measure time run one after the other (loadgroup).
 test:
-	uv run pytest -n 4 --dist loadgroup $(ARGS)
+	uv run pytest -n auto --dist loadgroup $(ARGS)
 
 # Tests open golden/... relatively, so they run from inside engine/.
 test-engine: $(BUILD)/engine_tests
@@ -78,4 +76,4 @@ $(BUILD)/%.o: %.cpp
 clean:
 	rm -rf $(BUILD)
 
--include $(CORE_OBJ:.o=.d) $(LIVE_OBJ:.o=.d) $(TEST_OBJ:.o=.d) $(SIM_OBJ:.o=.d) $(BUILD)/engine/tests/blocks_main.d $(BUILD)/engine/tests/token_main.d
+-include $(shell find $(BUILD) -name '*.d' 2>/dev/null)

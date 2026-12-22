@@ -4,7 +4,6 @@
 import asyncio
 import fcntl
 import os
-import re
 import select
 import signal
 import subprocess
@@ -25,7 +24,7 @@ from tracker_live.simproc import SimError, SimProcess
 # Tasks nobody awaited, files left open and exceptions in threads fail the test.
 pytestmark = pytest.mark.filterwarnings("error")
 
-HELLO = 'ok proto=2 device="fake" firmware="1" patterns=16 tracks=8 synths=8 voices=8 body=100 voicetotal=0 live=on'
+HELLO = 'ok proto=3 device="fake" patterns=16 tracks=8 synths=6 voices=8 body=100 voicetotal=16 live=on'
 
 
 async def until(check, seconds=5.0):
@@ -178,9 +177,9 @@ async def test_connects(host, start_sim, sim_port):
     start_sim()
     h = await host(sim_port)
     assert h.names == ["connected"]
-    assert h.states[0][1]["synths"] == "8" and h.states[0][1]["device"] == "tracker-sim"
+    assert h.states[0][1]["synths"] == "6" and h.states[0][1]["device"] == "tracker-sim"
     reply = await h.request("list", "synths")
-    assert reply.ok and [i["slot"] for i in reply.items] == ["1", "2", "3"]
+    assert reply.ok and [i["slot"] for i in reply.items] == ["1", "2", "3", "4", "5", "6"]
     reply = await h.request("eval", body=b"d1 $ fats")
     assert not reply.ok and reply.fields["code"] == "check"
 
@@ -188,12 +187,12 @@ async def test_connects(host, start_sim, sim_port):
 async def test_many_requests_at_once(host, start_sim, sim_port):
     start_sim()
     h = await host(sim_port)
-    evals = [h.request("eval", body=f'd{slot} $ s "bd_01"'.encode()) for slot in range(1, 17)]
+    evals = [h.request("eval", body=f'd{slot} $ s "bd_01"'.encode()) for slot in range(1, 9)]
     lists = [h.request("list", what) for what in ("instruments", "synths", "patches", "functions")]
     replies = await asyncio.gather(*evals, *lists)
-    assert [r.fields["slot"] for r in replies[:16]] == [str(slot) for slot in range(1, 17)]
-    instruments, synths, patches, functions = (r.items for r in replies[16:])
-    assert (len(instruments), len(synths), len(patches)) == (12, 3, 10)
+    assert [r.fields["slot"] for r in replies[:8]] == [str(slot) for slot in range(1, 9)]
+    instruments, synths, patches, functions = (r.items for r in replies[8:])
+    assert (len(instruments), len(synths), len(patches)) == (12, 6, 10)
     assert "fast" in [f["name"] for f in functions]
 
 
@@ -214,7 +213,7 @@ async def test_late_reply(host, start_sim, sim_port):
         await h.request("list", "instruments")
     assert 1.95 < time.monotonic() - before < 2.5
     reply = await h.request("list", "synths", timeout=5)  # the instruments arrive during this
-    assert time.monotonic() - before > 3 and len(reply.items) == 3
+    assert time.monotonic() - before > 3 and len(reply.items) == 6
 
 
 @pytest.mark.xdist_group("time")
@@ -237,11 +236,11 @@ async def test_killed_and_restarted(host, start_sim, sim_port):
     assert h.names == ["connected", "searching", "connected"] and h.states[1][1] == {}
 
 
-async def test_other_version(host, start_sim, sim_port):
-    start_sim("--proto", "3")
-    h = await host(sim_port, connected=False)
+async def test_other_version(host, device):
+    d = device(hello='err code=version proto=4 msg="protocol 4 only"')
+    h = await host(d.path, connected=False)
     await until(lambda: h.states)
-    assert h.names == ["version_mismatch"] and h.states[0][1]["proto"] == "3"
+    assert h.names == ["version_mismatch"] and h.states[0][1]["proto"] == "4"
     with pytest.raises(LinkDown):
         await h.request("status")
 
@@ -263,7 +262,7 @@ def test_find_tracker(monkeypatch):
         port("/dev/cu.Bluetooth-Incoming-Port"),
         port("/dev/cu.usbmodem1", 0x2341, 0x0043),
         port("/dev/cu.usbmodem2", 0x16D0, 0x0001),
-        port("/dev/tty.usbmodem5", 0x16D0, 0x1118),
+        port("/dev/tty.usbmodem5", 0x16D0, 0x1119),
     ]
 
     def no_opening(*args, **kwargs):
@@ -272,8 +271,8 @@ def test_find_tracker(monkeypatch):
     monkeypatch.setattr(link_module.list_ports, "comports", lambda: ports)
     monkeypatch.setattr(serial, "Serial", no_opening)
     assert find_tracker() is None
-    ports.append(port("/dev/cu.usbmodem9", 0x16D0, 0x1118))
-    assert find_tracker() == "/dev/cu.usbmodem9"
+    ports.append(port("/dev/cu.usbmodem9", 0x16D0, 0x1118))  # a Tracker Mini
+    assert find_tracker() is None
     ports.append(port("/dev/cu.usbmodem5", 0x16D0, 0x1119))
     assert find_tracker() == "/dev/cu.usbmodem5"
     ports.reverse()
@@ -284,7 +283,7 @@ def test_find_tracker(monkeypatch):
 
 
 @pytest.mark.xdist_group("time")
-@pytest.mark.parametrize("code", ["timeout", "toolong", "range"])
+@pytest.mark.parametrize("code", ["timeout", "toolong"])
 async def test_silence_after_bad_input(host, device, code):
     """Nothing is sent for 250 ms after the reply, whatever the device sends in that time."""
     replied = []
@@ -313,6 +312,15 @@ async def test_silence_after_bad_input(host, device, code):
         await h.request("hush")
         took.append(time.monotonic() - before)
     assert min(took) < 0.25  # only once per error
+
+
+async def test_no_silence_after_other_errors(host, device):
+    d = device(lambda id, words, body: [f'@{id} err code=range msg="x"' if words[0] == "eval" else f"@{id} ok"])
+    h = await host(d.path)
+    assert (await h.request("eval", body=b"x")).fields["code"] == "range"
+    before = time.monotonic()
+    assert (await h.request("hush")).ok
+    assert time.monotonic() - before < 0.2
 
 
 @pytest.mark.parametrize("how", ["stop and start", "port lost"])
@@ -634,23 +642,10 @@ async def test_unplugged(host, device, how):
     assert (await h.request("status")).ok
 
 
-@pytest.mark.parametrize("bad", ["patterns=400000000", "patterns=²", "synths=257", "body=zz", "body=0", "voicetotal=257", "live=1"])
-async def test_impossible_limits_are_like_a_wrong_version(host, device, bad):
-    name = bad.partition("=")[0]
-    d = device(hello=re.sub(rf"{name}=\w+", bad, HELLO))
-    h = await host(d.path, connected=False)
-    await until(lambda: h.states)
-    assert h.states == [("bad_limits", {"problem": bad})]
-    with pytest.raises(LinkDown):
-        await h.request("status")
-    await asyncio.sleep(1.2)
-    assert d.commands() == ["hello"]
-    new = device(name="new")
-    d.unplug()
-    Path(d.path).unlink()
-    Path(d.path).symlink_to(os.readlink(new.path))
-    await h.connected()
-    assert h.names == ["bad_limits", "searching", "connected"]
+async def test_the_numbers_of_hello_are_taken_as_they_come(host, device):
+    d = device(hello=HELLO.replace("synths=6", "synths=300").replace("live=on", "live=1"))
+    h = await host(d.path)
+    assert h.states[0][1]["synths"] == "300" and (await h.request("status")).ok
 
 
 async def test_right_version_after_wrong_one(host, device):
@@ -751,40 +746,31 @@ async def test_a_port_that_stays_after_bye_is_opened_again(host, device, monkeyp
 async def test_sim_process(built, host, tmp_path):
     built("tracker-sim")
     project = tmp_path / "my.project"
-    project.write_text("synthslots 3\n")
+    project.write_text("tracks 3\n")
     async with SimProcess("--project", str(project), "--notes", "-") as sim:
-        port = sim.port
-        folder = Path(port).parent
+        folder = Path(sim.port).parent
         assert folder.stat().st_mode & 0o777 == 0o700
         h = await host(lambda: sim.port)
-        assert h.states[0][1]["synths"] == "3"
-        for _ in range(2):
-            old = sim._process
-            os.kill(old.pid, signal.SIGKILL)
-            await until(lambda: h.names[-1] == "searching")
-            await h.connected(3)
-            assert sim.port == port and sim._process.pid != old.pid
+        assert h.states[0][1]["tracks"] == "3"
         process = sim._process
     assert process.returncode == 0  # a clean end
     assert not folder.exists()
     await until(lambda: h.names[-1] == "searching")
 
 
-@pytest.mark.faults("is missing")
-async def test_dead_sim_leaves_no_link(built, host, monkeypatch, tmp_path):
+async def test_dead_sim_leaves_no_link(built, host):
     """macOS gives the name of its port to the next terminal window, which is none of our business."""
     built("tracker-sim")
     terminals = []
     async with SimProcess() as sim:
         h = await host(lambda: sim.port)
         target = os.readlink(sim.port)
-        monkeypatch.setattr(simproc, "PROGRAM", tmp_path / "missing")
         os.kill(sim._process.pid, signal.SIGKILL)
         await until(lambda: h.names[-1] == "searching")
         try:
             while len(terminals) < 60 and not (terminals and os.ttyname(terminals[-1][1]) == target):
                 terminals.append(os.openpty())
-            await asyncio.sleep(2.5)  # a few attempts by both
+            await asyncio.sleep(2.5)  # a few attempts by the link: the simulator isn't started again
             assert not select.select([master for master, _ in terminals], [], [], 0)[0]
             assert not os.path.lexists(sim.port) and h.names == ["connected", "searching"]
         finally:
@@ -805,30 +791,12 @@ async def test_port_of_a_sim_that_just_died(built):
         assert not os.path.lexists(sim.port)
 
 
-@pytest.mark.faults("bad luck", "worse luck")
-async def test_restart_that_fails(built, monkeypatch, caplog):
-    built("tracker-sim")
-    async with SimProcess() as sim:
-        start, old = sim._start, sim._process
-        failures = [simproc.SimError("bad luck"), RuntimeError("worse luck")]
-
-        async def bad_start():
-            if failures:
-                raise failures.pop(0)
-            await start()
-
-        monkeypatch.setattr(sim, "_start", bad_start)
-        os.kill(old.pid, signal.SIGKILL)
-        await until(lambda: sim._process not in (None, old) and os.path.lexists(sim.port), 15)
-    assert "bad luck" in caplog.text and "worse luck" in caplog.text
-
-
 async def test_sim_process_notes_on_stdout(built, host):
     """Nobody wants the notes, but they must not fill the pipe."""
     built("tracker-sim")
     async with SimProcess("--notes", "-") as sim:
         h = await host(lambda: sim.port)
-        await h.request("eval", body=b"setcps 50")
+        await h.request("eval", body=b"setcps 3")
         for slot in range(1, 9):
             await h.request("eval", body=f'd{slot} $ s "bd_01*16"'.encode())
         await asyncio.sleep(1)

@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "fakes.h"
 #include "server.h"
 
 using namespace tc;
@@ -27,82 +28,44 @@ int *gPassP, *gFailP;
         }                                               \
     } while (0)
 
-struct Host : tl::LiveHost {
-    struct Patch {
-        std::string engine, name;
-        int max;
-    };
-    std::vector<InstrumentInfo> instruments;
-    std::vector<Patch> patches;
-    std::vector<tl::SynthState> synths;
-    int loadSlot = -1, loadPatch = -1, loadVoices = 0;
-    bool live = true, external = false;
-
-    void reset() {
-        instruments = {{true, InstrKind::OneShot, 0, "BD 01.wav"},
-                       {true, InstrKind::Slice, 8, "amen.wav"},
-                       {false, InstrKind::OneShot, 0, ""},
-                       {true, InstrKind::Wavetable, 0, "say \"\\\xc3\xa9.wav"}};
-        patches = {{"FAT", "Glass Pad", 8}, {"VAP", "Glass Pad", 2}, {"ACD", "Acid", 6}};
-        synths.assign(5, tl::SynthState{});
-        put(0, 0, 4);
-        loadSlot = -1;
-        live = true, external = false;
-    }
-    void put(int slot, int p, int voices) {
-        tl::SynthState& s = synths[(size_t)slot];
-        s.loaded = true;
-        snprintf(s.engine, sizeof s.engine, "%s", patches[(size_t)p].engine.c_str());
-        snprintf(s.patch, sizeof s.patch, "%s", patches[(size_t)p].name.c_str());
-        patchToken(s.patch, s.name, sizeof s.name);
-        s.voices = voices;
-    }
-    int instrumentCount() const override { return (int)instruments.size(); }
-    InstrumentInfo instrument(int i) const override { return instruments[(size_t)i]; }
-    uint8_t volumeStep(int, float) const override { return 50; }
-    int synthSlots() const override { return (int)synths.size(); }
-    int patchCount() const override { return (int)patches.size(); }
-    bool patch(int i, const char*& engine, const char*& name, int& maxVoices) const override {
-        if (i < 0 || i >= patchCount()) return false;
-        engine = patches[(size_t)i].engine.c_str(), name = patches[(size_t)i].name.c_str(), maxVoices = patches[(size_t)i].max;
-        return true;
-    }
-    const tl::SynthState& synth(int slot) const override { return synths.at((size_t)slot); }
-    void startLoad(int slot, int p, int voices) override { loadSlot = slot, loadPatch = p, loadVoices = voices; }
-    bool liveOn() const override { return live; }
-    bool externalClock() const override { return external; }
-} gHost;
-
-struct Sink : tl::VoiceSink {
-    int notes = 0;
-    void start(const tl::NoteStart& n) override { notes += n.slot == 0; }
-    void stop(bool, int, uint32_t) override {}
-    void dropped(int, char) override {}
-} gSink;
-
+fake::FakeHost gHost;
+fake::Sequencer gSeq;
+fake::Recorder gSink;  // the notes; the events go to the server
 tl::Runtime gR;
 tl::Server gS;
 uint32_t gNow = 0;    // the caller's clock: on, with the runtime's
 uint32_t gAhead = 0;  // milliseconds it has gone on while nothing ran
 
-void start(const tl::DeviceInfo& info = tl::DeviceInfo{"Test \"Tracker\"", "0.1", 6}) {
-    gSink = Sink();
-    gR.init(&gHost, &gSink, &gS, info.tracks);
+// Four instruments, one of them empty; three patches; five synth slots, the first with a pad.
+void resetHost() {
+    gHost.reset();
+    gHost.instruments = {fake::sample("BD 01.wav"),
+                         {true, InstrKind::Slice, 8, "amen.wav"},
+                         {false, InstrKind::OneShot, 0, ""},
+                         {true, InstrKind::Wavetable, 0, "say \"\\\xc3\xa9.wav"}};
+    gHost.patches = {{"FAT", "Glass Pad", 8}, {"VAP", "Glass Pad", 2}, {"ACD", "Acid", 6}};
+    gHost.synths.assign(5, tl::SynthState{});
+    gHost.put(0, 0, 4);
+}
+// The sequencer plays from tick 0 at the project's tempo.
+void start(const tl::DeviceInfo& info = tl::DeviceInfo{"Test \"Tracker\"", 6, 0}) {
+    gHost.bpm = 120;  // setcps changes it
+    gSink = fake::Recorder();
+    gSeq = fake::Sequencer();
+    gR.init(&gHost, &gSink, &gS, info.tracks, fake::hooks());
     gS.init(&gR, &gHost, info);
     gAhead = gNow = 0;
+    gSeq.tick(gR);  // playing: what is evaluated now starts with the next cycle
 }
-// Like the firmware: the project's tracks and synths, in time with its sequencer.
-void startPlus() {
-    gHost.reset();
-    gSink = Sink();
-    gR.init(&gHost, &gSink, &gS, 16, tl::kTrackerPlusProfile);
-    gS.init(&gR, &gHost, tl::DeviceInfo{"Polyend Tracker+", "1.2.0b", 16, 32});
-    gR.tick(Transport{false, 0, 120});
-    gAhead = gNow = 0;
+int notesOfSlot0() {
+    int n = 0;
+    for (const fake::Played& p : gSink.notes) n += p.slot == 0;
+    return n;
 }
 
 void pass() {
-    gR.tick();
+    gSeq.bpm = gHost.bpm;
+    gSeq.tick(gR);
     gNow = gR.nowMs() + gAhead;
     gS.poll(gNow);
     gR.update();
@@ -200,22 +163,31 @@ bool wellFormed(const std::string& line) {
 
 void testHello() {
     start();
-    expectReply("1 hello 2\n",
-                "@1 ok proto=2 device=\"Test \\\"Tracker\\\"\" firmware=\"0.1\" patterns=16 tracks=6 synths=5 voices=8 body=4096"
+    expectReply("1 hello 3\n",
+                "@1 ok proto=3 device=\"Test \\\"Tracker\\\"\" patterns=16 tracks=6 synths=5 voices=8 body=4096"
                 " voicetotal=0 live=on\n");
-    const std::string other = ask("2 hello 1\n");
-    SEXPECT(other == "@2 err code=version proto=2 msg=\"protocol 2 only\"\n", "[%s]", other.c_str());
+    const std::string other = ask("2 hello 2\n");
+    SEXPECT(other == "@2 err code=version proto=3 msg=\"protocol 3 only\"\n", "[%s]", other.c_str());
     expectError("3 hello x\n", "3", "range");
-    start(tl::DeviceInfo{"d", "f", 3, 0, 1});
-    SEXPECT(has(ask("1 hello 2\n"), "@1 err code=version proto=1 msg="), "another version");
+    gHost.perSynth = 6;
+    start(tl::DeviceInfo{"Polyend Tracker+", 16, 32});
+    expectReply("1 hello 3\n",
+                "@1 ok proto=3 device=\"Polyend Tracker+\" patterns=16 tracks=16 synths=5 voices=6 body=4096"
+                " voicetotal=32 live=on\n");
+    expectReply("2 list patches\n",
+                "@2 item engine=\"FAT\" patch=\"Glass Pad\" name=\"glass_pad\" voices=6\n"
+                "@2 item engine=\"VAP\" patch=\"Glass Pad\" name=\"glass_pad\" voices=2\n"
+                "@2 item engine=\"ACD\" patch=\"Acid\" name=\"acid\" voices=6\n"
+                "@2 ok\n");
+    resetHost();
 }
 
 void testLists() {
     start();
     expectReply("4 list instruments\n",
-                "@4 item i=0 kind=oneshot slices=0 name=\"bd_01\"\n"
-                "@4 item i=1 kind=slice slices=8 name=\"amen\"\n"
-                "@4 item i=3 kind=wavetable slices=0 name=\"say_____\"\n"
+                "@4 item name=\"bd_01\"\n"
+                "@4 item name=\"amen\"\n"
+                "@4 item name=\"say_____\"\n"
                 "@4 ok\n");
     expectReply("5 list synths\n", "@5 item slot=1 engine=\"FAT\" patch=\"Glass Pad\" name=\"glass_pad\" voices=4\n@5 ok\n");
     expectReply("6 list patches\n",
@@ -227,7 +199,7 @@ void testLists() {
     const std::vector<std::string> lines = linesOf(f);
     SEXPECT(lines.size() > 100 && lines.back() == "@7 ok" && count(f, "@7 item ") == (int)lines.size() - 1, "%zu functions", lines.size());
     SEXPECT(has(f, "@7 item name=\"fast\" kind=fn sig=\"Pat Time -> Pat a -> Pat a\"\n"), "a function");
-    SEXPECT(has(f, "@7 item name=\"gain\" kind=ctl sig=\"") && has(f, "@7 item name=\"macro1\" kind=ctl "), "controls");
+    SEXPECT(has(f, "@7 item name=\"gain\" kind=ctl sig=\"") && has(f, "@7 item name=\"cutoff\" kind=ctl "), "controls");
     SEXPECT(has(f, "@7 item name=\"#\" kind=op sig=\""), "an operator");
     SEXPECT(!has(f, "\"midichan\"") && !has(f, "\"orbit\""), "nothing eval refuses");
     for (const std::string& l : lines) SEXPECT(wellFormed(l), "[%s]", l.c_str());
@@ -235,7 +207,7 @@ void testLists() {
     gHost.instruments.clear();
     start();
     expectReply("8 list instruments\n", "@8 ok\n");
-    gHost.reset();
+    resetHost();
 }
 
 void testEval() {
@@ -266,12 +238,11 @@ void testSlots() {
     expectReply("21 mute 4 on\n", "@21 ok\n");
     expectReply("22 mute 4 off\n", "@22 ok\n@! slot slot=4 state=playing hash=" + ha + " next=00000000 muted=0\n");
     expectReply("23 mute 9 on\n", "@23 ok\n@! slot slot=9 state=stopped hash=00000000 next=00000000 muted=1\n");
-    gS.setLoad(12);
     got = ask("40 status\n");
     const std::string now = std::to_string(gR.nowMs());
     SEXPECT(got == "@40 item slot=1 state=playing hash=" + hb + " next=00000000 muted=0\n@40 item slot=4 state=playing hash=" + ha +
                        " next=00000000 muted=0\n@40 item slot=9 state=stopped hash=00000000 next=00000000 muted=1\n"
-                       "@40 ok cps=0.575 load=12 now=" + now + " play=1 cycle=1.26611\n",
+                       "@40 ok cps=0.5 now=" + now + " play=1\n",
             "[%s]", got.c_str());
     expectReply("24 unmute\n", "@24 ok\n@! slot slot=9 state=stopped hash=00000000 next=00000000 muted=0\n");
     expectReply("25 silence 4\n", "@25 ok\n");  // from the next cycle on
@@ -292,7 +263,7 @@ void testFailedSlot() {
     const std::string place = " errhash=" + hashOf(t) + " pos=" + std::to_string(at) + ":" + std::to_string(at + 6) + "\n";
     for (const char* clear : {"3 silence 1\n", "3 hush\n"}) {
         start();
-        ask("1 hello 1\n");
+        ask("1 hello 3\n");
         SEXPECT(has(ask(body("1 eval", t)), "@1 ok slot=1"), "accepted");
         for (int i = 0; i < 14000 && !gR.status(0).err[0]; i += 100) run(100);
         run(500);
@@ -310,7 +281,8 @@ void testFailedSlot() {
 void testSynth() {
     start();
     expectReply(body("30 synth 4 0", "acid"), "@30 ok\n");
-    SEXPECT(gHost.loadSlot == 3 && gHost.loadPatch == 2 && gHost.loadVoices == 4, "the load it started");
+    SEXPECT(gHost.loads.size() == 1 && gHost.loads[0].slot == 3 && gHost.loads[0].patch == 2 && gHost.loads[0].voices == 4,
+            "the load it started");
     expectError(body("31 synth 4 0", "acid"), "31", "busy");
     gHost.put(3, 2, 4);
     gR.loadDone(3, true, nullptr);
@@ -329,7 +301,7 @@ void testSynth() {
     expectError(body("39 synth 4 0", "glass_pad"), "39", "check");
     expectError("40 synth 4 0 0\n", "40", "check");
     expectReply("41 hush\n", "@41 ok\n");  // none of them upset the input
-    gHost.reset();
+    resetHost();
 }
 
 void testBadRequests() {
@@ -363,7 +335,7 @@ void testPieces() {
         got += drain();
     }
     SEXPECT(got == "@1 ok slot=1 hash=58ea5612\n@2 ok\n@3 ok\n", "byte by byte: [%s]", got.c_str());
-    gHost.reset();
+    resetHost();
     start();
     feed(body("1 eval", "d1 $ s \"a\"") + "2 unmute\r\n" + body("3 synth 2 0", "acid") + "4 unmu");
     got = drain();
@@ -404,7 +376,7 @@ void testQuiet() {
     };
     for (auto& c : cases) {
         start();
-        expectError("1 eval x\n", "1", "range");  // at 0 ms
+        expectError("1 eval x\n", "1", "toolong");  // at 0 ms
         for (uint32_t t = 0; t < c.lastPoll; t += 3) gS.poll(t);
         gS.poll(c.lastPoll);
         gNow = c.bytes;
@@ -419,7 +391,7 @@ void testQuiet() {
 }
 
 void testRecovery() {
-    gHost.reset();
+    resetHost();
     start();
     expectError("1 eval 99999\nd1 $ s \"a\"\n2 unmute\n", "1", "toolong");
     expectSilentUntilQuiet("too long a body");
@@ -430,7 +402,7 @@ void testRecovery() {
     expectError("1 synth 4 0 4097\n", "1", "toolong");
     expectSilentUntilQuiet("a long patch name");
     for (const char* t : {"1 eval x\n2 unmute\n", "1 eval -5\n", "1 eval 1.5\n", "1 synth 4 0 x\n"}) {
-        expectError(t, "1", "range");
+        expectError(t, "1", "toolong");
         expectSilentUntilQuiet(t);
     }
 
@@ -469,7 +441,7 @@ void testRecovery() {
     pass();
     SEXPECT(has(drain(), "@1 ok slot=1"), "the rest came in time");
     // nor is it quiet
-    expectError("1 eval x\n", "1", "range");
+    expectError("1 eval x\n", "1", "toolong");
     gAhead += 5000, gNow += 5000;
     expectReply("2 unmute\n", "");
     run(260);
@@ -479,7 +451,7 @@ void testRecovery() {
 // ---- output ---------------------------------------------------------------------------------
 
 void testText() {
-    gHost.reset();
+    resetHost();
     gHost.patches = {{"A\"B", "back\\slash \xc3\xa9\n\x01\x7f", 4}};
     start();
     expectReply("1 list patches\n",
@@ -492,8 +464,8 @@ void testText() {
         for (int shift = 0; shift < 4; shift++) {
             const std::string t = std::string((size_t)shift, 'a') + longText;
             gHost.patches = {{t, t, 4}};
-            start(tl::DeviceInfo{t.c_str(), t.c_str(), 8});
-            for (const char* request : {"1 hello 2\n", "1 list patches\n"}) {
+            start(tl::DeviceInfo{t.c_str(), 8, 0});
+            for (const char* request : {"1 hello 3\n", "1 list patches\n"}) {
                 const std::vector<std::string> lines = linesOf(ask(request));
                 for (const std::string& l : lines) SEXPECT(wellFormed(l), "%zu bytes [%s]", l.size(), l.c_str());
                 SEXPECT(has(lines[0], request[2] == 'h' ? " body=4096 voicetotal=0 live=on" : " voices=4"), "the fields after it are there");
@@ -509,11 +481,11 @@ void testText() {
     start();
     gS.warn("name", -1, "cut \xe2\x82");  // the runtime's buffer ended there
     SEXPECT(drain() == "@! warn code=name msg=\"cut \"\n", "half a character at the end goes");
-    gHost.reset();
+    resetHost();
 }
 
 void testEvents() {
-    gHost.reset();
+    resetHost();
     start();
     tl::SlotStatus s{tl::SlotStatus::Playing, 0x9c1f02aa, 0, false, "chord not found", 0x58ea5612, SrcRange{3, 9}};
     gS.slotChanged(3, s);
@@ -543,9 +515,9 @@ void testLit() {
     SEXPECT(got == want, "[%s] want [%s]", got.c_str(), want.c_str());
 
     // a pattern's own steps, about as they sound
-    ask(body("2 eval", "d1 $ s \"bd_01*8\""));
+    ask(body("2 eval", "d1 $ s \"bd_01*8\""));  // from 2000 ms on
     int lines = 0, late = 0;
-    for (const uint32_t from = gNow; gNow - from < 4000;) {
+    for (const uint32_t from = gNow; gNow - from < 4500;) {
         pass();
         for (const std::string& l : linesOf(drain())) {
             if (l.rfind("@! lit ", 0)) continue;
@@ -587,13 +559,13 @@ void testLitAgain() {
 
 // Nobody reads for a while.
 void testBlocked() {
-    gHost.reset();
+    resetHost();
     start();
     ask("1 lit on\n");
     ask(body("2 eval", "d1 $ s \"bd_01*16\""));
     run(2000);
     drain();
-    const int notes = gSink.notes;
+    const int notes = notesOfSlot0();
     // as many requests as it takes: the rest stays with the caller
     std::string in, want;
     for (int i = 100; i < 900; i++) in += std::to_string(i) + (i % 50 ? " mute 3 on\n" : " list patches\n");
@@ -604,7 +576,7 @@ void testBlocked() {
         gS.lit(steps % 16, (uint32_t)steps, SrcRange{4000, 4096}, gR.nowMs(), 100);
         if (steps % 5 == 0) pass();
     }
-    SEXPECT(taken < in.size() && gSink.notes > notes, "%zu of %zu bytes taken", taken, in.size());
+    SEXPECT(taken < in.size() && notesOfSlot0() > notes, "%zu of %zu bytes taken", taken, in.size());
     std::string got;
     int lits = 0;
     const uint32_t from = gNow;
@@ -630,7 +602,7 @@ void testBlocked() {
 }
 
 void testMissedEvents() {
-    gHost.reset();
+    resetHost();
     start();
     ask(body("1 eval", "d2 $ s \"bd_01\""));
     run(2000);
@@ -660,7 +632,7 @@ void testMissedEvents() {
             "synth events aren't lost");
     SEXPECT(drain() == "", "each only once");
     expectReply("2 mute 5 off\n", "@2 ok\n@! slot slot=5 state=stopped hash=00000000 next=00000000 muted=0\n");
-    gHost.reset();
+    resetHost();
 }
 
 // ---- hosts that come and go --------------------------------------------------------------------
@@ -692,54 +664,61 @@ void testNewHost() {
     ask("1 lit on\n");
     gR.mute(0, true);
     gR.update();
-    feed("3 unmute\n1 hello 2\n");
+    feed("3 unmute\n1 hello 3\n");
     const std::string got = drain();
-    SEXPECT(linesOf(got).size() == 2 && got.rfind("@3 ok\n@1 ok proto=2 ", 0) == 0, "old events go, replies don't: [%s]", got.c_str());
+    SEXPECT(linesOf(got).size() == 2 && got.rfind("@3 ok\n@1 ok proto=3 ", 0) == 0, "old events go, replies don't: [%s]", got.c_str());
     run(1000);
     SEXPECT(!has(drain(), "@! lit"), "lit is off");
     gS.warn("name", 0, "one");
     gS.warn("name", 0, "two");
     SEXPECT(gS.send(some, 10) == 10, "half an event");
-    feed("2 hello 2\n");
+    feed("2 hello 3\n");
     const std::vector<std::string> lines = linesOf(std::string((const char*)some, 10) + drain());
     SEXPECT(lines.size() == 2 && lines[0] == "@! warn code=name slot=1 msg=\"one\"" && lines[1].rfind("@2 ok ", 0) == 0,
             "a line it has begun is finished: [%s]", lines[0].c_str());
 }
 
-// ---- a device that plays its own project ----------------------------------------------------------
+// ---- the device's own project ---------------------------------------------------------------------
 
-void testPlus() {
-    startPlus();
-    expectReply("1 hello 2\n",
-                "@1 ok proto=2 device=\"Polyend Tracker+\" firmware=\"1.2.0b\" patterns=16 tracks=16 synths=5 voices=8 body=4096"
-                " voicetotal=32 live=on\n");
-    expectError(body("3 synth 1 4", "glass_pad"), "3", "unsupported");  // the body is read first
-    expectError(body("3 synth 99 99", "x"), "3", "unsupported");
-    SEXPECT(gHost.loadSlot < 0, "nothing is loaded");
-    expectReply("4 status\n", "@4 ok cps=0.5 load=0 now=2 play=0 cycle=0\n");
+// The project's tempo: setcps sets it, and the status has it.
+void testTempo() {
+    start();
+    gSeq.playing = false;
+    pass();
+    expectReply("4 status\n", "@4 ok cps=0.5 now=" + std::to_string(gR.nowMs()) + " play=0\n");
     expectReply(body("5 eval", "setcps 0.75"), "@5 ok cps=0.75\n");
+    SEXPECT(gHost.bpm == 180, "the project's tempo: %f", (double)gHost.bpm);
     gHost.external = true;
     expectError(body("6 eval", "setcps 1"), "6", "unsupported");
     gHost.external = false;
-
-    for (int i = 0; i < 517; i++) gR.tick(Transport{true, (int32_t)(i * 13.3747), 120});  // 1.5 s
+    gSeq.playing = true;
+    run(100);
     const std::string playing = ask("7 status\n");
-    SEXPECT(has(playing, " play=1 cycle=0.75"), "[%s]", playing.c_str());
-    gR.tick(Transport{true, -9216 * 2 - 100, 120});
-    SEXPECT(has(ask("8 status\n"), " play=1 cycle=0\n"), "no negative cycle");
+    SEXPECT(has(playing, " cps=0.75 ") && has(playing, " play=1\n"), "[%s]", playing.c_str());
 }
 
-void testPlusEvents() {
-    startPlus();
+// A Tracker that loads no patches: `synth` is refused, whatever its arguments.
+void testNoLoads() {
+    gHost.canLoad = false;
+    start();
+    expectError(body("3 synth 1 4", "glass_pad"), "3", "unsupported");  // the body is read first
+    expectError(body("3 synth 99 99", "x"), "3", "unsupported");
+    expectReply("4 unmute\n", "@4 ok\n");
+    SEXPECT(gHost.loads.empty(), "nothing is loaded");
+    resetHost();
+}
+
+void testDeviceEvents() {
+    start();
     gR.tick(Transport{true, 0, 120});
     gS.transportChanged(true);
     gR.tick(Transport{false, 0, 120});
     SEXPECT(linesOf(drain()).size() == 1, "one transport event");
     gS.transportChanged(false);
-    SEXPECT(drain() == "@! transport play=0 cycle=0 cps=0.5\n", "Stop");
+    SEXPECT(drain() == "@! transport play=0 cps=0.5\n", "Stop");
     gS.tracksChanged(8, 24);
     SEXPECT(drain() == "@! tracks tracks=8 voicetotal=24\n", "tracks");
-    SEXPECT(has(ask("1 hello 2\n"), " tracks=8 ") && has(ask("1 hello 2\n"), " voicetotal=24 "), "hello has the new ones");
+    SEXPECT(has(ask("1 hello 3\n"), " tracks=8 ") && has(ask("1 hello 3\n"), " voicetotal=24 "), "hello has the new ones");
     gS.liveChanged(true);
     SEXPECT(drain() == "@! live on=1\n", "live");
     gS.libraryChanged();
@@ -763,19 +742,19 @@ void testPlusEvents() {
         if (l.rfind("@! tracks ", 0) == 0) tracks = l, early++;
         if (l.rfind("@! live ", 0) == 0) live = l, early++;
     }
-    SEXPECT(transport == "@! transport play=1 cycle=0 cps=0.5", "the last transport: [%s]", transport.c_str());
+    SEXPECT(transport == "@! transport play=1 cps=0.5", "the last transport: [%s]", transport.c_str());
     SEXPECT(tracks == "@! tracks tracks=12 voicetotal=32", "the last tracks: [%s]", tracks.c_str());
     SEXPECT(live == "@! live on=0" && early < 9, "the last live: [%s], %d events", live.c_str(), early);
     SEXPECT(drain() == "", "each only once");
     gS.transportChanged(false);
-    feed("2 hello 2\n");
+    feed("2 hello 3\n");
     SEXPECT(linesOf(drain()).size() == 1, "a new session has no old events");
 }
 
 // The tempo is turned on the Tracker.
 void testTempoEvent() {
-    startPlus();
-    ask("1 hello 2\n");
+    start();
+    ask("1 hello 3\n");
     uint32_t now = 1000;
     const auto turn = [&](float bpm) {
         gR.tick(Transport{false, 0, bpm});
@@ -783,7 +762,7 @@ void testTempoEvent() {
         return drain();
     };
     SEXPECT(turn(120) == "", "the same tempo");
-    SEXPECT(turn(180) == "@! transport play=0 cycle=0 cps=0.75\n", "another one");
+    SEXPECT(turn(180) == "@! transport play=0 cps=0.75\n", "another one");
     std::string got;
     for (int i = 1; i <= 100; i++) got += turn(180 + (float)i * 0.6f);  // for a second
     const std::vector<std::string> lines = linesOf(got);
@@ -795,16 +774,16 @@ void testTempoEvent() {
     now += 1000;
     SEXPECT(turn(120) == "", "not with Live off");
     gHost.live = true;
-    startPlus();
+    start();
     for (int i = 0; i < 400; i++) gS.warn("name", 0, "something or other");
     now = 5000;
     gR.tick(Transport{false, 0, 60});
     gS.poll(now);
-    SEXPECT(count(drain(), "@! transport play=0 cycle=0 cps=0.25") == 1, "later, when there is room");
+    SEXPECT(count(drain(), "@! transport play=0 cps=0.25") == 1, "later, when there is room");
 }
 
 void testBye() {
-    startPlus();
+    start();
     gS.warn("name", 0, "one");
     feed("1 list functions\n");
     gS.bye();
@@ -823,10 +802,10 @@ void testBye() {
 }
 
 void testLiveOff() {
-    startPlus();
+    start();
     ask(body("1 eval", "d1 $ s \"bd_01\""));
     gHost.live = false;
-    SEXPECT(has(ask("1 hello 2\n"), " live=off\n"), "hello says it");
+    SEXPECT(has(ask("1 hello 3\n"), " live=off\n"), "hello says it");
     const std::string off = " err code=off msg=\"Live mode is off on the Tracker\"\n";
     for (const char* request : {"status", "hush", "mute 1 on", "list patches", "lit on", "nonsense"})
         expectReply(std::string("2 ") + request + "\n", "@2" + off);
@@ -838,7 +817,7 @@ void testLiveOff() {
 }
 
 void testMidRequest() {
-    startPlus();
+    start();
     SEXPECT(!gS.midRequest(), "nothing came yet");
     feed("5 ev");
     SEXPECT(gS.midRequest(), "half a line");
@@ -848,7 +827,7 @@ void testMidRequest() {
     SEXPECT(gS.midRequest(), "half a body");
     feed(" s \"a\"");
     SEXPECT(!gS.midRequest(), "done");
-    feed("5 hello 2\n");
+    feed("5 hello 3\n");
     SEXPECT(!gS.midRequest(), "a whole line");
     feed("6 eval x\n");
     SEXPECT(gS.midRequest(), "input is skipped");
@@ -860,7 +839,7 @@ void testMidRequest() {
 // ---- anything at all ----------------------------------------------------------------------------
 
 void testRandom() {
-    gHost.reset();
+    resetHost();
     start();
     const std::string tune = "d1 $ s \"bd_01*4\"";
     ask(body("1 eval", tune));
@@ -868,7 +847,7 @@ void testRandom() {
     std::mt19937 rng(20261218);
     auto below = [&](int n) { return (int)(rng() % (uint32_t)n); };
     const char* const starts[] = {"1 eval ", "2 eval 30\nd2 $ s \"", "3 synth 2 0 ", "4 synth 2 0 4\nacid", "5 list patches\n",
-                                  "6 status\n", "7 mute 3 on\n", "8 lit on\n", "9 hello 2\n", "10 eval 4096\n", "11 eval 12\nd2 $ ", "12 "};
+                                  "6 status\n", "7 mute 3 on\n", "8 lit on\n", "9 hello 3\n", "10 eval 4096\n", "11 eval 12\nd2 $ ", "12 "};
     size_t sent = 0;
     int answers = 0, broken = 0, stopped = 0;
     std::string line;
@@ -895,19 +874,20 @@ void testRandom() {
                     line.clear();
                 }
         }
-        if (gHost.loadSlot >= 0) gR.loadDone(gHost.loadSlot, below(2), nullptr), gHost.loadSlot = -1;
+        for (const fake::FakeHost::Load& l : gHost.loads) gR.loadDone(l.slot, below(2), nullptr);
+        gHost.loads.clear();
         run(below(3) ? 270 : below(5) ? 5 : 1100);
         const tl::SlotStatus s = gR.status(0);
         stopped += s.state == tl::SlotStatus::Stopped;
     }
     SEXPECT(broken == 0 && answers > 500, "%d broken lines, %d answers", broken, answers);
-    const int notes = gSink.notes;
-    run(5000);
-    SEXPECT(stopped == 0 && gSink.notes - notes >= 11, "the pattern plays on: %d notes", gSink.notes - notes);
+    const int notes = notesOfSlot0();
+    run(6000);
+    SEXPECT(stopped == 0 && notesOfSlot0() - notes >= 11, "the pattern plays on: %d notes", notesOfSlot0() - notes);
     drain();
     const std::string got = ask("77 status\n");
     SEXPECT(has(got, "@77 item slot=1 state=playing hash=" + hashOf(tune)) && has(got, "@77 ok "), "[%s]", got.c_str());
-    gHost.reset();
+    resetHost();
 }
 
 }  // namespace
@@ -916,7 +896,7 @@ void testServer(int& pass, int& fail) {
     gPassP = &pass;
     gFailP = &fail;
     const int f0 = fail;
-    gHost.reset();
+    resetHost();
     testHello();
     testLists();
     testEval();
@@ -934,13 +914,14 @@ void testServer(int& pass, int& fail) {
     testBlocked();
     testMissedEvents();
     testNewHost();
-    testPlus();
-    testPlusEvents();
+    testTempo();
+    testNoLoads();
+    testDeviceEvents();
     testTempoEvent();
     testBye();
     testLiveOff();
     testMidRequest();
-    gHost.reset();
+    resetHost();
     testRandom();
     printf("server: %s (%zu bytes)\n", fail == f0 ? "ok" : "FAILED", sizeof(tl::Server));
 }

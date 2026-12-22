@@ -5,24 +5,20 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import signal
 import sys
 from codecs import getincrementaldecoder
 from collections.abc import Callable
-from contextlib import suppress
 from functools import partial
 from pathlib import Path
-from subprocess import DEVNULL, Popen
 
 from textual.drivers import linux_driver
 
-from tracker_live import files, simproc
+from tracker_live import files
 from tracker_live.link import find_tracker
 from tracker_live.simproc import SimError, SimProcess
 from tracker_live.ui.app import TrackerLiveApp
 
-STOP_TIMEOUT = 2.0  # seconds
 FILES_TIMEOUT = 1.0  # seconds that the end waits for a file that is being written
 STATE_DIR = Path.home() / ".local" / "state" / "tracker-live"
 
@@ -54,48 +50,6 @@ def accept_any_input() -> None:
     linux_driver.getincrementaldecoder = lambda name: partial(getincrementaldecoder(name), errors="replace")
 
 
-async def build_simulator() -> None:
-    """Build the simulator if it isn't there, as after a fresh clone."""
-    if simproc.PROGRAM.exists():
-        return
-    print("Building the simulator, once…", file=sys.stderr)
-    try:
-        # Not asyncio's: that collects a process by itself, and then its number can be used again.
-        make = Popen(
-            ["make", "sim"], cwd=simproc.ROOT, stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL, start_new_session=True
-        )
-    except OSError:
-        make = None
-    if make:
-        try:
-            await _ended(make)
-            make.wait()
-        finally:
-            if make.returncode is None:
-                await _end(make)
-    if not make or make.returncode:
-        raise _Problem(f"can't build the simulator. To see why, run `make sim` in {simproc.ROOT}")
-
-
-async def _ended(process: Popen) -> None:
-    """Returns when the process has ended, but leaves it to be collected."""
-    await asyncio.to_thread(os.waitid, os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
-
-
-async def _end(leader: Popen) -> None:
-    """End a process and its children, all in a session of their own.
-
-    The process is collected last: until then its number, and so the group's, can't be anybody else's.
-    """
-    with suppress(ProcessLookupError, PermissionError):  # all have ended
-        os.killpg(leader.pid, signal.SIGTERM)  # make then removes what is half built
-    with suppress(TimeoutError):
-        await asyncio.wait_for(_ended(leader), STOP_TIMEOUT)
-    with suppress(ProcessLookupError, PermissionError):
-        os.killpg(leader.pid, signal.SIGKILL)
-    leader.wait()
-
-
 async def _run(args: argparse.Namespace) -> int:
     """Everything that must be cleaned up after, also when a signal ends it."""
     app: TrackerLiveApp | None = None
@@ -125,7 +79,6 @@ async def _run(args: argparse.Namespace) -> int:
         asyncio.get_running_loop().add_signal_handler(number, stop, number)
     try:
         if args.sim:
-            await build_simulator()
             async with SimProcess() as sim:
                 return await edit(lambda: sim.port)
         if args.port is None:

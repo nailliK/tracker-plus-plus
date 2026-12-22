@@ -295,7 +295,10 @@ struct LiveMapper : Mapper {
         calls++;
         version = v;
     }
-    void commit(int, Entry*, int) override { calls++; }
+    int commit(int, Entry*, int n) override {
+        calls++;
+        return n;
+    }
 } gMapper;
 
 struct Played {
@@ -1559,16 +1562,15 @@ void testBindings() {
 void testSynthControls() {
     resetMap();
     LEXPECT(controlCount() <= 64 && libCount() <= 256, "%d controls, %d library entries", controlCount(), libCount());
-    std::vector<Entry> v = mapped(0, "s \"syn4\" # macro1 0.5 # pan 0 # room 1 # delay 0.25");
-    LEXPECT(v.size() == 1 && v[0].nmods == 4 && modOf(v[0], TMod::Macro1) == 32768 && modOf(v[0], TMod::Pan) == 0 &&
-                modOf(v[0], TMod::Reverb) == 100 && modOf(v[0], TMod::Delay) == 25,
-            "macro1, pan, room, delay: %d mods", v.empty() ? -1 : v[0].nmods);
-    v = mapped(0, "s \"syn4\" # macro1 0 # macro2 0.2 # macro3 0.4 # macro4 0.6 # macro5 1 # macro6 7 # pan 1 # room 0 # delay 0");
-    const int want[6] = {0, 13107, 26214, 39321, 65535, 65535};
-    for (int k = 0; k < 6; k++)
-        LEXPECT(modOf(v[0], (TMod)((int)TMod::Macro1 + k)) == want[k], "macro%d is %d, want %d", k + 1,
-                modOf(v[0], (TMod)((int)TMod::Macro1 + k)), want[k]);
-    LEXPECT(v[0].nmods == 9 && gMap.warnings(0).droppedMods == 0 && gMap.warnings(0).ignored == 0, "all nine fit");
+    // a synth note has no mixer controls of its own: those are the track's
+    std::vector<Entry> v = mapped(0, "s \"syn4\" # pan 0 # room 1 # delay 0.25");
+    LEXPECT(v.size() == 1 && v[0].nmods == 0 && gMap.warnings(0).ignored == 3, "pan, room, delay: %d mods",
+            v.empty() ? -1 : v[0].nmods);
+    v = mapped(0, "s \"kick\" # pan 0 # room 1 # delay 0.25");
+    LEXPECT(v.size() == 1 && v[0].nmods == 3 && modOf(v[0], TMod::Pan) == 0 && modOf(v[0], TMod::Reverb) == 100 &&
+                modOf(v[0], TMod::Delay) == 25,
+            "on a sample: %d mods", v.empty() ? -1 : v[0].nmods);
+    gMap.resetWarnings();
 
     // level and length, as upstream's MIDI notes
     const struct {
@@ -1590,10 +1592,9 @@ void testSynthControls() {
         EntryKind kind;
     } none[] = {{"s \"syn4\" # cutoff 800", "cutoff", EntryKind::Synth},   {"s \"syn4\" # lpf 800", "cutoff", EntryKind::Synth},
                 {"s \"syn4\" # hpf 800", "hpf", EntryKind::Synth},         {"s \"syn4\" # crush 4", "crush", EntryKind::Synth},
-                {"s \"syn4\" # speed 0", "speed", EntryKind::Synth},       {"s \"syn4\" # size 1", "size", EntryKind::Synth},
-                {"s \"syn4\" # voices 2", "voices", EntryKind::Synth},     {"s \"syn4\" # delayfb 1", "delayfeedback", EntryKind::Synth},
-                {"loopAt 1 $ s \"syn4\"", "speed", EntryKind::Synth},      {"s \"kick\" # macro1 1", "macro1", EntryKind::Note},
-                {"s \"kick\" # macro6 1", "macro6", EntryKind::Note}};
+                {"s \"syn4\" # speed 0", "speed", EntryKind::Synth},
+                {"loopAt 1 $ s \"syn4\"", "speed", EntryKind::Synth},      {"s \"syn4\" # pan 0", "pan", EntryKind::Synth},
+                {"s \"syn4\" # room 1", "room", EntryKind::Synth},         {"s \"syn4\" # delay 0.5", "delay", EntryKind::Synth}};
     for (const auto& c : none) {
         gMap.resetWarnings();
         v = mapped(9, c.code);
@@ -1605,17 +1606,18 @@ void testSynthControls() {
     LEXPECT(gMap.warnings(9).ignored == 1 + 6, "counted for every note and control: %u", gMap.warnings(9).ignored);
 }
 
-void testNoMidi() {
+// MIDI controls aren't mapped: refused on every track.
+void testMidiControls() {
     resetMap();
     Error e;
     for (int slot = 0; slot < kSlots; slot++) {
         const std::string d = "d" + std::to_string(slot + 1) + " $ ";
-        for (const char* code : {"s \"kick\" # cutoff 800", "s \"syn4\" # macro1 (range 0.2 0.8 sine)"})
+        for (const char* code : {"s \"kick\" # cutoff 800", "s \"syn4\" # gain (range 0.2 0.8 sine)"})
             LEXPECT(parse(d + code) && checkProgram(gEdit, e) && trackerCheck(gEdit, slot, e), "%s%s: %s", d.c_str(), code, e.msg);
         LEXPECT(target(slot, "s \"kick\" # cutoff 800") == "i0", "d%d: kick", slot + 1);
         for (const char* ctl : {"ccn", "ccv", "midichan", "midibend", "progNum", "miditouch"}) {
             Error te;
-            const std::string want = "tracker mode: '" + std::string(ctl) + "' isn't available: tracker-live has no MIDI output";
+            const std::string want = "tracker mode: '" + std::string(ctl) + "' isn't mapped on the Tracker";
             LEXPECT(parse(d + "s \"syn4\" # " + ctl + " 1") && checkProgram(gEdit, e) && !trackerCheck(gEdit, slot, te) &&
                         want == te.msg && te.node,
                     "d%d %s: '%s'", slot + 1, ctl, te.msg);
@@ -1934,8 +1936,6 @@ void testLive(int& pass, int& fail) {
     gPassP = &pass;
     gFailP = &fail;
     const int f0 = fail;
-    LEXPECT(sizeof(Node) == 16 && sizeof(Entry) == 48 && sizeof(LitRecord) == 16, "sizes: Node %zu Entry %zu LitRecord %zu",
-            sizeof(Node), sizeof(Entry), sizeof(LitRecord));
     testNamedNodes();
     testNodeTexts();
     testGoldenRanges();
@@ -1974,7 +1974,7 @@ void testLive(int& pass, int& fail) {
     testClash();
     testBindings();
     testSynthControls();
-    testNoMidi();
+    testMidiControls();
     testNameCache();
     testSynthChords();
     testPendingOffs();

@@ -9,6 +9,9 @@ namespace tc {
 
 namespace {
 
+constexpr float kLookaheadS = 0.25f;  // notes are queued this far ahead
+constexpr float kLateS = 0.02f;       // a sample later than this is left out
+
 inline int64_t floorDiv(int64_t a, int64_t b) {  // b > 0
     int64_t q = a / b;
     return (a % b != 0 && a < 0) ? q - 1 : q;
@@ -117,8 +120,8 @@ void Scheduler::setSampleRate(int64_t num, int64_t den) {
     fsDen_ = den;
     idleValid_ = false;
     float fs = (float)num / (float)den;
-    lookahead_ = (uint32_t)(fs * 0.25f);
-    lateBlocks_ = (uint32_t)(fs * 0.02f / kBlockSamples + 0.5f);
+    lookahead_ = (uint32_t)(fs * kLookaheadS);
+    lateBlocks_ = (uint32_t)(fs * kLateS / kBlockSamples + 0.5f);
     cur_ = makeAnchor(Q{0, 1}, 0, 0.0f, Q{23, 40});  // Tidal 1.10's default 0.575
     hasPrev_ = false;
 }
@@ -134,10 +137,10 @@ void Scheduler::setFollow() {
 }
 
 uint32_t Scheduler::lookahead() const {
-    return follow_ ? (uint32_t)(0.25f * unitsPerSecond()) : lookahead_;
+    return follow_ ? (uint32_t)(kLookaheadS * unitsPerSecond()) : lookahead_;
 }
 int64_t Scheduler::lateLimit() const {
-    return follow_ ? (int64_t)(0.02f * unitsPerSecond()) : (int64_t)lateBlocks_ * kBlockSamples;
+    return follow_ ? (int64_t)(kLateS * unitsPerSecond()) : (int64_t)lateBlocks_ * kBlockSamples;
 }
 int64_t Scheduler::entryTime(const Entry& e) const {
     return follow_ ? (int64_t)(int32_t)e.block : (int64_t)e.block * kBlockSamples + e.offset;
@@ -545,7 +548,7 @@ bool Scheduler::queryWindow(int i, Q s, Q e) {
             }
             return false;  // wait for the interrupt to drain the ring
         }
-        mapper_->commit(i, tmp_, cnt);
+        cnt = mapper_->commit(i, tmp_, cnt);
         uint32_t t = r.tail;
         for (int j = 0; j < cnt; j++) {
             Entry& q = r.e[(t + j) & (kRingSize - 1)];
@@ -752,10 +755,6 @@ void Scheduler::play(Voice& v, const Now& n) {
             const Entry& e = r.e[h & (kRingSize - 1)];
             int32_t late = lateBy(n, e.block);
             if (late < 0) break;
-            if (e.kind == EntryKind::Control) {
-                h++;
-                continue;
-            }
             const bool sample = e.kind != EntryKind::Synth;
             const bool waited = !sample && (int32_t)(capTail_[i] - h) > 0;  // behind capped samples
             if ((uint32_t)late > lateBlocks_ && !waited) {

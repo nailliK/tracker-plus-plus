@@ -117,8 +117,9 @@ async def test_the_light_goes_out_at_once(desk, key):
 
 async def test_words_light_up_again_after_a_reconnect(desk):
     async with desk(text=TWO) as d:
-        os.kill(d.sim._process.pid, signal.SIGKILL)
+        await d.kill()
         await until(lambda: "○ Looking for a Tracker…" in d.app.header_text)
+        await d.start()
         await until(lambda: "● tracker-sim" in d.app.header_text)
         await d.press("ctrl+e")
         await until(lambda: d.lit(0) == "bd_01")
@@ -132,8 +133,8 @@ async def test_a_synth_loads_with_feedback(desk):
         said = d.messages()
         await d.press("ctrl+e")
         await d.says("synth 4: loading…")
-        await d.says("synth 4: acid, 4 voices")
-        assert said == ["synth 4: loading…", "synth 4: acid, 4 voices"]
+        await d.says("synth 4: acid, 1 voice")
+        assert said == ["synth 4: loading…", "synth 4: acid, 1 voice"]
         d.write('synth 4 "rubber_bass" 1')
         await d.press("ctrl+e")
         await d.says("synth 4: rubber_bass, 1 voice")
@@ -154,9 +155,9 @@ async def test_pressed_again_while_it_loads_it_loads_again_afterwards(desk):
     async with desk(text='synth 4 "acid"') as d:
         sent, said = d.count_requests(), d.messages()
         await d.press("ctrl+e", "ctrl+e", "ctrl+e")
-        await d.says("synth 4: acid, 4 voices")
+        await d.says("synth 4: acid, 1 voice")
         assert [s[0] for s in sent] == ["synth", "synth"]
-        assert said == ["synth 4: loading…"] * 2 + ["synth 4: acid, 4 voices"]
+        assert said == ["synth 4: loading…"] * 2 + ["synth 4: acid, 1 voice"]
 
 
 # ---- evaluate all ------------------------------------------------------------------------------
@@ -264,8 +265,9 @@ async def test_losing_the_tracker_ends_it(desk):
         sent = d.count_requests()
         await d.press("ctrl+a")
         await d.says("Loading synth 4: acid…")
-        os.kill(d.sim._process.pid, signal.SIGKILL)
+        await d.kill()
         await d.says("Not connected to a Tracker")
+        await d.start()
         await until(lambda: "● tracker-sim" in d.app.header_text and d.app.session.cps)
         assert [s[0] for s in sent if s[0] in ("eval", "synth")] == ["eval", "synth", "synth"]
         assert d.app.status_text == "Not connected to a Tracker"
@@ -293,7 +295,7 @@ async def test_indented_synth_lines(desk):
         d.area.move_cursor((2, 0))
         await d.press("ctrl+e")
         await until(lambda: [s[1] for s in sent] == [4, 5, 4])  # 5 doesn't wait for 4
-        await d.says("synth 4: acid, 4 voices")
+        await d.says("synth 4: acid, 1 voice")
 
 
 async def test_the_error_of_a_block_evaluated_meanwhile_stays_on_the_line(desk):
@@ -371,13 +373,13 @@ async def test_names_are_offered_although_the_first_lists_got_no_answer(desk):
         await until(lambda: any("fastGap" in line for line in d.screen()))
 
 
-# ---- a Tracker+ ------------------------------------------------------------------------------------
-
-PLUS = "--tracker-plus"
+# ---- what the user does on the Tracker+ --------------------------------------------------------------------
 
 
 async def test_the_header_shows_the_transport(desk):
-    async with desk(PLUS, text=TWO) as d:
+    async with desk(text=TWO) as d:
+        await until(lambda: d.app.header_text.endswith("● tracker-sim  0.5 cps  ▶"))
+        d.control("stop")
         await until(lambda: d.app.header_text.endswith("● tracker-sim  0.5 cps  ■"))
         await d.press("ctrl+e")
         await until(lambda: d.marker(0) == "… queued" and drawn(d).startswith(" 1… 2·"))
@@ -391,29 +393,28 @@ async def test_the_header_shows_the_transport(desk):
 
 
 async def test_tracks_that_the_project_does_not_have(desk):
-    async with desk(PLUS) as d:
-        await until(lambda: drawn(d).endswith("8· 9× 10× 11× 12× 13× 14× 15× 16×"))
-        d.control("tracks 16")
+    async with desk() as d:
         await until(lambda: len(states_of(drawn(d))) == 16)
+        d.control("tracks 8")
+        await until(lambda: drawn(d).endswith("8· 9× 10× 11× 12× 13× 14× 15× 16×"))
         d.control("voices 1 6")
         await until(lambda: d.app.session.library.synths[0]["voices"] == "6")
 
 
-async def test_a_synth_of_the_project_cannot_be_loaded(desk):
-    async with desk(PLUS, text='synth 4 "acid"') as d:
+async def test_a_patch_is_loaded_into_a_synth_of_the_project(desk):
+    async with desk(text='synth 4 "acid"') as d:
         await d.press("ctrl+e")
-        await d.says("Live mode plays the project's synths; set them up on the Tracker.")
-        assert d.marker(0) == "error"
+        await d.says("synth 4: acid, 1 voice")
 
 
 async def test_an_overload_is_shown(desk):
-    async with desk(PLUS) as d:
+    async with desk() as d:
         d.control("overload")
         await d.says("the Tracker silenced its synths for a moment: they took too long")
 
 
 async def test_live_off_and_on(desk):
-    async with desk(PLUS, text=TWO) as d:
+    async with desk(text=TWO) as d:
         await d.press("ctrl+e")
         d.control("play")
         await until(lambda: d.lit(0))
@@ -434,7 +435,7 @@ async def test_live_off_and_on(desk):
 
 
 async def test_live_is_off_when_the_editor_connects(desk):
-    async with desk(PLUS, text=TWO, connected=False) as d:
+    async with desk(text=TWO, connected=False) as d:
         d.control("live off")
         if d.app.link._connection:  # it was faster
             d.app.link._connection.lose("pulled out")
@@ -446,7 +447,7 @@ async def test_live_is_off_when_the_editor_connects(desk):
 
 
 async def test_the_mod_is_off_in_config(desk):
-    async with desk(PLUS, text=TWO, connected=False) as d:
+    async with desk(text=TWO, connected=False) as d:
         d.control("mod off")
         if d.app.link._connection:
             d.app.link._connection.lose("pulled out")
@@ -461,7 +462,7 @@ async def test_the_mod_is_off_in_config(desk):
 
 
 async def test_bye(desk):
-    async with desk(PLUS, text=TWO) as d:
+    async with desk(text=TWO) as d:
         d.control("usb-reset")
         await d.says(USB_MODE)
         await until(lambda: "○ Looking for a Tracker…" in d.app.header_text)

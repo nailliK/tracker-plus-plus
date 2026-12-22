@@ -4,7 +4,9 @@
 import asyncio
 import os
 import signal
+import threading
 import time
+from contextlib import suppress
 
 import pytest
 from desk import Desk, alone, until
@@ -195,9 +197,9 @@ def test_an_empty_place_is_shown_as_the_character_next_to_it():
 
 async def test_an_error_while_playing_is_marked_and_the_cursor_stays(desk):
     late = 'd1 $ n "<' + "0 " * 18 + "c'mni7>\" # s \"syn1\""
-    async with desk(text="setcps 8") as d:
+    async with desk(text="setcps 3") as d:
         await d.press("ctrl+e")
-        await d.says("8 cps")
+        await d.says("3 cps")
         d.write(late + "\n\n-- here", (2, 3))
         d.area.move_cursor((0, 0))
         await d.press("ctrl+e")
@@ -234,6 +236,8 @@ async def test_a_synth_without_a_patch(desk):
     """The user's first try: the pattern was evaluated, but not the line above it that loads the patch."""
     missing = 'synth 4 has no patch loaded: evaluate synth 4 "…"'
     async with desk("--load-time", "300", text='synth 4 "fat/glass_pad" 6\n\nd1 $ n "c\'maj" # s "syn4"', cursor=(2, 0), quick=True) as d:
+        d.control("voices 4 0")  # off in the project
+        await until(lambda: all(s["slot"] != "4" for s in d.app.session.library.synths))
         await d.press("ctrl+e")
         await d.says(missing)
         await d.app.link.request("synth", 4, 6, body=b"fat/glass_pad")  # not with a key, which has an answer itself
@@ -244,6 +248,8 @@ async def test_a_synth_without_a_patch(desk):
 
 async def test_too_few_voices(desk):
     async with desk(text='setcps 2\n\nd1 $ n "c\'maj\'5*4" # s "syn1"', cursor=(0, 0)) as d:
+        d.control("voices 1 4")
+        await until(lambda: d.app.session.library.synths[0]["voices"] == "4")
         await d.press("ctrl+a")
         await until(lambda: "synth 1 ran out of voices (4), so older notes were cut off" in d.app.status_text)
 
@@ -329,7 +335,7 @@ async def test_a_warning_held_back_by_an_error_comes_when_it_is_edited_away(desk
 
 async def test_an_error_while_playing_holds_warnings_back_too(desk):
     late = 'd1 $ n "<' + "0 " * 18 + "c'mni7>\" # s \"syn1\""
-    async with desk(text="setcps 8\n\n" + late, cursor=(0, 0)) as d:
+    async with desk(text="setcps 3\n\n" + late, cursor=(0, 0)) as d:
         await d.press("ctrl+e")
         d.area.move_cursor((2, 0))
         await d.press("ctrl+e")
@@ -511,11 +517,28 @@ async def test_without_a_tracker(tmp_path):
         assert d.marker(0) == "" and d.errors(0) == ""
 
 
-async def test_another_protocol_version(desk):
-    async with desk("--proto", "1", text=GOOD, connected=False) as d:
-        await until(lambda: "○ Tracker speaks protocol 1, this editor speaks 2" in d.app.header_text)
-        await d.press("ctrl+e")
-        await d.says("Not connected to a Tracker")
+async def test_another_protocol_version(tmp_path):
+    master, port = os.openpty()
+
+    def device():  # answers the first `hello`
+        with suppress(OSError):
+            data = b""
+            while b"\n" not in data:
+                data += os.read(master, 1024)
+            os.write(master, b"@" + data.split(b" ")[0] + b' err code=version proto=4 msg="protocol 4 only"\n')
+
+    threading.Thread(target=device, daemon=True).start()
+    app = TrackerLiveApp(None, lambda: os.ttyname(port), tmp_path / "state")
+    try:
+        async with app.run_test() as pilot:
+            d = Desk(app, pilot)
+            d.write(GOOD)
+            await until(lambda: "○ Tracker speaks protocol 4, this editor speaks 3" in app.header_text)
+            await d.press("ctrl+e")
+            await d.says("Not connected to a Tracker")
+    finally:
+        os.close(master)
+        os.close(port)
 
 
 async def test_losing_the_tracker_and_getting_it_back(desk):
@@ -523,11 +546,12 @@ async def test_losing_the_tracker_and_getting_it_back(desk):
         await d.press("ctrl+e")
         await until(lambda: d.marker(0) == "▶ playing")
         sent = d.count_requests()
-        os.kill(d.sim._process.pid, signal.SIGKILL)
+        await d.kill()
         await until(lambda: "○ Looking for a Tracker…" in d.app.header_text)
         await until(lambda: d.marker(0) == "")
         assert "cps" not in d.app.header_text
         await d.press("space")
+        await d.start()
         await until(lambda: "● tracker-sim" in d.app.header_text and "cps" in d.app.header_text)
         assert d.area.text == GOOD + " "
         assert d.marker(0) == "" and "eval" not in [s[0] for s in sent]
@@ -536,9 +560,10 @@ async def test_losing_the_tracker_and_getting_it_back(desk):
 BACK = "Connected again, and nothing plays: ^A evaluates everything again"
 
 
-async def kill(d):
-    os.kill(d.sim._process.pid, signal.SIGKILL)
+async def restart(d):
+    await d.kill()
     await until(lambda: "Looking for" in d.app.header_text)
+    await d.start()
 
 
 async def test_after_a_restart_of_the_tracker_the_way_back_is_told(desk):
@@ -546,15 +571,16 @@ async def test_after_a_restart_of_the_tracker_the_way_back_is_told(desk):
         await d.press("ctrl+a")
         await d.says("All: 1 pattern")
         await d.goes_on(1)
-        await kill(d)
+        await restart(d)
         await d.says(BACK)
         await d.press("ctrl+a")
         await d.says("All: 1 pattern")
         await d.goes_on(1)
-        d.app.link._connection.lose("pulled out")
-        await until(lambda: "Looking for" in d.app.header_text)
+        lost = d.app.link._connection
+        lost.lose("pulled out")
         said = d.messages()
-        await until(lambda: "● tracker-sim" in d.app.header_text and d.marker(0) == "▶ playing")
+        await until(lambda: d.app.link._connection not in (None, lost) and "● tracker-sim" in d.app.header_text)
+        await until(lambda: d.marker(0) == "▶ playing")
         assert said == []  # it plays on
 
 
@@ -567,7 +593,8 @@ async def test_the_way_back_is_told_only_if_there_is_one(desk, why):
         if why == "no pattern in the text":
             d.write("-- nothing")
         said = d.messages()
-        await kill(d)
+        await d.kill()
+        await until(lambda: "Looking for" in d.app.header_text)
         if why == "evaluated already":
             on_state = d.app.link._on_state
 
@@ -577,6 +604,7 @@ async def test_the_way_back_is_told_only_if_there_is_one(desk, why):
                     d.app.command_eval_all()
 
             d.app.link._on_state = at_once
+        await d.start()
         await until(lambda: "● tracker-sim" in d.app.header_text and d.app.session._status_known)
         await d.settled()
         await d.pilot.pause()
@@ -595,7 +623,7 @@ async def test_a_port_that_is_in_use_is_told(desk, tmp_path):
 async def test_the_tracker_plays_on_after_exit(built, tmp_path):
     built("tracker-sim")
     notes = tmp_path / "notes"
-    async with SimProcess("--notes", str(notes), "--cps", "4") as sim:
+    async with SimProcess("--notes", str(notes)) as sim:
         app = TrackerLiveApp(None, lambda: sim.port, tmp_path)
         async with app.run_test() as pilot:
             d = Desk(app, pilot, sim, notes)

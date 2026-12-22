@@ -8,12 +8,52 @@
 #include <iomanip>
 #include <sstream>
 
+#include "../../my-settings.h"
+
 namespace tl {
 
 namespace {
 
 constexpr int kMaxInstruments = 127;  // the mapper keeps their numbers in an int8_t
-constexpr int kMaxLengthMs = 600000;
+
+// What a new project's synths start with, as the firmware makes them (core/mods/moresynths.h).
+struct MySynth {
+    const char* engine;
+    int voices;
+};
+constexpr MySynth kMySynths[] = {
+    {MY_SYNTH_1}, {MY_SYNTH_2}, {MY_SYNTH_3},  // 3 to 12 of them
+#ifdef MY_SYNTH_4
+    {MY_SYNTH_4},
+#endif
+#ifdef MY_SYNTH_5
+    {MY_SYNTH_5},
+#endif
+#ifdef MY_SYNTH_6
+    {MY_SYNTH_6},
+#endif
+#ifdef MY_SYNTH_7
+    {MY_SYNTH_7},
+#endif
+#ifdef MY_SYNTH_8
+    {MY_SYNTH_8},
+#endif
+#ifdef MY_SYNTH_9
+    {MY_SYNTH_9},
+#endif
+#ifdef MY_SYNTH_10
+    {MY_SYNTH_10},
+#endif
+#ifdef MY_SYNTH_11
+    {MY_SYNTH_11},
+#endif
+#ifdef MY_SYNTH_12
+    {MY_SYNTH_12},
+#endif
+};
+constexpr int kSynths = (int)(sizeof kMySynths / sizeof kMySynths[0]);
+static_assert(kSynths <= VoicePool::kMaxSynths && MY_VOICES_PER_SYNTH <= VoicePool::kMaxPerTarget,
+              "my-settings.h has more synths or voices than the engine has room for");
 
 // The rest of `in` is nothing, or a comment.
 bool atEnd(std::istream& in) {
@@ -40,14 +80,14 @@ bool readKind(std::istream& in, tc::InstrKind& out) {
     return true;
 }
 
-// A `load` line, looked at once the whole file is read: synthslots and the patch may come after it.
+// A `load` line, looked at once the whole file is read: the patch may come after it.
 struct LoadLine {
     int number, slot, voices;
     std::string patch;
 };
 
 std::string addLoad(const LoadLine& l, Project& p) {
-    if (l.slot < 1 || l.slot > p.synthSlots) return "expected a synth, 1 to " + std::to_string(p.synthSlots);
+    if (l.slot < 1 || l.slot > kSynths) return "expected a synth, 1 to " + std::to_string(kSynths);
     const std::vector<int> found = findPatches(p, l.patch);
     if (found.size() != 1) return (found.empty() ? "no patch '" : "more than one patch '") + l.patch + "'";
     const int most = p.patches[(size_t)found[0]].maxVoices;
@@ -62,27 +102,20 @@ std::string parseItem(std::istream& in, int number, Project& p, std::vector<Load
     in >> item;
     if (item == "tracks") {
         if (!readNumber(in, 0, VoicePool::kMaxTracks, p.tracks)) return "tracks takes a number up to " + std::to_string(VoicePool::kMaxTracks);
-    } else if (item == "synthslots") {
-        if (!readNumber(in, 0, VoicePool::kMaxSynths, p.synthSlots))
-            return "synthslots takes a number up to " + std::to_string(VoicePool::kMaxSynths);
-    } else if (item == "budget") {
-        if (!readNumber(in, 0, 1000, p.budget)) return "budget takes a number of notes, 0 = no limit";
-    } else if (item == "voicetotal") {
-        if (!readNumber(in, 1, 256, p.voiceTotal)) return "voicetotal takes a number of voices, 1 to 256";
     } else if (item == "instrument") {
         Project::Instrument i{};
         int lengthMs = 500;
         if (!readKind(in, i.kind)) return "an instrument is a oneshot, loop, slice, granular or wavetable";
         if (i.kind == tc::InstrKind::Slice && !readNumber(in, 1, 255, i.slices)) return "expected the number of slices, 1 to 255";
         if (!readName(in, i.file)) return "expected the instrument's name in quotes";
-        if (!atEnd(in) && !readNumber(in, 1, kMaxLengthMs, lengthMs)) return "expected a length in ms";
+        if (!atEnd(in) && !readNumber(in, 1, INT32_MAX, lengthMs)) return "expected a length in ms";
         if ((int)p.instruments.size() == kMaxInstruments) return "too many instruments";
         i.lengthMs = (uint32_t)lengthMs;
         p.instruments.push_back(i);
     } else if (item == "patch") {
         Project::Patch patch{};
-        if (!(in >> patch.engine) || !readNumber(in, 1, VoicePool::kMaxPerTarget, patch.maxVoices))
-            return "expected an engine and its voices, 1 to " + std::to_string(VoicePool::kMaxPerTarget);
+        if (!(in >> patch.engine) || !readNumber(in, 1, MY_VOICES_PER_SYNTH, patch.maxVoices))
+            return "expected an engine and its voices, 1 to " + std::to_string(MY_VOICES_PER_SYNTH);
         if (!readName(in, patch.name)) return "expected the patch's name in quotes";
         p.patches.push_back(patch);
     } else if (item == "load") {
@@ -143,12 +176,21 @@ std::vector<int> findPatches(const Project& project, const std::string& name) {
 
 // ---- the host ------------------------------------------------------------------------------------
 
+const int ProjectHost::kVoiceTotal = MY_TOTAL_VOICES;
+
 void ProjectHost::init(const Project& project, uint32_t loadMs, const std::string& failing) {
     project_ = project;
     loadMs_ = loadMs;
     failing_ = findPatches(project, failing);
-    synths_.assign((size_t)project.synthSlots, SynthState{});
-    loading_.assign((size_t)project.synthSlots, Loading{});
+    synths_.assign((size_t)kSynths, SynthState{});
+    loading_.assign((size_t)kSynths, Loading{});
+    for (int i = 0; i < kSynths; i++) {  // the engine's name is the patch's, as the Tracker shows it
+        SynthState& s = synths_[(size_t)i];
+        snprintf(s.engine, sizeof s.engine, "%s", kMySynths[i].engine);
+        snprintf(s.patch, sizeof s.patch, "%s", kMySynths[i].engine);
+        tc::patchToken(s.patch, s.name, sizeof s.name);
+        setVoices(i, kMySynths[i].voices);
+    }
     for (const Project::Load& l : project.loads) put(l.slot, l.patch, l.voices);
 }
 
@@ -189,7 +231,8 @@ uint8_t ProjectHost::volumeStep(int, float ratio) const {
     return (uint8_t)std::min(100L, std::max(0L, lroundf(std::min(ratio, 2.0f) * 50.0f)));
 }
 
-int ProjectHost::synthSlots() const { return project_.synthSlots; }
+int ProjectHost::synthSlots() const { return kSynths; }
+int ProjectHost::voicesPerSynth() const { return MY_VOICES_PER_SYNTH; }
 int ProjectHost::patchCount() const { return (int)project_.patches.size(); }
 
 bool ProjectHost::patch(int i, const char*& engine, const char*& name, int& maxVoices) const {
@@ -205,12 +248,12 @@ const SynthState& ProjectHost::synth(int slot) const { return synths_[(size_t)sl
 
 void ProjectHost::setVoices(int slot, int voices) {
     SynthState& s = synths_[(size_t)slot];
-    s.loaded = voices > 0 && s.name[0];
+    s.loaded = voices > 0;
     s.voices = voices;
 }
 
 float ProjectHost::setTempo(float wanted) {
-    bpm = std::min(800.0f, std::max(40.0f, wanted));
+    bpm = std::min(Runtime::kMaxBpm, std::max(Runtime::kMinBpm, wanted));
     return bpm;
 }
 

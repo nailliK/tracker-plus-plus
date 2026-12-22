@@ -9,8 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "profile.h"
-#include "runtime.h"
+#include "fakes.h"
 
 using namespace tc;
 
@@ -30,96 +29,30 @@ int *gPassP, *gFailP;
         }                                               \
     } while (0)
 
-struct Host : tl::LiveHost {
-    tl::SynthState pad = {};
-    float asked = 0;    // the last setTempo()
-    float most = 400;   // tempo limit of the project
-    void (*mapping)() = nullptr;  // called once when a note is mapped, in the middle of update()
-    Host() {
-        pad.loaded = true;
-        pad.voices = 8;
-        snprintf(pad.name, sizeof pad.name, "pad");
-    }
-    int instrumentCount() const override { return 1; }
-    InstrumentInfo instrument(int) const override { return InstrumentInfo{true, InstrKind::OneShot, 0, "bd.wav"}; }
-    uint8_t volumeStep(int, float) const override;
-    int synthSlots() const override { return 1; }
-    int patchCount() const override { return 0; }
-    bool patch(int, const char*&, const char*&, int&) const override { return false; }
-    const tl::SynthState& synth(int) const override { return pad; }
-    void startLoad(int, int, int) override {}
-    float setTempo(float bpm) override {
-        asked = bpm;
-        return bpm > most ? most : bpm;
-    }
-} gHost;
-
-// The Tracker's sequencer: `pos` runs evenly; what it reports has the swing in it.
-struct Sequencer {
-    bool playing = false;
-    double pos = 0;   // ticks since the first bar line after Play
-    double bpm = 120;
-    double swing = 0.5;  // share of two steps that the first one takes
-    double pairs = 0;    // where a pair of steps starts: at Play
-    double drift = 1;    // of its real speed, against its tempo
-    double step() const { return bpm / 240 * kTicksPerCycle * kBlockSamples / 44100 * drift; }
-    int32_t reported() const {
-        const double pair = pairs + floor((pos - pairs) / 1152) * 1152, in = (pos - pair) / 1152;
-        const double warped = in < swing ? in / swing * 0.5 : 0.5 + (in - swing) / (1 - swing) * 0.5;
-        return (int32_t)floor(pair + warped * 1152);
-    }
-    Transport transport() const { return Transport{playing, playing ? reported() : 0, (float)bpm}; }
-} gSeq;
-
-struct Played {
-    double tick;
-    int slot, note;
-    uint32_t dur;   // samples
-    uint32_t id;
-};
-struct Lit {
-    uint32_t hash, at, dur;
-};
-
-struct Rec : tl::VoiceSink, tl::RuntimeEvents {
-    std::vector<Played> notes;
-    std::map<uint32_t, double> ringing;
-    std::vector<double> ends;   // tick of each stop()
-    std::vector<Lit> lits;
-    static double at(int offset) { return gSeq.pos + offset * gSeq.step() / kBlockSamples; }
-    void start(const tl::NoteStart& n) override {
-        notes.push_back({at(n.e->offset), n.slot, n.e->note, n.e->dur, n.id});
-        ringing[n.id] = gSeq.pos;
-    }
-    void stop(bool, int, uint32_t id) override {
-        ringing.erase(id);
-        ends.push_back(gSeq.pos);
-    }
-    void dropped(int, char) override {}
-    void slotChanged(int, const tl::SlotStatus&) override {}
-    void synthChanged(int, bool, const char*) override {}
-    void warn(const char*, int, const char*, int) override {}
-    void lit(int, uint32_t hash, SrcRange, uint32_t at, uint32_t dur) override { lits.push_back({hash, at, dur}); }
-} gRec;
-
+fake::FakeHost gHost;
+fake::Sequencer gSeq;
 tl::Runtime gR;
+fake::Recorder gRec;
+using fake::Played;
+using fake::Lit;
 
-int gLocks = 0, gNested = 0;  // the interrupt lock is never taken twice
-void lock() { gNested += ++gLocks > 1; }
-void unlock() { gLocks--; }
-
+// One instrument and one synth of the project, 8 voices; tempo limit 400.
 void start(double bpm = 120) {
-    gRec = Rec();
-    gSeq = Sequencer();
+    gHost.reset();
+    gHost.instruments = {fake::sample("bd.wav")};
+    gHost.synths.assign(1, tl::SynthState{});
+    gHost.own(0, "pad", 8);
+    gHost.most = 400;
+    gRec = fake::Recorder(&gR, &gSeq);
+    gSeq = fake::Sequencer();
+    gSeq.playing = false;
     gSeq.bpm = bpm;
-    gHost.asked = 0;
-    gR.init(&gHost, &gRec, &gRec, 16, tl::kTrackerPlusProfile, SchedulerHooks{lock, unlock});
+    gR.init(&gHost, &gRec, &gRec, 16, fake::hooks());
     gR.tick(gSeq.transport());  // stopped, but the tempo is known
 }
 void block(bool mainLoop = true) {
     if (mainLoop) gR.update();
-    gR.tick(gSeq.transport());
-    if (gSeq.playing) gSeq.pos += gSeq.step();
+    gSeq.tick(gR);
 }
 void blocks(int n) {
     for (int i = 0; i < n; i++) block();
@@ -146,13 +79,6 @@ void onGrid(const char* what, double first, double every, double end, double sla
         const double at = first + (double)i * every;
         FEXPECT(fabs(gRec.notes[i].tick - at) <= slack, "%s: note %zu at %.1f, want %.1f", what, i, gRec.notes[i].tick, at);
     }
-}
-
-uint8_t Host::volumeStep(int, float) const {
-    void (*f)() = gHost.mapping;
-    gHost.mapping = nullptr;
-    if (f) f();
-    return 50;
 }
 
 // ---- time ----------------------------------------------------------------------------------
@@ -214,12 +140,12 @@ void testLengths() {
     play();
     playTo(9000);
     FEXPECT(gRec.notes.size() == 1 && labs((long)gRec.notes[0].dur - 44100) < 10, "the voice gets samples");
-    FEXPECT(gRec.ends.size() == 1 && fabs(gRec.ends[0] - 4608) < 16, "a note lasts as long as its part of the cycle");
+    FEXPECT(gRec.stops.size() == 1 && fabs(gRec.stops[0].tick - 4608) < 16, "a note lasts as long as its part of the cycle");
     start(60);
     good("d1 $ n \"c\" # s \"pad\" # sustain 0.5");  // seconds, at any tempo: 0.5 s = 1152 ticks
     play();
     playTo(9000);
-    FEXPECT(gRec.ends.size() == 1 && fabs(gRec.ends[0] - 1152) < 16, "sustain is in seconds");
+    FEXPECT(gRec.stops.size() == 1 && fabs(gRec.stops[0].tick - 1152) < 16, "sustain is in seconds");
 }
 
 // ---- transport -----------------------------------------------------------------------------
@@ -232,9 +158,9 @@ void testStop() {
     FEXPECT(gRec.ringing.size() == 1, "it rings");
     stop();
     blocks(1);
-    FEXPECT(gRec.ringing.empty() && gRec.ends.size() == 1, "one stop at once: %zu", gRec.ends.size());
+    FEXPECT(gRec.ringing.empty() && gRec.stops.size() == 1, "one stop at once: %zu", gRec.stops.size());
     blocks(2000);
-    FEXPECT(gRec.notes.size() == 1 && gRec.ends.size() == 1, "nothing after Stop");
+    FEXPECT(gRec.notes.size() == 1 && gRec.stops.size() == 1, "nothing after Stop");
     FEXPECT(!gR.playing() && gR.status(0).hash != 0, "the pattern stays");
 }
 
@@ -609,7 +535,7 @@ void testSetcps() {
     FEXPECT(gR.cps() == 0.375f, "cps() is the project's tempo: %f", (double)gR.cps());
     play();
     playTo(2 * 9216 + 4608);
-    FEXPECT(gR.playing() && fabsf(gR.cyclePos() - 2.5f) < 0.01f, "cyclePos %f", (double)gR.cyclePos());
+    FEXPECT(gR.playing() && gR.cps() == 0.375f, "playing at the project's tempo");
 }
 
 void testLit() {
@@ -651,8 +577,7 @@ void testBudget() {
         const uint32_t t0 = gClock;
         gR.update(clockUs, 1000);
         most = gClock - t0 > most ? gClock - t0 : most;
-        gR.tick(gSeq.transport());
-        gSeq.pos += gSeq.step();
+        gSeq.tick(gR);
     }
     FEXPECT(most >= 1000 && most <= 1400, "%u us in one call", most);
     FEXPECT(gRec.notes.size() == want, "%zu notes with a time limit, want %zu", gRec.notes.size(), want);
@@ -677,6 +602,6 @@ void testFollow(int& pass, int& fail) {
     testSetcps();
     testLit();
     testBudget();
-    FEXPECT(gNested == 0 && gLocks == 0, "%d nested locks", gNested);
+    FEXPECT(fake::gBadLock == 0 && fake::gLocked == 0, "%d locks nested or left", fake::gBadLock);
     printf("follow: %s\n", fail == f0 ? "ok" : "FAILED");
 }

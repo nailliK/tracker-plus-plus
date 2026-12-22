@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The live runtime (engine/live/runtime.h): evaluation, status, fallback, synth loads, warnings, lit steps.
+// The live runtime (engine/live/runtime.h) in time with a fake sequencer: evaluation, status, fallback, synth loads,
+// tracks, warnings, lit steps.
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -10,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "runtime.h"
+#include "fakes.h"
 
 using namespace tc;
 
@@ -36,159 +37,42 @@ uint32_t fnv(const std::string& s) {
     return h;
 }
 
-struct Host : tl::LiveHost {
-    struct Patch {
-        const char *engine, *name;
-        int max;
-    };
-    std::vector<std::string> files;
-    std::vector<Patch> patches;
-    std::vector<tl::SynthState> synths;
-    struct Load {
-        int slot, patch, voices;
-    };
-    std::vector<Load> loads;
-
-    Host() { reset(); }
-    void reset() {
-        files = {"kick.wav", "snare.wav", "hat.wav"};
-        patches = {{"FAT", "Glass Pad", 8}, {"VAP", "Glass Pad", 2}, {"ACD", "Acid", 8}};
-        synths.assign(8, tl::SynthState{});
-        loads.clear();
-    }
-    void put(int slot, int p, int voices) {  // patch p is in the slot now
-        tl::SynthState& s = synths[(size_t)slot];
-        s.loaded = true;
-        snprintf(s.engine, sizeof s.engine, "%s", patches[(size_t)p].engine);
-        snprintf(s.patch, sizeof s.patch, "%s", patches[(size_t)p].name);
-        patchToken(patches[(size_t)p].name, s.name, sizeof s.name);
-        s.voices = voices;
-    }
-    int instrumentCount() const override { return (int)files.size(); }
-    InstrumentInfo instrument(int i) const override {
-        return InstrumentInfo{true, InstrKind::OneShot, 0, files[(size_t)i].c_str()};
-    }
-    uint8_t volumeStep(int, float) const override { return 50; }
-    int synthSlots() const override { return (int)synths.size(); }
-    int patchCount() const override { return (int)patches.size(); }
-    bool patch(int i, const char*& engine, const char*& name, int& maxVoices) const override {
-        if (i < 0 || i >= patchCount()) return false;
-        engine = patches[(size_t)i].engine, name = patches[(size_t)i].name, maxVoices = patches[(size_t)i].max;
-        return true;
-    }
-    const tl::SynthState& synth(int slot) const override { return synths.at((size_t)slot); }
-    void startLoad(int slot, int p, int voices) override {
-        loads.push_back({slot, p, voices});
-        synths[(size_t)slot].loaded = false;  // a host that frees the old patch first
-    }
-} gHost;
-
+fake::FakeHost gHost;
+fake::Sequencer gSeq;
 tl::Runtime gR;
+fake::Recorder gRec;
+using fake::Changed;
+using fake::Lit;
+using fake::Played;
+using fake::Warned;
 
-struct Played {
-    uint32_t at;  // block of the onset
-    uint8_t offset;
-    int slot;
-    bool synth;
-    int target, chan, note;
-    uint32_t id;
-    bool operator==(const Played& o) const {
-        return at == o.at && offset == o.offset && slot == o.slot && synth == o.synth && chan == o.chan && note == o.note;
-    }
-};
-struct Lit {
-    int slot;
-    uint32_t hash;
-    SrcRange r;
-    uint32_t at, dur;
-};
-struct Changed {
-    uint32_t ms;
-    int slot;
-    tl::SlotStatus s;
-};
-struct Warned {
-    uint32_t ms;
-    std::string code;
-    int slot;
-    std::string msg;
-    int synth;
-};
+// Three samples, three patches on the card, 8 empty synth slots.
+void resetHost() {
+    gHost.reset();
+    gHost.instruments = {fake::sample("kick.wav"), fake::sample("snare.wav"), fake::sample("hat.wav")};
+    gHost.patches = {{"FAT", "Glass Pad", 8}, {"VAP", "Glass Pad", 2}, {"ACD", "Acid", 8}};
+    gHost.synths.assign(8, tl::SynthState{});
+}
 
-uint32_t gZero = 0;  // when cycle 0 would have started
-uint32_t now() { return gR.nowMs() - gZero; }
+uint32_t now() { return gR.nowMs(); }
+uint32_t msOf(uint32_t block) { return (uint32_t)((uint64_t)block * tc::kBlockSamples * 1000 / tl::kSampleRate); }
 
-bool gInTick = false;
-int gLocked = 0, gBadLock = 0, gFromTick = 0, gUnlocked = 0;
-void lockHook() { gBadLock += gLocked++ != 0 || gInTick; }
-void unlockHook() { gBadLock += --gLocked != 0; }
-
-struct Rec : tl::VoiceSink, tl::RuntimeEvents {
-    std::vector<Played> notes;
-    std::map<uint32_t, Played> live;
-    std::vector<uint32_t> stops;
-    std::string drops;
-    std::vector<Lit> lits;
-    std::vector<Changed> slots;
-    std::vector<Warned> warns;
-    std::vector<std::string> synths;
-
-    void start(const tl::NoteStart& n) override {
-        const Played p{n.e->block, n.e->offset, n.slot, n.synth, n.target, n.e->chan, n.e->note, n.id};
-        notes.push_back(p);
-        live[n.id] = p;
-    }
-    void stop(bool, int, uint32_t id) override {
-        gUnlocked += !gInTick && !gLocked;  // the interrupt could come in between
-        live.erase(id);
-        stops.push_back(id);
-    }
-    void dropped(int, char reason) override { drops += reason; }
-
-    void slotChanged(int slot, const tl::SlotStatus& s) override {
-        gFromTick += gInTick;
-        slots.push_back({now(), slot, s});
-    }
-    void synthChanged(int slot, bool ok, const char* err) override {
-        gFromTick += gInTick;
-        synths.push_back(std::to_string(slot) + (ok ? " ok" : " failed ") + (err ? err : ""));
-    }
-    void warn(const char* code, int slot, const char* msg, int synth) override {
-        gFromTick += gInTick;
-        warns.push_back({now(), code, slot, msg, synth});
-    }
-    void lit(int slot, uint32_t hash, SrcRange r, uint32_t at, uint32_t dur) override {
-        gFromTick += gInTick;
-        lits.push_back({slot, hash, r, at - gZero, dur});
-    }
-    std::vector<Changed> of(int slot) const {
-        std::vector<Changed> out;
-        for (const Changed& c : slots)
-            if (c.slot == slot) out.push_back(c);
-        return out;
-    }
-    int warned(const char* code, int slot, const char* part) const {
-        int n = 0;
-        for (const Warned& w : warns) n += w.code == code && w.slot == slot && strstr(w.msg.c_str(), part);
-        return n;
-    }
-} gRec;
-
+// The sequencer plays from tick 0 at the project's tempo.
 void startHost(int tracks = 8) {  // keeps what the host has
-    gRec = Rec();
-    gZero = 0;
-    gR.init(&gHost, &gRec, &gRec, tracks, tl::kSimProfile, SchedulerHooks{lockHook, unlockHook});
+    gSeq = fake::Sequencer();
+    gSeq.bpm = gHost.bpm;
+    gRec = fake::Recorder(&gR, &gSeq);
+    gR.init(&gHost, &gRec, &gRec, tracks, fake::hooks());
 }
 void start(int tracks = 8) {
-    gHost.reset();
+    resetHost();
     startHost(tracks);
 }
 
 void pass() {
     gR.update();
-    gInTick = true;
-    gR.tick();
-    gInTick = false;
+    gSeq.bpm = gHost.bpm;
+    gSeq.tick(gR);
 }
 void runTo(uint32_t ms) {
     while ((int32_t)(now() - ms) < 0) pass();
@@ -199,9 +83,8 @@ tl::EvalResult eval(const std::string& t) { return gR.eval(t.c_str(), (int)t.siz
 // Cycle n starts at n * 1000 ms.
 void startOneHz(int tracks = 8) {
     start(tracks);
-    REXPECT(eval("setcps 1").ok, "setcps 1");
-    gZero = 46;  // in force from cycle 1/16 on, which is at 108.7 ms at 0.575 cycles per second
-    runTo(200);  // in force from the first window on
+    REXPECT(eval("setcps 1").ok && gHost.bpm == 240, "setcps 1");
+    runTo(200);
 }
 bool good(const std::string& t) {
     const tl::EvalResult r = eval(t);
@@ -219,6 +102,7 @@ const char* const kLate = "d1 $ n \"<0 0 0 0 0 0 c'mni7>\" # s \"snare\"";  // p
 
 void testEval() {
     start();
+    runTo(100);
     const std::string t = "d1 $ s \"kick*2\"";
     const tl::EvalResult r = eval(t);
     REXPECT(r.ok && r.slot == 0 && !r.code && r.hash == fnv(t), "eval: %s", r.msg);
@@ -226,14 +110,14 @@ void testEval() {
     REXPECT(gRec.slots.empty(), "no events before update(): the reply goes first");
     tl::SlotStatus s = gR.status(0);
     REXPECT(s.state == tl::SlotStatus::Queued && s.hash == 0 && s.next == r.hash && !s.muted && !s.err[0], "queued");
-    runTo(2700);
+    runTo(3900);
     const std::vector<Changed> c = gRec.of(0);
     REXPECT(c.size() == 2 && c[0].s.state == tl::SlotStatus::Queued && c[0].s.next == r.hash && c[0].s.hash == 0,
             "%zu events for one evaluation, want 2", c.size());
     if (c.size() == 2) {
         REXPECT(c[1].s.state == tl::SlotStatus::Playing && c[1].s.hash == r.hash && c[1].s.next == 0, "playing");
-        // cycle 1 at 0.575 cycles per second
-        REXPECT(c[1].ms >= 1739 && c[1].ms <= 1745, "playing from %u ms, the cycle starts at 1739", c[1].ms);
+        // cycle 1 at 0.5 cycles per second, the project's 120 BPM
+        REXPECT(c[1].ms >= 2000 && c[1].ms <= 2006, "playing from %u ms, the cycle starts at 2000", c[1].ms);
     }
     REXPECT(gRec.notes.size() == 2 && gRec.notes[0].slot == 0 && gRec.notes[0].chan == 0, "%zu notes", gRec.notes.size());
 }
@@ -310,8 +194,8 @@ void testCps() {
 void testClock() {
     start();
     REXPECT(gR.nowMs() == 0, "starts at 0");
-    for (int i = 0; i < 375; i++) pass();
-    REXPECT(gR.nowMs() == 1088, "375 blocks of 128 samples at 750000/17 Hz are 1088 ms, not %u", gR.nowMs());
+    for (int i = 0; i < tl::kSampleRate; i++) pass();  // 128 samples each
+    REXPECT(gR.nowMs() == 128000, "%u ms after 128 s of samples at 44.1 kHz", gR.nowMs());
 }
 
 // ---- status -----------------------------------------------------------------------------
@@ -400,7 +284,7 @@ void testSilenceMuteHush() {
             "hush: %zu events", gRec.slots.size());
     const size_t n = gRec.notes.size();
     run(3000);
-    REXPECT(gRec.notes.size() == n && gRec.live.empty() && gRec.slots.size() == 3, "silent after a hush");
+    REXPECT(gRec.notes.size() == n && gRec.ringing.empty() && gRec.slots.size() == 3, "silent after a hush");
     gR.silence(-1), gR.silence(16), gR.mute(99, true);
     REXPECT(gR.status(16).state == tl::SlotStatus::Stopped, "no such slot");
 }
@@ -425,7 +309,7 @@ void testLateFailure() {
             "err \"%s\" at [%s]", s.err, textAt(kLate, s.errPos).c_str());
     REXPECT(c.back().ms >= 13000 && c.back().ms < 13006, "reported at %u ms", c.back().ms);
     int kicks = 0;
-    for (const Played& p : gRec.notes) kicks += p.chan == 0 && p.at >= (13000 + gZero) * 375 / 1088;
+    for (const Played& p : gRec.notes) kicks += p.chan == 0 && msOf(p.at) >= 12990;
     REXPECT(kicks == 8, "%d notes of the old version in two cycles", kicks);
 
     // a rejected block keeps the error, an accepted one clears it
@@ -458,11 +342,7 @@ void testFailureWithoutFallback() {
 // ---- synths -----------------------------------------------------------------------------
 
 tl::LoadResult load(int slot, int voices, const std::string& name) { return gR.loadSynth(slot, voices, name.c_str(), (int)name.size()); }
-void finishLoad() {
-    const Host::Load l = gHost.loads.back();
-    gHost.put(l.slot, l.patch, l.voices);
-    gR.loadDone(l.slot, true, nullptr);
-}
+void finishLoad() { gHost.finishLoad(gR); }
 std::string codeOf(const tl::LoadResult& r) { return r.code ? r.code : "started"; }
 
 void testLoadChecks() {
@@ -476,7 +356,19 @@ void testLoadChecks() {
     REXPECT(codeOf(load(3, -1, "acid")) == "range" && codeOf(load(3, 9, "acid")) == "range", "voices");
     r = load(3, 3, "vap/glass_pad");
     REXPECT(codeOf(r) == "range" && strstr(r.msg, "2"), "more voices than the patch has: %s", r.msg);
+    gHost.perSynth = 6;
+    startHost();
+    r = load(3, 7, "acid");
+    REXPECT(codeOf(r) == "range" && !strcmp(r.msg, "a synth has 1 to 6 voices"), "more voices than the Tracker's synths: %s", r.msg);
     REXPECT(gHost.loads.empty() && gRec.synths.empty(), "refused, nothing started");
+    gHost.canLoad = false;
+    r = load(3, 0, "acid");
+    REXPECT(codeOf(r) == "unsupported" && !strcmp(r.msg, "this Tracker loads no patches: set its synths in the project") &&
+                gHost.loads.empty(),
+            "a host that loads none: %s", r.msg);
+    gHost.canLoad = true;
+    gHost.perSynth = 8;
+    startHost();
 
     REXPECT(codeOf(load(3, 0, "fat/glass_pad")) == "started" && gHost.loads.back().patch == 0 && gHost.loads.back().voices == 4, "4 voices");
     REXPECT(codeOf(load(3, 0, "acid")) == "busy" && gHost.loads.size() == 1, "loading already");
@@ -497,11 +389,7 @@ int starts(int synth, size_t from) {
     for (size_t i = from; i < gRec.notes.size(); i++) n += gRec.notes[i].synth && gRec.notes[i].target == synth;
     return n;
 }
-int ringing(int synth) {
-    int n = 0;
-    for (auto& kv : gRec.live) n += kv.second.synth && kv.second.target == synth;
-    return n;
-}
+int ringing(int synth) { return gRec.ringingOn(synth); }
 
 void testLoadWhilePlaying() {
     start();
@@ -516,7 +404,7 @@ void testLoadWhilePlaying() {
     runTo(3030);
     REXPECT(ringing(3) == 1 && ringing(0) == 1, "both sound");
     REXPECT(codeOf(load(3, 1, "acid")) == "started", "load");
-    REXPECT(ringing(3) == 0 && ringing(0) == 1 && gUnlocked == 0, "its notes stop, the other's don't");
+    REXPECT(ringing(3) == 0 && ringing(0) == 1 && fake::gUnlocked == 0, "its notes stop, the other's don't");
     size_t from = gRec.notes.size();
     run(2000);
     REXPECT(starts(3, from) == 0 && starts(0, from) == 16 && gRec.notes.size() == from + 32, "only the loading synth is silent");
@@ -565,6 +453,17 @@ void testNoPatch() {
     finishLoad();
     run(1500);
     REXPECT(gRec.warns.empty() && starts(3, 0) >= 4, "%zu warnings after the load began, %d notes", gRec.warns.size(), starts(3, 0));
+
+    // a Tracker that loads no patches: the project turns its synths on
+    resetHost();
+    gHost.canLoad = false;
+    gHost.bpm = 240;
+    startHost();
+    runTo(200);
+    good("d1 $ n \"0*4\" # s \"syn4\"");
+    run(2000);
+    REXPECT(gRec.warned("nopatch", 0, "synth 4 is off: give it voices in the project") > 0 && gRec.notes.empty(), "%s",
+            gRec.warns.empty() ? "no warning" : gRec.warns[0].msg.c_str());
 }
 
 void testNamesWhileLoading() {
@@ -581,13 +480,14 @@ void testNamesWhileLoading() {
 
 void testBindings() {
     start();
-    gHost.files.push_back("acid.wav");
+    gHost.instruments.push_back(fake::sample("acid.wav"));
     gHost.patches.push_back({"FAT", "syn1", 8});
     gHost.put(0, 0, 4);
     gHost.put(4, 2, 4);
     gHost.put(5, 3, 4);  // a patch called syn1 in slot 6
     startHost();
     good("setcps 1");
+    runTo(200);
     good("d1 $ s \"Glass_Pad\"");
     good("d2 $ s \"acid\"");
     good("d3 $ s \"syn1\"");
@@ -613,7 +513,7 @@ void testBindings() {
 // The whole warning, with the longest name there can be.
 void testLongClash() {
     start();
-    gHost.files.push_back("abcdefghijklmno.wav");
+    gHost.instruments.push_back(fake::sample("abcdefghijklmno.wav"));
     gHost.patches.push_back({"FAT", "abcdefghijklmno", 8});
     gHost.put(0, 3, 4);
     startHost();
@@ -626,7 +526,7 @@ void testLongClash() {
 // Fills the live program until eval says busy. `refused`: make the evaluation that is refused too.
 // Returns how many were accepted before it.
 int fillProgram(bool refused, int accepted) {
-    startOneHz();
+    startOneHz(16);
     good("d1 $ s \"kick*8\"");
     runTo(2500);
     std::string rests = "\"kick";
@@ -674,22 +574,22 @@ void testBusy() {
 // ---- warnings -----------------------------------------------------------------------------
 
 void testWarnings() {
-    start(2);
+    start();
     gHost.put(1, 2, 2);
-    startHost(2);
+    startHost();
     good("setcps 1");
     good("d1 $ s \"[nope,nada]*16\"");
     good("d2 $ s \"syn2*8\" # cutoff 300");
-    good("d3 $ s \"kick*8\" # macro1 1");
+    good("d3 $ s \"syn2*8\" # room 0.3");
     good("d4 $ n \"[0,1,2]*8\" # s \"syn2\"");
     good("d5 $ s \"kick*8\"");
     good("d6 $ n \"0\"");
     runTo(6000);
     REXPECT(gRec.warned("name", 0, "'nope'") && gRec.warned("name", 0, "'nada'"), "every unknown name is reported");
-    REXPECT(gRec.warned("ignored", 1, "cutoff") && gRec.warned("ignored", 2, "macro1"), "controls without effect");
+    REXPECT(gRec.warned("ignored", 1, "cutoff") && gRec.warned("ignored", 2, "room"), "controls without effect");
     REXPECT(gRec.warned("ignored", 5, "s"), "a note without a sound");
-    REXPECT(gRec.warned("voices", 1, "synth 2 ran out of voices (2), so older notes were cut off") && !gRec.warned("voices", 3, ""), "voices: the synth slot");
-    REXPECT(gRec.drops.find('v') != std::string::npos, "the sink hears of it too");
+    REXPECT(gRec.warned("voices", 1, "synth 2 ran out of voices (2), so older notes were cut off") && !gRec.warned("voices", 3, ""),
+            "voices: the synth slot");
     std::map<std::string, uint32_t> last;
     int soon = 0, again = 0;
     for (const Warned& w : gRec.warns) {
@@ -698,51 +598,134 @@ void testWarnings() {
         last[key] = w.ms;
     }
     REXPECT(soon == 0 && again > 4, "%d of %d repeated within a second", soon, again);
-
-    start(1);
-    good("d1 $ s \"kick*8\"");
-    good("d2 $ s \"~ snare*7\"");
-    runTo(4000);
-    REXPECT(gRec.warned("tracks", 0, "") > 0, "a track taken over");
-
-    start();
-    gHost.put(0, 0, 8);
-    startHost();
-    gR.setSynthBudget(3);
-    good("d2 $ n \"[0,1,2,3,4]\" # s \"syn1\"");
-    runTo(2500);
-    REXPECT(ringing(0) == 3 && gRec.warned("load", 1, "") == 1, "%d notes with a budget of 3", ringing(0));
-    gRec.warns.clear();
-    run(1500);
-    gR.setSynthBudget(1);
-    gR.update();
-    REXPECT(ringing(0) == 1 && gRec.warned("load", 1, "") == 1 && gUnlocked == 0, "lowered");
 }
 
 // ---- samples on tracks --------------------------------------------------------------------
 
-// Scheduler and pool let the same number of samples of a pattern ring.
-void testPlayersAgree() {
-    startOneHz();
-    good("d1 $ s \"[kick,snare,hat]\" # voices 3");
-    runTo(1500);
-    REXPECT(gRec.notes.size() == 3 && gRec.stops.empty(), "a chord of 3: %zu started, %zu cut", gRec.notes.size(), gRec.stops.size());
-    startOneHz();
-    good("d1 $ s \"[kick,snare,hat,kick]\" # voices 3");
-    runTo(1500);
-    REXPECT(gRec.notes.size() == 3 && gRec.stops.empty(), "a chord of 4: %zu started, %zu cut", gRec.notes.size(), gRec.stops.size());
+// One cycle of the patterns, on 16 tracks, with syn1 a pad of 8 voices.
+void playCycle(std::initializer_list<const char*> patterns, int tracks = 16) {
+    resetHost();
+    gHost.put(0, 0, 8);
+    gHost.bpm = 240;
+    startHost(tracks);
+    runTo(200);
+    for (const char* p : patterns) good(p);
+    runTo(1990);
+}
+void refused(int tracks, const std::string& text, const char* code, const std::string& msg) {
+    start(tracks);
+    const tl::EvalResult r = eval(text);
+    REXPECT(!r.ok && r.code && !strcmp(r.code, code) && msg == r.msg, "%s: %s '%s'", text.c_str(), r.code ? r.code : "ok", r.msg);
+    REXPECT(r.pos.start >= 0, "%s: no position", text.c_str());
+}
+
+// Pattern N plays on track N; tracks 9 to 16 play synths only.
+void testTracks() {
+    playCycle({"d3 $ s \"kick*4\"", "d4 $ s \"snare*4\""});
+    REXPECT(gRec.count(false) == 8, "%d notes", gRec.count(false));
+    for (const Played& p : gRec.notes) REXPECT(p.target == p.slot, "d%d played on track %d", p.slot + 1, p.target + 1);
+    REXPECT(gRec.ringing.size() == 2, "%zu ring: one sample a track", gRec.ringing.size());
+
+    playCycle({"d9 $ s \"kick*4\""});
+    REXPECT(gRec.notes.empty(), "a sample on track 9");
+    REXPECT(gRec.warned("ignored", 8, "track 9 can't play samples: tracks 1 to 8 can"), "no warning");
+    playCycle({"d9 $ n \"c'maj\" # s \"syn1\""});
+    REXPECT(gRec.count(true) == 3, "%d notes of a chord on track 9", gRec.count(true));
+}
+
+// A sample track plays one note at a time: of a chord, the first.
+void testChords() {
+    playCycle({"d1 $ n \"[0,4,7]\" # s \"kick\""});
+    const int first = gRec.notes.empty() ? -1 : gRec.notes[0].note;
+    REXPECT(gRec.count(false) == 1, "%d notes of a sample chord", gRec.count(false));
+    REXPECT(gRec.warned("ignored", 0, "a sample track plays one note at a time"), "no warning");
+    playCycle({"d1 $ n \"0\" # s \"kick\""});
+    REXPECT(!gRec.notes.empty() && gRec.notes[0].note == first, "it plays the chord's first note");
+    playCycle({"d1 $ n \"0 4 7\" # s \"kick\""});
+    REXPECT(gRec.count(false) == 3 && gRec.warns.empty(), "one after the other: all of them play");
+    playCycle({"d1 $ n \"c'maj e'min\" # s \"syn1\""});
+    REXPECT(gRec.count(true) == 6 && gRec.warns.empty(), "synths keep their chords: %d", gRec.count(true));
+    playCycle({"d1 $ stack [n \"[0,4]\" # s \"syn1\", s \"kick\"]"});
+    REXPECT(gRec.count(true) == 2 && gRec.count(false) == 1 && gRec.warns.empty(), "a sample with a chord of a synth");
+}
+
+void testRefusals() {
+    refused(8, "d9 $ s \"kick\"", "range", "the project has 8 tracks: d9 can't play");
+    refused(12, "d13 $ s \"syn1\"", "range", "the project has 12 tracks: d13 can't play");
+    refused(4, "d5 $ s \"kick\"", "range", "the project has 4 tracks: d5 can't play");
+    for (const char* name : {"size", "sz", "delaytime", "delayt", "delayfeedback", "delayfb"})
+        refused(16, std::string("d1 $ s \"kick\" # ") + name + " 0.5", "check",
+                "'" + std::string(name) + "' changes the project's reverb or delay: not from patterns");
+    playCycle({"d1 $ s \"kick\" # room 0.5 # delay 0.5"});
+    REXPECT(gRec.count(false) == 1 && gRec.warns.empty(), "the sends are the track's own");
+}
+
+void testSetTracks() {
+    const std::string hold = " $ n \"0\" # s \"syn1\" # legato 0.95";
+    playCycle({});
+    for (int d : {1, 9, 16}) good("d" + std::to_string(d) + hold);
+    runTo(2500);
+    REXPECT(gRec.ringingFrom(0, 0) == 1 && gRec.ringingFrom(8, 15) == 2, "they play");
+    const uint32_t hash = gR.status(8).hash;
+    gR.setTracks(8);
+    REXPECT(gRec.ringingFrom(8, 15) == 0, "%d still ring", gRec.ringingFrom(8, 15));
+    REXPECT(gRec.ringingFrom(0, 0) == 1, "d1 plays on");
+    const tl::SlotStatus s = gR.status(8);
+    REXPECT(s.state == tl::SlotStatus::Stopped && s.errHash == hash && !strcmp(s.err, "the project has 8 tracks now"), "status: '%s'", s.err);
+    REXPECT(!gR.status(9).err[0], "a slot that had nothing has no error");
+    gRec.notes.clear();
+    run(2000);
+    REXPECT(gRec.count(true) > 0, "d1 goes on");
+    for (const Played& p : gRec.notes) REXPECT(p.slot == 0, "d%d still plays", p.slot + 1);
+    const tl::EvalResult r = eval("d9" + hold);
+    REXPECT(r.code && !strcmp(r.code, "range"), "later ones follow the new count");
+
+    gR.setTracks(16);
+    good("d9" + hold);
+    REXPECT(!gR.status(8).err[0], "the error goes with a new text");
+    gRec.notes.clear();
+    run(2000);
+    REXPECT(gRec.ringingFrom(8, 8) == 1, "d9 is back");
+
+    // samples on a sample track, and one that is only queued yet
+    playCycle({"d5 $ s \"kick*8\""}, 8);
+    good("d6 $ s \"kick*8\"");
+    gR.setTracks(4);
+    REXPECT(gRec.ringing.empty(), "a sample rings on a hidden track");
+    REXPECT(gR.status(5).state == tl::SlotStatus::Stopped && gR.status(5).err[0], "a queued pattern stops too");
+}
+
+// The user changes a synth on the Tracker while it plays.
+void testSynthsChanged() {
+    playCycle({"d1 $ n \"[0,4,7]\" # s \"syn1\" # legato 0.95"});
+    runTo(2500);
+    REXPECT(gRec.ringing.size() == 3, "%zu ring", gRec.ringing.size());
+    gHost.synths[0].voices = 2;
+    gR.synthsChanged();
+    REXPECT(gRec.ringing.size() == 2, "%zu ring with 2 voices", gRec.ringing.size());
+    gHost.synths[0].loaded = false;  // switched off
+    gR.synthsChanged();
+    REXPECT(gRec.ringing.empty(), "%zu ring of a synth that is off", gRec.ringing.size());
+    gRec.notes.clear();
+    run(2000);
+    REXPECT(gRec.notes.empty(), "%zu notes for a synth that is off", gRec.notes.size());
+    gHost.synths[0].loaded = true;
+    gHost.synths[0].voices = 8;
+    gR.synthsChanged();
+    run(2000);
+    REXPECT(gRec.count(true) >= 3 && gRec.ringing.size() == 3, "on again: %d notes", gRec.count(true));
+    REXPECT(fake::gUnlocked == 0, "the pool used without the lock");
 }
 
 void testFinished() {
     startOneHz(1);
     good("d1 $ s \"kick\"");
     runTo(1100);
-    REXPECT(gRec.notes.size() == 1 && gRec.live.size() == 1, "it plays out by itself");
+    REXPECT(gRec.notes.size() == 1 && gRec.ringing.size() == 1, "it plays out by itself");
     gR.finished(gRec.notes[0].id);
-    good("d1 $ s \"~\"");
-    good("d2 $ s \"snare\"");
+    good("d1 $ s \"snare\"");
     runTo(2500);
-    REXPECT(gRec.notes.size() == 2 && gRec.stops.empty() && gRec.drops.empty(), "then its track is free");
+    REXPECT(gRec.notes.size() == 2 && gRec.stops.empty(), "the next sample on its track has nothing to stop");
 }
 
 // ---- lit steps ------------------------------------------------------------------------------
@@ -751,8 +734,8 @@ void testFinished() {
 void checkLit(const std::map<uint32_t, std::string>& texts, const char* what) {
     std::set<std::pair<uint32_t, std::string>> heard;
     for (const Played& p : gRec.notes) {
-        const uint32_t at = (uint32_t)((uint64_t)p.at * 1088 / 375) - gZero;
-        heard.insert({at, gHost.files[(size_t)p.chan].substr(0, 3)});
+        const uint32_t at = msOf(p.at);
+        heard.insert({at, std::string(gHost.instruments[(size_t)p.chan].name, 3)});
         heard.insert({at, std::to_string(p.note - 60)});
     }
     int wrong = 0;
@@ -818,10 +801,10 @@ void testManyEvaluations() {
             "the last of 100 plays: %zu notes", gRec.notes.size());
     checkLit(texts, "100 in a cycle");
 
-    // cycles of 50 ms, a new text in each: numbers come back while their old notes are still queued
+    // at the fastest tempo, a new text every few blocks: numbers come back while their old notes are still queued
     for (int every : {50, 20}) {
         start();
-        good("setcps 20");
+        good("setcps 3");
         gR.setLit(true);
         runTo(300);
         std::string last;
@@ -843,20 +826,18 @@ void testManyEvaluations() {
 
     // many requests before the next update(): numbers come back before their old steps are delivered
     start();
-    good("setcps 20");
+    good("setcps 3");
     gR.setLit(true);
     runTo(300);
     size_t most = 0;
     for (int i = 0; i < 100; i++) {
         if (i % 3 == 0) good("jumpIn 1 9 $ s \"kick\"");  // replaced at once: numbers and nodes go out of step
         good(text(i));
-        gInTick = true;
-        for (int b = 0; b < 18; b++) gR.tick();  // 52 ms
-        gInTick = false;
+        for (int b = 0; b < 18; b++) gSeq.tick(gR);  // 52 ms
         if (i % 12 == 11) gR.update();
         most = std::max(most, gRec.lits.size());
     }
-    REXPECT(most > 500, "%zu lit steps", most);
+    REXPECT(most > 150, "%zu lit steps", most);
     checkLit(texts, "update() held up");
 }
 
@@ -879,6 +860,7 @@ void testRuntime(int& pass, int& fail) {
     gPassP = &pass;
     gFailP = &fail;
     const int f0 = fail;
+    fake::gFromTick = fake::gUnlocked = fake::gBadLock = 0;
     testEval();
     testRejected();
     testCps();
@@ -895,12 +877,16 @@ void testRuntime(int& pass, int& fail) {
     testLongClash();
     testBusy();
     testWarnings();
-    testPlayersAgree();
+    testTracks();
+    testChords();
+    testRefusals();
+    testSetTracks();
+    testSynthsChanged();
     testFinished();
     testLit();
     testManyEvaluations();
     testInitAgain();
-    REXPECT(gFromTick == 0 && gUnlocked == 0, "events from tick(), or the pool used without the lock");
-    REXPECT(gBadLock == 0 && gLocked == 0, "locks nested, left or taken in tick(): %d", gBadLock);
+    REXPECT(fake::gFromTick == 0 && fake::gUnlocked == 0, "events from tick(), or the pool used without the lock");
+    REXPECT(fake::gBadLock == 0 && fake::gLocked == 0, "locks nested, left or taken in tick(): %d", fake::gBadLock);
     printf("runtime: %s (%zu bytes)\n", fail == f0 ? "ok" : "FAILED", sizeof(tl::Runtime));
 }

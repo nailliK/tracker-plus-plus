@@ -249,7 +249,7 @@ async def test_a_burst_of_library_events_is_one_fetch(fake, session):
 async def test_sync_takes_limits_lists_and_status(fake, session):
     fake.handlers["list"] = lambda args, body: ok({"name": args[0]})
     fake.handlers["status"] = lambda args, body: ok(
-        {"slot": 4, "state": "playing", "hash": "9c1f02aa", "next": "00000000", "muted": 0}, cps="0.55", load=12
+        {"slot": 4, "state": "playing", "hash": "9c1f02aa", "next": "00000000", "muted": 0}, cps="0.55"
     )
     await session.sync({"device": "x", "patterns": "16", "synths": "8", "voices": "8", "body": "4096"})
     assert session.limits == {"patterns": 16, "synths": 8, "voices": 8, "body": 4096}
@@ -1782,13 +1782,13 @@ async def test_with_the_link_and_the_simulator(sim):
     try:
         hello = await settle(lambda: states and states[-1][0] == "connected" and states[-1][1], 5)
         await session.sync(hello)
-        assert session.limits["synths"] == 8 and session.library.instruments
+        assert session.limits["synths"] == 6 and session.library.instruments
         first = session.library.patches[0]
         patch = f"{first['engine'].lower()}/{first['name']}"  # some names belong to two engines
         text = 'setcps 1\n\nsynth 5 "' + patch + '"\n\nd1 $ s "' + session.library.instruments[0]["name"] + '*4"'
         blocks = blocks_of(text)
         results = await session.eval_all(blocks)
-        assert [o.message for _, o in results] == ["1 cps", f"synth 5: {first['name']}, 4 voices", "d1 ok"]
+        assert [o.message for _, o in results] == ["1 cps", f"synth 5: {first['name']}, 1 voice", "d1 ok"]
         pattern = blocks[-1]
         await link.request("lit", "on")
         marker = await settle(lambda: session.marker(pattern, blocks) in ("queued", "playing") and session.marker(pattern, blocks), 5)
@@ -1810,8 +1810,6 @@ async def test_with_the_link_and_the_simulator(sim):
 
 
 PROJECT = """tracks 8
-synthslots 8
-budget 24
 instrument oneshot "kick.wav"
 patch FAT 8 "Glass Pad"
 patch VAP 6 "Glass Pad"
@@ -1844,9 +1842,9 @@ async def test_names_the_device_shortens_differently_load_and_stay_loaded(sim):
         results = await session.eval_all(blocks)
         assert [o.message for _, o in results] == [
             "synth 1: caf___pad, 3 voices",
-            "synth 2: warm, 4 voices",
-            "synth 3: __n__code_l__ng, 4 voices",
-            "synth 4: a_b, 4 voices",
+            "synth 2: warm, 1 voice",  # 0 keeps the voices of the synth, which has 1
+            "synth 3: __n__code_l__ng, 1 voice",
+            "synth 4: a_b, 1 voice",
             "d1 ok",
         ]
         assert sent.count("synth") == 4
@@ -1859,7 +1857,7 @@ async def test_names_the_device_shortens_differently_load_and_stay_loaded(sim):
 
 # ---- numbers that can't be -----------------------------------------------------------------------
 
-BAD_SLOTS = ["zz", "0", "-1", "²", "257", "400000000", "9" * 5000]
+BAD_SLOTS = ["zz", "0", "-1", "²", "9" * 5000]
 LIMITS = {"patterns": "16", "tracks": "8", "synths": "12", "voices": "8", "body": "4096"}
 
 
@@ -1878,7 +1876,7 @@ async def test_one_bad_item_does_not_spoil_a_list(fake, session, bad):
 
 async def test_a_bad_count_of_voices_leaves_an_item_out(fake, session):
     items = {
-        "synths": [held(1, "a") | {"voices": "400000000"}, held(2, "b")],
+        "synths": [held(1, "a") | {"voices": "-1"}, held(2, "b")],
         "patches": [{"name": "a", "voices": "²"}, {"name": "b", "voices": "16"}],
     }
     fake.handlers["list"] = lambda args, body: ok(*items.get(args[0], []))
@@ -1906,7 +1904,7 @@ async def test_slots_beyond_those_of_hello_are_ignored(fake, session):
     assert list(session.slots) == [16] and len(session.library.synths) == 1
 
 
-@pytest.mark.parametrize("bad", ["1e999", "inf", "nan", "-1", "1001", "9" * 5000])
+@pytest.mark.parametrize("bad", ["1e999", "inf", "nan", "-1", "9" * 5000])
 async def test_an_impossible_tempo_is_not_shown(fake, session, bad):
     fake.handlers["status"] = lambda args, body: ok(cps=bad)
     fake.handlers["eval"] = lambda args, body: ok(cps=bad)
@@ -1940,28 +1938,26 @@ PLUS = {"patterns": "16", "tracks": "16", "synths": "6", "voices": "8", "body": 
 async def test_what_hello_says_of_a_tracker_plus(session):
     await session.sync(PLUS)
     t = session.tracker
-    assert (t.tracks, t.voice_total, t.live_on) == (16, 16, True)
+    assert (t.tracks, t.live_on) == (16, True)
     session.disconnected()
-    assert (t.tracks, t.voice_total, t.playing, t.cycle) == (None, 0, None, None)
+    assert (t.tracks, t.playing) == (None, None)
 
 
 async def test_the_transport(fake, session):
     t = session.tracker
     assert t.playing is None
-    fake.handlers["status"] = lambda args, body: ok(cps=0.5, play=1, cycle="0.5731")
+    fake.handlers["status"] = lambda args, body: ok(cps=0.5, play=1)
     await session.sync(PLUS)
-    assert (t.playing, t.cycle) == (True, 0.5731)
+    assert t.playing is True
     before = len(session.changes)
-    session.on_event(event("transport", play=0, cycle=0))
-    assert (t.playing, t.cycle) == (False, 0) and len(session.changes) > before
-    session.on_event(event("transport", play=2, cycle=5))  # means nothing
-    assert (t.playing, t.cycle) == (False, 0)
-    session.on_event(event("transport", play=1, cycle="1e9"))
-    assert (t.playing, t.cycle) == (True, 0)  # as if there were no `cycle`
+    session.on_event(event("transport", play=0))
+    assert t.playing is False and len(session.changes) > before
+    session.on_event(event("transport", play=2))  # means nothing
+    assert t.playing is False
     assert session.cps == 0.5
-    session.on_event(event("transport", play=1, cycle=3, cps="0.75"))  # turned on the Tracker
+    session.on_event(event("transport", play=1, cps="0.75"))  # turned on the Tracker
     assert session.cps == 0.75
-    session.on_event(event("transport", play=1, cycle=3, cps="fast"))
+    session.on_event(event("transport", play=1, cps="fast"))
     assert session.cps == 0.75
 
 
@@ -1970,12 +1966,12 @@ async def test_what_waits_for_play_is_shown_as_waiting(session):
     await session.sync(PLUS)
     put(session, 1, hash=fnv1a(a.body))
     assert session.markers([a, b]) == {0: "playing"} and session.sounds(1)
-    session.on_event(event("transport", play=0, cycle=0))
+    session.on_event(event("transport", play=0))
     assert session.markers([a, b]) == {0: "queued"} and not session.sounds(1)
     assert session.slot_states([], {})[1] == "queued"
     put(session, 1, hash=fnv1a(a.body), next=fnv1a(b.body))
     assert session.markers([a, b]) == {1: "queued"}  # what will play
-    session.on_event(event("transport", play=1, cycle=0))
+    session.on_event(event("transport", play=1))
     assert session.markers([a, b]) == {0: "playing", 1: "queued"}
 
 
@@ -1984,17 +1980,17 @@ async def test_other_tracks_or_voices_the_synths_are_asked_again(fake, session):
     fake.sent.clear()
     fake.handlers["list"] = lambda args, body: ok(held(1, "pad"))
     session.on_event(event("tracks", tracks=8, voicetotal=24))
-    assert (session.tracker.tracks, session.tracker.voice_total) == (8, 24)
+    assert session.tracker.tracks == 8
     await settle(lambda: session.library.synths == [held(1, "pad")])
     assert fake.sent == [("list", "synths")]
     fake.sent.clear()
     session.on_event(event("tracks", tracks=8, voicetotal=24))  # a synth's voices have changed
     await settle(lambda: fake.sent == [("list", "synths")])
     fake.sent.clear()
-    for bad in ({"tracks": 257, "voicetotal": 24}, {"tracks": 4}, {"voicetotal": 1}):
+    for bad in ({"tracks": "x", "voicetotal": 24}, {"voicetotal": 1}):
         session.on_event(event("tracks", **bad))
     await asyncio.sleep(0.02)
-    assert (session.tracker.tracks, session.tracker.voice_total) == (8, 24) and not fake.sent
+    assert session.tracker.tracks == 8 and not fake.sent
 
 
 async def test_a_library_event_while_the_synths_are_asked(fake, session):
@@ -2024,8 +2020,6 @@ async def test_slots_without_a_track(session):
     assert [n for n, state in states.items() if state == "unavailable"] == list(range(9, 17))
     assert states[8] is None
     session.on_event(event("tracks", tracks=16, voicetotal=16))
-    assert "unavailable" not in session.slot_states([], {}).values()
-    await session.sync(PLUS | {"tracks": "8", "voicetotal": "0"})  # its patterns share the tracks
     assert "unavailable" not in session.slot_states([], {}).values()
 
 
@@ -2074,12 +2068,10 @@ async def test_the_status_is_no_longer_asked_for_when_live_goes_off(fake, sessio
     await asyncio.wait_for(learning, 1)
 
 
-async def test_a_stopped_live_mode_says_so(fake, session):
-    """The Tracker's own reason, when it is more than the switch: a restart is needed."""
-    stopped = "Live mode has stopped: switch the Tracker off and on again"
-    fake.handlers["eval"] = lambda args, body: err(code="off", msg=stopped)
+async def test_off_says_that_live_mode_is_off(fake, session):
+    fake.handlers["eval"] = lambda args, body: err(code="off", msg="Live mode has stopped: switch the Tracker off and on again")
     outcome = await session.eval_block(blocks_of('d1 $ s "a"')[0])
-    assert outcome.message == stopped and not outcome.ok and outcome.unanswered
+    assert outcome.message == LIVE_OFF and not outcome.ok and outcome.unanswered
 
 
 @pytest.mark.parametrize("how", ["answered", "no session"])

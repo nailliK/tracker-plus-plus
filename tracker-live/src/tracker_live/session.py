@@ -19,7 +19,7 @@ from tracker_live.background import at_once
 from tracker_live.document import Block, byte_to_char, fnv1a, last_patterns, parse_synth
 from tracker_live.lighting import LEAST_MS
 from tracker_live.link import REPLY_TIMEOUT, LinkDown, LiveOff, Reply, RequestTimeout
-from tracker_live.protocol import MAX_CLOCK, MOST, MOST_BYTES, Message, read_limits, tempo, whole_number
+from tracker_live.protocol import MAX_CLOCK, MAX_ID, Message, hello_numbers, number, tempo
 from tracker_live.tracker import Tracker
 
 Marker = Literal["playing", "queued", "edited", "muted", "error"]
@@ -28,6 +28,7 @@ _MOST_URGENT: list[Marker] = ["error", "muted", "queued", "playing", "edited"]  
 
 NOT_CONNECTED = "Not connected to a Tracker"
 NOT_SENT = "Not sent: the Tracker did not answer"
+MOST_SLOTS = 256  # of the slot line, whatever the device says: a mistake there must not freeze the editor
 LIVE_OFF = "Live mode is off on the Tracker"
 PROJECT_SYNTHS = "Live mode plays the project's synths; set them up on the Tracker."
 SYNTH_TIMEOUT = 10.0  # seconds to wait for a patch to load
@@ -147,7 +148,7 @@ def _hex(fields: dict[str, str], key: str) -> int:
 def _pos(fields: dict[str, str]) -> tuple[int, int] | None:
     """Bytes in the body. None if the place isn't known."""
     a, _, b = fields.get("pos", "").partition(":")
-    start, end = whole_number(a, 0, MOST_BYTES), whole_number(b, 0, MOST_BYTES)
+    start, end = number(a), number(b)
     return None if start is None or end is None else (start, end)
 
 
@@ -187,9 +188,8 @@ def _span(body: str, pos: tuple[int, int] | None) -> tuple[int, int] | None:
 
 def _failure(reply: Reply, body: str | None = None) -> Outcome:
     f = reply.fields
-    if f.get("code") == "off":  # the Tracker's own reason only when it is more than the switch
-        stopped = f.get("msg", "")
-        return Outcome(False, stopped if "stopped" in stopped else LIVE_OFF, unanswered=True)
+    if f.get("code") == "off":
+        return Outcome(False, LIVE_OFF, unanswered=True)
     span = _span(body, _pos(f)) if body is not None else None
     return Outcome(False, f.get("msg") or f.get("code") or "The Tracker refused it", span)
 
@@ -270,7 +270,7 @@ class Session:
 
     def connected(self, hello: dict[str, str]) -> None:
         """`hello` was accepted: take in its reply, before any event."""
-        self.limits, _ = read_limits(hello)
+        self.limits = hello_numbers(hello)
         self.tracker.connected(hello)
 
     async def sync(self, hello: dict[str, str] | None = None) -> None:
@@ -374,11 +374,11 @@ class Session:
 
     def _slot_number(self, fields: dict[str, str], kind: Literal["patterns", "synths"]) -> int | None:
         """None if the device has no such slot."""
-        return whole_number(fields.get("slot"), 1, self.limits.get(kind, MOST))
+        return number(fields.get("slot"), 1, self.limits.get(kind, MAX_ID))
 
     def _is_usable(self, item: dict[str, str], is_synth: bool) -> bool:
         """Whether the numbers in this entry of a list, or in this event, can be right."""
-        if "voices" in item and whole_number(item["voices"], 0, MOST) is None:
+        if "voices" in item and number(item["voices"]) is None:
             return False
         return not is_synth or self._slot_number(item, "synths") is not None
 
@@ -907,7 +907,7 @@ class Session:
             if (number := blocks[i].slot) is not None:  # only patterns have one
                 of_blocks[number] = min(of_blocks.get(number, marker), marker, key=_MOST_URGENT.index)
         states: dict[int, SlotState] = {}
-        for number in range(1, self.limits.get("patterns", 0) + 1):
+        for number in range(1, min(self.limits.get("patterns", 0), MOST_SLOTS) + 1):
             if not self.tracker.has_track(number):
                 states[number] = "unavailable"
             elif number in of_blocks:
@@ -979,7 +979,7 @@ class Session:
 
         Steps that are over are left out, but not those that could be too short to be seen: they have 0 ms.
         """
-        if (now := whole_number(m.fields.get("now"), 0, MAX_CLOCK)) is None:
+        if (now := number(m.fields.get("now"), 0, MAX_CLOCK)) is None:
             return []
         mine: dict[int, list[Block]] = {step.slot: [] for step in m.lit if self.sounds(step.slot)}
         for b in blocks:

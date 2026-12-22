@@ -81,8 +81,6 @@ static const ControlDef kControls[] = {
     // filter, MIDI program / aftertouch; coarse for the host (no decimator)
     {"size", 'f'},    {"delaytime", 'f'}, {"delayfeedback", 'f'}, {"djf", 'f'}, {"coarse", 'f'},
     {"progNum", 'f'}, {"miditouch", 'f'},
-    // tracker-live: a synth's six macros, 0..1
-    {"macro1", 'f'},  {"macro2", 'f'},  {"macro3", 'f'},  {"macro4", 'f'},  {"macro5", 'f'},  {"macro6", 'f'},
 };
 int controlCount() { return (int)(sizeof kControls / sizeof kControls[0]); }
 const ControlDef& controlDef(int key) { return kControls[key]; }

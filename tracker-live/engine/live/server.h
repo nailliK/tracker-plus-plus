@@ -18,14 +18,13 @@ namespace tl {
 
 struct DeviceInfo {
     const char* device;    // product name
-    const char* firmware;  // version
     int tracks;            // as given to Runtime::init(); later ones come with tracksChanged()
-    int voiceTotal = 0;    // synth voices that can sound at once over all synths, 0 = no fixed total
-    int proto = 2;         // the version to speak; anything but 2 is for testing a host
+    int voiceTotal;        // synth voices that can sound at once over all synths
 };
 
 class Server : public RuntimeEvents {
 public:
+    static constexpr int kProtocol = 3;    // docs/protocol.md's version
     static constexpr int kMaxLine = 1024;  // bytes, LF included
 
     // After Runtime::init(). Keeps the pointers.
@@ -50,8 +49,6 @@ public:
     // A request line or its body is partly read, or input is being skipped.
     bool midRequest() const { return input_ != Input::Request || requestLen_ > 0; }
     bool midLine() const { return sending_ != Sending::None; }  // a line is partly sent
-
-    void setLoad(int percent) { load_ = percent; }  // the processor load `status` reports
 
     void slotChanged(int slot, const SlotStatus& s) override;
     void synthChanged(int slot, bool loaded, const char* err) override;
@@ -135,7 +132,6 @@ private:
     // output
     void startSession();
     void setLit(bool on);
-    int synths() const;
     void reply();
     void ok();
     void error(const char* code, const char* msg, tc::SrcRange pos = tc::SrcRange{-1, -1});
@@ -159,7 +155,6 @@ private:
     Runtime* runtime_ = nullptr;
     LiveHost* host_ = nullptr;
     DeviceInfo info_{};
-    int load_ = 0;
 
     Input input_ = Input::Request;
     uint32_t lastInputMs_ = 0, lastPollMs_ = 0;

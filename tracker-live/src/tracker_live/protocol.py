@@ -11,25 +11,14 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Literal
 
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 
-MAX_ID = 2147483647
-
-# What the numbers in the reply to `hello` can be. Far more than any Tracker has: a number out of these bounds is
-# a mistake in its firmware, and using it could take all of the computer's memory.
-MOST = 256  # slots and voices
-MOST_BYTES = 65536
-LIMITS = {
-    "patterns": (1, MOST), "tracks": (0, MOST), "synths": (0, MOST), "voices": (0, MOST), "body": (64, MOST_BYTES),
-    "voicetotal": (0, MOST),
-}  # fmt: skip
-MOST_CPS = 1000
-MOST_CYCLES = 999999
+MAX_ID = 2147483647  # also the largest number the engine reads
 MAX_CLOCK = 2**32 - 1  # ms
+HELLO_NUMBERS = ("patterns", "tracks", "synths", "voices", "body", "voicetotal")
 
 _KEY = re.compile(rb"[A-Za-z0-9_]+\Z")
 _EVENT_TYPE = re.compile(rb"[a-z][a-z0-9_]*\Z")
-_NUMBER = re.compile(r"[0-9]{1,20}")
 _DECIMAL = re.compile(r"[0-9]{1,20}(?:\.[0-9]{1,20})?")
 _STEP = re.compile(r"([0-9]+):([0-9a-fA-F]{8}):([0-9]+)-([0-9]+):([0-9]+):([0-9]+)\Z")
 _HEX = b"0123456789abcdefABCDEF"
@@ -57,49 +46,26 @@ class Message:
     lit: tuple[LitStep, ...] = ()
 
 
-def whole_number(text: str | None, least: int, most: int) -> int | None:
-    """A whole number from the device. None if it isn't one, or out of these bounds. Every one is read with this."""
-    if text is None or not _NUMBER.fullmatch(text):
+def number(text: str | None, least: int = 0, most: int = MAX_ID) -> int | None:
+    """A whole number in ASCII digits, any number of them leading zeros. None if it isn't one, or out of these
+    bounds. Every number from the device is read with this, and every slot number in the text.
+    """
+    if text is None or not text.isascii() or not text.isdigit():
         return None
-    return value if least <= (value := int(text)) <= most else None
+    digits = text.lstrip("0") or "0"
+    if len(digits) > len(str(most)):
+        return None
+    return value if least <= (value := int(digits)) <= most else None
 
 
 def tempo(text: str | None) -> float | None:
     """Cycles per second. None if it can't be one."""
-    return _decimal(text, MOST_CPS)
+    return float(text) if text is not None and _DECIMAL.fullmatch(text) else None
 
 
-def cycles(text: str | None) -> float | None:
-    """The Tracker's place in the music, in cycles since Play. None if it can't be one."""
-    return _decimal(text, MOST_CYCLES)
-
-
-def _decimal(text: str | None, most: int) -> float | None:
-    if text is None or not _DECIMAL.fullmatch(text):
-        return None
-    return value if (value := float(text)) <= most else None
-
-
-def read_limits(hello: dict[str, str]) -> tuple[dict[str, int], str]:
-    """The limits in the reply to `hello`, and the first field that is missing or impossible, or "".
-
-    `live` is no limit, but as needed: without it nobody knows whether the device takes requests.
-    """
-    limits, problem = {}, ""
-    for name, bounds in LIMITS.items():
-        value = whole_number(hello.get(name), *bounds)
-        if value is not None:
-            limits[name] = value
-        elif not problem:
-            problem = _what_is_there(hello, name)
-    if not problem and hello.get("live") not in ("on", "off"):
-        problem = _what_is_there(hello, "live")
-    return limits, problem
-
-
-def _what_is_there(hello: dict[str, str], name: str) -> str:
-    text = hello.get(name, "")
-    return f"{name}={text if len(text) <= 12 else text[:11] + '…'}" if name in hello else f"no {name}"
+def hello_numbers(hello: dict[str, str]) -> dict[str, int]:
+    """The numbers in the reply to `hello` that are there."""
+    return {name: n for name in HELLO_NUMBERS if (n := number(hello.get(name))) is not None}
 
 
 def _printable(text: str) -> str:
@@ -205,8 +171,8 @@ def _parse_steps(text: str) -> tuple[LitStep, ...] | None:
         m = _STEP.match(part)
         if not m:
             return None
-        slot, start, end = whole_number(m[1], 1, MOST), whole_number(m[3], 0, MOST_BYTES), whole_number(m[4], 0, MOST_BYTES)
-        at, dur = whole_number(m[5], 0, MAX_CLOCK), whole_number(m[6], 0, MAX_CLOCK)
+        slot, start, end = number(m[1], 1), number(m[3]), number(m[4])
+        at, dur = number(m[5], 0, MAX_CLOCK), number(m[6], 0, MAX_CLOCK)
         if slot is None or start is None or end is None or at is None or dur is None:
             continue
         steps.append(LitStep(slot, int(m[2], 16), start, end, at, dur))
@@ -253,7 +219,7 @@ def _parse(line: bytes) -> Message | None:
                 return None
             lit = parsed
         return Message("event", None, name, fields, lit)
-    id = whole_number(head.decode("ascii", errors="replace"), 1, MAX_ID)
+    id = number(head.decode("ascii", errors="replace"), 1)
     if id is None:
         return None
     rest = line[head_end:]

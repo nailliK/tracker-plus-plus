@@ -46,17 +46,15 @@ def test_text_from_the_tracker_is_never_a_command_for_the_terminal(terminal, dev
     assert not REACHED.findall(t.output)
 
 
-def test_impossible_limits_do_not_freeze_the_editor(terminal, device, tmp_path):  # noqa: F811
+def test_a_huge_slot_count_does_not_freeze_the_editor(terminal, device, tmp_path):  # noqa: F811
     d = device(hello=HELLO.replace("patterns=16", "patterns=400000000"))
     t = terminal("--port", d.path, str(tmp_path / "set.tidal"))
-    t.wait_for("○ Can't use this Tracker: patterns=400000000")
+    t.wait_for("● fake")
     t.type(b"abc")
     t.wait_for("c")
-    t.type(b"\x05")
-    t.wait_for("Not connected to a Tracker")
     time.sleep(0.3)
     kilobytes = int(subprocess.run(["ps", "-o", "rss=", "-p", str(t.process.pid)], capture_output=True).stdout)
-    assert kilobytes < 300_000 and d.commands() == ["hello"]
+    assert kilobytes < 300_000
     t.type(b"\x0f")
     t.wait_for("Saved set.tidal")
     assert (tmp_path / "set.tidal").read_text() == "abc\n"

@@ -16,8 +16,12 @@ import serial
 from tracker_live.complete import ARP_MODES
 from tracker_live.protocol import encode_request, parse_line
 
-CYCLE_MS = 1000 / 0.575
+CYCLE_MS = 2000  # at the sequencer's 120 bpm
 # The simulator's own times are whole milliseconds, so a wait can end up to 1 ms early.
+SETTINGS = (Path(__file__).parent.parent.parent / "my-settings.h").read_text()
+MY_SYNTHS = re.findall(r'^#define MY_SYNTH_\d+\s+"(\w+)",\s*(\d+)', SETTINGS, re.M)
+MY_TOTAL_VOICES = re.search(r"^#define MY_TOTAL_VOICES (\d+)", SETTINGS, re.M)[1]
+MY_VOICES_PER_SYNTH = re.search(r"^#define MY_VOICES_PER_SYNTH (\d+)", SETTINGS, re.M)[1]
 
 
 def fnv(text: str) -> str:
@@ -107,7 +111,7 @@ class Sim:
         return self.clients[-1]
 
     def control(self, line):
-        """What the user does on a Tracker+ (--tracker-plus)."""
+        """What the user does on the Tracker+."""
         self.process.stdin.write(line + "\n")
         self.process.stdin.flush()
 
@@ -169,7 +173,7 @@ def test_notes_in_time(sim):
     c.eval('d1 $ s "bd_01*4"')
     notes = wait_for(lambda: len(n := s.notes()) >= 9 and n, 10)
     for i, (ms, slot, rest) in enumerate(notes):
-        assert slot == "d1" and re.fullmatch(r"sample [1-8] bd_01 note=\d+ vel=\d+ dur=0", rest)
+        assert slot == "d1" and re.fullmatch(r"sample 1 bd_01 note=\d+ vel=\d+ dur=0", rest)
         assert abs(ms - notes[0][0] - i * CYCLE_MS / 4) <= 10
 
 
@@ -246,63 +250,37 @@ def test_held_up(sim):
 
 def test_default_project(sim):
     c = sim().connect()
-    hello, _ = c.ask("hello", 2)
-    assert hello.fields["device"] == "tracker-sim" and hello.fields["tracks"] == hello.fields["synths"] == "8"
-    instruments = [i.fields for i in c.ask("list", "instruments")[1]]
-    assert len(instruments) == 12
-    assert {i["kind"] for i in instruments} == {"oneshot", "loop", "slice", "granular", "wavetable"}
-    assert {"bd_01", "sn_01"} <= {i["name"] for i in instruments if i["kind"] == "oneshot"}
-    assert all((i["slices"] != "0") == (i["kind"] == "slice") for i in instruments)
+    hello, _ = c.ask("hello", 3)
+    assert hello.fields["device"] == "tracker-sim" and hello.fields["tracks"] == "16"
+    names = {i.fields["name"] for i in c.ask("list", "instruments")[1]}
+    assert {"bd_01", "sn_01", "amen_break"} <= names
     patches = [(p.fields["engine"], p.fields["name"]) for p in c.ask("list", "patches")[1]]
-    assert len(patches) == 10 and len({e for e, _ in patches}) == 4
-    names = [name for _, name in patches]
-    assert [n for n in names if names.count(n) > 1] == ["glass_pad"] * 2
     assert {("FAT", "glass_pad"), ("VAP", "glass_pad"), ("ACD", "acid")} <= set(patches)
-    assert not {i["name"] for i in instruments} & set(names)
-    assert [i.fields["slot"] for i in c.ask("list", "synths")[1]] == ["1", "2", "3"]
-
-
-def test_start_tempo(sim):
-    s = sim("--cps", 4)
-    c = s.connect()
-    assert c.ask("status")[0].fields["cps"] == "4"
-    c.eval('d1 $ s "hh_closed"')
-    wait_for(lambda: len(s.notes()) >= 5)
-    at = [ms for ms, _, _ in s.notes()]
-    assert {b - a for a, b in zip(at, at[1:])} <= {249, 250, 251}
+    assert not names & {name for _, name in patches}
 
 
 def test_own_project(sim, tmp_path, built):
     project = tmp_path / "my.project"
     project.write_text(
-        "# mine\ntracks 1\nsynthslots 2\nbudget 2\n\n"
+        "# mine\ntracks 1\n\n"
         'instrument oneshot "Short.wav" 100  # plays 100 ms\ninstrument oneshot "Long.wav" 3000\n'
         'instrument slice 4 "say \\"é\\".wav"\npatch FAT 6 "Big One"\nload 2 "fat/big_one" 5\n'
     )
     c = sim("--project", project).connect()
-    hello, _ = c.ask("hello", 2)
-    assert (hello.fields["tracks"], hello.fields["synths"]) == ("1", "2")
-    assert c.ask("list", "instruments")[1][2].fields["slices"] == "4"
-    assert c.ask("list", "synths")[1][0].fields == {
-        "slot": "2", "engine": "FAT", "patch": "Big One", "name": "big_one", "voices": "5"
-    }  # fmt: skip
-    c.eval("setcps 1")
-    # one track for both: free again once the short sample has played out
-    c.eval('d1 $ s "short ~"')
-    c.eval('d2 $ s "~ short"')
-    c.read_for(2.5)
-    assert not c.events("warn")
-    c.eval('d1 $ s "long ~"')
-    c.wait_event("warn", code="tracks")
-    c.eval('d3 $ n "[0,4,7]" # s "syn2"')
-    c.wait_event("warn", code="load")
+    hello, _ = c.ask("hello", 3)
+    assert hello.fields["tracks"] == "1"
+    assert [i.fields["name"] for i in c.ask("list", "instruments")[1]][:2] == ["short", "long"]
+    synths = {i.fields["slot"]: i.fields for i in c.ask("list", "synths")[1]}
+    assert synths["2"] == {"slot": "2", "engine": "FAT", "patch": "Big One", "name": "big_one", "voices": "5"}
+    assert c.ask("eval", body=b'd2 $ s "short"')[0].fields["code"] == "range"  # one track
 
     # the order of the lines doesn't matter
-    project.write_text('load 10 "a" 3\nload 2 "fat/a" 4\npatch FAT 8 "A"\nsynthslots 12\nbudget 0\ntracks 3\n')
+    project.write_text('load 6 "a" 3\nload 2 "fat/a" 4\npatch FAT 8 "A"\ntracks 3\n')
     c = sim("--project", project).connect()
-    assert [(i.fields["slot"], i.fields["voices"]) for i in c.ask("list", "synths")[1]] == [("2", "4"), ("10", "3")]
+    synths = {i.fields["slot"]: i.fields["voices"] for i in c.ask("list", "synths")[1]}
+    assert (synths["2"], synths["6"]) == ("4", "3")
     for text, line in (
-        ('patch FAT 8 "A"\nload 8 "a" 4\nsynthslots 1\n', 2),
+        (f'patch FAT 8 "A"\nload {len(MY_SYNTHS) + 1} "a" 4\n', 2),
         ('load 1 "a" 5\npatch FAT 4 "A"\n', 1),
         ('\nload 1 "a" 1\npatch FAT 4 "A"\npatch VAP 4 "A"\n', 2),
         ('load 0 "a" 1\npatch FAT 4 "A"\n', 1),
@@ -319,9 +297,9 @@ def test_own_project(sim, tmp_path, built):
 def test_synth_notes_in_the_log(sim):
     s = sim()
     c = s.connect()
-    c.eval('d3 $ n "4" # s "syn1" # macro1 1 # legato 0.5')
-    ms, slot, rest = wait_for(s.notes)[0]
-    assert slot == "d3" and re.fullmatch(r"synth 1 glass_pad note=\d+ vel=\d+ dur=8[67]\d macro1=65535", rest), rest
+    c.eval('d3 $ n "4" # s "syn1" # legato 0.5')
+    ms, slot, rest = wait_for(s.notes, 10)[0]
+    assert slot == "d3" and re.fullmatch(r"synth 1 track=3 perc note=\d+ vel=100 dur=(99\d|100\d)", rest), rest
 
 
 def synth_notes(sim, pattern, cycles=2):
@@ -388,7 +366,7 @@ def test_loading(sim):
     assert c.ask("synth", 4, 0, body=b"acid")[0].fields["code"] == "busy"
     done = c.wait_event("synth", slot="4")
     assert time.monotonic() - before >= 0.198
-    assert done.fields == {"slot": "4", "ok": "1", "engine": "VAP", "patch": "Glass Pad", "name": "glass_pad", "voices": "4"}
+    assert done.fields == {"slot": "4", "ok": "1", "engine": "VAP", "patch": "Glass Pad", "name": "glass_pad", "voices": "1"}
     c.wait_event("library")
     c.ask("synth", 4, 0, body=b"acid")
     failed = c.wait_event("synth", slot="4", ok="0")
@@ -404,7 +382,7 @@ def test_loading(sim):
 def test_reply_delay(sim):
     c = sim("--reply-delay", 1000).connect()
     before = time.monotonic()
-    c.ask("hello", 2)
+    c.ask("hello", 3)
     assert time.monotonic() - before < 0.9  # a host can still connect
     before = time.monotonic()
     ids = [c.send("eval", body=b'd1 $ s "bd_01"'), c.send("unmute")]
@@ -421,7 +399,7 @@ def test_reply_delay(sim):
     # hello and more in one write: only hello is at once
     c.lines.clear()
     before = time.monotonic()
-    c.serial.write(b"101 hello 2\n102 status\n103 unmute\n")
+    c.serial.write(b"101 hello 3\n102 status\n103 unmute\n")
     ids = [101, 102, 103]
     three = wait_for(lambda: len(r := [x for x in replies() if x[1].kind != "item"]) == 3 and r)
     assert [m.id for _, m in three] == ids
@@ -433,15 +411,15 @@ def test_noise(sim):
     c = sim("--noise").connect()
     for _ in range(20):
         reply, items = c.ask("list", "patches")
-        assert reply.kind == "ok" and len(items) == 10
+        assert reply.kind == "ok" and items
         time.sleep(0.01)
     assert sum(parse_line(line) is None for _, line in c.lines) >= 10
 
 
 def test_other_protocol_version(sim):
-    c = sim("--proto", 1).connect()
+    c = sim().connect()
     reply, _ = c.ask("hello", 2)
-    assert reply.kind == "err" and (reply.fields["code"], reply.fields["proto"]) == ("version", "1")
+    assert reply.kind == "err" and (reply.fields["code"], reply.fields["proto"]) == ("version", "3")
 
 
 @pytest.mark.xdist_group("time")
@@ -512,7 +490,7 @@ def test_clean_end(sim, tmp_path, how):
     assert not os.path.lexists(link)
 
 
-def test_stdin_is_ignored(sim):
+def test_runs_on_when_stdin_ends(sim):
     closed = sim(exit_with_stdin=False)
     nothing = sim(stdin=subprocess.DEVNULL, exit_with_stdin=False)
     closed.process.stdin.close()
@@ -526,8 +504,6 @@ def test_stdin_is_ignored(sim):
 def test_wrong_options(built):
     binary = built("tracker-sim")
     assert "--load-time" in refused(binary, "--load-time", "soon")
-    for cps in ("0", "51", "fast", "-1", "1 2", ""):
-        assert "--cps" in refused(binary, f"--cps={cps}")
     refused(binary, "--frobnicate")
 
 
@@ -598,35 +574,35 @@ def test_idle(sim):
     assert max(used) < 10
 
 
-# ---- a Tracker+ ------------------------------------------------------------------------------------------
+# ---- what the user does on the Tracker+ ------------------------------------------------------------------
 
 
-def plus(sim, *args):
-    """A simulated Tracker+ and a host that has said hello."""
-    s = sim("--tracker-plus", *args)
+def greeted(sim, *args):
+    """A simulator and a host that has said hello."""
+    s = sim(*args)
     c = s.connect()
-    reply, _ = c.ask("hello", 2)
+    reply, _ = c.ask("hello", 3)
     assert reply.kind == "ok", reply
     return s, c, reply.fields
 
 
-def test_plus_hello(sim):
-    _, c, fields = plus(sim)
-    assert (fields["proto"], fields["tracks"], fields["voicetotal"], fields["live"]) == ("2", "8", "16", "on")
-
-
-def test_plus_has_the_tracker_plus_six_synths(sim):
-    _, c, fields = plus(sim)
-    assert fields["synths"] == "6"
-    c.eval('d1 $ n "0" # s "syn7"')
+def test_hello_has_my_settings(sim):
+    _, c, fields = greeted(sim)
+    assert (fields["proto"], fields["tracks"], fields["live"]) == ("3", "16", "on")
+    assert (fields["synths"], fields["voicetotal"], fields["voices"]) == (str(len(MY_SYNTHS)), MY_TOTAL_VOICES, MY_VOICES_PER_SYNTH)
+    synths = [(i.fields["slot"], i.fields["engine"], i.fields["name"], i.fields["voices"]) for i in c.ask("list", "synths")[1]]
+    assert synths == [(str(n), engine, engine.lower(), voices) for n, (engine, voices) in enumerate(MY_SYNTHS, 1)]
+    c.eval(f'd1 $ n "0" # s "syn{len(MY_SYNTHS) + 1}"')
     assert c.wait_event("warn", code="name")
     end, _ = c.ask("status")
-    assert (end.fields["cps"], end.fields["play"], end.fields["cycle"]) == ("0.5", "0", "0")
+    assert (end.fields["cps"], end.fields["play"]) == ("0.5", "1")  # it plays from the start
 
 
 @pytest.mark.xdist_group("time")
-def test_plus_waits_for_play_and_keeps_time(sim):
-    s, c, _ = plus(sim)
+def test_waits_for_play_and_keeps_time(sim):
+    s, c, _ = greeted(sim)
+    s.control("stop")
+    c.wait_event("transport", play="0")
     c.eval('d2 $ s "bd_01*4"')
     time.sleep(0.5)
     assert s.notes() == [] and c.ask("status")[1][0].fields["state"] == "queued"
@@ -636,73 +612,69 @@ def test_plus_waits_for_play_and_keeps_time(sim):
     assert all(abs(ms - notes[0][0] - i * 500) <= 3 for i, (ms, _, _) in enumerate(notes))
 
 
-def test_plus_transport(sim):
-    s, c, _ = plus(sim)
+def test_transport(sim):
+    s, c, _ = greeted(sim)
     c.eval('d1 $ s "bd_01*16"')
-    s.control("play")
-    c.wait_event("transport", play="1")
     wait_for(s.notes)
     s.control("stop")
     c.wait_event("transport", play="0")
     count = len(s.notes())
     c.read_for(0.5)
     assert len(s.notes()) == count
-    assert [m.fields["play"] for m in c.events("transport")] == ["1", "0"]
+    s.control("play")
+    wait_for(lambda: c.read() or [m.fields["play"] for m in c.events("transport")][-2:] == ["0", "1"])
 
 
 @pytest.mark.xdist_group("time")
-def test_plus_play_from_a_step(sim):
-    s, c, _ = plus(sim)
+def test_play_from_a_step(sim):
+    s, c, _ = greeted(sim)
     c.eval('d1 $ s "bd_01"')
+    s.control("stop")
+    c.wait_event("transport", play="0")
+    count = len(s.notes())
     s.control("play 4")  # 12 steps to the bar line: 1.5 s
     c.wait_event("transport", play="1")
     started = int(c.ask("status")[0].fields["now"])
-    ms = wait_for(s.notes)[0][0]
+    ms = wait_for(lambda: s.notes()[count:])[0][0]
     assert 1400 <= ms - started <= 1510
 
 
-def test_plus_tempo(sim):
-    s, c, _ = plus(sim)
+def test_tempo(sim):
+    s, c, _ = greeted(sim)
     assert c.ask("eval", body=b"setcps 0.75")[0].fields["cps"] == "0.75"
-    assert c.ask("eval", body=b"setcps 10")[0].fields["cps"] == "3.33333"  # 800 bpm is the most
+    assert c.ask("eval", body=b"setcps 3.3333")[0].kind == "ok"  # 800 bpm
+    for cps in (b"3.34", b"0.16"):
+        assert c.ask("eval", body=b"setcps " + cps)[0].fields["code"] == "check"
     s.control("bpm 60")
-    c.wait_event("transport", play="0", cps="0.25")
+    c.wait_event("transport", cps="0.25")
     assert c.ask("status")[0].fields["cps"] == "0.25"
-    s2, c2, _ = plus(sim, "--cps", "1")
-    wait_for(lambda: c2.ask("status")[0].fields["cps"] == "1")  # from the first audio block on
 
 
-def test_plus_synths_are_the_projects(sim):
-    s, c, _ = plus(sim)
-    assert c.ask("synth", 1, 4, body=b"fat/glass_pad")[0].fields["code"] == "unsupported"
+def test_synths_are_the_projects(sim):
+    s, c, _ = greeted(sim)
     s.control("voices 1 6")
-    assert c.wait_event("tracks").fields == {"tracks": "8", "voicetotal": "16"}
+    assert c.wait_event("tracks").fields == {"tracks": "16", "voicetotal": MY_TOTAL_VOICES}
+    c.wait_event("library")
     assert c.ask("list", "synths")[1][0].fields["voices"] == "6"
     c.eval('d5 $ n "c\'maj" # s "syn1"')
-    s.control("play")
     notes = wait_for(lambda: len(n := s.notes()) >= 3 and n)
-    assert all(slot == "d5" and rest.startswith("synth 1 track=5 glass_pad ") for _, slot, rest in notes)
+    assert all(slot == "d5" and rest.startswith("synth 1 track=5 perc ") for _, slot, rest in notes)
     s.control("voices 1 0")  # off
     wait_for(lambda: all(i.fields["slot"] != "1" for i in c.ask("list", "synths")[1]))
 
 
-def test_plus_track_count(sim):
-    s, c, _ = plus(sim)
-    assert c.ask("eval", body=b'd9 $ s "syn1"')[0].fields["code"] == "range"
-    s.control("tracks 16")
-    c.wait_event("tracks", tracks="16")
+def test_track_count(sim):
+    s, c, _ = greeted(sim)
     c.eval('d9 $ s "syn1"')
-    s.control("play")
     c.wait_event("slot", slot="9", state="playing")
     s.control("tracks 8")
     c.wait_event("tracks", tracks="8")
     assert "8 tracks" in c.wait_event("slot", slot="9", state="stopped").fields["err"]
 
 
-def test_plus_live_off(sim):
-    s, c, _ = plus(sim)
+def test_live_off(sim):
+    s, c, _ = greeted(sim)
     c.eval('d1 $ s "bd_01*8"')
-    s.control("play")
     wait_for(s.notes)
     s.control("live off")
     c.wait_event("live", on="0")
@@ -711,52 +683,51 @@ def test_plus_live_off(sim):
     count = len(s.notes())
     time.sleep(0.5)
     assert len(s.notes()) == count
-    assert c.ask("hello", 2)[0].fields["live"] == "off"
+    assert c.ask("hello", 3)[0].fields["live"] == "off"
     s.control("live on")
     c.wait_event("live", on="1")
     assert c.ask("status")[1] == []  # nothing plays any more
 
 
-def test_plus_mod_off_in_config(sim):
-    s, c, _ = plus(sim)
+def test_mod_off_in_config(sim):
+    s, c, _ = greeted(sim)
     s.control("mod off")
-    wait_for(lambda: c.ask("hello", 2)[0].fields.get("code") == "off")
+    wait_for(lambda: c.ask("hello", 3)[0].fields.get("code") == "off")
     s.control("mod on")
-    wait_for(lambda: c.ask("hello", 2)[0].kind == "ok")
+    wait_for(lambda: c.ask("hello", 3)[0].kind == "ok")
 
 
-def test_plus_mod_off_answers_whole_requests(sim):
-    s, c, _ = plus(sim)
+def test_mod_off_answers_whole_requests(sim):
+    s, c, _ = greeted(sim)
     s.control("mod off")
     c.wait_event("live", on="0")
     c.serial.write(b"61 hel")
     time.sleep(0.1)
-    c.serial.write(b"lo 2\n62 eval 9\nd1\n8 $ s\n63 status\n")
+    c.serial.write(b"lo 3\n62 eval 9\nd1\n8 $ s\n63 status\n")
     wait_for(lambda: c.read() or [m for _, m in c.messages() if m.id == 63])
     replies = [(m.id, m.fields["code"]) for _, m in c.messages() if m.kind == "err"]
     assert replies == [(61, "off"), (62, "off"), (63, "off")]
 
 
-def test_plus_each_play_and_stop_is_told(sim):
-    s, c, _ = plus(sim)
-    s.control("play")
+def test_each_play_is_told(sim):
+    s, c, _ = greeted(sim)
+    s.control("play")  # again, from the start
     c.wait_event("transport", play="1")
     c.read_for(0.3)
-    s.control("play")  # again, from the start
+    s.control("play")
     wait_for(lambda: c.read() or len(c.events("transport")) == 2)
-    assert float(c.events("transport")[1].fields["cycle"]) < 0.1
 
 
-def test_plus_sample_replaced(sim):
-    s, c, _ = plus(sim)
+def test_sample_replaced(sim):
+    s, c, _ = greeted(sim)
     s.control("sample 1 Boom.wav")
     c.wait_event("library")
     assert c.ask("list", "instruments")[1][0].fields["name"] == "boom"
     c.eval('d1 $ s "boom"')
 
 
-def test_plus_overload(sim):
-    s, c, _ = plus(sim)
+def test_overload(sim):
+    s, c, _ = greeted(sim)
     s.control("overload")
     s.control("overload")  # at most one a second
     assert "silenced its synths" in c.wait_event("warn", code="overload").fields["msg"]
@@ -765,22 +736,23 @@ def test_plus_overload(sim):
 
 
 @pytest.mark.xdist_group("time")
-def test_plus_usb_reset(sim, tmp_path):
+def test_usb_reset(sim, tmp_path):
     link = tmp_path / "tracker"
-    s = sim("--tracker-plus", "--link", link)
+    s = sim("--link", link)
     c = s.connect(str(link))
-    c.ask("hello", 2)  # it has seen this host
+    c.ask("hello", 3)  # it has seen this host
     s.control("usb-reset")
     c.wait_event("bye")
     assert s.process.stdout.readline().startswith("port /dev/")
-    assert s.connect(str(link)).ask("hello", 2)[0].kind == "ok"
+    assert s.connect(str(link)).ask("hello", 3)[0].kind == "ok"
 
 
-def test_plus_unknown_control_lines(built):
+def test_unknown_control_lines(built):
+    wrong = ["frobnicate", "bpm 5", "tracks 7", "play 128", "voices 1", f"voices 1 {MY_TOTAL_VOICES}"]
     r = subprocess.run(
-        [built("tracker-sim"), "--tracker-plus", "--exit-with-stdin"],
-        input="frobnicate\nbpm 5\ntracks 7\nplay 64\nvoices 1\nplay\n", capture_output=True, text=True, timeout=10,
+        [built("tracker-sim"), "--exit-with-stdin"], input="\n".join(wrong) + "\nplay\n", capture_output=True, text=True,
+        timeout=10,
     )  # fmt: skip
     assert r.returncode == 0
     lines = r.stderr.splitlines()
-    assert len(lines) == 5 and all(f"'{t}'" in line for t, line in zip(["frobnicate", "bpm 5", "tracks 7", "play 64", "voices 1"], lines))
+    assert len(lines) == len(wrong) and all(f"'{t}'" in line for t, line in zip(wrong, lines))

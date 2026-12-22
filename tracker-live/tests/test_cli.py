@@ -131,47 +131,12 @@ def test_help(capsys):
     assert "--sim" in out and "--port PATH" in out
 
 
-def test_a_simulator_that_cannot_be_built(capsys, monkeypatch, tmp_path):
+def test_a_missing_simulator(capsys, monkeypatch, tmp_path):
     monkeypatch.setattr(simproc, "PROGRAM", tmp_path / "tracker-sim")
-    monkeypatch.setattr(simproc, "ROOT", tmp_path)  # no Makefile
     assert cli.main(["--sim"]) == 1
     out, err = capsys.readouterr()
     last = err.splitlines()[-1]
-    assert last.startswith("tracker-live: ") and "make sim" in last and str(tmp_path) in last
-
-
-def test_a_missing_simulator_is_built(capfd, monkeypatch, tmp_path):
-    (tmp_path / "Makefile").write_text("sim:\n\techo noise; echo built >> tracker-sim\n")
-    monkeypatch.setattr(simproc, "ROOT", tmp_path)
-    monkeypatch.setattr(simproc, "PROGRAM", tmp_path / "tracker-sim")
-    asyncio.run(cli.build_simulator())
-    asyncio.run(cli.build_simulator())  # it is there now
-    assert (tmp_path / "tracker-sim").read_text() == "built\n"
-    assert "noise" not in "".join(capfd.readouterr())
-
-
-def test_make_is_not_signalled_once_it_has_ended(monkeypatch, tmp_path):
-    (tmp_path / "Makefile").write_text("sim:\n\ttrue\n")
-    monkeypatch.setattr(simproc, "ROOT", tmp_path)
-    monkeypatch.setattr(simproc, "PROGRAM", tmp_path / "tracker-sim")
-    signalled = []
-    monkeypatch.setattr(os, "killpg", lambda *args: signalled.append(args))
-    asyncio.run(cli.build_simulator())
-    (tmp_path / "Makefile").write_text("sim:\n\tfalse\n")
-    assert cli.main(["--sim"]) == 1
-    assert signalled == []
-
-
-def test_a_child_of_make_that_ignores_the_signal_is_killed(terminal, tmp_path):
-    pid = tmp_path / "pid"
-    (tmp_path / "Makefile").write_text(
-        f"sim:\n\ttrap '' TERM; echo $$$$ > {pid}.new; mv {pid}.new {pid}; while true; do sleep 1; done\n"
-    )
-    t = terminal("--sim", code=REPLACED + MAIN)
-    wait_until(pid.exists)
-    t.process.send_signal(signal.SIGTERM)
-    assert t.ended() == 128 + signal.SIGTERM
-    wait_until(lambda: gone(int(pid.read_text())))
+    assert last.startswith("tracker-live: ") and "make sim" in last
 
 
 def test_a_simulator_that_does_not_start(capsys, monkeypatch, tmp_path):
@@ -246,22 +211,6 @@ def wait_until(check):
     while not check():
         assert time.monotonic() < end, "waited too long"
         time.sleep(0.01)
-
-
-@pytest.mark.parametrize("how", [*SIGNALS, "ctrl+c"])
-def test_a_signal_during_the_build_ends_make_and_its_children(terminal, tmp_path, how):
-    pids = tmp_path / "pids"
-    (tmp_path / "Makefile").write_text(f"sim:\n\t(echo $$$$; echo $$PPID) > {pids}.new; mv {pids}.new {pids}; sleep 100; true\n")
-    t = terminal("--sim", code=REPLACED + MAIN, controlling=True)
-    wait_until(pids.exists)
-    shell, make = (int(pid) for pid in pids.read_text().split())
-    if how == "ctrl+c":
-        t.type(b"\x03")
-    else:
-        t.process.send_signal(how)
-    assert t.ended() == 128 + (signal.SIGINT if how == "ctrl+c" else how)
-    wait_until(lambda: gone(shell) and gone(make))
-    assert b"Traceback" not in t.output
 
 
 @pytest.mark.parametrize("sig", SIGNALS)

@@ -60,18 +60,16 @@ ones, although their headers are unchanged. Every change to a vendored file is l
 - `core/tree.h`: comments only, on `copyTree`, `setRanges` (a copied Program shares the table), `stringCount` and the
   size of the node pool.
 - `tests/test_scheduler.cpp`: `testLit` reads the new `LitRecord` (no check of `offset`, which is gone).
-- Samples and synths in every slot, no MIDI (upstream: d1 to d8 play samples, d9 to d16 MIDI):
-  - `core/tree.h`: `kSampleSlots` is `kSlots` (was 8).
-  - `core/engine.cpp`, `core/library.cpp`: controls `macro1` to `macro6`, at the end of both tables. The MIDI
-    controls stay, so that the checker refuses them with a reason and ids don't move.
+- Samples and synths in every slot (upstream: d1 to d8 play samples, d9 to d16 MIDI):
+  - `core/tree.h`: no `kSampleSlots` (was 8).
   - `core/mapping.h`, `core/mapping.cpp`: the MIDI branch of `map` became the synth branch (same pitch, velocity and
-    length). Added `TMod::Macro1` to `Macro6`, `TrackerHost::synthSlots` and `synthName`, `SoundBindings`,
-    `setBindings`, `begin`, `patchToken`, and `ignored` and `clash` in `MapWarnings`. The `TMod` entries only MIDI
-    used stay, unused, to keep upstream's numbers. `fallbackInstrument` is asked after the synths, by `map`
+    length). Added `TrackerHost::synthSlots` and `synthName`, `SoundBindings`, `setBindings`, `begin`, `patchToken`,
+    and `ignored` and `clash` in `MapWarnings`. The MIDI controls and `TMod` entries stay; `map` sets none of them,
+    and the checker refuses them as controls the Tracker doesn't map. `fallbackInstrument` is asked after the synths, by `map`
     (`findInstrument` no longer asks it), and no longer cached. The name cache replaces the entry unused for longest
     among 8 places; it used to stop taking names when full. `trackerLibIssue` lost its `slot` argument, and the
     texts about MIDI slots went. `sampleToken` shares its rule with `patchToken`.
-  - `core/scheduler.h`, `core/scheduler.cpp`: `EntryKind::Synth`; `Mapper::begin` gets the version;
+  - `core/scheduler.h`, `core/scheduler.cpp`: `EntryKind::Synth` in place of `Control`; `Mapper::begin` gets the version;
     `kMaxPendingOffs` is 16 (was 8) and for synth notes; samples have `kMaxSampleOffs` places of their own, and when
     those are full the one started first is released. Synth notes held back by the start cap are played late instead
     of dropped (`capTail_`). `tick` goes by the entry's kind where it went by the slot: the start cap,
@@ -115,7 +113,9 @@ ones, although their headers are unchanged. Every change to a vendored file is l
 - `core/check.cpp`: a range between anything but two numbers or notes is refused (`0 .. ~`, `0 .. <3 5>`: the engine
   divided by zero). An octave too large for an int is no longer read as another one (`c4294967301` was `c5`).
 - `tests/test_core.cpp`: calls `testLive`, `testVoices`, `testRuntime` and `testServer`.
-- Added, not upstream: `tests/test_live.cpp`, `tests/test_voices.cpp`, `tests/test_runtime.cpp`, `tests/blocks_main.cpp` (the `blocks` tool), `Makefile` at the repo root.
+- Added, not upstream: `tests/fakes.h` (the test host, recorder and voice of the tests below and of `test_scheduler.cpp` and
+  `test_mapping.cpp`), `tests/test_live.cpp`, `tests/test_voices.cpp`, `tests/test_runtime.cpp`, `tests/test_server.cpp`,
+  `tests/blocks_main.cpp` (the `blocks` tool), `Makefile` at the repo root.
 - `core/numfmt.h`, `core/numfmt.cpp`: new, ours. `tc::formatG` is `snprintf("%.*g")` for floats with integer
   arithmetic only (newlib's may call `malloc`). `core/engine.cpp`: `formatVal` and `formatCtl` use `formatG(.., 9)`
   instead of `snprintf("%.9g")`. `tests/test_core.cpp`: calls `testNumfmt` (`tests/test_numfmt.cpp`).
@@ -125,10 +125,10 @@ ones, although their headers are unchanged. Every change to a vendored file is l
   numbers beyond 32 bits and negatives.
 - `core/engine.cpp` `fnInfo()`: the 256-entry table (2 KB of `.data`, as `key` starts at -1) is raw storage with
   `TC_FNINFO_ATTR` (default empty), set on first use, like `TC_ENGINE_ARENA_ATTR`. Upstream has `static FnInfo table[256]`.
-- The Tracker+ profile (`live/profile.h`): `core/mapping.h`, `core/mapping.cpp`: `trackerCheck` takes `globalFx`; false refuses
-  `size`, `delaytime` and `delayfeedback` (`isGlobalFx`). `core/scheduler.h`, `core/scheduler.cpp`: `stop(slot)` ends one slot now
-  (`clearSlot`, shared with `hush`), and `tick` skips `EntryKind::Control` entries, which a mapper's `commit` makes to take a
-  note out. `tests/test_core.cpp`: calls `testProfile` (`tests/test_profile.cpp`).
+- The Tracker+'s rules: `core/mapping.h`, `core/mapping.cpp`: `trackerCheck` refuses `size`, `delaytime` and `delayfeedback`
+  (`isGlobalFx`), and `voices`; a synth note has no controls but its velocity. `core/scheduler.h`, `core/scheduler.cpp`:
+  `stop(slot)` ends one slot now (`clearSlot`, shared with `hush`), and `Mapper::commit` returns how many entries it kept,
+  so that a mapper can take notes out.
 - Follow mode: `core/scheduler.h`, `core/scheduler.cpp`: `Transport`, `setFollow`, `tickFollow`; times on the main loop are ticks
   of the host's sequencer, `play` (was the body of `tick`) turns them into samples, and `restart` begins again after Stop or a
   jump. `core/mapping.h`: `setRate`. `Mapper::restarted`. `tests/test_core.cpp`: calls `testFollow` (`tests/test_follow.cpp`).
@@ -136,3 +136,9 @@ ones, although their headers are unchanged. Every change to a vendored file is l
   next one (`Now::span`, the ticks a block plays), and keeps the last tempo while the host has none.
 - `core/mapping.cpp`: a synth note without gain or velocity has velocity 100 (`kSynthVelocity`), as a step in the Tracker's song;
   upstream's MIDI notes have 127.
+- Shared with `live`: `core/mapping.h`, `core/mapping.cpp`: `fnv1a` and `nameIs` are public, and so is
+  `TrackerMapper::kVersions`. `core/tree.h`: `Error::unknownName`, which `core/parse.cpp` sets for an unknown function or
+  operator. `core/scheduler.cpp`: the lookahead and the late limit are named once (`kLookaheadS`, `kLateS`).
+- `tests/test_core.cpp`: `testNodeSize` is `testNodePool`, without the size check that `core/tree.h` asserts.
+  `tests/test_scheduler.cpp`, `tests/test_mapping.cpp`: the voice recorder is `fake::RecVoice` (`tests/fakes.h`).
+  `testTrackerCheck` checks that the MIDI controls are refused as unmapped, and `voices` and `size` with their reasons.

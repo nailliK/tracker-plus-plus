@@ -43,7 +43,7 @@ async def test_same_slots_as_engine(built, tmp_path):
                     body = body.replace(digits, digits[:4000])
                 reply = await d.app.link.request("eval", body=body.encode())
                 slot = split_blocks(body)[0].slot
-                ours = slot if slot is not None and 1 <= slot <= 16 else None
+                ours = slot if slot is not None and 1 <= slot <= d.app.session.tracker.tracks else None
                 device.append((start[:20], ours, int(reply.fields["slot"]) if reply.ok else None))
     assert [d for d in device if d[1] != d[2]] == []
     assert len({theirs for _, _, theirs in device}) > 4

@@ -17,7 +17,7 @@ from tracker_live.ui.slot_line import NOTHING, STATES, UNAVAILABLE, UNKNOWN
 
 README = (ROOT / "README.md").read_text()
 FENCED = re.findall(r"^```(\w*)\n(.*?)^```$", README, re.M | re.S)
-NO_PATCH = "has no patch loaded"  # the message for ^E, not ^A
+FIRST_E = "ran out of voices (1)"  # the message for ^E on the pattern, before its synth is loaded
 # Each with the message that the README shows behind it, if any.
 EXAMPLES = [
     (text, after[1].strip() if after[0] == "text" else "")
@@ -51,7 +51,7 @@ def listen(d):
 
 
 def test_there_are_examples():
-    assert len(EXAMPLES) >= 7 and sum(bool(message) for _, message in EXAMPLES) == 2
+    assert len(EXAMPLES) >= 6 and sum(bool(message) for _, message in EXAMPLES) == 2
     assert {kind for kind, _ in FENCED} <= {"sh", "haskell", "text", ""}
 
 
@@ -59,7 +59,8 @@ def test_there_are_examples():
 async def test_an_example_plays(desk, text, message):
     async with desk(text=text, cursor=(0, 0)) as d:
         warnings = listen(d)
-        if NO_PATCH in message:
+        first_e = FIRST_E in message and text.startswith("synth")
+        if first_e:
             d.area.move_cursor((2, 0))
             await d.press("ctrl+e")
             await d.says(message)
@@ -69,10 +70,10 @@ async def test_an_example_plays(desk, text, message):
         warnings.clear()
         for block in last_patterns(split_blocks(text)):
             await d.goes_on(block.slot, 8)
-        if message and NO_PATCH not in message:
+        if message and not first_e:
             await d.says(message)
         else:
-            assert not [w for w in warnings if NO_PATCH not in w]  # one can still be under way
+            assert not [w for w in warnings if FIRST_E not in w]  # one can still be under way
 
 
 async def test_the_first_pattern_as_it_is_told(desk):
@@ -90,7 +91,7 @@ async def test_the_first_pattern_as_it_is_told(desk):
 @pytest.mark.parametrize("theirs, ours", [row[:2] for row in rows("Following the Tidal how-tos")])
 async def test_what_differs_from_the_how_tos(desk, theirs, ours):
     theirs, ours = theirs.strip("`"), ours.strip("`")
-    async with desk(text=theirs) as d:
+    async with desk(text=theirs, quick=True) as d:
         warnings = listen(d)
         await d.press("ctrl+e")
         if "once" in theirs or ".." in theirs:
@@ -104,16 +105,16 @@ async def test_what_differs_from_the_how_tos(desk, theirs, ours):
         await d.goes_on(1, 8)
         warnings.clear()
         await d.goes_on(1, 8)
-        assert not warnings
+        assert not [w for w in warnings if "ran out of voices" not in w]  # a chord on a synth of one voice
 
 
 async def test_arp_modes_that_are_silent(desk):
     modes = names_in("The modes", "play nothing\nfor")
     silent = re.search(r"so `(d1 [^`]*)` is silent", README)[1]
     assert len(modes) == 6 and '"pinkyup"' in silent
-    async with desk(text="setcps 4") as d:
+    async with desk(text="setcps 3") as d:
         await d.press("ctrl+e")
-        await d.says("4 cps")
+        await d.says("3 cps")
         for mode in ARP_MODES:
             d.write(silent.replace('"pinkyup"', f'"{mode}"'))
             await d.press("ctrl+e")
@@ -136,7 +137,7 @@ REFUSED = {
 
 
 async def test_what_is_not_supported_is_refused(desk):
-    assert names_in("**Not supported**", "Some effects for samples") == list(REFUSED)
+    assert names_in("**Not supported**", "Effects for samples") == list(REFUSED)
     async with desk() as d:
         for code in REFUSED.values():
             d.write(code)
@@ -146,8 +147,8 @@ async def test_what_is_not_supported_is_refused(desk):
 
 
 async def test_effects_on_a_synth(desk):
-    effects = names_in("Some effects for samples", "\n## On the Tracker+")
-    assert effects == ["cutoff", "crush", "gain", "pan", "room", "delay"]
+    effects = names_in("Effects for samples", "\n## On the Tracker+")
+    assert effects == ["pan", "room", "cutoff", "crush", "gain"]
     async with desk(text="setcps 2") as d:
         warnings = listen(d)
         await d.press("ctrl+e")
@@ -155,7 +156,7 @@ async def test_effects_on_a_synth(desk):
             d.write(f'd1 $ n "0*4" # s "syn1" # {effect} 0.5')
             await d.press("ctrl+e")
             await until(lambda: d.marker(0) == "▶ playing")
-            if effect in ("cutoff", "crush"):
+            if effect != "gain":
                 await until(lambda: any(effect in w for w in warnings))
             else:
                 await d.goes_on(1, 8)
@@ -176,7 +177,7 @@ def test_the_signs():
 async def test_the_synths_that_are_there_at_first(desk):
     async with desk() as d:
         library = d.app.session.library
-        assert [s["slot"] for s in library.synths] == ["1", "2", "3"] and library.synths[0]["name"] == "glass_pad"
+        assert [s["slot"] for s in library.synths] == ["1", "2", "3", "4", "5", "6"] and library.synths[0]["name"] == "perc"
         voices = {int(p["voices"]) for p in library.patches}
         assert max(voices) == d.app.session.limits["voices"] == 8 and min(voices) < 8
         assert d.app.session.limits["patterns"] == 16

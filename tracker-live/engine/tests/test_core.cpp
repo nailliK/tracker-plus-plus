@@ -590,8 +590,7 @@ static void testClearReuse() {
     gProg.clear();
 }
 
-static void testNodeSize() {
-    EXPECT(sizeof(Node) == 16, "node is 16 bytes");
+static void testNodePool() {
     gProg.clear();
     int n = 0;
     while (gProg.alloc(Kind::Num)) n++;
@@ -868,7 +867,6 @@ void testVoices(int& pass, int& fail);
 void testRuntime(int& pass, int& fail);
 void testServer(int& pass, int& fail);
 void testNumfmt(int& pass, int& fail);
-void testProfile(int& pass, int& fail);
 void testFollow(int& pass, int& fail);
 
 // Source steps (editor highlighting): "onset:step+step ..." per onset event.
@@ -1103,7 +1101,7 @@ static void testCheckpoint() {
 }
 
 int main() {
-    testNodeSize();
+    testNodePool();
     testClearReuse();
     testCheckpoint();
     testTypesPool();
@@ -1124,7 +1122,6 @@ int main() {
     testRuntime(gPass, gFail);
     testServer(gPass, gFail);
     testNumfmt(gPass, gFail);
-    testProfile(gPass, gFail);
     testFollow(gPass, gFail);
     printf("%d passed, %d failed\n", gPass, gFail);
     return gFail ? 1 : 0;

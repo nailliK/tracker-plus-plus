@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The simulator's project: the instruments, patches and synths that a Tracker would have on its card.
+// The simulator's project: the instruments, patches and synths that a Tracker+ would have on its card.
 #pragma once
 #include <stdint.h>
 
@@ -24,7 +24,7 @@ struct Project {
     struct Load {
         int slot, patch, voices;  // 0-based
     };
-    int tracks = 8, synthSlots = 8, budget = 24, voiceTotal = 16;  // voiceTotal: of a Tracker+ (MY_TOTAL_VOICES)
+    int tracks = 16;
     std::vector<Instrument> instruments;
     std::vector<Patch> patches;
     std::vector<Load> loads;
@@ -37,9 +37,13 @@ const char* defaultProject();
 // The patches that `name`, or engine/name, can mean, shortened or not.
 std::vector<int> findPatches(const Project& project, const std::string& name);
 
-// The Tracker that has this project. Patches take a while to load, and one can be made to fail.
+// The Tracker+ that has this project, with ../my-settings.h's synths and voices. Patches take a while to
+// load, and one can be made to fail.
 class ProjectHost : public LiveHost {
 public:
+    static const int kVoiceTotal;  // over all synths: MY_TOTAL_VOICES
+
+    // The synths are those a new project starts with, then the project's `load` lines.
     // failing: the patch whose loads fail, "" = none
     void init(const Project& project, uint32_t loadMs, const std::string& failing);
     const Project& project() const { return project_; }
@@ -53,15 +57,18 @@ public:
     int patchCount() const override;
     bool patch(int i, const char*& engine, const char*& name, int& maxVoices) const override;
     const SynthState& synth(int slot) const override;
+    int voicesPerSynth() const override;
+    bool loadsSynths() const override { return true; }
     void startLoad(int slot, int patch, int voices) override;
+    bool externalClock() const override { return false; }
 
-    // A Tracker+: its user changes these. A synth with 0 voices is off.
+    // Its user changes these. A synth with 0 voices is off.
     bool live = true;
     float bpm = 120;
     void setVoices(int slot, int voices);
     void setSample(int i, const std::string& file) { project_.instruments[(size_t)i].file = file; }
     bool liveOn() const override { return live; }
-    float setTempo(float wanted) override;
+    float setTempo(float wanted) override;  // within CE's tempo range
 
 private:
     struct Loading {

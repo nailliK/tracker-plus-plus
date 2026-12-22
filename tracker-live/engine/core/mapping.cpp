@@ -39,14 +39,6 @@ inline uint16_t percent(float v) { return (uint16_t)lroundf(clampf(v, 0.0f, 1.0f
 
 int lowerc(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 
-// `name` equals the sound name `tok`, ignoring the case of `name`.
-bool nameIs(const char* name, const char* tok) {
-    int i = 0;
-    for (; name[i]; i++)
-        if (lowerc((unsigned char)name[i]) != tok[i]) return false;
-    return tok[i] == 0 && i > 0;
-}
-
 // `name` equals the file name without its extension, ignoring case.
 bool stemMatches(const char* name, const char* file) {
     if (!file) return false;
@@ -69,6 +61,19 @@ int tokenOf(const char* s, const char* end, char* out, int cap) {
 }
 
 }  // namespace
+
+bool nameIs(const char* name, const char* tok) {
+    int i = 0;
+    for (; name[i]; i++)
+        if (lowerc((unsigned char)name[i]) != tok[i]) return false;
+    return tok[i] == 0 && i > 0;
+}
+
+uint32_t fnv1a(const char* s, int len) {
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < len; i++) h = (h ^ (uint8_t)s[i]) * 16777619u;
+    return h;
+}
 
 int synthNumber(const char* name) {
     if (lowerc(name[0]) != 's' || lowerc(name[1]) != 'y' || lowerc(name[2]) != 'n' || name[3] == '0') return 0;
@@ -97,11 +102,7 @@ int patchToken(const char* patch, char* out, int cap) {
 
 namespace {
 
-uint32_t hashName(const char* s) {
-    uint32_t h = 2166136261u;
-    for (; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
-    return h;
-}
+uint32_t hashName(const char* s) { return fnv1a(s, (int)strlen(s)); }
 
 struct ModList {
     uint16_t val[(int)TMod::Count];
@@ -119,27 +120,24 @@ struct CtlRule {
     Where where;
     const char* why;  // kNowhere: the reason
 };
-const char kNoMidi[] = "isn't available: tracker-live has no MIDI output";
 const CtlRule kCtlRules[] = {
     {"s", kBoth, nullptr},          {"sound", kBoth, nullptr},      {"n", kBoth, nullptr},
     {"note", kBoth, nullptr},       {"up", kBoth, nullptr},         {"gain", kBoth, nullptr},
     {"amp", kBoth, nullptr},        {"velocity", kBoth, nullptr},   {"legato", kBoth, nullptr},
-    {"sustain", kBoth, nullptr},    {"nudge", kBoth, nullptr},      {"pan", kBoth, nullptr},
+    {"sustain", kBoth, nullptr},    {"nudge", kBoth, nullptr},      {"pan", kSample, nullptr},
     {"cutoff", kSample, nullptr},   {"lpf", kSample, nullptr},      {"resonance", kSample, nullptr},
     {"lpq", kSample, nullptr},      {"hpf", kSample, nullptr},      {"hresonance", kSample, nullptr},
     {"hpq", kSample, nullptr},      {"bandf", kSample, nullptr},    {"bpf", kSample, nullptr},
-    {"delay", kBoth, nullptr},      {"room", kBoth, nullptr},       {"crush", kSample, nullptr},
+    {"delay", kSample, nullptr},    {"room", kSample, nullptr},     {"crush", kSample, nullptr},
     {"shape", kSample, nullptr},    {"distort", kSample, nullptr},  {"begin", kSample, nullptr},
     {"end", kSample, nullptr},      {"speed", kSample, nullptr},    {"attack", kSample, nullptr},
     {"att", kSample, nullptr},      {"release", kSample, nullptr},  {"rel", kSample, nullptr},
-    {"cut", kSample, nullptr},      {"midichan", kNowhere, kNoMidi}, {"ccn", kNowhere, kNoMidi},
-    {"ccv", kNowhere, kNoMidi},     {"midibend", kNowhere, kNoMidi}, {"voices", kSample, nullptr},
+    {"cut", kSample, nullptr},
+    {"voices", kNowhere, "isn't available on the Tracker (a sample track plays one note at a time)"},
     {"size", kSample, nullptr},     {"sz", kSample, nullptr},       {"delaytime", kSample, nullptr},
     {"delayt", kSample, nullptr},   {"delayfeedback", kSample, nullptr}, {"delayfb", kSample, nullptr},
-    {"djf", kSample, nullptr},      {"progNum", kNowhere, kNoMidi}, {"miditouch", kNowhere, kNoMidi},
+    {"djf", kSample, nullptr},
     {"hcutoff", kSample, nullptr},  // what hpf sets
-    {"macro1", kSynth, nullptr},    {"macro2", kSynth, nullptr},    {"macro3", kSynth, nullptr},
-    {"macro4", kSynth, nullptr},    {"macro5", kSynth, nullptr},    {"macro6", kSynth, nullptr},
     {"coarse", kNowhere, "isn't available on the Tracker (no sample-rate reduction: use crush)"},
     {"orbit", kNowhere, "isn't available on the Tracker (one effects bus)"},
     {"unit", kNowhere, "isn't available on the Tracker (no cycle-relative speed)"},
@@ -169,7 +167,7 @@ bool isGlobalFx(int libId) {
 
 // Depth-first; depth is bounded by the tree's nesting (the parser and the
 // editor cap it far below this), width by nothing.
-bool checkNode(const Program& p, uint16_t x, int depth, bool globalFx, Error& err) {
+bool checkNode(const Program& p, uint16_t x, int depth, Error& err) {
     if (depth > 200) {
         err = Error();
         err.set(-1, "tracker mode: expression too deep to check");
@@ -183,22 +181,22 @@ bool checkNode(const Program& p, uint16_t x, int depth, bool globalFx, Error& er
             err.node = x;
             return false;
         }
-        if (!globalFx && isGlobalFx((int)n.a)) {
+        if (isGlobalFx((int)n.a)) {
             err = Error();
-            err.set(-1, "%s changes the project's reverb or delay: not from patterns", lib((int)n.a).name);
+            err.set(-1, "'%s' changes the project's reverb or delay: not from patterns", lib((int)n.a).name);
             err.node = x;
             return false;
         }
     }
     for (uint16_t c = n.first; c; c = p.at(c).next)
-        if (!checkNode(p, c, depth + 1, globalFx, err)) return false;
+        if (!checkNode(p, c, depth + 1, err)) return false;
     return true;
 }
 }  // namespace
 
-bool trackerCheck(const Program& p, int slot, Error& err, bool globalFx) {
+bool trackerCheck(const Program& p, int slot, Error& err) {
     const uint16_t b = p.block[slot];
-    return !b || checkNode(p, b, 0, globalFx, err);
+    return !b || checkNode(p, b, 0, err);
 }
 
 void TrackerMapper::init(const TrackerHost* host, float sampleRate) {
@@ -233,7 +231,6 @@ void TrackerMapper::init(const TrackerHost* host, float sampleRate) {
     kDelayTime_ = controlKey("delaytime");
     kDelayFb_ = controlKey("delayfeedback");
     kDjf_ = controlKey("djf");
-    kMacro1_ = controlKey("macro1");
     sampleOnly_ = synthOnly_ = 0;
     for (const CtlRule& r : kCtlRules) {
         const int k = controlKey(r.name);
@@ -371,8 +368,6 @@ bool TrackerMapper::map(const Program& p, int slot, const Event& e, float, float
     float voices = 1;
     float res = 0, hres = 0, pan = 0.5f, drive = 0, crush = 16, room = 0, delay = 0, begin = 0, end = 1, attack = 0,
           release = 0, legato = 1, sustain = 0;
-    float macro[6] = {};
-    bool hasMacro[6] = {};
     for (int i = 0; i < e.nctl; i++) {
         const Ctl& c = e.ctl[i];
         const int k = c.key;
@@ -433,8 +428,6 @@ bool TrackerMapper::map(const Program& p, int slot, const Event& e, float, float
             delayFb = v, hasDelayFb = true;
         } else if (k == kDjf_) {
             djf = v, hasDjf = true;
-        } else if (k >= kMacro1_ && k < kMacro1_ + 6) {
-            macro[k - kMacro1_] = v, hasMacro[k - kMacro1_] = true;
         }
     }
     const float ratio = (amp / kDefaultAmp) * powf(clampf(gain, 0.0f, 2.0f), 4.0f) * velocity;
@@ -470,11 +463,6 @@ bool TrackerMapper::map(const Program& p, int slot, const Event& e, float, float
         out.vel = (uint8_t)(hasVolume ? clampi((int)lroundf(kSynthVelocity * ratio), 0, 127) : (int)kSynthVelocity);
         float len = hasLegato ? lenSamples * legato : hasSustain ? sustain * fs_ : lenSamples;
         out.dur = len > 1.0f ? (uint32_t)len : 1;
-        if (hasPan) m.set(TMod::Pan, percent(pan));
-        if (hasRoom) m.set(TMod::Reverb, percent(room));
-        if (hasDelay) m.set(TMod::Delay, percent(delay));
-        for (int i = 0; i < 6; i++)
-            if (hasMacro[i]) m.set((TMod)((int)TMod::Macro1 + i), unit16(macro[i]));
     } else {  // ---- sample track
         const int instr = sound.index;
         if (speed == 0.0f) return false;  // rate 0: nothing plays

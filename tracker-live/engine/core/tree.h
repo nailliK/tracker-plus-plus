@@ -21,7 +21,6 @@ constexpr int kMaxStringLen = 17;     // chars, excluding terminator: the longes
 constexpr int kMaxWordLen = 15;       // ... of any other word (names of sounds)
 constexpr int kMaxTypes = 255;
 constexpr int kSlots = 16;            // d1..d16
-constexpr int kSampleSlots = kSlots;  // those that can play samples: all (synths too)
 constexpr int kMaxCommentLen = 127;
 constexpr int kMaxBlocks = 32;         // blocks per file (several may share a dN)
 
@@ -119,6 +118,7 @@ struct Error {
     bool failed = false;
     int pos = -1;   // character position in source text, if any
     uint16_t node = 0;
+    bool unknownName = false;  // a function or operator the engine doesn't have, not a syntax error
     char msg[kMaxMsg] = {0};
     void set(int p, const char* fmt, ...);
 };

@@ -21,11 +21,11 @@ from typing import Literal
 import serial
 from serial.tools import list_ports
 
-from tracker_live.protocol import MAX_ID, PROTOCOL_VERSION, Message, encode_request, parse_line, read_limits
+from tracker_live.protocol import MAX_ID, PROTOCOL_VERSION, Message, encode_request, hello_numbers, parse_line
 
-LinkState = Literal["searching", "connected", "version_mismatch", "bad_limits", "port_in_use", "off"]
+LinkState = Literal["searching", "connected", "version_mismatch", "port_in_use", "off"]
 
-USB_IDS = {(0x16D0, 0x1118), (0x16D0, 0x1119)}
+USB_IDS = {(0x16D0, 0x1119)}
 MAX_LINE = 1024  # bytes, including the LF
 
 REPLY_TIMEOUT = 2.0  # seconds, all of these
@@ -37,7 +37,7 @@ SILENCE = 0.25  # after a reply that says the device discards its input
 PATH_CHECK_INTERVAL = 0.5
 CLOSE_TIMEOUT = 2.0
 
-DISCARDING_CODES = {"timeout", "toolong", "range"}
+DISCARDING_CODES = {"timeout", "toolong"}
 
 THREAD_NAME = "tracker-live port"
 IN_USE = "the port is in use"  # reasons for losing a connection
@@ -287,9 +287,8 @@ class _Connection:
             self._loop.call_soon(self._on_event, self, message)
             return
         if message.kind == "err" and message.fields.get("code") in DISCARDING_CODES:
-            # Also for a request that nobody waits for any more. `range` can be about a slot number,
-            # when no silence is needed, but the reply doesn't tell. Requests already sent are not
-            # repeated: they time out if the device discarded them.
+            # Also for a request that nobody waits for any more. Requests already sent are not repeated:
+            # they time out if the device discarded them.
             self._silence.needed = True
             self._silence.since = self._loop.time()
         request = self._requests.get(message.id or 0)
@@ -306,8 +305,8 @@ class Link:
 
     The callbacks run on the event loop. The state is "searching" until `on_state` says otherwise,
     and `on_state` is called once per change. Its dict has the fields of the reply to `hello`, and
-    is empty for "searching" and "port_in_use", when the port is there, but another program has it. For "bad_limits" it has the `problem`: nothing but `hello` is sent to a device with
-    impossible limits, as to one with another version. "off" is a Tracker whose Live mode is off in its settings:
+    is empty for "searching" and "port_in_use", when the port is there, but another program has it. Nothing but
+    `hello` is sent to a device with another version. "off" is a Tracker whose Live mode is off in its settings:
     `hello` is sent again until it is accepted. `stop` itself reports nothing.
     """
 
@@ -413,15 +412,12 @@ class Link:
             if await self._is_over(connection, path, OFF_INTERVAL):
                 return
         if hello.ok:
-            limits, problem = read_limits(hello.fields)
-            if not problem:
-                connection.body_limit = limits["body"]
-                self._connection = connection
-                self._set_state("connected", hello.fields)
-                await connection.lost.wait()
-                return
-            self._set_state("bad_limits", {"problem": problem})
-        elif hello.fields.get("code") == "version":
+            connection.body_limit = hello_numbers(hello.fields).get("body", 0)
+            self._connection = connection
+            self._set_state("connected", hello.fields)
+            await connection.lost.wait()
+            return
+        if hello.fields.get("code") == "version":
             self._set_state("version_mismatch", hello.fields)
         else:
             return

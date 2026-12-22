@@ -13,6 +13,7 @@
 
 #include "check.h"
 #include "engine.h"
+#include "fakes.h"
 #include "library.h"
 #include "mapping.h"
 #include "parse.h"
@@ -335,16 +336,6 @@ void testSynth() {
 }
 
 // The scheduler carries the 48-byte entries through unchanged.
-struct RecVoice : Voice {
-    std::vector<Entry> on;
-    std::vector<std::pair<int, int>> off;  // chan, note
-    uint16_t noteOn(int, const Entry& e, uint32_t) override {
-        on.push_back(e);
-        return 0;
-    }
-    void noteOff(int, uint8_t chan, uint8_t note, uint8_t, uint16_t) override { off.push_back({chan, note}); }
-    void allOff() override {}
-};
 Entry gStorage[Scheduler::kStorageEntries];
 Event gBuf[256];
 Program gLive;
@@ -363,14 +354,14 @@ void testThroughScheduler() {
     }
     Error err;
     gS.evaluate(gProg, 0, err);
-    RecVoice voice;
+    fake::RecVoice voice;
     for (int b = 0; b < 2000; b++) {  // ~5.8 s at the default cps 0.575
         if (b % 8 == 0) gS.update();
         gS.tick(voice);
     }
     bool ok = voice.on.size() >= 4;
     for (size_t i = 0; i < voice.on.size() && ok; i++) {
-        const Entry& x = voice.on[i];
+        const Entry& x = voice.on[i].e;
         Out o{true, x};
         ok = x.chan == (i % 2 ? 1 : 0) && o.mod(TMod::CutoffLP) == cutoffRef(1000) &&
              o.mod(TMod::Pan) == (i % 2 ? 100 : 0) && o.mod(TMod::BitDepth) == 6;
@@ -387,23 +378,26 @@ void testThroughScheduler() {
         return;
     }
     gS.evaluate(gProg, 8, err);
-    RecVoice sv;
+    fake::RecVoice sv;
     for (int b = 0; b < 2000; b++) {
         if (b % 8 == 0) gS.update();
         gS.tick(sv);
     }
     bool chans = sv.off.size() >= 4;
-    for (const auto& o : sv.off) chans &= (o.second == 60 && o.first == 1) || (o.second == 61 && o.first == 5);
+    for (const auto& o : sv.off) chans &= (o.note == 60 && o.chan == 1) || (o.note == 61 && o.chan == 5);
     MEXPECT(chans, "noteOff channels: %zu offs", sv.off.size());
 }
 
 // Tracker mode: which functions / controls the device takes.
 void testTrackerCheck() {
-    // every library control has an explicit rule (a new control must decide)
+    // every library control has an explicit rule (a new control must decide); MIDI ones aren't mapped
     for (int id = 0; id < libCount(); id++) {
         if (lib(id).cat != Cat::Control) continue;
         const char* a = trackerLibIssue(id);
-        MEXPECT(!a || strstr(a, "isn't available"), "control '%s' has no Tracker rule", lib(id).name);
+        bool midi = false;
+        for (const char* m : {"ccn", "ccv", "midichan", "midibend", "progNum", "miditouch"}) midi = midi || !strcmp(lib(id).name, m);
+        if (midi) MEXPECT(a && !strcmp(a, "isn't mapped on the Tracker"), "MIDI control '%s': %s", lib(id).name, a ? a : "(ok)");
+        else MEXPECT(!a || strstr(a, "isn't available"), "control '%s' has no Tracker rule", lib(id).name);
     }
     struct C {
         int slot;
@@ -412,12 +406,13 @@ void testTrackerCheck() {
     } cases[] = {
         {0, "s \"bd*2\" # cutoff 300 # pan sine # speed 2 # legato 0.5", nullptr},
         {0, "every 2 (# crush 4) $ n \"0 3\" # s \"arpy\" # lpf 800 # lpq 0.2", nullptr},
-        {8, "n \"0 7\" # s \"syn1\" # velocity 0.8 # macro1 sine # legato 0.9", nullptr},
+        {8, "n \"0 7\" # s \"syn1\" # velocity 0.8 # gain sine # legato 0.9", nullptr},
         {8, "s \"bd\" # cutoff 300 # speed 2", nullptr},
         {0, "s \"bd\" # midichan 2",
-         "tracker mode: 'midichan' isn't available: tracker-live has no MIDI output"},
-        {2, "n \"c'maj\" # s \"arpy\" # voices 3", nullptr},
-        {8, "n \"0\" # s \"arpy\" # voices 3", nullptr},
+         "tracker mode: 'midichan' isn't mapped on the Tracker"},
+        {2, "n \"c'maj\" # s \"arpy\" # voices 3",
+         "tracker mode: 'voices' isn't available on the Tracker (a sample track plays one note at a time)"},
+        {0, "s \"bd\" # size 0.5", "'size' changes the project's reverb or delay: not from patterns"},
         {0, "s \"bd\" # orbit 1", "tracker mode: 'orbit' isn't available on the Tracker (one effects bus)"},
         {3, "s \"bd\" # unit \"c\"", "tracker mode: 'unit' isn't available on the Tracker (no cycle-relative speed)"},
         {0, "chop 4 $ s \"break\"", "tracker mode: 'chop' isn't available on the Tracker"},

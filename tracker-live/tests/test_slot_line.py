@@ -321,10 +321,11 @@ async def test_the_cable_and_a_restart(desk):
         await d.press("ctrl+a")
         await says(d, playing=[1, 2], error=[3])
         place = slots(d).region, d.area.region
-        os.kill(d.sim._process.pid, signal.SIGKILL)
+        await d.kill()
         await until(lambda: "Looking for" in d.app.header_text)
         await until(lambda: drawn(d) == f" {UNKNOWN}")
         assert (slots(d).region, d.area.region) == place
+        await d.start()
         await until(lambda: "● tracker-sim" in d.app.header_text)
         await says(d, error=[3])  # restarted: nothing plays, and the mark in the code is still there
         assert (slots(d).region, d.area.region) == place

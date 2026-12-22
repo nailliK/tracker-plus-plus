@@ -15,10 +15,12 @@ You need a Mac, [uv](https://docs.astral.sh/uv/) (it fetches the right Python) a
 (`xcode-select --install`). Then, in this folder:
 
 ```sh
+make
 uv run tracker-live --sim
 ```
 
-The first start takes a while, as it builds the simulated Tracker. Type this:
+`make` builds the simulated Tracker and tests the pattern engine; it is needed once, and again after a change to them.
+Type this:
 
 ```haskell
 d1 $ sound "bd_01*4"
@@ -99,8 +101,8 @@ In a narrow window, slots with nothing in them or without a track are left out, 
 `Slots: unknown` means that no Tracker is connected, that it hasn't answered yet, or that Live mode is off on it. In a window of less than 8 lines the
 line is hidden.
 
-At the top, behind the tempo, `▶` means that the Tracker plays and `■` that it is stopped. The simulated Tracker always
-plays.
+At the top, behind the tempo, `▶` means that the Tracker plays and `■` that it is stopped. The simulated Tracker plays
+from the start.
 
 When you evaluate, the block flashes green if it was accepted and red if not. Words light up in magenta as they sound.
 After a mistake the cursor goes to it, and the message at the bottom says what is wrong.
@@ -124,23 +126,18 @@ synth 4 "fat/glass_pad" 6
 d1 $ n "<c'maj e'min>" # sound "syn4"
 ```
 
-**Press `^A` here, not `^E`.** `^E` evaluates only the block under the cursor. On the pattern it doesn't load the synth, and
-the message line says so:
+**Press `^A` here, not `^E`.** `^E` evaluates only the block under the cursor. On the pattern it plays synth 4 as it is,
+with its one voice, and the message line says that the chords are cut short:
 
 ```text
-synth 4 has no patch loaded: evaluate synth 4 "…"
+synth 4 ran out of voices (1), so older notes were cut off
 ```
 
 `^A` evaluates everything: it loads the synths first, then starts the patterns. Or press `^E` twice, once on each block.
 
 The name of a loaded patch works as well: `sound "glass_pad"`. `^P` lists all names. The simulated Tracker begins with
-patches in the synths 1 to 3, so `syn1`, `syn2` and `syn3` work at once.
-
-`macro1` to `macro6` turn the six macros of a synth, from 0 to 1:
-
-```haskell
-d2 $ n "0*8" # sound "syn2" # macro1 (range 0.2 0.8 sine)
-```
+the synths of a new project, each with one voice: PERC, ACD, FAT, WTFM, VAP and DIRT, so `syn1` to `syn6` work at once,
+and so do `perc`, `acd` and the other names.
 
 ## Following the Tidal how-tos
 
@@ -155,12 +152,15 @@ doesn't exist is accepted, as in Tidal: the pattern "plays", but is silent, and 
 | `once $ sound "bd_01"` | `d1 $ sound "bd_01"` | there is no `once`: this one repeats until you press `^K`. Only `d1` to `d16`, `jumpIn`, `jumpMod`, `setcps`, `hush` and `synth` begin a block |
 | `d1 $ n "0 .. <3 5>" # sound "syn1"` | `d1 $ n "<[0 .. 3] [0 .. 5]>" # sound "syn1"` | a range needs a plain number or note on each side |
 
-**Chords** work with all of Tidal's names and modifiers, and `arp` with all its modes:
+**Chords** work with all of Tidal's names and modifiers, and `arp` with all its modes. A chord needs a synth with voices
+enough:
 
 ```haskell
+synth 1 "fat/glass_pad" 8
+
 d1 $ n "<c'maj'4 e'min'i a'min7'o>" # sound "syn1"
 
-d2 $ arp "<up down converge pinkyup>" $ n "c'maj e'min" # sound "syn3"
+d2 $ arp "<up down converge pinkyup>" $ n "c'maj e'min" # sound "syn1"
 ```
 
 **`arp` can be silent.** The modes `updown`, `downup`, `pinkyup`, `pinkyupdown`, `thumbup` and `thumbupdown` play nothing
@@ -174,7 +174,7 @@ d1 $ n "c'maj e'min" # sound "syn1" # legato 2
 ```
 
 ```text
-synth 1 ran out of voices (4), so older notes were cut off
+synth 1 ran out of voices (1), so older notes were cut off
 ```
 
 Give the synth more voices, and press `^A`. Eight is the most, and some engines have fewer:
@@ -189,10 +189,10 @@ d1 $ n "c'maj e'min" # sound "syn1" # legato 2
 
 - Haskell around the patterns, such as `let` and `do`, and also `once`, `solo` and `xfade`
 - some functions and effects, such as `chop`, `striate`, `vowel`, `squiz` and `orbit`
-- MIDI, such as `ccn` and `midichan`
+- MIDI notes and controls, such as `ccn` and `midichan`, for now
 
-Some effects for samples, such as `cutoff` and `crush`, do nothing on a synth. `gain`, `pan`, `room` and `delay` work on
-both.
+Effects for samples, such as `pan`, `room`, `cutoff` and `crush`, do nothing on a synth, as they would change its settings
+in the project. `gain` works on both.
 
 ## On the Tracker+
 
@@ -213,7 +213,6 @@ The Tracker+ plays your patterns with its own project:
   shown as `… queued`.
 - **`d1` plays on track 1, `d2` on track 2** and so on. A slot without a track is shown as `×`.
 - **The synths are the project's.** A `synth` line is refused with `Live mode plays the project's synths; set them up on the Tracker.`
-- **On those synths `pan`, `room`, `delay` and the macros do nothing**, unlike on the simulated Tracker's. The editor says so.
 
 When the Tracker changes its USB mode, the editor says so, lets go of the port, and connects again when it is back.
 
@@ -242,7 +241,7 @@ themselves. Linux may work but is untested. Windows is not supported.
 ```sh
 make sim                        # the simulated Tracker; see build/tracker-sim --help
 make test-engine                # tests of the pattern engine
-make test                       # tests of everything else, about 5 minutes, light on the processor
+make test                       # tests of everything else, about 2 minutes, one process per core
 uv run pytest tests/test_app.py # one file of them
 make test ARGS=--all-seeds      # with all the random walks, not only some: a minute more
 uv run python tests/soak.py     # random use for 10 minutes, with checks

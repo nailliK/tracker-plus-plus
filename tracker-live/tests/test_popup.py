@@ -352,7 +352,7 @@ async def test_a_choice_survives_a_load_by_the_tracker(desk):
     async with desk(text='synth 3 "acid"\n\n', cursor=(0, 0)) as d:
         d.area.move_cursor((2, 0))
         await d.press(*'d1 $ s "syn', "down", "down")
-        assert chosen(d) == "syn3" and "VAP" in popup(d)[2]
+        assert chosen(d) == "syn3" and "FAT" in popup(d)[2]
         d.app.spawn(d.app.session.eval_block(d.app._evaluations.blocks[0]))
         await until(lambda: "ACD" in popup(d)[2])
         await d.press("tab")

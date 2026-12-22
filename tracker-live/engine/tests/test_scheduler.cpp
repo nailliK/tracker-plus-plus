@@ -16,6 +16,7 @@
 
 #include "check.h"
 #include "engine.h"
+#include "fakes.h"
 #include "parse.h"
 #include "scheduler.h"
 
@@ -78,31 +79,8 @@ struct TMapper : Mapper {
     }
 } gMapper;
 
-struct Rec {
-    uint32_t at;   // block it played in
-    int slot;
-    uint32_t block;
-    uint8_t offset;
-    uint8_t note;
-    uint32_t late;
-    uint16_t tag = 0;  // noteOn: what it returned; noteOff: what came back
-    int64_t sample() const { return (int64_t)block * kBlockSamples + offset; }
-};
-struct RecVoice : Voice {
-    std::vector<Rec> on;
-    std::vector<Rec> off;
-    int allOffs = 0;
-    uint32_t now = 0;
-    uint16_t nextTag = 1;
-    uint16_t noteOn(int slot, const Entry& e, uint32_t late) override {
-        on.push_back(Rec{now, slot, e.block, e.offset, e.note, late, nextTag});
-        return nextTag++;
-    }
-    void noteOff(int slot, uint8_t, uint8_t note, uint8_t offset, uint16_t tag) override {
-        off.push_back(Rec{now, slot, now, offset, note, 0, tag});
-    }
-    void allOff() override { allOffs++; }
-} gVoice;
+using Rec = fake::VoiceCall;
+fake::RecVoice gVoice;
 
 // Exact piecewise-linear cycle -> sample reference.
 struct Seg {
@@ -139,7 +117,7 @@ void reset(int bufCap = 1024) {
     gLive.clear();
     memset(gStorage, 0xA5, sizeof gStorage);  // the scheduler must not rely on zeroed storage
     gS.init(&gLive, gBuf, bufCap, &gMapper, gStorage);
-    gVoice = RecVoice();
+    gVoice = fake::RecVoice();
     refReset(Q{23, 40});
 }
 
