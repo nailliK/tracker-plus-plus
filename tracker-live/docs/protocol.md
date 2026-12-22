@@ -189,7 +189,7 @@ not sent yet and half a request from before.
 
 ```
 > 1 hello 2
-< @1 ok proto=2 device="Polyend Tracker+" firmware="1.2.0b" patterns=16 tracks=16 synths=12 voices=8 body=4096 voicetotal=32 live=on
+< @1 ok proto=2 device="Polyend Tracker+" firmware="1.2.0b" patterns=16 tracks=16 synths=6 voices=8 body=4096 voicetotal=16 live=on
 > 2 hello 1
 < @2 err code=version proto=2 msg="protocol 2 only"
 ```
@@ -491,7 +491,7 @@ changing when the version starts).
 @! warn code=voices slot=4 msg="synth 4 ran out of voices (6), so older notes were cut off"
 @! warn code=nopatch slot=1 synth=4 msg="synth 4 has no patch loaded: evaluate synth 4 \"…\""
 @! warn code=overload msg="the Tracker silenced its synths for a moment: they took too long"
-@! tracks tracks=8 voicetotal=32
+@! tracks tracks=8 voicetotal=16
 @! transport play=1 cycle=0 cps=0.5
 @! live on=0
 @! bye

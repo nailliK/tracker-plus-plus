@@ -24,7 +24,7 @@ struct Project {
     struct Load {
         int slot, patch, voices;  // 0-based
     };
-    int tracks = 8, synthSlots = 8, budget = 24, voiceTotal = 32;  // voiceTotal: of a Tracker+
+    int tracks = 8, synthSlots = 8, budget = 24, voiceTotal = 16;  // voiceTotal: of a Tracker+ (MY_TOTAL_VOICES)
     std::vector<Instrument> instruments;
     std::vector<Patch> patches;
     std::vector<Load> loads;

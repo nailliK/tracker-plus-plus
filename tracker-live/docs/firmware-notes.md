@@ -14,7 +14,7 @@ Nothing here was measured on a Tracker+. All numbers are from a Mac.
 ## Before planning
 
 **Read the current state of the base firmware first.** The firmware will be built on another custom firmware for the
-Tracker+, which is being worked on at the same time. It is to have 12 synths. It has limits of its own on the number of
+Tracker+, which is being worked on at the same time. It has 6 synths (12 until 2026-12-22) and a total of 16 voices. It has limits of its own on the number of
 synths and on the total of voices, which all synths share, and these limits are changing. So no number from this file, or
 from any older note, may be used to plan for them.
 

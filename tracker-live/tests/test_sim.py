@@ -612,7 +612,7 @@ def plus(sim, *args):
 
 def test_plus_hello(sim):
     _, c, fields = plus(sim)
-    assert (fields["proto"], fields["tracks"], fields["voicetotal"], fields["live"]) == ("2", "8", "32", "on")
+    assert (fields["proto"], fields["tracks"], fields["voicetotal"], fields["live"]) == ("2", "8", "16", "on")
     end, _ = c.ask("status")
     assert (end.fields["cps"], end.fields["play"], end.fields["cycle"]) == ("0.5", "0", "0")
 
@@ -669,7 +669,7 @@ def test_plus_synths_are_the_projects(sim):
     s, c, _ = plus(sim)
     assert c.ask("synth", 1, 4, body=b"fat/glass_pad")[0].fields["code"] == "unsupported"
     s.control("voices 1 6")
-    assert c.wait_event("tracks").fields == {"tracks": "8", "voicetotal": "32"}
+    assert c.wait_event("tracks").fields == {"tracks": "8", "voicetotal": "16"}
     assert c.ask("list", "synths")[1][0].fields["voices"] == "6"
     c.eval('d5 $ n "c\'maj" # s "syn1"')
     s.control("play")

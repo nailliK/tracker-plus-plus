@@ -1482,8 +1482,9 @@ void testSynthNames() {
             "syn0, syn04 and syn4x aren't instruments");
     LEXPECT(gMap.warnings(0).clash == 0, "a synN name counts as a clash");
     // the number of slots is the host's
-    gHost.synths.resize(12, "late");
-    LEXPECT(target(0, "s \"syn12\"") == "s11" && target(0, "s \"syn13\"") == "-", "twelve synth slots");
+    gHost.synths.resize(6);
+    gHost.synths[5] = "late";
+    LEXPECT(target(0, "s \"syn6\"") == "s5" && target(0, "s \"syn7\"") == "-", "six synth slots, as the Tracker+ has");
 }
 
 void testPatchToken() {

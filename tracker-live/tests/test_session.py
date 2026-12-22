@@ -1934,13 +1934,13 @@ async def test_lit_with_an_impossible_time_lights_nothing(session):
 
 # ---- a Tracker+ ------------------------------------------------------------------------------------
 
-PLUS = {"patterns": "16", "tracks": "16", "synths": "12", "voices": "8", "body": "4096", "voicetotal": "32", "live": "on"}
+PLUS = {"patterns": "16", "tracks": "16", "synths": "6", "voices": "8", "body": "4096", "voicetotal": "16", "live": "on"}
 
 
 async def test_what_hello_says_of_a_tracker_plus(session):
     await session.sync(PLUS)
     t = session.tracker
-    assert (t.tracks, t.voice_total, t.live_on) == (16, 32, True)
+    assert (t.tracks, t.voice_total, t.live_on) == (16, 16, True)
     session.disconnected()
     assert (t.tracks, t.voice_total, t.playing, t.cycle) == (None, 0, None, None)
 
@@ -2023,7 +2023,7 @@ async def test_slots_without_a_track(session):
     states = session.slot_states([], {})
     assert [n for n, state in states.items() if state == "unavailable"] == list(range(9, 17))
     assert states[8] is None
-    session.on_event(event("tracks", tracks=16, voicetotal=32))
+    session.on_event(event("tracks", tracks=16, voicetotal=16))
     assert "unavailable" not in session.slot_states([], {}).values()
     await session.sync(PLUS | {"tracks": "8", "voicetotal": "0"})  # its patterns share the tracks
     assert "unavailable" not in session.slot_states([], {}).values()
@@ -2043,7 +2043,7 @@ async def test_nothing_is_asked_while_live_is_off(fake, session, monkeypatch):
     monkeypatch.setattr("tracker_live.session.STATUS_PAUSE", 0.01)
     await session.sync(PLUS | {"live": "off"})
     assert not session.tracker.live_on and fake.sent == [] and not session.status_known
-    session.on_event(event("tracks", tracks=8, voicetotal=32))
+    session.on_event(event("tracks", tracks=8, voicetotal=16))
     session.on_event(event("library"))
     await asyncio.sleep(0.03)
     assert fake.sent == []
