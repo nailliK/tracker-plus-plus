@@ -16,7 +16,7 @@ namespace {
 
 constexpr tc::SrcRange kNowhere{-1, -1};
 
-static_assert(VoicePool::kMaxSynths <= 32 && tc::kSlots <= 32, "bit masks");
+static_assert(tc::kSlots <= 32, "bit masks");
 static_assert(Runtime::kMaxBody <= 65535, "NodeRange has 16 bits");
 
 // An error position of the parser as a range: the word there, or else one character.
@@ -77,7 +77,7 @@ void Runtime::init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int t
     sched_.setLitStorage(litSrc_, litRing_);
 
     pool_.init(tracks, synths(), host_->voicesPerSynth(), sink);
-    loading_ = 0;
+    memset(loading_, 0, sizeof loading_);
     for (int s = 0; s < synths(); s++) {
         const SynthState& state = host_->synth(s);
         if (state.loaded) pool_.setSynthVoices(s, state.voices);
@@ -397,7 +397,7 @@ LoadResult Runtime::loadSynth(int slot, int voices, const char* name, int len) {
     if (!host_->loadsSynths()) return refuse(code::kUnsupported, "this Tracker loads no patches: set its synths in the project");
     if (slot < 0 || slot >= synths()) return refuse(code::kRange, "there is no synth %d", slot + 1);
     if (voices < 0 || voices > pool_.voicesPerSynth()) return refuse(code::kRange, "a synth has 1 to %d voices", pool_.voicesPerSynth());
-    if (loading_ >> slot & 1) return refuse(code::kBusy, "synth %d is still loading", slot + 1);
+    if (loading_[slot]) return refuse(code::kBusy, "synth %d is still loading", slot + 1);
 
     char text[96], engine[16] = "", patch[16];
     if (len < 0 || len >= (int)sizeof text) return refuse(code::kCheck, "no patch has such a long name");
@@ -436,7 +436,7 @@ LoadResult Runtime::loadSynth(int slot, int voices, const char* name, int len) {
         voices = now.voices > most ? most : now.voices;
     }
 
-    loading_ |= 1u << slot;
+    loading_[slot] = true;
     memcpy(loadName_[slot], patch, sizeof patch);
     loadVoices_[slot] = voices;
     {
@@ -448,8 +448,8 @@ LoadResult Runtime::loadSynth(int slot, int voices, const char* name, int len) {
 }
 
 void Runtime::loadDone(int slot, bool ok, const char* err) {
-    if (slot < 0 || slot >= synths() || !(loading_ >> slot & 1)) return;
-    loading_ &= ~(1u << slot);
+    if (slot < 0 || slot >= synths() || !loading_[slot]) return;
+    loading_[slot] = false;
     if (ok || host_->synth(slot).loaded) {  // the new patch, or the one before
         Lock lock(hooks_);
         if (ok) pool_.setSynthVoices(slot, loadVoices_[slot]);
@@ -478,7 +478,7 @@ void Runtime::setTracks(int tracks) {
 
 void Runtime::synthsChanged() {
     for (int s = 0; s < synths(); s++) {
-        if (loading_ >> s & 1) continue;
+        if (loading_[s]) continue;
         const SynthState& state = host_->synth(s);
         Lock lock(hooks_);
         if (state.loaded) pool_.setSynthVoices(s, state.voices);
@@ -496,7 +496,7 @@ tc::InstrumentInfo Runtime::Names::instrument(int i) const { return r->host_->in
 uint8_t Runtime::Names::volumeStep(int i, float ratio) const { return r->host_->volumeStep(i, ratio); }
 int Runtime::Names::synthSlots() const { return r->synths(); }
 const char* Runtime::Names::synthName(int slot) const {
-    return r->loading_ >> slot & 1 ? r->loadName_[slot] : r->host_->synthName(slot);
+    return r->loading_[slot] ? r->loadName_[slot] : r->host_->synthName(slot);
 }
 int Runtime::Names::fallbackInstrument(const char* name) const { return r->host_->fallbackInstrument(name); }
 
@@ -585,13 +585,13 @@ Runtime::Warning* Runtime::note(const char* code, int slot, const char* fmt, ...
 }
 
 void Runtime::reportWarnings() {
-    uint32_t voices;
+    bool voices[VoicePool::kMaxSynths];
     {
         Lock lock(hooks_);
-        voices = pool_.takeOutOfVoices();
+        pool_.takeOutOfVoices(voices);
     }
-    for (int i = 0; i < VoicePool::kMaxSynths && voices >> i; i++)
-        if (voices >> i & 1) note(code::kVoices, i, "synth %d ran out of voices (%d), so older notes were cut off", i + 1, pool_.synthVoices(i));
+    for (int i = 0; i < VoicePool::kMaxSynths; i++)
+        if (voices[i]) note(code::kVoices, i, "synth %d ran out of voices (%d), so older notes were cut off", i + 1, pool_.synthVoices(i));
     for (Warning& w : warn_) {
         if (!w.code) continue;
         const char* code = w.code;

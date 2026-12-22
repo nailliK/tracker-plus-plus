@@ -178,8 +178,10 @@ private:
     int listIndex_ = 0;
 
     // Events there was no room for: sent later, as things are then.
-    uint32_t missedSlots_ = 0, missedSynths_ = 0;  // bits
-    uint32_t failedSynths_ = 0;                    // those of missedSynths_ that failed
+    uint32_t missedSlots_ = 0;                     // bits
+    bool missedSynths_[VoicePool::kMaxSynths] = {};
+    bool failedSynths_[VoicePool::kMaxSynths] = {};  // of those missed, the ones that failed
+    int nMissedSynths_ = 0;
     bool missedLibrary_ = false;
     bool missedTracks_ = false, missedTransport_ = false, missedLive_ = false;
     bool playing_ = false, liveOn_ = false;        // as last told

@@ -28,6 +28,8 @@ public:
     virtual void stop(bool synth, int target, uint32_t id) = 0;
 };
 
+constexpr int bitsFor(int n) { return n ? 1 + bitsFor(n >> 1) : 0; }  // that hold 0..n
+
 class VoicePool : public tc::Voice {
 public:
     static constexpr int kMaxTracks = tc::kSlots;  // of a project; pattern N plays on track N
@@ -47,8 +49,8 @@ public:
     // A silent synth gets no notes: its notes stop (not reported), and new ones are ignored.
     void setSilent(int synth, bool silent);
     int sounding(int synth) const;
-    // Synth slots that cut a note off since the last call, as they had no voice left: bits.
-    uint32_t takeOutOfVoices();
+    // Synth slots that cut a note off since the last call, as they had no voice left.
+    void takeOutOfVoices(bool (&out)[kMaxSynths]);
 
     // A sample that played out by itself (dur 0): frees its place without stop(). Unknown or
     // already ended ids do nothing.
@@ -62,11 +64,16 @@ public:
     void allOff() override;
 
 private:
-    static constexpr int kPlaces = kSampleTracks + kMaxSynths * kMaxPerTarget;  // < 256: the tag holds place + 1
+    static constexpr int kPlaces = kSampleTracks + kMaxSynths * kMaxPerTarget;
+    // A tag is place + 1 in its low bits and the place's gen in the rest.
+    static constexpr int kPlaceBits = bitsFor(kPlaces);
+    static_assert(kPlaceBits < 16, "a tag has 16 bits");
+    static constexpr uint16_t kPlaceMask = (uint16_t)((1u << kPlaceBits) - 1);
 
     struct Note {
         bool active;
-        uint8_t gen;      // bumped at every start in this place; wraps, so noteOff checks chan and note too
+        uint8_t gen;      // bumped at every start in this place; as many bits of it as the tag has room for,
+                          // which wrap, so noteOff checks chan and note too
         uint8_t slot;     // the pattern
         uint8_t chan, note;  // of its entry
         uint32_t id;
@@ -85,8 +92,8 @@ private:
     int tracks_ = 0, synths_ = 0, perSynth_ = kMaxPerTarget;
     uint64_t seq_ = 0;
     uint32_t nextId_ = 1;
-    volatile uint32_t silent_ = 0;        // bits: synth slots; read by noteOn()
-    volatile uint32_t outOfVoices_ = 0;   // bits: synth slots
+    volatile bool silent_[kMaxSynths] = {};       // read by noteOn()
+    volatile bool outOfVoices_[kMaxSynths] = {};
     Note note_[kPlaces] = {};
     uint8_t voices_[kMaxSynths] = {};
     uint8_t count_[kMaxSynths] = {};

@@ -80,7 +80,8 @@ These decisions bind the firmware:
 - Outside the pools the engine has fixed globals of its own: the checker without its terms (`TC_CHECKER_ATTR`) and the
   function table (`TC_FNINFO_ATTR`, 2 KB).
 - The memory figures for the screen: `tc::engineEventCapacity()` and `tc::engineCtlCapacity()` give the pools' sizes.
-- `tick()` works in two members of a `Runtime` in every audio block, the scheduler and the voice pool, together 12 KB.
+- `tick()` works in two members of a `Runtime` in every audio block, the scheduler (7.3 KB, measured on the host) and the
+  voice pool (0.8 KB with three synths of 8 voices, 24 bytes a place more: 19.6 KB with 99).
   These should be in fast memory; the rest of it (hundreds of KB) can't be. The comment at `Runtime` in
   `engine/live/runtime.h` says more.
 - The scheduler itself takes about 7 KB and the mapper 5 KB, more than upstream, where the interrupt reads them from internal
@@ -148,8 +149,9 @@ The host calls `Runtime::tick(Transport)` in every audio block, also while stopp
 - When the editor's port is closed, the firmware calls `Server::hangup()`: the session's patterns stop, as Tidal's do when
   its process ends. `connected()`, an accepted `hello` and `liveChanged(false)` stop them too.
 - `engine/live/mysettings.h` includes `my-settings.h`, so the engine's build needs the repo's top folder on its include path.
-  The voice pool is sized from it: as many synth slots as `MY_SYNTH_n` lines (counted as `modsBuild.h` counts
-  `MT_SYNTH_PARTS`), and `MY_VOICES_PER_SYNTH` voices each. `LiveHost::synthSlots()` and `voicesPerSynth()` should give the
+  The voice pool is sized from it: as many synth slots as `MY_SYNTH_n` lines (counted as `core/mods/mySynthsCount.h`
+  counts `MT_SYNTH_PARTS`, at most 99), and `MY_VOICES_PER_SYNTH` voices each, a place for each: 8 sample tracks + slots ×
+  voices places, the tag of a note as many bits of them as it takes. `LiveHost::synthSlots()` and `voicesPerSynth()` should give the
   same numbers.
 
 ## Samples and synths

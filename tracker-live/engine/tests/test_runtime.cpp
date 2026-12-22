@@ -492,13 +492,15 @@ void testLoadWhilePlaying() {
 void testNoPatch() {
     startOneHz();
     good("d1 $ n \"0*4\" # s \"" + kSynA + "\"");
-    good("d2 $ s \"syn99\"");  // no such synth
+    const std::string none = "syn" + std::to_string(tl::VoicePool::kMaxSynths + 1);  // no such synth
+    good("d2 $ s \"" + none + "\"");
     run(3000);
     const std::string want = synth(kA, " has no patch loaded: evaluate ") + synth(kA, " \"\xe2\x80\xa6\"");
     REXPECT(gRec.warned("nopatch", 0, want.c_str()) >= 2 && gRec.notes.empty(), "%zu warnings, the first: %s", gRec.warns.size(),
             gRec.warns.empty() ? "" : gRec.warns[0].msg.c_str());
     for (const Warned& w : gRec.warns) REXPECT(w.synth == (w.code == "nopatch" ? kA : -1), "%s: synth %d", w.msg.c_str(), w.synth);
-    REXPECT(gRec.warned("name", 1, "no instrument or synth named 'syn99'") > 0 && !gRec.warned("nopatch", 1, ""), "syn99");
+    REXPECT(gRec.warned("name", 1, ("no instrument or synth named '" + none + "'").c_str()) > 0 && !gRec.warned("nopatch", 1, ""),
+            "%s", none.c_str());
     good("d2 $ s \"~\"");
     run(2000);
     load(kA, 4, "acid");

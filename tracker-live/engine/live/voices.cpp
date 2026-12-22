@@ -4,7 +4,6 @@
 namespace tl {
 
 namespace {
-constexpr int kNoteMask = 0xFF;
 int clamp(int n, int lo, int hi) { return n < lo ? lo : n > hi ? hi : n; }
 }  // namespace
 
@@ -14,8 +13,7 @@ void VoicePool::init(int tracks, int synths, int voicesPerSynth, VoiceSink* sink
     synths_ = clamp(synths, 0, kMaxSynths);
     perSynth_ = clamp(voicesPerSynth, 1, kMaxPerTarget);
     seq_ = 0;
-    silent_ = 0;
-    outOfVoices_ = 0;
+    for (int s = 0; s < kMaxSynths; s++) silent_[s] = outOfVoices_[s] = false;
     for (Note& n : note_) {
         const uint8_t gen = n.gen;
         n = Note{};
@@ -35,10 +33,11 @@ void VoicePool::setTracks(int tracks) {
 
 int VoicePool::sounding(int synth) const { return synth >= 0 && synth < synths_ ? count_[synth] : 0; }
 
-uint32_t VoicePool::takeOutOfVoices() {
-    const uint32_t bits = outOfVoices_;
-    outOfVoices_ = 0;
-    return bits;
+void VoicePool::takeOutOfVoices(bool (&out)[kMaxSynths]) {
+    for (int s = 0; s < kMaxSynths; s++) {
+        out[s] = outOfVoices_[s];
+        outOfVoices_[s] = false;
+    }
 }
 
 void VoicePool::freeNote(int place) {
@@ -74,14 +73,14 @@ uint16_t VoicePool::begin(int place, int slot, const tc::Entry& e) {
     const bool synth = place >= kSampleTracks;
     if (synth) count_[targetOf(place)]++;
     sink_->start(NoteStart{slot, synth, targetOf(place), n.id, &e});
-    return (uint16_t)(n.gen << 8 | (place + 1));
+    return (uint16_t)(n.gen << kPlaceBits | (place + 1));
 }
 
 uint16_t VoicePool::startSynth(int slot, const tc::Entry& e) {
     const int s = e.chan;
     while (count_[s] >= voices_[s]) {  // the synth's oldest note gives way
         stopNote(oldestOfSynth(s));
-        outOfVoices_ = outOfVoices_ | 1u << s;
+        outOfVoices_[s] = true;
     }
     for (int j = 0; j < kMaxPerTarget; j++)
         if (!note_[synthPlace(s, j)].active) return begin(synthPlace(s, j), slot, e);
@@ -96,16 +95,16 @@ uint16_t VoicePool::noteOn(int slot, const tc::Entry& e, uint32_t late) {
         if (note_[slot].active) stopNote(slot);  // a track plays one sample at a time
         return begin(slot, slot, e);
     }
-    if (e.kind == tc::EntryKind::Synth && e.chan < synths_ && !(silent_ >> e.chan & 1)) return startSynth(slot, e);
+    if (e.kind == tc::EntryKind::Synth && e.chan < synths_ && !silent_[e.chan]) return startSynth(slot, e);
     return 0;
 }
 
 void VoicePool::noteOff(int slot, uint8_t chan, uint8_t note, uint8_t offset, uint16_t tag) {
     (void)offset;
-    const int place = (tag & kNoteMask) - 1;
+    const int place = (tag & kPlaceMask) - 1;
     if (place < 0 || place >= kPlaces) return;
     const Note& n = note_[place];
-    if (n.active && n.gen == tag >> 8 && n.slot == slot && n.chan == chan && n.note == note) stopNote(place);
+    if (n.active && (uint16_t)(n.gen << kPlaceBits) == (tag & ~kPlaceMask) && n.slot == slot && n.chan == chan && n.note == note) stopNote(place);
 }
 
 void VoicePool::finished(uint32_t id) {
@@ -125,11 +124,8 @@ void VoicePool::setSynthVoices(int synth, int voices) {
 
 void VoicePool::setSilent(int synth, bool silent) {
     if (synth < 0 || synth >= synths_) return;
-    if (!silent) {
-        silent_ = silent_ & ~(1u << synth);
-        return;
-    }
-    silent_ = silent_ | 1u << synth;
+    silent_[synth] = silent;
+    if (!silent) return;
     for (int j = 0; j < kMaxPerTarget; j++)
         if (note_[synthPlace(synth, j)].active) stopNote(synthPlace(synth, j));
 }

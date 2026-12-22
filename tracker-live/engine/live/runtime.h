@@ -275,7 +275,7 @@ private:
     Names names_;
     Mapper mapper_;
 
-    uint32_t loading_ = 0;                // bits: synth slots
+    bool loading_[VoicePool::kMaxSynths] = {};
     char loadName_[VoicePool::kMaxSynths][16] = {};
     int loadVoices_[VoicePool::kMaxSynths] = {};
 

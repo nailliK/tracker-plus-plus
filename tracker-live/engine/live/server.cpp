@@ -140,7 +140,10 @@ void Server::startSession() {
     runtime_->hush();
     if (sending_ == Sending::Event) events_.keepFirstLine();
     else events_.clear();
-    missedSlots_ = missedSynths_ = failedSynths_ = 0;
+    missedSlots_ = 0;
+    memset(missedSynths_, 0, sizeof missedSynths_);
+    memset(failedSynths_, 0, sizeof failedSynths_);
+    nMissedSynths_ = 0;
     missedLibrary_ = missedTracks_ = missedTransport_ = missedLive_ = false;
     toldCps_ = runtime_->cps();
     setLit(false);
@@ -568,12 +571,12 @@ void Server::slotChanged(int slot, const SlotStatus& s) {
 }
 
 void Server::synthChanged(int slot, bool loaded, const char* err) {
-    const uint32_t bit = 1u << slot;
-    if ((missedSynths_ & bit) || !pushSynth(slot, loaded, err)) {
-        missedSynths_ |= bit;
-        failedSynths_ = loaded ? failedSynths_ & ~bit : failedSynths_ | bit;
+    if (missedSynths_[slot] || !pushSynth(slot, loaded, err)) {
+        if (!missedSynths_[slot]) nMissedSynths_++;
+        missedSynths_[slot] = true;
+        failedSynths_[slot] = !loaded;
     }
-    if (loaded && (missedSynths_ || missedLibrary_ || !pushLibrary())) missedLibrary_ = true;
+    if (loaded && (nMissedSynths_ || missedLibrary_ || !pushLibrary())) missedLibrary_ = true;
 }
 
 void Server::warn(const char* code, int slot, const char* msg, int synth) {
@@ -588,9 +591,9 @@ void Server::warn(const char* code, int slot, const char* msg, int synth) {
 void Server::fillEvents() {
     for (int i = 0; i < tc::kSlots && missedSlots_; i++)
         if ((missedSlots_ >> i & 1) && pushSlot(i, runtime_->status(i))) missedSlots_ &= ~(1u << i);
-    for (int i = 0; i < VoicePool::kMaxSynths && missedSynths_; i++)
-        if ((missedSynths_ >> i & 1) && pushSynth(i, !(failedSynths_ >> i & 1), "the patch didn't load")) missedSynths_ &= ~(1u << i);
-    if (missedLibrary_ && !missedSynths_ && pushLibrary()) missedLibrary_ = false;
+    for (int i = 0; i < VoicePool::kMaxSynths && nMissedSynths_; i++)
+        if (missedSynths_[i] && pushSynth(i, !failedSynths_[i], "the patch didn't load")) missedSynths_[i] = false, nMissedSynths_--;
+    if (missedLibrary_ && !nMissedSynths_ && pushLibrary()) missedLibrary_ = false;
     if (missedTracks_ && pushTracks()) missedTracks_ = false;
     if (missedTransport_ && pushTransport()) missedTransport_ = false;
     if (missedLive_ && pushLive()) missedLive_ = false;

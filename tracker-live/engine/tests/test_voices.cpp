@@ -15,6 +15,16 @@ using namespace tc;
 
 namespace {
 
+// The synth slots that ran out of voices since the last call.
+std::vector<int> outOfVoices(tl::VoicePool& p) {
+    bool cut[tl::VoicePool::kMaxSynths];
+    p.takeOutOfVoices(cut);
+    std::vector<int> v;
+    for (int s = 0; s < tl::VoicePool::kMaxSynths; s++)
+        if (cut[s]) v.push_back(s);
+    return v;
+}
+
 int *gPassP, *gFailP;
 
 #define VEXPECT(cond, ...)                              \
@@ -118,14 +128,14 @@ void testSynthVoices() {
     const Entry s0 = synth(0), s1 = synth(1);
     f.play(5, s1);
     const uint32_t other = f.lastId();
-    VEXPECT(f.pool.takeOutOfVoices() == 0, "nothing cut yet");
+    VEXPECT(outOfVoices(f.pool).empty(), "nothing cut yet");
     uint32_t id[5];
     for (int i = 0; i < 5; i++) {
         f.play(i, s0);  // different patterns share the synth
         id[i] = f.lastId();
     }
     VEXPECT(!f.rec.alive(id[0]) && f.rec.alive(id[1]), "the oldest stopped");
-    VEXPECT(f.pool.takeOutOfVoices() == 1u && f.pool.takeOutOfVoices() == 0, "synth 1 ran out of voices, once");
+    VEXPECT(outOfVoices(f.pool) == std::vector<int>{0} && outOfVoices(f.pool).empty(), "synth 1 ran out of voices, once");
     VEXPECT(f.pool.sounding(0) == 4 && f.pool.sounding(1) == 1 && f.rec.alive(other), "synth 2 untouched");
     VEXPECT(f.rec.log[f.rec.log.size() - 2].rfind("x", 0) == 0 && f.rec.log.back() == "s" + std::to_string(id[4]), "stop before start");
     VEXPECT(f.pool.synthVoices(0) == 4 && f.pool.voicesPerSynth() == 4, "every synth starts with the most it can have");
@@ -136,11 +146,11 @@ void testSetVoices() {
     Fix f(1, 1, most);
     VEXPECT(f.pool.sounding(0) == 0, "starts empty");
     for (int i = 0; i < most; i++) f.play(0, synth(0));
-    VEXPECT(f.pool.sounding(0) == most && f.pool.takeOutOfVoices() == 0, "%d voices", most);
+    VEXPECT(f.pool.sounding(0) == most && outOfVoices(f.pool).empty(), "%d voices", most);
     const uint32_t first = f.rec.ids[0], last = f.lastId();
     f.pool.setSynthVoices(0, 2);
     VEXPECT(f.pool.sounding(0) == 2 && !f.rec.alive(first) && f.rec.alive(last), "the oldest above the new count stop");
-    VEXPECT(f.pool.takeOutOfVoices() == 0, "asked for, not cut off");
+    VEXPECT(outOfVoices(f.pool).empty(), "asked for, not cut off");
     f.pool.setSynthVoices(0, 100);
     for (int i = 0; i < 10; i++) f.play(0, synth(0));
     VEXPECT(f.pool.sounding(0) == most && f.pool.synthVoices(0) == most, "clamped to voicesPerSynth, got %d", f.pool.sounding(0));
@@ -297,7 +307,7 @@ void testSilent() {
     f.pool.setSilent(1, true);
     VEXPECT(f.pool.sounding(1) == 0 && f.pool.sounding(0) == 1 && f.rec.stops == 2, "its notes stop");
     VEXPECT(f.play(0, synth(1)) == 0 && f.rec.starts == 3, "and new ones are ignored");
-    VEXPECT(f.pool.takeOutOfVoices() == 0, "that isn't running out of voices");
+    VEXPECT(outOfVoices(f.pool).empty(), "that isn't running out of voices");
     f.pool.setSilent(7, true);  // out of range
     f.pool.setSilent(1, false);
     VEXPECT(f.play(0, synth(1)) != 0 && f.pool.sounding(1) == 1, "on again");
@@ -382,7 +392,7 @@ void testRandom() {
         } else if (op < 92) {
             f.finish((uint32_t)next(100000));  // mostly unknown
         }
-        cuts += f.pool.takeOutOfVoices() != 0;
+        cuts += !outOfVoices(f.pool).empty();
         // limits, after every call
         for (int s = 0; s < S; s++) {
             VEXPECT(f.pool.sounding(s) == f.rec.onTarget(true, s), "pool and sink agree on synth %d", s);
