@@ -31,6 +31,7 @@ class Terminal:
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         self.before = termios.tcgetattr(self.slave)
         env = {**os.environ, "TERM": "xterm-256color", "HOME": str(home), "TMPDIR": str(home)}
+        env.pop("XDG_STATE_HOME", None)
         # On a busy computer a key's bytes may come apart. After 100 ms Textual takes an arrow for Escape and text.
         env["ESCDELAY"] = str(ESCAPE_DELAY)
         self.process = subprocess.Popen(
@@ -225,6 +226,16 @@ def test_a_signal_while_the_simulator_starts_leaves_nothing(terminal, tmp_path, 
     assert not list(tmp_path.glob("tracker-live-*"))
     assert gone(int((tmp_path / "pid").read_text()))
     assert b"Traceback" not in t.output
+
+
+def test_the_state_folder_is_the_xdg_one(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    assert cli.state_dir() == tmp_path / "tracker-live"
+    for unusable in ("", "relative/path"):
+        monkeypatch.setenv("XDG_STATE_HOME", unusable)
+        assert cli.state_dir() == Path.home() / ".local/state/tracker-live"
+    monkeypatch.delenv("XDG_STATE_HOME")
+    assert cli.state_dir() == Path.home() / ".local/state/tracker-live"
 
 
 BUG = "def bug(*a): raise RuntimeError('a bug')\n"

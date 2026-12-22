@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import signal
 import sys
 from codecs import getincrementaldecoder
@@ -18,7 +19,11 @@ from tracker_live.link import find_tracker
 from tracker_live.simproc import SimError, SimProcess
 from tracker_live.ui.app import TrackerLiveApp
 
-STATE_DIR = Path.home() / ".local" / "state" / "tracker-live"
+
+def state_dir() -> Path:
+    """Where the editor keeps its own files: the XDG Base Directory Specification's state folder."""
+    base = os.environ.get("XDG_STATE_HOME", "")
+    return (Path(base) if os.path.isabs(base) else Path.home() / ".local" / "state") / "tracker-live"
 
 
 class _Problem(Exception):
@@ -64,7 +69,7 @@ async def _run(args: argparse.Namespace) -> int:
 
     async def edit(find_port: Callable[[], str | None]) -> int:
         nonlocal app
-        app = TrackerLiveApp(args.file, find_port, STATE_DIR)
+        app = TrackerLiveApp(args.file, find_port, state_dir())
         accept_any_input()
         try:
             await app.run_async()
