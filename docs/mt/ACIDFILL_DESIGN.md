@@ -107,7 +107,7 @@ keeping the rest for later.
 
 The device's trigger and fan-out order sometimes combines a test with the previous step's test (a
 one-step lag) or applies a row's variations to the row before. These don't change any step's odds;
-the port ignores them (ruled in the build ledger).
+the port ignores them (a port decision).
 
 Output per step (MIDIOUT): pitch = note + 36 + 12 x octave + Pitch, clipped to 0-127; velocity from
 the table (0 = no note); length = (gate + 5) / 127 x 2 x the `gate_time` value, which defaults to
@@ -169,9 +169,8 @@ when it is. Register: note value 0 = the root in octave 2 (TimeSting's +36 is C2
 
 - In edit mode, select a region (or put the cursor on a track for the whole track), then press Acid
   Fill on page 4.
-- One page of columns: **Generate**, **Type**, **Density**, **Variations**, **Length**, **Pitch**,
-  **Shift**, then Cancel
-  and Fill, using Arp Fill's controls (button selects column, jog wheel changes it, pads set it).
+- One page of columns: **Generate**, **Type**, **Density**, **Variations**, **Length**,
+  **Pitch/Shift** (one button; pressing it again switches), then Cancel and Fill, using Arp Fill's controls (button selects column, jog wheel changes it, pads set it).
 - While open, the region already holds the line, so Play previews it; any change rewrites it.
   **Cancel** restores the steps; **Fill** keeps them. **Undo** takes back a kept fill in one go.
 - A region longer than Length repeats the line. Several selected tracks get the same line.

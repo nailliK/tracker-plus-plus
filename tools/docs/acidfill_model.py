@@ -4,20 +4,19 @@
 
 The generator is a port of Skinnerbox's TimeSting (Time & Timbre pack, Max for Live), read from the
 device's own patch: the `p STING CORE` subpatcher (with `p variations`) builds the tables, `p MIDIOUT`
-plays them. Every number below was re-read from that patch (2026-12-20); where the spec says otherwise,
-a comment says so.
+plays them. Where the spec says otherwise, a comment says so.
 
 Max facts used: `random N` gives 0..N-1, here `next() % N`; `uzi N` counts 1..N; `scale a b c d` with
 int arguments is int(c + (x-a)*(d-c)/(b-a)), which for the non-negative values here is the integer
 c + (x-a)*(d-c)//(b-a); `random 100 -> < t` is a test that is true with odds t/100; `zl group N`
 collects values and outputs every N, keeping the rest.
 
-Port rulings (the SDD ledger): the device's one-step trigger/fan-out lags and the off-by-one row of
-its variations are ignored (they don't change any step's odds). Everything else is integer maths, so
-the C++ port can match this model exactly. The only float in the device (the gate table's exponent)
+The device's one-step trigger/fan-out lags and the off-by-one row of its variations are not reproduced;
+they don't change any step's odds. Everything else is integer maths, so the C++ port can match this
+model exactly. The only float in the device (the gate table's exponent)
 is a fixed table here.
 
-RNG: xorshift32 and seedStart exactly as core/mods/arpfill.cpp. Each table draws from its own stream
+RNG: xorshift32 and seedStart are Arp Fill's (arpfill_model.py, core/mods/arpfill.cpp). Each table draws from its own stream
 (see `streams`), so changing Type, Note Variations or Density with the same seed keeps the other
 tables: the same Generate seen through other settings, as on the device, where Density only picks
 another of the 16 rows it already built.
@@ -26,32 +25,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from arpfill_model import SCALE_DEF, XorShift, seed_start
+
 # ---- RNG ------------------------------------------------------------------------------------------------
 
 
-def seed_start(seed: int) -> int:
-    """arpfill.cpp's seedStart (its argument is a uint16_t there)"""
-    seed &= 0xFFFF
-    if seed <= 1:
-        return 1
-    x = (seed * 0x9E3779B1) & 0xFFFFFFFF
-    x ^= x >> 16
-    return x or 1
-
-
-class Xorshift32:
-    """xorshift32, as arpfill.cpp's nextRandom"""
-
-    def __init__(self, seed: int):
-        self.x = seed & 0xFFFFFFFF or 1
-
-    def next(self) -> int:
-        x = self.x
-        x ^= (x << 13) & 0xFFFFFFFF
-        x ^= x >> 17
-        x ^= (x << 5) & 0xFFFFFFFF
-        self.x = x
-        return x
+class Xorshift32(XorShift):
+    """Arp Fill's xorshift32, with Max's `random n`"""
 
     def below(self, n: int) -> int:
         """Max's `random n`"""
@@ -178,7 +158,7 @@ def notes(rnd: Xorshift32, type_: int, length: int, carry: list[int]) -> tuple[l
 def variations(rnd: Xorshift32, line: list[int], amount: int, length: int) -> list[list[int]]:
     """`p variations`: each row 1-16 is a copy of the line with `amount` substitutions `nsub row (random 16
     + 1) (random 13)` (coll's positions count from 1). The device applies a row's substitutions to the row
-    before (the off-by-one row): ruled out. Past 16 steps: round(amount*L/16) at random L + 1."""
+    before (the off-by-one row); that is not reproduced. Past 16 steps: round(amount*L/16) at random L + 1."""
     size = len(line)
     count = amount if length <= 16 else half_up_div(amount * length, 16)
     rows = []
@@ -218,8 +198,8 @@ def gate(rnd: Xorshift32, size: int) -> list[list[int]]:
     move on into the next row. Every row gets at least one output, as it puts in one more value than
     the group holds.
 
-    Ruling: the group starts empty on every Generate and what is left after row 16 is dropped. (The
-    device never clears it, so on the device they reach the next Generate's row 1.)
+    The group starts empty on every Generate; what is left after row 16 is dropped (the device carries it
+    on into the next Generate's row 1).
     """
     first = FIRST_GATES[rnd.below(2)]
     group: list[int] = []
@@ -272,16 +252,7 @@ def generate(seed: int, type_: int, density: int, variations_: int, length: int,
 
 # ---- to Tracker steps -----------------------------------------------------------------------------------
 
-# core/source/scales.h, scaleDef: bit n = n semitones above the root (bit 0 is the root)
-SCALE_DEF = [
-    0b111111111111, 0b010110101101, 0b101010110101, 0b011010101101, 0b101011010101, 0b010111010101,
-    0b010101101011, 0b010110101011, 0b010110110011, 0b011010110101, 0b101010101101, 0b100110101101,
-    0b101110110101, 0b011010111101, 0b111010110101, 0b010011101001, 0b001010011101, 0b010010101001,
-    0b001010010101, 0b100111001101, 0b011011001101, 0b101011010011, 0b010110101011, 0b010101010101,
-    0b101101101101, 0b010101011011, 0b000110001101, 0b010010100011, 0b001010100101, 0b010001100011,
-    0b101101101101, 0b001010001101, 0b011011010101, 0b100110110011, 0b010110110001, 0b100111001101,
-    0b101010101011, 0b100110101011, 0b110101010011,
-]
+# SCALE_DEF (arpfill_model.py) is core/source/scales.h's scaleDef: bit n = n semitones above the root
 
 # Note value 0 is the root in TimeSting's register: MIDIOUT adds 36 (MIDI C2 in scientific pitch). The
 # Tracker sends its note number as the MIDI note and names 0 "C0" (mtStructs.h mtNotes), so this is the
@@ -305,11 +276,6 @@ def scale_steps(mask: int) -> list[int]:
     return [i for i in range(12) if mask >> i & 1]
 
 
-def floor_div(a: int, b: int) -> int:
-    """a / b rounded down, also for negative a (C++'s / truncates: port it as this)"""
-    return a // b
-
-
 def note_for(value: int, octave_: int, root: int, mask: int, pitch: int) -> int:
     """Values 0-12 map evenly onto the scale's notes from the root up to the root an octave higher (degree =
     round(value * n / 12), halves up); 13-16 continue up the scale one note each. Pitch moves in scale steps
@@ -319,7 +285,7 @@ def note_for(value: int, octave_: int, root: int, mask: int, pitch: int) -> int:
     n = len(steps)
     degree = half_up_div(value * n, 12) if value <= 12 else n + value - 12
     degree += pitch
-    octs = floor_div(degree, n)
+    octs = degree // n  # rounded down, also below 0 (acidfill.cpp's floorDiv)
     semis = 12 * octs + steps[degree - octs * n]
     note = BASE_NOTE + root % 12 + semis + 12 * octave_
     return min(NOTE_MAX, max(NOTE_MIN, note))

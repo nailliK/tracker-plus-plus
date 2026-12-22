@@ -17,6 +17,9 @@ The model's numbers are averages over 1,000 runs of 16 Generates in a row, start
 clips were made in one pass, and gives the odd-step numbers only.
 
     python3 tools/docs/acidfill_clips.py ~/Projects/tracker/sting-clips
+
+The clip folder isn't in the repo: the user's 16 clips, exported from TimeSting on the device. It ran on
+2026-12-20 and settled the design's Open question 1.
 """
 from __future__ import annotations
 
