@@ -11,7 +11,6 @@ from desk import alone, until
 from test_slot_line import drawn, states_of
 
 from tracker_live.session import LIVE_OFF, Library
-from tracker_live.ui.app import USB_MODE
 from tracker_live.ui.code_area import FLASH_ERROR_STYLE, FLASH_OK_STYLE
 
 TWO = 'd1 $ s "bd_01 sn_01"'
@@ -308,9 +307,9 @@ async def test_the_error_of_a_block_evaluated_meanwhile_stays_on_the_line(desk):
         error, said = d.message, d.messages()
         await d.goes_on(3)
         await until(lambda: d.app._evaluations._all is None)
-        assert d.message == error and said == []
+        assert d.message == error and set(said) <= {error}
         await d.press("ctrl+a")  # a new press is to be seen, whatever was there
-        assert said[0] == "Evaluating all…"
+        assert "Evaluating all…" in said
         await until(lambda: d.app._evaluations._all is None)
         assert d.message == error
 
@@ -419,16 +418,15 @@ async def test_live_off_and_on(desk):
         d.control("play")
         await until(lambda: d.lit(0))
         d.control("live off")
-        await d.says(LIVE_OFF)
         await until(lambda: f"● {LIVE_OFF}" in d.header and d.marker(0) == "")
-        d.app._show("")
+        assert LIVE_OFF not in d.message  # the header tells of it
         await d.press("ctrl+e")
         await d.says(LIVE_OFF)
         assert d.marker(0) == ""  # nothing is wrong with the block
+        d.app._show("")
         await d.press("ctrl+a")
         await until(lambda: d.app._evaluations._all is None and d.message == LIVE_OFF)
         d.control("live on")
-        await d.says("")
         await until(lambda: "● tracker-sim  0.5 cps" in d.header and d.app.session.status_known)
         await d.press("ctrl+e")
         await until(lambda: d.lit(0))  # asked for again
@@ -440,7 +438,6 @@ async def test_live_is_off_when_the_editor_connects(desk):
         if d.app.link._connection:  # it was faster
             d.app.link._connection.lose("pulled out")
         await until(lambda: f"● {LIVE_OFF}" in d.header)
-        await d.says(LIVE_OFF)
         d.control("live on")
         await until(lambda: "● tracker-sim" in d.header and d.app.session.library.functions)
         assert d.message == ""
@@ -453,19 +450,15 @@ async def test_the_mod_is_off_in_config(desk):
         if d.app.link._connection:
             d.app.link._connection.lose("pulled out")
         await until(lambda: f"○ {LIVE_OFF}" in d.header)
-        await d.says(LIVE_OFF)
-        d.app._show("")
         await d.press("ctrl+e")
         await d.says(LIVE_OFF)
         d.control("mod on")
         await until(lambda: "● tracker-sim" in d.header)
-        await d.says("")
 
 
 async def test_bye(desk):
     async with desk(text=TWO) as d:
         d.control("usb-reset")
-        await d.says(USB_MODE)
         await until(lambda: "○ Looking for a Tracker…" in d.header)
         await until(lambda: "● tracker-sim" in d.header)
         assert d.message == ""

@@ -205,7 +205,8 @@ Live mode is a mod of this repository's firmware. [Its page](../docs/mods/live.m
    button under Live. It says On.
 4. Press Play on the Tracker.
 
-While Live is off, the editor says `Live mode is off on the Tracker`, and goes on by itself when it is switched on.
+While Live is off, the top line says `Live mode is off on the Tracker`, and the editor goes on by itself when it is
+switched on.
 
 The Tracker+ plays your patterns with its own project:
 
@@ -214,7 +215,7 @@ The Tracker+ plays your patterns with its own project:
 - **`d1` plays on track 1, `d2` on track 2** and so on. A slot without a track is shown as `×`.
 - **The synths are the project's.** A `synth` line is refused with `Live mode plays the project's synths; set them up on the Tracker.`
 
-When the Tracker changes its USB mode, the editor says so, lets go of the port, and connects again when it is back.
+When the Tracker changes its USB mode, the editor lets go of the port and connects again when it is back.
 
 ## Files and recovery
 

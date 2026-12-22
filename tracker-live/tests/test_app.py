@@ -263,8 +263,9 @@ async def test_a_warning_shows_until_the_next_outcome(desk):
         await d.says("d1 ok")
 
 
-async def test_repeating_warnings_leave_an_error_alone(desk):
+async def test_repeating_warnings_leave_an_error_alone(desk, monkeypatch):
     """Two patterns with an unknown name each, on the simulator, which repeats both warnings."""
+    monkeypatch.setattr("tracker_live.notices.AGAIN", 60.0)  # longer than the test
     one, two = (f"no instrument or synth named '{name}'" for name in ("nope", "zilch"))
     text = 'setcps 2\n\nd1 $ s "nope*2"\n\nd2 $ s "zilch*2"\n\n' + BAD.replace("d1", "d3")
     async with desk(text=text, cursor=(0, 0)) as d:
@@ -277,8 +278,9 @@ async def test_repeating_warnings_leave_an_error_alone(desk):
             on_event(message)
 
         def note(message):
-            show(message)
-            said.append(d.message)
+            if shown := show(message):
+                said.append(message)
+            return shown
 
         async def repeated():
             """Both warnings come four times more: three seconds at least, as each comes once a second at most."""
@@ -291,11 +293,9 @@ async def test_repeating_warnings_leave_an_error_alone(desk):
         for row in (2, 4):
             d.area.move_cursor((row, 0))
             await d.press("ctrl+e")
-        await until(lambda: one in d.message and two in d.message)
-        together = d.message
-        assert together in (f"{one} · {two}", f"{two} · {one}")
+        await until(lambda: one in said and two in said)
         await repeated()
-        assert d.message == together and len(said) <= 2
+        assert sorted(said) == sorted([one, two])  # each once
         said.clear()
 
         d.area.move_cursor((6, 0))
@@ -312,24 +312,23 @@ async def test_repeating_warnings_leave_an_error_alone(desk):
         assert d.message == one and said == [one]
 
 
-async def test_a_warning_held_back_by_an_error_comes_when_it_is_edited_away(desk):
+async def test_a_warning_held_back_by_an_error_comes_after_the_next_key(desk):
     async with desk(text=BAD + '\n\nd2 $ s "nope"', cursor=(2, 0), quick=True) as d:
         warning = "no instrument or synth named 'nope'"
         heard, on_event = [], d.app.session.on_event
         d.app.session.on_event = lambda m: (heard.append(m.fields.get("msg")), on_event(m))
-        gate = d.hold_replies()  # so that the error is there before the warning
+        d.app._notices.on_event, pass_on = (lambda m: None), d.app._notices.on_event  # until the error is there
         await d.press("ctrl+e")
-        d.app._notices.on_event, pass_on = (lambda m: None), d.app._notices.on_event
         d.area.move_cursor((0, 0))
         await d.press("ctrl+e")
-        gate.set()
         await until(lambda: d.marker(0) == "error" and "fats" in d.message)
         d.app._notices.on_event = pass_on
         heard.clear()
         await until(lambda: warning in heard)
         await d.pilot.pause()
         assert "fats" in d.message
-        d.area.insert("0", (0, len(BAD)))
+        d.area.move_cursor((0, len(BAD)))
+        await d.press("0")
         await d.says(warning)
 
 
@@ -356,17 +355,16 @@ def warning(slot, text):
     return Message("event", None, "warn", {"code": "name", "slot": str(slot), "msg": text})
 
 
-async def test_warnings_that_come_together_share_the_line(tmp_path):
+async def test_the_newest_warning_has_the_line_and_a_long_one_is_cut(tmp_path):
     async with alone(tmp_path) as d:
         d.app._on_event(warning(1, "no nope"))
         d.app._on_event(warning(2, "no zilch"))
         await d.pilot.pause()
-        assert d.message == "no nope · no zilch"
+        assert d.message == "no zilch"
         d.app._on_event(warning(3, "x" * 100))
         await d.pilot.pause()
-        assert d.message == "no nope · no zilch · " + "x" * 56 + "…"  # 78 columns
         line = "".join(s.text for s in d.app.screen._compositor.render_strips(d.app.size)[22])
-        assert line.strip() == d.message
+        assert line.strip() == "x" * 77 + "…"  # 78 columns
 
 
 @pytest.mark.xdist_group("time")
@@ -557,22 +555,20 @@ async def test_losing_the_tracker_and_getting_it_back(desk):
         assert d.marker(0) == "" and "eval" not in [s[0] for s in sent]
 
 
-BACK = "Connected again, and nothing plays: ^A evaluates everything again"
-
-
 async def restart(d):
     await d.kill()
     await until(lambda: "Looking for" in d.header)
     await d.start()
 
 
-async def test_after_a_restart_of_the_tracker_the_way_back_is_told(desk):
+async def test_after_a_restart_of_the_tracker_nothing_plays(desk):
     async with desk(text=GOOD, quick=True) as d:
         await d.press("ctrl+a")
         await d.says("All: 1 pattern")
         await d.goes_on(1)
         await restart(d)
-        await d.says(BACK)
+        await until(lambda: "● tracker-sim" in d.header and d.app.session.status_known)
+        await until(lambda: d.marker(0) == "")
         await d.press("ctrl+a")
         await d.says("All: 1 pattern")
         await d.goes_on(1)
@@ -582,33 +578,6 @@ async def test_after_a_restart_of_the_tracker_the_way_back_is_told(desk):
         await until(lambda: d.app.link._connection not in (None, lost) and "● tracker-sim" in d.header)
         await until(lambda: d.marker(0) == "▶ playing")
         assert said == []  # it plays on
-
-
-@pytest.mark.parametrize("why", ["nothing played", "evaluated already", "no pattern in the text"])
-async def test_the_way_back_is_told_only_if_there_is_one(desk, why):
-    async with desk(text=GOOD, quick=True) as d:
-        if why != "nothing played":
-            await d.press("ctrl+a")
-            await d.goes_on(1)
-        if why == "no pattern in the text":
-            d.write("-- nothing")
-        said = d.messages()
-        await d.kill()
-        await until(lambda: "Looking for" in d.header)
-        if why == "evaluated already":
-            on_state = d.app.link._on_state
-
-            def at_once(state, fields):
-                on_state(state, fields)
-                if state == "connected":
-                    d.app.command_eval_all()
-
-            d.app.link._on_state = at_once
-        await d.start()
-        await until(lambda: "● tracker-sim" in d.header and d.app.session._status_known)
-        await d.settled()
-        await d.pilot.pause()
-        assert BACK not in said
 
 
 async def test_a_port_that_is_in_use_is_told(desk, tmp_path):

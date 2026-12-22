@@ -8,10 +8,9 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import suppress
-from functools import partial
 from pathlib import Path
 
-from rich.cells import cell_len, set_cell_size
+from rich.cells import cell_len
 from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult, RenderResult
@@ -28,11 +27,11 @@ from tracker_live.evaluations import Evaluation, Evaluations
 from tracker_live.faults import LOGGER, FaultLog, fault, is_key
 from tracker_live.lighting import Lighting
 from tracker_live.link import Link, LinkDown, LinkState, RequestTimeout
-from tracker_live.message_line import Line, MessageLine
-from tracker_live.notices import SEPARATOR, Notices
+from tracker_live.notices import Notices
 from tracker_live.protocol import PROTOCOL_VERSION, Message
 from tracker_live.session import LIVE_OFF, NOT_CONNECTED, NOT_SENT, Outcome, Session
 from tracker_live.ui.browser import Browsing
+from tracker_live.ui.cells import cut
 from tracker_live.ui.code_area import Replacement
 from tracker_live.ui.filing import Filing
 from tracker_live.ui.finding import Finding
@@ -42,19 +41,14 @@ from tracker_live.ui.slot_line import LEAST_HEIGHT, STATES, SlotLine
 
 KEYS = " ^E Eval  ^A All  ^T Mute  ^K Hush  ^O Save  ^X Exit  ^G Help"
 SEARCHING = "○ Looking for a Tracker…"
-USB_MODE = "The Tracker is changing its USB mode"
 IN_USE = "○ The Tracker's port is in use"
-NOTHING_PLAYS = "Connected again, and nothing plays: ^A evaluates everything again"
+SEPARATOR = " · "
 NOTHING_HERE = "Nothing to evaluate here"
 EVALUATING_ALL = "Evaluating all…"
 
 LIT_INTERVAL = 1 / 30  # seconds between two pictures while something is lit
 
 _log = logging.getLogger(__name__)
-
-
-def _no() -> bool:
-    return False
 
 
 def _count(n: int, thing: str) -> str:
@@ -91,8 +85,7 @@ class _Header(Widget):
         if room < cell_len(name):
             start, room = " ", room + cell_len(self.TITLE)
         room = max(0, room)
-        if cell_len(name) > room:
-            name = set_cell_size(name, room - 1) + "…" if room else ""
+        name = cut(name, room)
         return Text(start + name + end + " " * (room - cell_len(name)) + state, no_wrap=True)
 
 
@@ -191,27 +184,14 @@ class TrackerLiveApp(App):
         self._lighting = Lighting()
         self._lit_timer: Timer | None = None  # only while something is lit
         self._device = "Tracker"  # what it calls itself
-        self._standing = ""  # what the message line was told of the Tracker, until that is over
-        self._played = False  # when the connection was lost; until the Tracker says what plays now
-        self._evaluated_before = 0  # `evaluated` when it was there again
         self._refresh_due = False
-        self._line = MessageLine(
-            self._draw_line,
-            self.set_timer,
-            lambda: len(self.screen_stack) > 1,
-            lambda: self._notices.check(),
-        )
-        self._notices = Notices(
-            self._show,
-            lambda: self._error_stands() or self._line.reading,
-            lambda: self._message.content_size.width,
-        )
-        self._error_stands: Callable[[], bool] = _no  # the message line shows an error that is still marked
+        self._error_up = False  # until the next key or error: no other message replaces it
+        self._notices = Notices(self._warn, self._take_back)
         self._play_errors: dict[int, tuple[str, int]] = {}  # the last one seen of each slot
         self._faults = FaultLog(
             state_dir / "errors.log",
             # In a callback of its own: it can come in the middle of anything.
-            lambda message: self.call_later(self._line.fault, message),
+            lambda message: self.call_later(self._show, message, True),
         )
 
     def compose(self) -> ComposeResult:
@@ -246,6 +226,8 @@ class TrackerLiveApp(App):
 
     async def on_event(self, event: events.Event) -> None:
         """Textual would end the app with a fault of a handler, such as a key's action."""
+        if is_key(event):
+            self._error_up = False  # the answer to this key replaces whatever is there
         try:
             await super().on_event(event)
         except Exception as error:
@@ -260,20 +242,25 @@ class TrackerLiveApp(App):
 
     # ---- what the screen shows -----------------------------------------------------------------
 
-    def _show(
-        self, message: str, error: bool = False, marked: Callable[[], bool] = _no, answer: bool = False
-    ) -> None:
-        """Put this on the message line. While `marked()`, no warning of the device replaces it.
+    def _show(self, message: str, error: bool = False) -> None:
+        """Put this on the message line. An error stays until the next key, or another error."""
+        message = " ".join(message.split())
+        if self._error_up and message and not error:
+            return
+        self._error_up = error
+        self._message.set_class(error, "error")
+        self._message.update(message)
 
-        `answer`: it is the direct answer to a key, and doesn't wait until a fault's message was read.
-        """
-        self._line.show(Line(" ".join(message.split()), error, marked), answer)
+    def _warn(self, message: str) -> bool:
+        """A warning of the device, which no error makes way for."""
+        if self._error_up:
+            return False
+        self._show(message)
+        return True
 
-    def _draw_line(self, line: Line) -> None:
-        self._error_stands = line.marked
-        self._message.set_class(line.error, "error")
-        self._message.update(line.text)
-        self._notices.superseded()
+    def _take_back(self, message: str) -> None:
+        if str(self._message.content) == message:
+            self._show("")
 
     def _refresh_header(self) -> None:
         self._header.file_name = self.filing.name
@@ -304,7 +291,6 @@ class TrackerLiveApp(App):
         self._area.move_flashes(self._place_of)
         self._lighting.keep(lambda i: self.session.sounds(blocks[i].slot))
         self._draw_lit()
-        self._notices.check()
 
     def _place_of(self, evaluation: Evaluation) -> tuple[int, int]:
         if evaluation.index is None:
@@ -348,70 +334,46 @@ class TrackerLiveApp(App):
     def _on_event(self, message: Message) -> None:
         was_on = self.session.tracker.live_on
         self.session.on_event(message)
-        if message.name == "bye":
-            self._stand(USB_MODE)
-        elif self.session.tracker.live_on != was_on:
+        if self.session.tracker.live_on != was_on:
             self._live_changed()
         if message.name == "lit":
             self.call_later(self._light, message, time.monotonic())
         else:
             self.call_later(self._notices.on_event, message)
 
-    def _play_error_is_marked(self, number: int) -> bool:
-        blocks = self._evaluations.blocks
-        return any(m == "error" and blocks[i].slot == number for i, m in self.session.markers(blocks).items())
-
     def _on_link_state(self, state: LinkState, fields: dict[str, str]) -> None:
         if state == "connected":
             self._device = fields.get("device", "Tracker")
-            self._evaluated_before = self._evaluated_count
             self.session.connected(fields)
             self._live_changed()
         elif state == "off":
             self._header.connection = f"○ {LIVE_OFF}"
-            self._stand(LIVE_OFF)
         elif state == "version_mismatch":
             self._header.connection = (
                 f"○ Tracker speaks protocol {fields.get('proto', '?')}, this editor speaks {PROTOCOL_VERSION}"
             )
-        elif state == "bad_limits":
-            self._header.connection = f"○ Can't use this Tracker: {fields['problem']}"
         else:
             self._header.connection = IN_USE if state == "port_in_use" else SEARCHING
-            self._played = self._played or self.session.plays()
             self.session.disconnected()
             self.call_later(self._notices.clear)
-        if state not in ("connected", "off") and self._standing != USB_MODE:
-            self._stand("")
         self._on_session_change()
 
     def _live_changed(self) -> None:
         """Connected, or Live mode was switched on or off on the Tracker."""
         is_on = self.session.tracker.live_on
         self._header.connection = f"● {self._device if is_on else LIVE_OFF}"
-        self._stand("" if is_on else LIVE_OFF)
         if is_on:
             self.spawn(self._ask_for_lit())
             self.spawn(self.session.sync())
 
-    def _stand(self, message: str) -> None:
-        """Show how it is with the Tracker, and take back what was said of that before."""
-        before, self._standing = self._standing, message
-        if before and before != message:
-            self._line.take_back(before)
-        if message and before != message:
-            self._show(message)
-
     async def _ask_for_lit(self) -> None:
         """`lit` events are off after every connect, and can't be asked for while Live mode is off."""
-        for _ in range(3):
-            try:
-                await self.link.request("lit", "on")
-                return
-            except LinkDown:
-                return
-            except RequestTimeout as e:  # asking twice does no harm
-                _log.info("lit on: %s", e)
+        try:
+            await self.link.request("lit", "on")
+        except LinkDown:
+            pass
+        except RequestTimeout as e:
+            _log.info("lit on: %s", e)
 
     def _on_session_change(self) -> None:
         # Events can come in bursts, and typing must not wait for them: one refresh for all.
@@ -427,26 +389,19 @@ class TrackerLiveApp(App):
         for number, slot in self.session.slots.items():
             error = (slot.error, slot.error_hash)
             if slot.error and self._play_errors.get(number) != error:
-                marked = partial(self._play_error_is_marked, number)
-                self._show(f"d{number}: {slot.error}", error=True, marked=marked)
+                self._show(f"d{number}: {slot.error}", error=True)
             self._play_errors[number] = error
         self._refresh_marks()
-        if self._played and self.session.status_known:
-            self._played = False
-            self._tell_if_nothing_plays()
-
-    def _tell_if_nothing_plays(self) -> None:
-        """After a reconnect: the message line may still tell of patterns that a restart has ended."""
-        is_newer = self._evaluated_count != self._evaluated_before or self._error_stands()
-        if not is_newer and not self.session.plays() and any(b.kind == "pattern" for b in self._evaluations.blocks):
-            self._show(NOTHING_PLAYS)
 
     # ---- commands ------------------------------------------------------------------------------
 
     def action_command(self, name: str) -> None:
-        """Run `command_<name>` with the text as it is now."""
+        """Run `command_<name>` with the text as it is now. A key asked for it, so a fault is told every time."""
         self.text_changed()
-        getattr(self, f"command_{name}")()
+        try:
+            getattr(self, f"command_{name}")()
+        except Exception as error:
+            fault(error, asked=True)
 
     def action_hush(self) -> None:
         """^K, whatever is on the screen: at once, and again if the keys before it evaluate something.
@@ -483,7 +438,7 @@ class TrackerLiveApp(App):
         self._evaluated_count += 1
         block = self._block_under_cursor()
         if block is None:
-            self._show(NOTHING_HERE, answer=True)
+            self._show(NOTHING_HERE)
             return
         if block.kind == "hush":
             self._evaluations.drop_for_hush()
@@ -499,7 +454,6 @@ class TrackerLiveApp(App):
         self._show(
             outcome.message,
             error=not outcome.ok,
-            marked=lambda: evaluation.index in self._evaluations.rejected,
         )
         self._flash_block(evaluation, outcome)
         self._refresh_marks()
@@ -521,9 +475,8 @@ class TrackerLiveApp(App):
     def command_eval_all(self) -> None:
         self._evaluated_count += 1
         self._progress_text = ""
-        self._error_stands = _no  # the answer to this key replaces whatever is there
         if not self._evaluations.submit_all():
-            self._show(NOTHING_HERE, answer=True)
+            self._show(NOTHING_HERE)
 
     def _show_progress(self, on_their_way: list[Block]) -> None:
         text = EVALUATING_ALL
@@ -532,15 +485,14 @@ class TrackerLiveApp(App):
                 line = parse_synth(block.body)
                 text = f"Loading synth {line.slot}: {line.name}…"
                 break
-        # Not again and again over other messages, and not over a mistake that was made meanwhile.
-        if text != self._progress_text and not self._error_stands():
+        if text != self._progress_text:  # not again and again over other messages
             self._progress_text = text
             self._show(text)
 
     def _all_evaluated(self, results: list[tuple[Evaluation, Outcome]]) -> None:
         failed = [(evaluation, outcome) for evaluation, outcome in results if not outcome.ok]
         if not failed:
-            if not results or self._error_stands():  # newer blocks took every slot, or one of them is wrong
+            if not results:  # newer blocks took every slot
                 return
             done = [e.block.kind for e, outcome in results if not outcome.unchanged]
             patterns, synths = done.count("pattern"), done.count("synth")
@@ -553,11 +505,7 @@ class TrackerLiveApp(App):
             if nobody_takes_it in problems:
                 self._show(nobody_takes_it, error=True)
                 return
-        self._show(
-            self._first_of(problems),
-            error=True,
-            marked=lambda: any(evaluation.index in self._evaluations.rejected for evaluation, _ in failed),
-        )
+        self._show(self._first_of(problems), error=True)
 
     def _first_of(self, problems: list[str]) -> str:
         """The first one and how many more there are, which must not be cut off."""
@@ -567,7 +515,7 @@ class TrackerLiveApp(App):
         more = f"{SEPARATOR}{_count(len(problems) - 1, 'more problem')}"
         room = self._message.content_size.width - cell_len(more)
         if 0 < room < cell_len(first):
-            first = set_cell_size(first, room - 1).rstrip() + "…"
+            first = cut(first, room)
         return first + more
 
     def _cursor_is_still_at(self, evaluation: Evaluation, block: Block) -> bool:
@@ -585,7 +533,7 @@ class TrackerLiveApp(App):
     def command_mute(self) -> None:
         block = self._block_under_cursor()
         if block is None or block.kind != "pattern" or block.slot is None:
-            self._show("Nothing to mute here", answer=True)
+            self._show("Nothing to mute here")
             return
         self._do(self.session.toggle_mute(block.slot))
 
@@ -635,8 +583,7 @@ class TrackerLiveApp(App):
         return self._area.text
 
     def show(self, message: str, error: bool = False) -> None:
-        """The answer to a key."""
-        self._show(message, error, answer=True)
+        self._show(message, error)
 
     def load_document(self, text: str) -> None:
         """Another document, without a way back to this one."""
