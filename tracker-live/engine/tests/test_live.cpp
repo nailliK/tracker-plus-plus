@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// tracker-live additions to the engine: source ranges, lit records, trial runs, the fallback to the
+// tracker-live additions to the engine: source ranges, lit records, the fallback to the
 // last working pattern, string reuse, and synths in every pattern.
 #include <stdio.h>
 #include <stdlib.h>
@@ -425,10 +425,10 @@ void testDurBlocks() {
 #endif
 }
 
-// ---- trial runs and the fallback ----------------------------------------------------
+// ---- the fallback ----------------------------------------------------
 
 constexpr Q kSoon{1, 10};  // longer than it takes to evaluate, shorter than the lookahead
-// Started on a cycle divisible by 6, it fails in its sixth cycle: past what a trial sees.
+// Started on a cycle divisible by 6, it fails in its sixth cycle.
 const char* const kLate = "d1 $ n \"<[0 1] [0 1] [0 1] [0 1] [0 1] c'mni7>\" # s \"late\"";
 const char* const kLateMid = "d1 $ n \"<[0 1] [0 1] [0 1] [0 1] [0 1] [0 c'mni7]>\" # s \"late\"";  // at 5 1/2
 const char* const kSteady = "d1 $ s \"a*4\"";
@@ -457,89 +457,11 @@ void expectNotes(const std::vector<Played>& got, const std::vector<Played>& want
     LEXPECT(ok, "%s: %zu notes, want %zu of version %d", what, got.size(), want.size(), version);
 }
 
-bool trial(const char* text, Error& e, int slot = 0) {
+bool check(const char* text) {
     Error ce;
     const bool ok = parse(text) && checkProgram(gEdit, ce);
     LEXPECT(ok, "check %s: %s", text, ce.msg);
-    return ok && gS.trial(gEdit, slot, e);
-}
-
-void testTrial() {
-    const std::string bad = "d1 $ n \"0 c'mni7\" # s \"a\"";
-    const std::vector<Played> want = alone(kSteady, 0, Q{0, 1}, Q{1, 1}, Q{4, 1});
-    reset(false);
-    if (!evaluate(kSteady, 0, 1)) return;
-    runTo(Q{2, 1});
-
-    static Program before;
-    before = gLive;
-    const SchedulerStats stats = gS.stats();
-    const int calls = gMapper.calls;
-    const Q h = gS.horizon(0);
-    Error e;
-    LEXPECT(!trial(bad.c_str(), e), "a misspelt chord passes the trial");
-    LEXPECT(strstr(e.msg, "chord") && textOf(gEdit, e.node, bad) == "c'mni7", "trial: \"%s\" at [%s]", e.msg,
-            textOf(gEdit, e.node, bad).c_str());
-    // an error of the query as a whole is reported at the expression
-    const std::string dense = "d1 $ s \"a*262144\"";
-    Error e2;
-    LEXPECT(!trial(dense.c_str(), e2) && e2.msg[0] && textOf(gEdit, e2.node, dense) == "s \"a*262144\"",
-            "too dense: \"%s\" at [%s]", e2.msg, textOf(gEdit, e2.node, dense).c_str());
-    Error e3;
-    LEXPECT(trial("d1 $ n \"0 c'min7\" # s \"a\"", e3) && !e3.failed, "a good chord fails the trial: %s", e3.msg);
-    LEXPECT(gS.trial(gEdit, 7, e3), "an empty slot passes");
-
-    LEXPECT(gLive.sameAs(before) && !memcmp(&stats, &gS.stats(), sizeof stats) && calls == gMapper.calls &&
-                gS.horizon(0) == h && !gS.error(0) && !gS.versions(0).queued,
-            "a trial changed something");
-    runTo(Q{4, 1});
-    expectNotes(notesIn(0, Q{1, 1}, Q{4, 1}), want, 1, "playing through trials");
-}
-
-// The trial queries the cycles that would play first, with the trigger the pattern would have.
-void testTrialTiming() {
-    reset(false);
-    Error e;
-    LEXPECT(trial(kLate, e), "cycles 1-4 of the late failure are fine: %s", e.msg);
-    LEXPECT(!trial("d1 $ n \"<0 0 0 0 c'mni7 0>\" # s \"a\"", e), "a failure in the fourth cycle isn't seen");
-    Error e2;
-    const std::string jump = "jumpIn 1 3 " + std::string(kLate).substr(3);
-    LEXPECT(!trial(jump.c_str(), e2), "jumpIn 3: cycle 5 isn't tried");
-    runTo(Q{5, 2});  // would start at cycle 3
-    Error e3;
-    LEXPECT(trial("d1 $ qtrigger $ n \"<0 0 0 0 0 c'mni7>\" # s \"a\"", e3), "qtrigger: not from its own cycle 0: %s",
-            e3.msg);
-}
-
-// Whatever plays passes the trial, dense patterns included.
-void testTrialNotTooStrict() {
-    std::vector<golden::Case> cases;
-    std::string err;
-    LEXPECT(golden::loadCases("golden/cases.txt", cases, err), "%s", err.c_str());
-    std::ifstream f("golden/engine_pass.txt");
-    std::string pass = "\n", line;
-    while (std::getline(f, line)) pass += line + "\n";
-    static Event buf[4096];
-    int tried = 0, rejected = 0;
-    reset(false);
-    for (auto& c : cases) {
-        if (pass.find("\n" + c.name + "\n") == std::string::npos) continue;
-        const std::string t = "d1 $ " + c.code;
-        Error e, qe, te;
-        if (!parse(t) || !checkProgram(gEdit, e)) continue;
-        if (queryPattern(gEdit, gEdit.at(gEdit.block[0]).first, Arc{Q{0, 1}, Q{c.cycles, 1}}, buf, 4096, qe) < 0) continue;
-        tried++;
-        if (!gS.trial(gEdit, 0, te) && rejected++ < 5) printf("  %s: %s\n", c.name.c_str(), te.msg);
-    }
-    LEXPECT(tried > 250 && rejected == 0, "the trial rejects %d of %d golden cases", rejected, tried);
-    for (const char* dense : {"d1 $ s \"a*4096\"", "d1 $ s \"a*65536\"", "d1 $ s \"a*262144\""}) {
-        reset(false);
-        Error e;
-        const bool passes = trial(dense, e);
-        if (!evaluate(dense, 0)) return;
-        runTo(Q{3, 2});
-        LEXPECT(passes == !gS.error(0), "%s: trial %d, playing %d", dense, passes, !gS.error(0));
-    }
+    return ok;
 }
 
 // Pairs each node of a block with its copy's, as Runtime does when it evaluates.
@@ -559,7 +481,7 @@ void testLateFailure() {
     runTo(Q{11, 2});
     Error e;
     uint16_t root = 0;
-    LEXPECT(trial(kLate, e) && gS.evaluate(gEdit, 0, e, &root, 2), "evaluate: %s", e.msg);
+    LEXPECT(check(kLate) && gS.evaluate(gEdit, 0, e, &root, 2), "evaluate: %s", e.msg);
     std::vector<uint16_t> editOf;
     mapNodes(gEdit.at(gEdit.block[0]).first, root, editOf);
     SlotVersions v = gS.versions(0);
@@ -1373,9 +1295,10 @@ void testLargePool() {
     gEdit.appendChild(block, parseExpr(gEdit, t.c_str(), (int)t.size(), e));
     gEdit.block[0] = block;
     LEXPECT(block > 4096 && checkProgram(gEdit, e), "check: %s", e.msg);
-    reset(false);
-    LEXPECT(!gS.trial(gEdit, 0, e) && e.node > 4096 && textOf(gEdit, e.node, t) == "c'mni7", "trial: %s at [%s]", e.msg,
-            textOf(gEdit, e.node, t).c_str());
+    static Event buf[16];
+    LEXPECT(queryPattern(gEdit, gEdit.at(block).first, Arc{Q{1, 1}, Q{2, 1}}, buf, 16, e) < 0 && e.node > 4096 &&
+                textOf(gEdit, e.node, t) == "c'mni7",
+            "query: %s at [%s]", e.msg, textOf(gEdit, e.node, t).c_str());
     gEdit.clear();
 }
 
@@ -1945,9 +1868,6 @@ void testLive(int& pass, int& fail) {
     testLitRecord();
     testVersions();
     testDurBlocks();
-    testTrial();
-    testTrialTiming();
-    testTrialNotTooStrict();
     testLateFailure();
     testFallbackTrigger();
     testFallbackFailsToo();

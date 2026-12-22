@@ -449,7 +449,7 @@ void testEval() {
 // A text that fails in its ninth cycle goes back to the one heard last, never to one that nobody heard.
 void testGoingBack() {
     const std::string heard = "d1 $ s \"bd\" # gain 0.9", other = "d1 $ s \"bd*2\"",
-                      fails = "d1 $ n \"<0 1 2 3 4 5 6 7 c'mni7>\" # s \"pad\"";
+                      fails = "d1 $ n \"<0 1 2 3 4 5 6 7 c'mni7>\" # s \"bd\" # gain 0.9";
     uint32_t hash = 0;
     const auto begin = [&](double until) {
         start();
@@ -498,7 +498,7 @@ void testGoingBack() {
     check("Stop again before the first bar line");
 
     begin(2 * 9216 + 100);
-    for (int i = 0; i < 640; i++) block(false);  // eval() has a note to queue
+    for (int i = 0; i < 640; i++) block(false);  // eval() has notes to queue: its first is a sample with a gain
     gHost.mapping = [] {
         stop();
         block(false);

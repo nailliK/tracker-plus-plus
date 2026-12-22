@@ -48,10 +48,11 @@ ones, although their headers are unchanged. Every change to a vendored file is l
 - `core/check.cpp`: only the comment on the checker's size, which follows `kMaxNodes`.
 - `core/scheduler.h`, `core/scheduler.cpp`: a slot keeps the pattern that played before (`fallback`) and
   goes back to it when the current one fails. `fail` takes the whole `Error`, with its node, and `update`
-  goes on with the slot in the same call. Added `trial`, `versions` (`SlotVersions`), `usesVersion` and
-  `errorVersion`. `evaluate` reclaims strings and retries when the live program is full. The switch moved
-  from `update` into `startNext`; the query, the halving rule and the onset test moved out of
-  `queryWindow` into helpers that `trial` shares.
+  goes on with the slot in the same call, as Tidal's stream goes back to the pattern before (`Stream.hs`,
+  `setPreviousPatternOrSilence`). Added `versions` (`SlotVersions`), `usesVersion` and `errorVersion`.
+  `evaluate` reclaims strings and retries when the live program is full. The switch moved from `update` into
+  `startNext`; the query, the halving rule and the window's error moved out of `queryWindow` into helpers
+  (`query`, `halveWindow`, `windowError`).
 - `core/scheduler.h`: a `static_assert` that `kLitSrc` equals `kMaxSrc`. Comments: string ids in `Mapper`, the size
   of the `Scheduler` object, what a full live program does to a slot.
 - `core/scheduler.cpp`, `core/scheduler.h`: `hush` empties the rings. It used to leave entries that were already due,

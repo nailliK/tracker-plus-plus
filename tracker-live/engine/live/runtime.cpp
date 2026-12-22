@@ -159,8 +159,12 @@ EvalResult Runtime::evalPattern(const char* text, int len, tc::SrcRange statemen
     }
     tc::Error err;
     if (!tc::trackerCheck(edit_, slot, err)) return rejectNode(code::kCheck, err, statement);
-    queue();  // a trial takes a while: what plays needs its notes first
-    if (!sched_.trial(edit_, slot, err)) return rejectNode(code::kPlay, err, statement);
+    for (int n = 1; n < edit_.nodeEnd(); n++)  // as GHC refuses a typed hole
+        if (edit_.at((uint16_t)n).kind == tc::Kind::Hole) {
+            err.node = (uint16_t)n;
+            snprintf(err.msg, sizeof err.msg, "a ?? hole: put a pattern in its place");
+            return rejectNode(code::kCheck, err, statement);
+        }
 
     const int number = freeVersion(slot);
     uint16_t liveRoot = 0;

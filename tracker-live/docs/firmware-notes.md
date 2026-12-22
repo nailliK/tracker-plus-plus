@@ -104,8 +104,6 @@ These decisions bind the firmware:
   of 2.9 ms, and silences all of them for about 93 ms when they take longer; the firmware then sends `warn code=overload`.
   The engine drops no notes for load: each synth has the voices the project gives it. How many notes the Tracker+ can
   play is unknown and depends on the engines. Older custom engines may take time even when they are silent.
-- **The trial before `ok`** asks the new pattern for its notes at least 64 times, in one call from the main loop. The notes that
-  play are prepared 250 ms ahead. If a trial takes longer than that, they come late. It has to be measured.
 - **A query ends after 50,000 steps** (`kMaxEvalSteps`), so that no pattern can hang the device. How long these take there is not
   known. The scheduler can try up to seven windows for a pattern, each half as long as the one before, so the worst case is
   seven times as long. After this error it should not try a shorter window.

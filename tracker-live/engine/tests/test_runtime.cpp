@@ -102,7 +102,7 @@ std::string textAt(const std::string& t, SrcRange r) {
     return t.substr((size_t)r.start, (size_t)(r.end - r.start));
 }
 
-const char* const kLate = "d1 $ n \"<0 0 0 0 0 0 c'mni7>\" # s \"snare\"";  // passes a trial at cycles 0 to 2 mod 7
+const char* const kLate = "d1 $ n \"<0 0 0 0 0 0 c'mni7>\" # s \"snare\"";  // fails in cycle 6 mod 7 of its own
 
 // ---- evaluation -------------------------------------------------------------------------
 
@@ -139,7 +139,6 @@ void testRejected() {
     } cases[] = {
         {"d1 $ s \"a", "syntax", "\""},
         {"d1 $ fast \"x\" $ s \"kick\"", "check", nullptr},
-        {"d1 $ n \"0 c'mni7\" # s \"kick\"", "play", "c'mni7"},
         {"d1 $ fats", "check", "fats"},
         {"-- é\nd1 $ fats 2 $ s \"kick\"", "check", "fats"},
         {"d1 $ s \"kick\" é", "syntax", "é"},
@@ -327,6 +326,25 @@ void testLateFailure() {
     REXPECT(gRec.slots.size() == 1 && !gRec.slots[0].s.err[0] && gRec.slots[0].s.errHash == 0 && gRec.slots[0].s.errPos.start == -1 &&
                 gRec.slots[0].s.hash == fnv(old),
             "an accepted one clears it");
+}
+
+// A block that fails in its first query is taken, as Tidal takes any pattern that type-checks: the slot goes back
+// to the pattern before it, with the error in its status.
+void testFailsAtOnce() {
+    startOneHz();
+    const std::string old = "d1 $ s \"kick*4\"", bad = "d1 $ n \"c'mni7 0\" # s \"kick\"";
+    good(old);
+    runTo(2500);
+    const tl::EvalResult r = eval(bad);
+    REXPECT(r.ok && r.slot == 0 && r.hash == fnv(bad), "taken: %s %s", r.code ? r.code : "-", r.msg);
+    runTo(5000);
+    const tl::SlotStatus s = gR.status(0);
+    REXPECT(s.state == tl::SlotStatus::Playing && s.hash == fnv(old) && s.next == 0 && strstr(s.err, "chord") &&
+                s.errHash == fnv(bad) && textAt(bad, s.errPos) == "c'mni7",
+            "err \"%s\" at [%s]", s.err, textAt(bad, s.errPos).c_str());
+    int kicks = 0;
+    for (const Played& p : gRec.notes) kicks += p.chan == 0 && msOf(p.at) >= 2990 && msOf(p.at) < 4990;
+    REXPECT(kicks == 8, "%d notes of the old version in two cycles", kicks);
 }
 
 void testFailureWithoutFallback() {
@@ -877,6 +895,7 @@ void testRuntime(int& pass, int& fail) {
     testReplace();
     testSilenceMuteHush();
     testLateFailure();
+    testFailsAtOnce();
     testFailureWithoutFallback();
     testLoadChecks();
     testLoadWhilePlaying();

@@ -324,30 +324,6 @@ bool Scheduler::evaluate(const Program& edit, int i, Error& err, uint16_t* liveR
     return true;
 }
 
-bool Scheduler::trial(const Program& edit, int i, Error& err) {
-    const uint16_t b = edit.block[i];
-    const uint16_t expr = b ? edit.at(b).first : 0;
-    if (!expr) return true;
-    const Q start = launchTime(blockLaunch(edit.at(b)), edit.at(b).b, nowCycle());
-    const Q end = start + qint(4);
-    for (Q s = start; s < end;) {
-        Q e = gridAfter(s, window());
-        for (;;) {
-            Error qe;
-            const int n = query(edit, expr, start, Arc{s, e}, qe);
-            int onsets = 0;
-            for (int j = 0; j < n; j++) onsets += isOnset(buf_[j]);
-            if (n >= 0 && onsets <= kRingSize) break;
-            if (halveWindow(s, e)) continue;
-            windowError(qe, expr);
-            err = qe;
-            return false;
-        }
-        s = e;
-    }
-    return true;
-}
-
 SlotVersions Scheduler::versions(int i) const {
     const Slot& s = slot_[i];
     return SlotVersions{s.expr != 0, s.next != 0, s.expr ? s.version : (uint8_t)0, s.next ? s.nextVersion : (uint8_t)0};

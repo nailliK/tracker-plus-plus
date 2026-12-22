@@ -226,7 +226,8 @@ void testEval() {
     expectError(body("20 eval", "d1 $ s \"a"), "20", "syntax");
     expectError("21 eval 0\n", "21", "syntax");
     expectError(body("22 eval", "setcps 120"), "22", "check");
-    expectError(body("23 eval", "d1 $ n \"0 c'mni7\" # s \"bd_01\""), "23", "play");
+    SEXPECT(has(ask(body("23 eval", "d2 $ n \"0 c'mni7\" # s \"bd_01\"")), "@23 ok slot=2 hash="),
+            "a block that fails when it plays is taken");
 }
 
 void testSlots() {
@@ -262,7 +263,7 @@ void testSlots() {
 
 // A pattern that fails late with nothing to go back to: a host that connects afterwards sees why.
 void testFailedSlot() {
-    const std::string t = "d1 $ n \"<0 0 0 0 0 0 c'mni7>\" # s \"bd_01\"";  // passes a trial at cycles 0 to 2 mod 7
+    const std::string t = "d1 $ n \"<0 0 0 0 0 0 c'mni7>\" # s \"bd_01\"";  // fails in cycle 6 mod 7 of its own
     const size_t at = t.find("c'mni7");
     const std::string item = "@2 item slot=1 state=stopped hash=00000000 next=00000000 muted=0 err=\"";
     const std::string place = " errhash=" + hashOf(t) + " pos=" + std::to_string(at) + ":" + std::to_string(at + 6) + "\n";

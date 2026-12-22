@@ -236,15 +236,6 @@ public:
     // one fails in a query, the old one goes on from that window, in its own
     // cycles. That works once; a slot with nothing to go back to stops.
     bool evaluate(const Program& edit, int slot, Error& err, uint16_t* liveRoot = nullptr, uint8_t version = 0);
-    // Try a block of a checked program before evaluating it: queries the 4
-    // cycles it would play first. False (and `err`) if a query fails;
-    // `err.node` is a node of `edit` (the whole expression if the error has no
-    // place). Changes nothing that plays. Main loop only, like evaluate():
-    // it uses the query output buffer. Costs about 4 cycles of queries.
-    // It doesn't call the mapper, so it counts onsets before mapping: more
-    // than kRingSize (128) in the smallest window are too many, even if most
-    // have unknown sounds and the pattern could play.
-    bool trial(const Program& edit, int slot, Error& err);
     // After silence (or evaluating an empty block) and hush nothing from
     // before comes back, whatever fails later.
     void silence(int slot);           // `dN silence`, switching like evaluate

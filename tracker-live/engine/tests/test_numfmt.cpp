@@ -98,7 +98,7 @@ void* runJob(void* p) {
     rec = fake::Recorder();
     seq = fake::Sequencer();
     gRuntime.init(&host, &rec, &rec, 4, fake::hooks());
-    const tl::EvalResult r = gRuntime.eval(j.text, (int)strlen(j.text));  // parse, check, trial
+    const tl::EvalResult r = gRuntime.eval(j.text, (int)strlen(j.text));  // parse, check
     if (!r.ok) {
         printf("eval of %s: %s %s\n", j.text, r.code ? r.code : "-", r.msg);
         return nullptr;

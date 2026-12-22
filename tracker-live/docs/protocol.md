@@ -376,7 +376,7 @@ A is the first byte, B is one past the last (so `A <= B <= length`).
 |---|---|
 | `syntax` | The body could not be parsed |
 | `check` | Parsed, but rejected: unknown name, wrong type, a control the device doesn't map |
-| `play` | Parsed and checked, but failed when trial-played before acceptance |
+| `play` | `setcps`: parsed and checked, but its value failed to come out |
 | `range` | A number is out of range or is not a number: slot, voices |
 | `busy` | The device cannot take it now |
 | `version` | Protocol version not supported (the reply carries `proto`) |
