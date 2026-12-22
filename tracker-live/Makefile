@@ -68,6 +68,7 @@ $(BUILD)/sim/default_project.inc: sim/default.project
 	@mkdir -p $(dir $@)
 	(printf 'R"~~~('; cat $<; printf ')~~~"\n') > $@
 $(BUILD)/sim/project.o: $(BUILD)/sim/default_project.inc
+$(BUILD)/sim/main.o: ../my-settings.h
 $(BUILD)/sim/project.o: CPPFLAGS += -I$(BUILD)/sim
 
 $(BUILD)/%.o: %.cpp

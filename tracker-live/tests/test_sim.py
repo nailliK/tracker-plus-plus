@@ -613,6 +613,13 @@ def plus(sim, *args):
 def test_plus_hello(sim):
     _, c, fields = plus(sim)
     assert (fields["proto"], fields["tracks"], fields["voicetotal"], fields["live"]) == ("2", "8", "16", "on")
+
+
+def test_plus_has_the_tracker_plus_six_synths(sim):
+    _, c, fields = plus(sim)
+    assert fields["synths"] == "6"
+    c.eval('d1 $ n "0" # s "syn7"')
+    assert c.wait_event("warn", code="name")
     end, _ = c.ask("status")
     assert (end.fields["cps"], end.fields["play"], end.fields["cycle"]) == ("0.5", "0", "0")
 

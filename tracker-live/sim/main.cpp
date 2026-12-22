@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "../../my-settings.h"  // the Tracker+ firmware's synths and voices
 #include "project.h"
 #include "pty.h"
 #include "runtime.h"
@@ -47,7 +48,8 @@ constexpr char kUsage[] =
     "  --fail-load NAME     loading this patch (or engine/patch) fails\n"
     "  --noise              log lines between the messages\n"
     "  --tracker-plus       a Tracker+ with its own project: dN on track N, its own synths and sequencer,\n"
-    "                       which waits for Play. --cps sets the sequencer's tempo. In the notes, a synth has\n"
+    "                       which waits for Play. --cps sets the sequencer's tempo. With the built-in project\n"
+    "                       it has my-settings.h's synths and voice total. In the notes, a synth has\n"
     "                       track=<N> after its number. Lines on standard input are what its user does:\n"
     "                       play [STEP]   stop   bpm N   tracks 4|8|12|16   voices SYNTH N (0: off)\n"
     "                       sample N FILE   live on|off   mod on|off (in Config)   overload   usb-reset\n"
@@ -291,7 +293,7 @@ private:
             tracks_ = n[0];
             runtime_.setTracks(tracks_);
             server_.tracksChanged(tracks_, host_.project().voiceTotal);
-        } else if (what == "voices" && n.size() == 2 && n[0] >= 1 && n[0] <= host_.synthSlots() && n[1] >= 0 && n[1] <= VoicePool::kMaxPerTarget) {
+        } else if (what == "voices" && n.size() == 2 && n[0] >= 1 && n[0] <= host_.synthSlots() && n[1] >= 0 && n[1] <= MY_VOICES_PER_SYNTH) {
             host_.setVoices(n[0] - 1, n[1]);
             runtime_.synthsChanged();
             server_.tracksChanged(tracks_, host_.project().voiceTotal);
@@ -543,11 +545,64 @@ int fail(const std::string& error) {
     return 1;
 }
 
+// The Tracker+'s synths are my-settings.h's MY_SYNTH_ lines, as many as the firmware has (it checks the count).
+struct MySynth {
+    const char* engine;
+    int voices;
+};
+constexpr MySynth kMySynths[] = {
+#define MY_SYNTH_ITEM(n) {MY_SYNTH_##n},
+#ifdef MY_SYNTH_1
+    MY_SYNTH_ITEM(1)
+#endif
+#ifdef MY_SYNTH_2
+    MY_SYNTH_ITEM(2)
+#endif
+#ifdef MY_SYNTH_3
+    MY_SYNTH_ITEM(3)
+#endif
+#ifdef MY_SYNTH_4
+    MY_SYNTH_ITEM(4)
+#endif
+#ifdef MY_SYNTH_5
+    MY_SYNTH_ITEM(5)
+#endif
+#ifdef MY_SYNTH_6
+    MY_SYNTH_ITEM(6)
+#endif
+#ifdef MY_SYNTH_7
+    MY_SYNTH_ITEM(7)
+#endif
+#ifdef MY_SYNTH_8
+    MY_SYNTH_ITEM(8)
+#endif
+#ifdef MY_SYNTH_9
+    MY_SYNTH_ITEM(9)
+#endif
+#ifdef MY_SYNTH_10
+    MY_SYNTH_ITEM(10)
+#endif
+#ifdef MY_SYNTH_11
+    MY_SYNTH_ITEM(11)
+#endif
+#ifdef MY_SYNTH_12
+    MY_SYNTH_ITEM(12)
+#endif
+#undef MY_SYNTH_ITEM
+};
+constexpr int kTrackerPlusSynths = (int)(sizeof(kMySynths) / sizeof(kMySynths[0]));
+static_assert(kTrackerPlusSynths <= VoicePool::kMaxSynths && MY_VOICES_PER_SYNTH <= VoicePool::kMaxPerTarget,
+              "my-settings.h has more synths or voices than the engine allows");
+
 int run(int argc, char** argv) {
     Options options;
     Project project;
     std::string error;
     if (!parseOptions(argc, argv, options, error) || !readProject(options.project, project, error)) return fail(error);
+    if (options.trackerPlus && options.project.empty()) {  // the built-in project, on a Tracker+: my-settings.h's numbers
+        project.synthSlots = kTrackerPlusSynths;
+        project.voiceTotal = MY_TOTAL_VOICES;
+    }
     if (!options.failLoad.empty() && findPatches(project, options.failLoad).empty())
         return fail("--fail-load: there is no patch '" + options.failLoad + "'");
     int notesFd = -1;
