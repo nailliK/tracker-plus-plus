@@ -17,7 +17,7 @@ struct Project {
         tc::InstrKind kind;
         int slices;
         std::string file;
-        uint32_t lengthMs;  // until it has played out
+        uint32_t lengthMs;  // until it has played out; 0: until it is cut
     };
     struct Patch {
         std::string engine, name;

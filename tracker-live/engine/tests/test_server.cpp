@@ -170,7 +170,7 @@ void testHello() {
     start();
     expectReply("1 hello 3\n",
                 "@1 ok proto=3 device=\"Test \\\"Tracker\\\"\" patterns=16 tracks=6 synths=" + kSynths + " voices=" + kPerSynth +
-                    " body=4096 voicetotal=0 live=on\n");
+                    " body=" + std::to_string(tl::Runtime::kMaxBody) + " voicetotal=0 live=on\n");
     const std::string other = ask("2 hello 2\n");
     SEXPECT(other == "@2 err code=version proto=3 msg=\"protocol 3 only\"\n", "[%s]", other.c_str());
     expectError("3 hello x\n", "3", "range");
@@ -178,7 +178,7 @@ void testHello() {
     start(tl::DeviceInfo{"Polyend Tracker+", 16, 32});
     expectReply("1 hello 3\n",
                 "@1 ok proto=3 device=\"Polyend Tracker+\" patterns=16 tracks=16 synths=" + kSynths +
-                    " voices=2 body=4096 voicetotal=32 live=on\n");
+                    " voices=2 body=" + std::to_string(tl::Runtime::kMaxBody) + " voicetotal=32 live=on\n");
     expectReply("2 list patches\n",
                 "@2 item engine=\"FAT\" patch=\"Glass Pad\" name=\"glass_pad\" voices=2\n"
                 "@2 item engine=\"VAP\" patch=\"Glass Pad\" name=\"glass_pad\" voices=2\n"
@@ -400,13 +400,13 @@ void testQuiet() {
 void testRecovery() {
     resetHost();
     start();
-    expectError("1 eval 99999\nd1 $ s \"a\"\n2 unmute\n", "1", "toolong");
+    expectError("1 eval 999999\nd1 $ s \"a\"\n2 unmute\n", "1", "toolong");
     expectSilentUntilQuiet("too long a body");
-    expectError("1 eval 4097\n", "1", "toolong");
+    expectError("1 eval " + std::to_string(tl::Runtime::kMaxBody + 1) + "\n", "1", "toolong");
     expectSilentUntilQuiet("one byte too long");
     expectError("1 eval 99999999999999999999999\n", "1", "toolong");
     expectSilentUntilQuiet("far too long");
-    expectError("1 synth 4 0 4097\n", "1", "toolong");
+    expectError("1 synth 4 0 " + std::to_string(tl::Runtime::kMaxBody + 1) + "\n", "1", "toolong");
     expectSilentUntilQuiet("a long patch name");
     for (const char* t : {"1 eval x\n2 unmute\n", "1 eval -5\n", "1 eval 1.5\n", "1 synth 4 0 x\n"}) {
         expectError(t, "1", "toolong");
@@ -475,7 +475,7 @@ void testText() {
             for (const char* request : {"1 hello 3\n", "1 list patches\n"}) {
                 const std::vector<std::string> lines = linesOf(ask(request));
                 for (const std::string& l : lines) SEXPECT(wellFormed(l), "%zu bytes [%s]", l.size(), l.c_str());
-                SEXPECT(has(lines[0], request[2] == 'h' ? " body=4096 voicetotal=0 live=on" : " voices=4"), "the fields after it are there");
+                SEXPECT(has(lines[0], request[2] == 'h' ? " body=" + std::to_string(tl::Runtime::kMaxBody) + " voicetotal=0 live=on" : std::string(" voices=4")), "the fields after it are there");
             }
             gS.warn("name", 0, t.c_str());
             gS.synthChanged(1, false, t.c_str());
@@ -516,10 +516,13 @@ void testLit() {
     const uint32_t now = gR.nowMs();
     gS.lit(3, 0x9c1f02aa, SrcRange{10, 12}, now - 10, 125);
     gS.lit(0, 1, SrcRange{0, 3}, now, 60);
+    gS.lit(1, 2, SrcRange{0, 3}, now - 61, 60);  // over: it lights nothing any more
     const std::string want = "@! lit now=" + std::to_string(now) + " steps=4:9c1f02aa:10-12:" + std::to_string(now - 10) +
                              ":125,1:00000001:0-3:" + std::to_string(now) + ":60\n";
     std::string got = drain();
     SEXPECT(got == want, "[%s] want [%s]", got.c_str(), want.c_str());
+    gS.lit(0, 1, SrcRange{0, 3}, now + 1, 60);
+    SEXPECT(count(drain(), "@! lit ") == 1, "one line for each pass that has steps, however soon after the last");
 
     // a pattern's own steps, about as they sound
     ask(body("2 eval", "d1 $ s \"bd_01*8\""));  // from 2000 ms on
@@ -539,25 +542,25 @@ void testLit() {
     SEXPECT(drain() == "", "off again");
 }
 
-// The limit holds whatever the host asks for, and asking again loses no steps.
+// A line for each pass with steps, whatever the host asks for, and asking again loses no steps.
 void testLitAgain() {
     start();
     ask("1 lit on\n");
-    int lines = 0;
-    for (const uint32_t from = gNow; gNow - from < 3000;) {
+    int lines = 0, passes = 0;
+    for (const uint32_t from = gNow; gNow - from < 3000; passes++) {
         pass();
         gS.lit(0, 1, SrcRange{1, 2}, gR.nowMs(), 10);
         lines += count(ask("2 lit on\n"), "@! lit ");
     }
-    SEXPECT(lines >= 30 && lines <= 60, "%d lit lines in 3 s of lit on", lines);
-    lines = 0;
-    for (const uint32_t from = gNow; gNow - from < 3000;) {
+    SEXPECT(lines == passes, "%d lit lines in %d passes of lit on", lines, passes);
+    lines = passes = 0;
+    for (const uint32_t from = gNow; gNow - from < 3000; passes++) {
         pass();
         ask("3 lit off\n4 lit on\n");
         gS.lit(0, 1, SrcRange{1, 2}, gR.nowMs(), 10);
         lines += count(drain(), "@! lit ");
     }
-    SEXPECT(lines >= 30 && lines <= 60, "%d lit lines in 3 s of lit off and on", lines);
+    SEXPECT(lines == passes, "%d lit lines in %d passes of lit off and on", lines, passes);
     drain();
     run(100);
     gS.lit(0, 1, SrcRange{1, 2}, gR.nowMs(), 10);
@@ -605,7 +608,7 @@ void testBlocked() {
     SEXPECT(taken == in.size() && order && next == 900, "every reply in order, up to %d", next);
     SEXPECT(count(got, " item ") == 16 * 3, "%d items", count(got, " item "));
     SEXPECT(small, "a line is too long or broken");
-    SEXPECT(lits >= 30 && lits <= 60, "%d lit lines in 3 s", lits);
+    SEXPECT(lits > 0, "no lit lines among the replies");
 }
 
 void testMissedEvents() {
@@ -794,10 +797,9 @@ void testTempoEvent() {
     std::string got;
     for (int i = 1; i <= 100; i++) got += turn(180 + (float)i * 0.6f);  // for a second
     const std::vector<std::string> lines = linesOf(got);
-    SEXPECT(lines.size() >= 3 && lines.size() <= 5, "%zu events in a second", lines.size());
-    for (int i = 0; i < 30; i++) got = turn(240) + got;
-    SEXPECT(linesOf(got).size() <= lines.size() + 1 && has(got, "cps=1\n"), "the last one: [%s]", got.c_str());
-    SEXPECT(turn(240) == "" && turn(240.01f) == "", "no change that shows");
+    SEXPECT(lines.size() == 100, "every change as the host reports it: %zu events", lines.size());
+    SEXPECT(!lines.empty() && lines.back() == "@! transport play=0 cps=1", "the last one: [%s]", got.c_str());
+    SEXPECT(turn(240) == "" && turn(240.0001f) == "", "no change that shows in the event's 6 digits");
     gHost.live = false;
     now += 1000;
     SEXPECT(turn(120) == "", "not with Live off");
@@ -912,6 +914,8 @@ void testRandom() {
     const int notes = notesOfSlot0();
     run(6000);
     SEXPECT(stopped == 0 && notesOfSlot0() - notes >= 11, "the pattern plays on: %d notes", notesOfSlot0() - notes);
+    ask("\n");  // ends what the last bytes began, as a host does before it starts again
+    run(1000);
     drain();
     const std::string got = ask("77 status\n");
     SEXPECT(has(got, "@77 item slot=1 state=playing hash=" + hashOf(tune)) && has(got, "@77 ok "), "[%s]", got.c_str());

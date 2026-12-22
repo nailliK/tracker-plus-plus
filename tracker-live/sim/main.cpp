@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <limits.h>
 #include <math.h>
 #include <poll.h>
 #include <signal.h>
@@ -89,7 +90,8 @@ public:
     void init(const ProjectHost* host, int logFd) { host_ = host, logFd_ = logFd; }
 
     void start(const NoteStart& n) override {
-        if (!n.synth && n.e->dur == 0 && n.e->chan < host_->instrumentCount()) {
+        // a sample without a length in the project plays until it is cut, as a loop does on the Tracker
+        if (!n.synth && n.e->dur == 0 && n.e->chan < host_->instrumentCount() && host_->project().instruments[n.e->chan].lengthMs) {
             const uint32_t lengthMs = host_->project().instruments[n.e->chan].lengthMs;
             ringing_.push_back({n.id, n.e->block + (uint32_t)((int64_t)lengthMs * kSampleRate / 1000 / tc::kBlockSamples)});
         }
@@ -126,7 +128,7 @@ private:
         char name[16] = "";
         if (n.synth) snprintf(name, sizeof name, "%s", host_->synth(n.target).name);
         else tc::sampleToken(host_->instrument(e.chan).name, name, sizeof name);
-        char line[512];  // room for every mod there can be
+        char line[PIPE_BUF];  // what a pipe that can be written to has room for, at once
         char track[16] = "";
         if (n.synth) snprintf(track, sizeof track, " track=%d", n.slot + 1);
         int len = snprintf(line, sizeof line, "%u d%d %s %d%s %s note=%d vel=%d dur=%u",
@@ -223,7 +225,9 @@ private:
         uint32_t dueMs;
         std::string bytes;
     };
-    static constexpr size_t kMostInput = 8192;
+    // What the device takes in before it stops reading: the firmware's Port::kInBytes
+    // (core/mods/live/livePort.h), two USB packets of 512 bytes.
+    static constexpr size_t kMostInput = 2 * 512;
 
     // Up to 1 ms, less if something comes in. False when standard input has ended,
     // with --exit-with-stdin.
@@ -476,7 +480,7 @@ bool parseOptions(int argc, char** argv, Options& o, std::string& error) {
         char* end = nullptr;
         errno = 0;
         const long n = strtol(optarg, &end, 10);
-        if (end != optarg && !*end && !errno && n >= 0 && n <= 1000000) {
+        if (end != optarg && !*end && !errno && n >= 0 && n <= INT_MAX) {
             out = (int)n;
             return true;
         }

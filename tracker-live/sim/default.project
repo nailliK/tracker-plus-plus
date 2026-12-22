@@ -1,7 +1,7 @@
 # What tracker-sim has when it gets no --project FILE. One item per line.
 tracks 16       # as a new project of CE's
 
-# instrument KIND [SLICES] "FILE NAME" [LENGTH]    LENGTH: ms until it has played out, 500 if not given
+# instrument KIND [SLICES] "FILE NAME" [LENGTH]    LENGTH: ms until it has played out; without it, until it is cut
 instrument oneshot "BD 01.wav" 400
 instrument oneshot "SN 01.wav" 300
 instrument oneshot "HH closed.wav" 80

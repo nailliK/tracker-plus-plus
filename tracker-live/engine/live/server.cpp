@@ -21,8 +21,6 @@ struct Num {
 constexpr uint32_t kBodyMs = 1000;   // a body may stop for this long
 constexpr uint32_t kQuietMs = 200;   // silence that ends SkipAll; a host waits for 250
 constexpr uint32_t kHeldUpMs = 10;   // since the last poll(): longer, and input may have waited meanwhile
-constexpr uint32_t kLitEveryMs = 52; // 18 blocks of audio: just under 20 lines a second
-constexpr uint32_t kLitLateMs = 1000;  // a step that is over, and older than this, isn't sent any more
 constexpr int64_t kMaxId = 2147483647;
 constexpr int kListText = 440;       // longest name in a list item, as sent: two fit in a line with the rest
 
@@ -114,10 +112,8 @@ void Server::init(Runtime* runtime, LiveHost* host, const DeviceInfo& info) {
     host_ = host;
     info_ = info;
     lastPollMs_ = 0;
-    lastTempoMs_ = runtime_->nowMs() - kTempoEveryMs;
     lit_ = false;
     nsteps_ = firstStep_ = 0;
-    lastLitMs_ = runtime_->nowMs() - kLitEveryMs;
     connected();
 }
 
@@ -194,7 +190,7 @@ void Server::endQuiet(uint32_t nowMs) {
 // doesn't take the time until now for quiet or for a body that stopped.
 void Server::poll(uint32_t nowMs) {
     lastPollMs_ = nowMs;
-    checkTempo(nowMs);
+    checkTempo();
     endQuiet(nowMs);
     if (input_ == Input::Body && nowMs - lastInputMs_ >= kBodyMs) {
         error(code::kTimeout, "the rest of the text didn't arrive");
@@ -529,11 +525,9 @@ bool Server::pushTransport() {
 }
 
 // The tempo is turned on the device, or comes from its clock input.
-void Server::checkTempo(uint32_t nowMs) {
-    if (!host_->liveOn() || missedTransport_ || nowMs - lastTempoMs_ < kTempoEveryMs) return;
-    const float off = runtime_->cps() - toldCps_;
-    if (off < kLeastCps && off > -kLeastCps) return;
-    lastTempoMs_ = nowMs;
+void Server::checkTempo() {
+    if (!host_->liveOn() || missedTransport_) return;
+    if (!strcmp(Num(runtime_->cps()).s, Num(toldCps_).s)) return;  // as the event would show it: no change
     if (!pushTransport()) missedTransport_ = true;
 }
 
@@ -608,17 +602,17 @@ void Server::lit(int slot, uint32_t hash, tc::SrcRange r, uint32_t atMs, uint32_
     steps_[(firstStep_ + nsteps_++) % kSteps] = Step{slot, hash, r, atMs, durMs};
 }
 
-// One line with the steps that wait, if it is time. Only when nothing else does, so `now` is right.
+// One line with the steps that wait. Only when nothing else does, so `now` is right.
 void Server::pushLit() {
     const uint32_t now = runtime_->nowMs();
-    if (!nsteps_ || now - lastLitMs_ < kLitEveryMs) return;
+    if (!nsteps_) return;
     line_.start();
     line_.add("@! lit now=%u steps=", (unsigned)now);
     bool any = false;
     while (nsteps_) {
         const Step& s = steps_[firstStep_];
         const int32_t age = (int32_t)(now - s.at);
-        if (age <= (int32_t)kLitLateMs || (uint32_t)age < s.dur) {
+        if (age < (int32_t)s.dur) {  // a step that is over lights nothing
             char text[64];
             const int n = snprintf(text, sizeof text, "%s%d:%08x:%d-%d:%u:%u", any ? "," : "", s.slot + 1, (unsigned)s.hash,
                                    (int)s.range.start, (int)s.range.end, (unsigned)s.at, (unsigned)s.dur);
@@ -629,9 +623,7 @@ void Server::pushLit() {
         firstStep_ = (firstStep_ + 1) % kSteps;
         nsteps_--;
     }
-    if (!any) return;
-    lastLitMs_ = now;
-    pushEvent();
+    if (any) pushEvent();
 }
 
 // ---- sending ------------------------------------------------------------------------------------------

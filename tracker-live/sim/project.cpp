@@ -67,7 +67,7 @@ std::string parseItem(std::istream& in, int number, Project& p, std::vector<Load
         if (!readNumber(in, 0, VoicePool::kMaxTracks, p.tracks)) return "tracks takes a number up to " + std::to_string(VoicePool::kMaxTracks);
     } else if (item == "instrument") {
         Project::Instrument i{};
-        int lengthMs = 500;
+        int lengthMs = 0;  // none: it plays until it is cut
         if (!readKind(in, i.kind)) return "an instrument is a oneshot, loop, slice, granular or wavetable";
         if (i.kind == tc::InstrKind::Slice && !readNumber(in, 1, 255, i.slices)) return "expected the number of slices, 1 to 255";
         if (!readName(in, i.file)) return "expected the instrument's name in quotes";

@@ -879,7 +879,7 @@ void testManyEvaluations() {
     for (int i = 0; i < 100; i++) {
         if (i % 3 == 0) good("jumpIn 1 9 $ s \"kick\"");  // replaced at once: numbers and nodes go out of step
         good(text(i));
-        for (int b = 0; b < 18; b++) gSeq.tick(gR);  // 52 ms
+        for (int b = 0; b < 18; b++) gSeq.tick(gR);  // 52 ms of blocks between passes
         if (i % 12 == 11) gR.update();
         most = std::max(most, gRec.lits.size());
     }

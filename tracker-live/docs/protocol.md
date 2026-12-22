@@ -26,7 +26,7 @@ and transport are the project's.
   starts with `@` but does not follow section 4 is also ignored. The host never
   fails because of a line it cannot parse.
 - Limits: a line (including its LF) is at most **1024 bytes**. A body is at most
-  **4096 bytes**; `hello` reports the device's actual body limit, which the host
+  **65535 bytes** (the device's source ranges have 16 bits); `hello` reports the device's actual body limit, which the host
   uses afterwards. The device MUST shorten `msg` text so replies fit in a line.
 
 ## 2. Values and escapes
@@ -160,7 +160,7 @@ S, V and T stand for the numbers of `synths`, `voices` and `voicetotal`.
 
 ```
 > 1 hello 3
-< @1 ok proto=3 device="Polyend Tracker+" patterns=16 tracks=16 synths=S voices=V body=4096 voicetotal=T live=on
+< @1 ok proto=3 device="Polyend Tracker+" patterns=16 tracks=16 synths=S voices=V body=65535 voicetotal=T live=on
 > 2 hello 2
 < @2 err code=version proto=3 msg="protocol 3 only"
 ```
@@ -430,7 +430,7 @@ changing when the version starts).
 | `warn` | `code`, optional `slot`, optional `synth`, `msg` | Something was dropped or ignored |
 | `lit` | `now`, `steps` | Steps sounded (section 7) |
 | `tracks` | `tracks`, `voicetotal` | The project changed, such as its track count or a synth's voices: fetch `list synths` again. A `library` event comes with it |
-| `transport` | `play` (`0` or `1`), `cps` | Each Play and Stop on the device, and at most four times a second when its tempo changes; the fields are as in `status` |
+| `transport` | `play` (`0` or `1`), `cps` | Each Play and Stop on the device, and whenever the tempo the device reports changes as `cps` shows it (6 digits); the fields are as in `status` |
 | `live` | `on` (`0` or `1`) | Live mode was switched on or off on the device. Off stops every pattern, as `hush` does |
 | `bye` | none | The device changes its USB mode next, and the port goes away. The host closes the port at once and searches again, as for any port that is lost |
 
@@ -466,7 +466,9 @@ changing when the version starts).
 ## 6. Priority and loss
 
 Replies come first and are never dropped. `lit` events MAY be dropped under
-load, and at most 20 `lit` events are sent per second. `slot`, `synth`,
+load. A `lit` event goes out in each pass of the device's main loop that has
+steps, as room allows; a step that is over (`AT` + `DUR` before `now`) is not
+sent. `slot`, `synth`,
 `library` and `warn` events SHOULD be delivered.
 
 Nothing a host fails to read may hold up the music. When the device has no room
@@ -605,7 +607,7 @@ How the device plays what `eval` accepts.
 
 ```
 > 1 hello 3
-< @1 ok proto=3 device="tracker-sim" patterns=16 tracks=16 synths=S voices=V body=4096 voicetotal=T live=on
+< @1 ok proto=3 device="tracker-sim" patterns=16 tracks=16 synths=S voices=V body=65535 voicetotal=T live=on
 > 2 lit on
 < @2 ok
 > 3 eval 13

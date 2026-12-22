@@ -31,7 +31,7 @@ from any older note, may be used to plan for them.
   fields that an older side can ignore.
 - **Numbers.** The editor takes the numbers in `hello` as they come.
 - **The times were never tried on hardware:** 2 seconds for a reply, 200 ms of silence that end the discarding of input and
-  250 ms that the host waits, and 20 `lit` events a second.
+  250 ms that the host waits, and a `lit` event in every main-loop pass that has steps.
 - **Two Trackers:** if one with another protocol version is plugged in, it can hide a good one, as the editor takes the
   first by name.
 

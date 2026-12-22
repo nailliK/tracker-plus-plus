@@ -117,7 +117,7 @@ struct PoolStorage {
 // slow memory, and so may the whole object, at a cost in tick().
 class Runtime {
 public:
-    static constexpr int kMaxBody = 4096;        // bytes eval() accepts
+    static constexpr int kMaxBody = 65535;       // bytes eval() accepts: what NodeRange's 16 bits can point into
     static constexpr float kMinBpm = 40, kMaxBpm = 800;  // `setcps`: CE's Sequencer::MIN_TEMPO and MAX_TEMPO
 
     // `hooks` keep the interrupt out (device: disable / enable IRQs; they are never nested), and give the
