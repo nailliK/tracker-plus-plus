@@ -118,9 +118,7 @@ reply = "@" id SP ("ok" / "item" / "err") *(SP field) LF
   event, so the 2 s limit does not cover loading.)
 - The exceptions are `status` and `list`, which change nothing: the host MAY ask
   for them again, as without them it doesn't know what plays and which names there
-  are. It then sends one such request at a time, with a pause before each, and
-  SHOULD wait longer than 2 seconds for the reply. It asks for a list again only
-  when no other request is unanswered and the `status` is known.
+  are. It asks for each one again after a fixed pause, until it comes.
 
 ### 4.1 hello
 
