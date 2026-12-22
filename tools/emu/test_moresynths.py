@@ -19,6 +19,7 @@ from vtables import slots
 SETTINGS = "_ZN18SynthPartsSettings5extraE"
 SIZE = 64                       # one part's settings
 PARTS = 6                       # MT_SYNTH_PARTS
+START = ("PERC", "ACD", "FAT", "WTFM", "VAP", "DIRT")   # my-settings.h: a new project's synths, 1 voice each
 SYNTH_START = 64                # SYNTH_INSTRUMENTS_START_IDX: S1
 VALUES, VALUES_PARTS = 18116, 19712     # mtProject.values, and its first three parts' settings
 MASTER, BUTTON0 = None, None    # set from the enum in main
@@ -379,14 +380,14 @@ def main():
 
     r = start(axf)
     s = settings(r)
-    check(s["voices"] == 1 and "Off" not in engine(r, 3), "new project: Synth 4 on, 1 voice", f"{s} {[engine(r, p) for p in range(4)]}")
-    names = [engine(r, p) for p in range(4)]
-    check(all(f"({want})" in name for want, name in zip(("ACD", "FAT", "WTFM", "PERC"), names)),
-          "its engines: ACD, FAT, WTFM, PERC", f"{names}")
-    check(all("Off" in engine(r, p) for p in range(4, PARTS)), "Synths 5 and 6 Off")
+    names = [engine(r, p) for p in range(PARTS)]
+    check(all(settings(r, p)["voices"] == 1 for p in range(3, PARTS)) and not any("Off" in name for name in names),
+          "new project: all six on, Synths 4 to 6 at 1 voice each", f"{[settings(r, p) for p in range(3, PARTS)]} {names}")
+    check(len(names) == len(START) and all(name.endswith(f"({want})") for want, name in zip(START, names)),
+          "its engines: " + ", ".join(START), f"{names}")
     quiet = max(max(map(abs, r.interrupt()[0])) for _ in range(20))
     check(quiet < 20, "silent before a note", str(quiet))
-    for part in range(4):
+    for part in range(PARTS):
         top = peak_of_note(r, part)
         check(top > 200, f"Synth {part + 1} sounds", f"peak {top}")
     check(not r.failures, "no failures", str(r.failures))
@@ -413,7 +414,7 @@ def main():
     again.m.call(again.m.addr("_ZN4mods16onWorkspaceSavedEv"), max_insns=100_000_000)
     for name in [n for n in again.sd.files if n.endswith(".patch") and n.lstrip("/").startswith("Workspace/")]:
         if int(n_part(name)) > 2:
-            del again.sd.files[name]    # else the saved patch's engine (PERC, and twice ACD)
+            del again.sd.files[name]    # else the saved patch's engine (WTFM, VAP, DIRT)
     six(axf, again.sd.files, again.sd.dirs)
 
     busy(axf, old)

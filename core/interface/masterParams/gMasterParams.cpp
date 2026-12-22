@@ -16,6 +16,10 @@
 #include "masterfx/masterfxPlugins.h"
 #endif
 
+// Rows a list in the parameter area (394 px high) shows, as CE's Sync Rate list: a longer one (the
+// limiter's Sidechain and Ducks lists, with six synths) scrolls instead of running under the labels.
+static constexpr uint8_t kListRowsShown = 14;
+
 static const uint16_t framesPlaces[8][4] = {
     { 0 + 1, 31, 800 / 8 - 3, 391 },
     { (800 / 8) * 1 + 1, 31, 800 / 8 - 3, 391 },
@@ -529,7 +533,7 @@ void cMasterParams::showMasterfxDucks(bool show)
     }
     masterfxDucksList.start = 0;
     masterfxDucksList.length = mods::masterfx::kDuckItems;
-    masterfxDucksList.linesCount = mods::masterfx::kDuckItems;
+    masterfxDucksList.linesCount = kListRowsShown < mods::masterfx::kDuckItems ? kListRowsShown : mods::masterfx::kDuckItems;
     masterfxDucksList.data = (char**)mods::masterfx::duckNames();
     masterfxDucksList.selectTab = masterfxDuckMarks;
     masterfxDucksList.selectionActive = 0;
@@ -1331,7 +1335,7 @@ void cMasterParams::rebuildLimiterSidechainList()
     }
 
     limiterSidechainVisibleCount = count;
-    limiterSidechainData.linesCount = count;
+    limiterSidechainData.linesCount = count < kListRowsShown ? count : kListRowsShown; // the rest scroll
     limiterSidechainData.length = count;
     limiterSidechainData.start = getLimiterSidechainVisibleIdx(getEffectiveLimiterSidechain());
     limiterSidechainData.data = (char**)limiterSidechainVisibleTexts;

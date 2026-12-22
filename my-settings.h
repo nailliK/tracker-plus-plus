@@ -17,11 +17,12 @@
 
 // ---- What a new project starts with ---------------------------------------------------------------
 
-// Synths 1 to 6: the synth, then its voices. 0 voices = Off.
+// Synths 1 to 6: the synth, then its voices. 0 voices = Off. A project saved before keeps its own.
+// PERC can have only 1 voice.
 // The name is the one the Tracker shows, in capitals. One that isn't on your card gets another synth.
-#define MY_SYNTH_1  "ACD",  1
-#define MY_SYNTH_2  "FAT",  1
-#define MY_SYNTH_3  "WTFM", 1
-#define MY_SYNTH_4  "PERC", 1
-#define MY_SYNTH_5  "ACD",  0
-#define MY_SYNTH_6  "ACD",  0
+#define MY_SYNTH_1  "PERC", 1
+#define MY_SYNTH_2  "ACD",  1
+#define MY_SYNTH_3  "FAT",  1
+#define MY_SYNTH_4  "WTFM", 1
+#define MY_SYNTH_5  "VAP",  1
+#define MY_SYNTH_6  "DIRT", 1
