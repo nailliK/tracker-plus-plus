@@ -272,7 +272,7 @@ void testFailedSlot() {
         SEXPECT(has(ask(body("1 eval", t)), "@1 ok slot=1"), "accepted");
         for (int i = 0; i < 14000 && !gR.status(0).err[0]; i += 100) run(100);
         run(500);
-        gS.connected();
+        drain();
         const std::string got = ask("2 status\n");
         SEXPECT(linesOf(got).size() == 2 && got.rfind(item, 0) == 0 && has(got, place), "[%s]", got.c_str());
         ask(clear);
@@ -643,6 +643,26 @@ void testMissedEvents() {
 
 // ---- hosts that come and go --------------------------------------------------------------------
 
+// A host that is gone takes its patterns with it, as Tidal's do when its process ends: they stop when the
+// port is closed, when another host says hello, and when Live mode is switched off.
+void testSessionEnds() {
+    const std::string t = "d1 $ s \"bd_01*4\"";
+    for (int how = 0; how < 3; how++) {
+        start();
+        ask("1 hello 3\n");
+        ask(body("2 eval", t));
+        run(3000);
+        SEXPECT(gR.status(0).state == tl::SlotStatus::Playing, "plays");
+        if (how == 0) gS.hangup();
+        if (how == 1) ask("3 hello 3\n");
+        if (how == 2) gS.liveChanged(false);
+        const size_t notes = gSink.notes.size();
+        run(1000);
+        SEXPECT(gR.status(0).state == tl::SlotStatus::Stopped && gSink.notes.size() == notes, "stopped (%d)", how);
+    }
+    resetHost();
+}
+
 void testNewHost() {
     start();
     ask("1 lit on\n");
@@ -656,9 +676,10 @@ void testNewHost() {
     SEXPECT(gS.receive((const uint8_t*)"4 eval 100\nd1", 13, gNow) == 0, "waits for the list");
     gS.connected();
     SEXPECT(drain() == "", "nothing from before");
-    expectReply("1 unmute\n", "@1 ok\n@! slot slot=1 state=playing hash=" + hashOf("d1 $ s \"bd_01*4\"") + " next=00000000 muted=0\n");
+    expectReply("1 unmute\n", "@1 ok\n@! slot slot=1 state=stopped hash=00000000 next=00000000 muted=0\n");
+    const size_t notes = gSink.notes.size();
     run(2000);
-    SEXPECT(drain() == "", "lit is off, and the pattern plays on");
+    SEXPECT(drain() == "" && gSink.notes.size() == notes, "lit is off, and the patterns of the host before have stopped");
     feed("1 eval 100\nd1 $ s");
     gS.connected();
     expectReply("1 unmute\n", "@1 ok\n");  // not the rest of a body
@@ -853,7 +874,7 @@ void testRandom() {
     std::mt19937 rng(20261218);
     auto below = [&](int n) { return (int)(rng() % (uint32_t)n); };
     const char* const starts[] = {"1 eval ", "2 eval 30\nd2 $ s \"", "3 synth 2 0 ", "4 synth 2 0 4\nacid", "5 list patches\n",
-                                  "6 status\n", "7 mute 3 on\n", "8 lit on\n", "9 hello 3\n", "10 eval 4096\n", "11 eval 12\nd2 $ ", "12 "};
+                                  "6 status\n", "7 mute 3 on\n", "8 lit on\n", "9 hello 2\n", "10 eval 4096\n", "11 eval 12\nd2 $ ", "12 "};
     size_t sent = 0;
     int answers = 0, broken = 0, stopped = 0;
     std::string line;
@@ -919,6 +940,7 @@ void testServer(int& pass, int& fail) {
     testLitAgain();
     testBlocked();
     testMissedEvents();
+    testSessionEnds();
     testNewHost();
     testTempo();
     testNoLoads();

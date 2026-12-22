@@ -133,8 +133,11 @@ void Server::connected() {
     startSession();
 }
 
-// No events from before, but the line being sent goes out whole.
+void Server::hangup() { connected(); }
+
+// No events from before, but the line being sent goes out whole. The patterns of the session before stop.
 void Server::startSession() {
+    runtime_->hush();
     if (sending_ == Sending::Event) events_.keepFirstLine();
     else events_.clear();
     missedSlots_ = missedSynths_ = failedSynths_ = 0;
@@ -553,6 +556,7 @@ void Server::transportChanged(bool playing) {
 }
 
 void Server::liveChanged(bool on) {
+    if (!on) runtime_->hush();
     liveOn_ = on;
     if (missedLive_ || !pushLive()) missedLive_ = true;
 }

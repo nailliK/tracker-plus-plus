@@ -29,9 +29,11 @@ public:
 
     // After Runtime::init(). Keeps the pointers.
     void init(Runtime* runtime, LiveHost* host, const DeviceInfo& info);
-    // Another host is on the line now: forgets requests and output meant for the one before, and
-    // turns lit steps off. What plays isn't touched.
+    // Another host is on the line now: forgets requests and output meant for the one before, turns
+    // lit steps off, and stops the patterns of the host before (Runtime::hush).
     void connected();
+    // The host has gone (the port was closed): its patterns stop, as Tidal's do when its process ends.
+    void hangup();
 
     // Returns how many bytes it took: fewer than `len` while there is no room for another reply.
     int receive(const uint8_t* data, int len, uint32_t nowMs);

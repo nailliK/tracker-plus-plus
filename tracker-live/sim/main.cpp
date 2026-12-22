@@ -280,12 +280,10 @@ private:
             projectChanged();
         } else if (what == "live" && onOff) {
             host_.live = word == "on";
-            if (!host_.live) runtime_.hush();
             server_.liveChanged(host_.live);
         } else if (what == "mod" && onOff) {
             modOn_ = word == "on";
             if (!modOn_) {
-                runtime_.hush();
                 input_.clear();
                 inputSize_ = 0;
                 offLine_.clear();
@@ -361,6 +359,8 @@ private:
             output_.clear();
             atLineStart_ = true;
             server_.connected();
+        } else if (!now && present_) {
+            server_.hangup();
         }
         present_ = now;
         char buf[4096];

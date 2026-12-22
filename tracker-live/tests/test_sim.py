@@ -214,13 +214,14 @@ def test_reopening_the_port(sim):
     c.eval(text)
     c.ask("lit", "on")
     c.wait_event("slot", state="playing")
-    c.close()
+    c.close()  # its patterns stop, as Tidal's do when its process ends
+    time.sleep(0.2)
     before = len(s.notes())
     time.sleep(1)
-    assert len(s.notes()) - before >= 3  # it plays on with nobody there
+    assert len(s.notes()) == before
     c = s.connect()
     reply, items = c.ask("status")
-    assert reply.kind == "ok" and [i.fields["hash"] for i in items] == [fnv(text)]
+    assert reply.kind == "ok" and items == []
     c.read_for(0.7)
     assert not c.events("lit") and not c.events("slot")  # nothing from before, and lit is off again
 
@@ -301,11 +302,11 @@ def test_synth_notes_in_the_log(sim):
 
 
 def synth_notes(sim, pattern, cycles=2):
-    """The notes of the first cycles of a pattern on synth 4, which has a patch: [(ms, note)]."""
+    """The notes of the first cycles of a pattern on the last synth, given a patch: [(ms, note)]."""
     s = sim()
     c = s.connect()
-    c.ask("synth", 4, 8, body=b"fat/glass_pad")
-    c.wait_event("synth", slot="4", ok="1")
+    c.ask("synth", SYNTHS, MOST, body=b"fat/glass_pad")
+    c.wait_event("synth", slot=str(SYNTHS), ok="1")
     c.eval("setcps 1")
     c.eval(pattern)
     start = wait_for(s.notes)[0][0]
@@ -314,27 +315,27 @@ def synth_notes(sim, pattern, cycles=2):
 
 
 def test_chord_modifiers_as_in_the_how_to(sim):
-    notes = synth_notes(sim, 'd1 $ arp "up" $ n "c\'maj\'4 e\'min"\n  # sound "syn4"\n  # sustain 0.5')
+    notes = synth_notes(sim, f'd1 $ arp "up" $ n "c\'maj\'4 e\'min"\n  # sound "syn{SYNTHS}"\n  # sustain 0.5')
     assert [n for _, n in notes] == [60, 64, 67, 72, 64, 67, 71] * 2
     want = [0, 125, 250, 375, 500, 667, 833]
     assert all(abs(ms - at) < 20 for (ms, _), at in zip(notes, want)), notes[:7]
 
 
 def test_a_chord_at_once_with_modifiers(sim):
-    notes = synth_notes(sim, 'd1 $ n "c\'<maj min>\'<5 i>" # s "syn4"')
+    notes = synth_notes(sim, f'd1 $ n "c\'<maj min>\'<5 i>" # s "syn{SYNTHS}"')
     cycles = [sorted(n for ms, n in notes if round(ms / 1000) == c) for c in (0, 1)]
     assert sorted(cycles) == [[60, 64, 67, 72, 76], [63, 67, 72]]  # it can begin in an odd cycle
 
 
 def test_chords_as_in_the_how_to(sim):
-    notes = synth_notes(sim, "d1 $ n \"<c'min9'8 e'7sus4'8>\" # s \"syn4\"")
+    notes = synth_notes(sim, f"d1 $ n \"<c'min9'8 e'7sus4'8>\" # s \"syn{SYNTHS}\"")
     cycles = [sorted(n for ms, n in notes if round(ms / 1000) == c) for c in (0, 1)]
     assert sorted(cycles) == [[60, 63, 67, 70, 72, 74, 75, 79], [64, 69, 71, 74, 76, 81, 83, 86]]
 
 
 def test_arp_modes_as_in_the_how_to(sim):
     """The four modes take turns, one cycle each, whichever of them is the first to be heard."""
-    notes = synth_notes(sim, 'd1 $ arp "<pinkyup down thumbup up>" $ n "c\'maj e\'min" # s "syn4"', cycles=4)
+    notes = synth_notes(sim, f'd1 $ arp "<pinkyup down thumbup up>" $ n "c\'maj e\'min" # s "syn{SYNTHS}"', cycles=4)
     cycles = [[60, 67, 64, 67, 64, 71, 67, 71], [67, 64, 60, 71, 67, 64], [60, 64, 60, 67, 64, 67, 64, 71], [60, 64, 67, 64, 67, 71]]
     played = [n for _, n in notes]
     assert played in [sum(cycles[i:] + cycles[:i], []) for i in range(4)]
@@ -359,18 +360,18 @@ def test_the_editor_and_the_tracker_know_the_same_arp_modes(sim):
 def test_loading(sim):
     c = sim("--load-time", 200, "--fail-load", "acid").connect()
     before = time.monotonic()
-    reply, _ = c.ask("synth", 4, 0, body=b"vap/glass_pad")
+    reply, _ = c.ask("synth", SYNTHS, 0, body=b"vap/glass_pad")
     assert reply.kind == "ok"
-    assert c.ask("synth", 4, 0, body=b"acid")[0].fields["code"] == "busy"
-    done = c.wait_event("synth", slot="4")
+    assert c.ask("synth", SYNTHS, 0, body=b"acid")[0].fields["code"] == "busy"
+    done = c.wait_event("synth", slot=str(SYNTHS))
     assert time.monotonic() - before >= 0.198
-    assert done.fields == {"slot": "4", "ok": "1", "engine": "VAP", "patch": "Glass Pad", "name": "glass_pad", "voices": "1"}
+    assert done.fields == {"slot": str(SYNTHS), "ok": "1", "engine": "VAP", "patch": "Glass Pad", "name": "glass_pad", "voices": "1"}
     c.wait_event("library")
-    c.ask("synth", 4, 0, body=b"acid")
-    failed = c.wait_event("synth", slot="4", ok="0")
+    c.ask("synth", SYNTHS, 0, body=b"acid")
+    failed = c.wait_event("synth", slot=str(SYNTHS), ok="0")
     assert "acid" in failed.fields["err"]
     loaded = {i.fields["slot"]: i.fields["engine"] for i in c.ask("list", "synths")[1]}
-    assert loaded["4"] == "VAP"
+    assert loaded[str(SYNTHS)] == "VAP"
 
 
 # ---- trouble on demand -------------------------------------------------------------------------------
@@ -440,7 +441,7 @@ def test_dropped_connection(sim, tmp_path):
     assert s.process.stdout.readline().startswith("port /dev/")
     assert 0.3 < time.monotonic() - dropped < 10
     c = s.connect(str(link))
-    assert c.ask("status")[1][0].fields["hash"] == fnv(text)
+    assert c.ask("status")[1] == []  # its patterns stopped with the cable
     c.read_for(1.2)  # once only
     assert c.ask("status")[0].kind == "ok"
 
@@ -554,7 +555,7 @@ def test_write_and_leave(sim):
         port.write(b"2 eval 500\nd1 $")  # and the rest never comes
         port.flush()
     time.sleep(0.05)
-    assert len(s.connect().ask("status")[1]) == 2
+    assert s.connect().ask("status")[1] == []  # taken, then stopped, as the host is gone
 
 
 def cpu_seconds(pid) -> float:
@@ -651,13 +652,14 @@ def test_tempo(sim):
 
 def test_synths_are_the_projects(sim):
     s, c, _ = greeted(sim)
-    s.control(f"voices 1 {MOST}")
+    room = min(MOST, SETTINGS.total_voices - sum(v for _, v in SETTINGS.synths[1:]))
+    s.control(f"voices 1 {room}")
     assert c.wait_event("tracks").fields == {"tracks": "16", "voicetotal": str(SETTINGS.total_voices)}
     c.wait_event("library")
-    assert c.ask("list", "synths")[1][0].fields["voices"] == str(MOST)
+    assert c.ask("list", "synths")[1][0].fields["voices"] == str(room)
     c.eval('d5 $ n "c\'maj" # s "syn1"')
     notes = wait_for(lambda: len(n := s.notes()) >= 3 and n)
-    assert all(slot == "d5" and rest.startswith("synth 1 track=5 perc ") for _, slot, rest in notes)
+    assert all(slot == "d5" and rest.startswith(f"synth 1 track=5 {SETTINGS.synths[0][0].lower()} ") for _, slot, rest in notes)
     s.control("voices 1 0")  # off
     wait_for(lambda: all(i.fields["slot"] != "1" for i in c.ask("list", "synths")[1]))
 

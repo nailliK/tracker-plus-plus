@@ -144,12 +144,16 @@ If the device does not speak the host's version it replies
 `hello`.
 Nothing in the host or device may assume a count: use these fields.
 
-An accepted `hello` starts a new session: the device turns `lit` off and drops
-the events it has not sent yet (a line it has begun is finished). Patterns,
-mutes and synths stay as they are. The host therefore sends `hello` first, and
-fetches the lists and `status` after it. A device that notices by itself that
-another program has opened the port also forgets unanswered requests, replies
-not sent yet and half a request from before.
+An accepted `hello` starts a new session: the device turns `lit` off, drops
+the events it has not sent yet (a line it has begun is finished) and stops every
+pattern, as `hush` does. A session's patterns are its host's: they stop when the
+session ends, as Tidal's do when its process ends. A session ends at the next
+accepted `hello`, when the device notices that the port was closed or another
+program opened it, and when Live mode is switched off on the device. Mutes and
+synths stay as they are. The host therefore sends `hello` first, and fetches the
+lists and `status` after it. A device that notices by itself that another
+program has opened the port also forgets unanswered requests, replies not sent
+yet and half a request from before.
 
 S, V and T stand for the numbers of `synths`, `voices` and `voicetotal`.
 
@@ -426,7 +430,7 @@ changing when the version starts).
 | `lit` | `now`, `steps` | Steps sounded (section 7) |
 | `tracks` | `tracks`, `voicetotal` | The project changed, such as its track count or a synth's voices: fetch `list synths` again. A `library` event comes with it |
 | `transport` | `play` (`0` or `1`), `cps` | Each Play and Stop on the device, and at most four times a second when its tempo changes; the fields are as in `status` |
-| `live` | `on` (`0` or `1`) | Live mode was switched on or off on the device |
+| `live` | `on` (`0` or `1`) | Live mode was switched on or off on the device. Off stops every pattern, as `hush` does |
 | `bye` | none | The device changes its USB mode next, and the port goes away. The host closes the port at once and searches again, as for any port that is lost |
 
 - `slot`: `slot` is the pattern slot; the other fields are as in `status`. When a

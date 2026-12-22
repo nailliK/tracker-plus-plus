@@ -135,6 +135,8 @@ The host calls `Runtime::tick(Transport)` in every audio block, also while stopp
 - Every started note ends with exactly one `stop` or one `finished`. The firmware must call `Runtime::finished` for a sample
   that has played out by itself. Otherwise the engine stops it later, with an id the host has finished already.
 - A host must not call `Runtime::loadDone` from inside `startLoad`.
+- When the editor's port is closed, the firmware calls `Server::hangup()`: the session's patterns stop, as Tidal's do when
+  its process ends. `connected()`, an accepted `hello` and `liveChanged(false)` stop them too.
 - `engine/live/mysettings.h` includes `my-settings.h`, so the engine's build needs the repo's top folder on its include path.
   The voice pool is sized from it: as many synth slots as `MY_SYNTH_n` lines (counted as `modsBuild.h` counts
   `MT_SYNTH_PARTS`), and `MY_VOICES_PER_SYNTH` voices each. `LiveHost::synthSlots()` and `voicesPerSynth()` should give the
