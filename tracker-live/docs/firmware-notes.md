@@ -163,7 +163,8 @@ The host calls `Runtime::tick(Transport)` in every audio block, also while stopp
 ## Things to improve when the engine is changed
 
 - Whether a refusal says `syntax` or `check` depends on the text of the parser's message.
-- If more than 64 different warnings come within a second, the others are lost.
+- One pass of the main loop queues at most `Runtime::kWarnings` different warnings (six kinds for each slot and one for
+  each synth's voices); further ones in that pass are not sent.
 - `engine/live/runtime.cpp` has 600 lines. The loading of synths and the warnings could be files of their own.
 - Tests are missing for: a pending evaluation that is replaced, with its version; a pattern that fails in the middle of a cycle
   without another one to go back to; and a stall just before the version to go back to is queued.

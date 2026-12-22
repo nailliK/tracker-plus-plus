@@ -1384,7 +1384,7 @@ void testSynthNames() {
     resetMap();
     for (const auto& c : {std::make_pair(0, "s \"syn4\""), std::make_pair(11, "s \"glass_pad\""), std::make_pair(8, "s \"Syn4\"")}) {
         const std::vector<Entry> v = mapped(c.first, c.second);
-        LEXPECT(v.size() == 1 && v[0].kind == EntryKind::Synth && v[0].chan == 3 && v[0].note == 60 && v[0].vel == 100 &&
+        LEXPECT(v.size() == 1 && v[0].kind == EntryKind::Synth && v[0].chan == 3 && v[0].note == 60 && v[0].vel == 50 &&
                     v[0].nmods == 0 && v[0].dur == (uint32_t)kCycle,
                 "d%d $ %s: %zu entries", c.first + 1, c.second, v.size());
     }
@@ -1413,7 +1413,6 @@ void testSynthNames() {
             "synN isn't the slot");
     LEXPECT(target(0, "s \"syn0\"") == "i2" && target(0, "s \"syn04\"") == "i3" && target(0, "s \"syn4x\"") == "i4",
             "syn0, syn04 and syn4x aren't instruments");
-    LEXPECT(gMap.warnings(0).clash == 0, "a synN name counts as a clash");
     // the number of slots is the host's
     gHost.synths.resize(6);
     gHost.synths[5] = "late";
@@ -1434,23 +1433,12 @@ void testPatchToken() {
     LEXPECT(patchToken("ost-pad.patch", small, sizeof small) == 3 && !strcmp(small, "ost"), "a short buffer: %s", small);
 }
 
-void testClash() {
+// A name of an instrument and of a synth: the instrument plays, as SuperDirt plays a sample bank before a synth of
+// the same name.
+void testSharedName() {
     resetMap();
     for (int i = 0; i < 3; i++) LEXPECT(target(0, "s \"bass*4\"") == "i1", "bass is the instrument");
-    LEXPECT(target(0, "s \"BASS\"") == "i1", "BASS is bass");
-    const MapWarnings& w = gMap.warnings(0);
-    LEXPECT(w.clash == 1 && !strcmp(w.lastClash, "bass") && w.unknownName == 0, "clash %u, last '%s'", w.clash, w.lastClash);
-    LEXPECT(target(5, "s \"bass\"") == "i1" && gMap.warnings(5).clash == 1 && w.clash == 1, "each pattern counts its own");
-    target(0, "s \"kick glass_pad syn1\"");
-    gMap.instrumentsChanged();
-    target(0, "s \"bass\"");
-    LEXPECT(w.clash == 1, "names without a clash, or the same one again: %u", w.clash);
-    gHost.synths[1] = "kick";
-    target(0, "s \"kick\"");
-    LEXPECT(w.clash == 2 && !strcmp(w.lastClash, "kick"), "another name: %u", w.clash);
-    gMap.resetWarnings();
-    target(0, "s \"bass\"");
-    LEXPECT(w.clash == 1, "after resetWarnings: %u", w.clash);
+    LEXPECT(target(0, "s \"BASS\"") == "i1" && gMap.warnings(0).unknownName == 0, "BASS is bass");
 }
 
 SoundBindings bind(const char* name, int synth) {
@@ -1466,23 +1454,23 @@ void testBindings() {
     const SoundBindings pad3 = bind("glass_pad", 3), pad5 = bind("glass_pad", 5), bass0 = bind("bass", 0), far = bind("kick", 8);
     gMap.setBindings(0, 1, &pad3);
     gMap.setBindings(0, 2, &pad5);
-    gMap.setBindings(0, 7, &bass0);
-    gMap.setBindings(0, 6, &far);
+    gMap.setBindings(0, 3, &bass0);
+    gMap.setBindings(0, 0, &far);
     gHost.synths[3] = "other";
     LEXPECT(target(0, "s \"glass_pad\"", 1) == "s3" && target(0, "s \"Glass_Pad\"", 1) == "s3", "bound to slot 3");
     LEXPECT(target(0, "s \"other\"", 1) == "s3", "names that aren't bound still work");
     gHost.synths[3] = "";  // loading
     LEXPECT(target(0, "s \"glass_pad\"", 1) == "s3", "bound to slot 3 while it is empty");
     LEXPECT(target(0, "s \"glass_pad\"", 2) == "s5", "each version has its own");
-    LEXPECT(target(0, "s \"glass_pad\"", 3) == "-" && target(0, "s \"glass_pad\"", 200) == "-" &&
+    LEXPECT(target(0, "s \"glass_pad\"", 0) == "-" && target(0, "s \"glass_pad\"", 200) == "-" &&
                 target(1, "s \"glass_pad\"", 1) == "-",
             "bindings of another version or slot");
-    LEXPECT(target(0, "s \"bass\"", 7) == "s0" && gMap.warnings(0).clash == 0, "a binding comes before an instrument");
-    LEXPECT(target(0, "s \"kick\"", 6) == "i0", "a binding to a slot the host doesn't have");
+    LEXPECT(target(0, "s \"bass\"", 3) == "s0", "a binding comes before an instrument");
+    LEXPECT(target(0, "s \"kick\"", 0) == "i0", "a binding to a slot the host doesn't have");
     SoundBindings tooMany = pad3;  // a wrong count is no reason to read past the table
     tooMany.count = 1000;
-    gMap.setBindings(0, 4, &tooMany);
-    LEXPECT(target(0, "s \"glass_pad\"", 4) == "s3" && target(0, "s \"nothing\"", 4) == "-", "a count past the table");
+    gMap.setBindings(0, 0, &tooMany);
+    LEXPECT(target(0, "s \"glass_pad\"", 0) == "s3" && target(0, "s \"nothing\"", 0) == "-", "a count past the table");
     gMap.setBindings(0, 1, nullptr);
     LEXPECT(target(0, "s \"glass_pad\"", 1) == "-", "bindings removed");
     gMap.init(&gHost, 44100.0f);
@@ -1502,11 +1490,11 @@ void testSynthControls() {
             "on a sample: %d mods", v.empty() ? -1 : v[0].nmods);
     gMap.resetWarnings();
 
-    // level and length, as upstream's MIDI notes
+    // level, as SuperDirt sends a MIDI note: 127 x amp (0.4) x min(gain, 2)^4, whole; length as upstream's MIDI notes
     const struct {
         const char* code;
         int vel;
-    } vols[] = {{"gain 1", 100}, {"gain 0.9", 66}, {"gain 2", 127}, {"gain 0", 0}, {"velocity 0.5", 50}, {"amp 0.2", 50}, {"amp 0.4", 100}};
+    } vols[] = {{"gain 1", 50}, {"gain 0.9", 33}, {"gain 2", 127}, {"gain 0", 0}, {"velocity 0.5", 25}, {"amp 0.2", 25}, {"amp 0.4", 50}};
     for (const auto& c : vols) {
         v = mapped(0, std::string("s \"syn4\" # ") + c.code);
         LEXPECT(v.size() == 1 && v[0].vel == c.vel, "%s: vel %d, want %d", c.code, v.empty() ? -1 : v[0].vel, c.vel);
@@ -1898,7 +1886,7 @@ void testLive(int& pass, int& fail) {
     LEXPECT(gVoice.wrongBegin == 0, "%d notes mapped with another version's begin()", gVoice.wrongBegin);
     testSynthNames();
     testPatchToken();
-    testClash();
+    testSharedName();
     testBindings();
     testSynthControls();
     testMidiControls();

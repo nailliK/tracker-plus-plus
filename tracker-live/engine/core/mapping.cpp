@@ -23,7 +23,7 @@ namespace {
 constexpr int kSampleNote0 = 60;   // Tracker C5 = the sample's own pitch
 constexpr int kMaxSampleNote = 120;
 constexpr float kDefaultAmp = 0.4f;
-constexpr float kSynthVelocity = 100;  // of a synth note without gain or velocity: that of a step in the Tracker's own song
+constexpr float kMaxVelocity = 127;  // SuperDirt sends a MIDI note's velocity as asInteger((amp * 127).clip(0, 127))
 constexpr int kMinBits = 4;        // Tracker BIT_DEPTH_MIN
 constexpr int kMaxBits = 16;
 constexpr int kMaxEnvMs = 10000;   // Tracker ATTACK_MAX / RELEASE_MAX
@@ -250,8 +250,6 @@ void TrackerMapper::instrumentsChanged() {
 
 void TrackerMapper::resetWarnings() {
     memset(warn_, 0, sizeof warn_);
-    memset(clashes_, 0, sizeof clashes_);
-    nextClash_ = 0;
 }
 
 void TrackerMapper::setBindings(int slot, uint8_t version, const SoundBindings* b) {
@@ -321,31 +319,12 @@ TrackerMapper::Sound TrackerMapper::findSound(int slot, const char* name) {
     if (synth >= 0) return Sound{true, synth};
     if (const int number = synthNumber(name))
         return Sound{true, number <= host_->synthSlots() && host_->synthName(number - 1) ? number - 1 : -1};
-    synth = loadedSynth(name);
+    // an instrument before a patch of the same name, as SuperDirt plays a sample bank before a synth
     const int instr = findInstrument(name);
-    if (instr >= 0) {
-        if (synth >= 0) countClash(slot, host_->synthName(synth));
-        return Sound{false, instr};
-    }
+    if (instr >= 0) return Sound{false, instr};
+    synth = loadedSynth(name);
     if (synth >= 0) return Sound{true, synth};
     return Sound{false, host_->fallbackInstrument(name)};
-}
-
-void TrackerMapper::countClash(int slot, const char* name) {
-    const uint16_t bit = (uint16_t)(1u << slot);
-    Clash* c = nullptr;
-    for (Clash& k : clashes_)
-        if (!strcmp(k.name, name)) c = &k;
-    if (!c) {
-        c = &clashes_[nextClash_];
-        nextClash_ = (nextClash_ + 1) % kClashes;
-        snprintf(c->name, sizeof c->name, "%s", name);
-        c->slots = 0;
-    }
-    if (c->slots & bit) return;
-    c->slots |= bit;
-    warn_[slot].clash++;
-    snprintf(warn_[slot].lastClash, sizeof warn_[slot].lastClash, "%s", name);
 }
 
 bool TrackerMapper::map(const Program& p, int slot, const Event& e, float, float lenSamples, Entry& out) {
@@ -460,7 +439,9 @@ bool TrackerMapper::map(const Program& p, int slot, const Event& e, float, float
         out.kind = EntryKind::Synth;
         out.chan = (uint8_t)sound.index;
         out.note = (uint8_t)clampi(60 + (int)lroundf(note + n), 0, 127);
-        out.vel = (uint8_t)(hasVolume ? clampi((int)lroundf(kSynthVelocity * ratio), 0, 127) : (int)kSynthVelocity);
+        // amp x min(gain, 2)^4 as SuperDirt's MIDI event has it (DirtEventTypes.sc), then SuperCollider's
+        // noteOn (Event.sc): 50 for the default amp of 0.4
+        out.vel = (uint8_t)(int)fminf(fmaxf(kMaxVelocity * kDefaultAmp * ratio, 0.0f), kMaxVelocity);
         float len = hasLegato ? lenSamples * legato : hasSustain ? sustain * fs_ : lenSamples;
         out.dur = len > 1.0f ? (uint32_t)len : 1;
     } else {  // ---- sample track

@@ -14,7 +14,6 @@ namespace tl {
 
 namespace {
 
-constexpr uint32_t kWarnEveryMs = 1000;
 constexpr tc::SrcRange kNowhere{-1, -1};
 
 static_assert(VoicePool::kMaxSynths <= 32 && tc::kSlots <= 32, "bit masks");
@@ -60,7 +59,6 @@ void Runtime::init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int t
     events_ = events;
     hooks_ = hooks;
     tracks_ = tracks;
-    settledBlocks_ = kSampleRate / 2 / tc::kBlockSamples;  // 500 ms
     lit_ = false;
     lastSerial_ = 0;
     names_.r = mapper_.r = this;
@@ -190,18 +188,18 @@ EvalResult Runtime::evalPattern(const char* text, int len, tc::SrcRange statemen
     return EvalResult{true, slot, v.hash, cps(), nullptr, kNowhere, {0}};
 }
 
-// The number for a new text: the oldest one the scheduler is done with, if possible one whose notes
-// have all been played. The scheduler uses at most three, so there always is one.
+// The number for a new text: the oldest one the scheduler is done with, if possible one with no notes
+// queued. The scheduler uses at most three, so there always is one.
 int Runtime::freeVersion(int slot) const {
     const Version* v = slot_[slot].versions;
-    int settled = -1, unused = -1;
+    int played = -1, unused = -1;
     for (int i = 0; i < kVersions; i++) {
         if (sched_.usesVersion(slot, (uint8_t)i)) continue;
         if (unused < 0 || v[i].serial < v[unused].serial) unused = i;
-        if ((int32_t)(sched_.block() - v[i].lastOnset) <= settledBlocks_ || sched_.queued(slot, (uint8_t)i)) continue;
-        if (settled < 0 || v[i].serial < v[settled].serial) settled = i;
+        if (sched_.queued(slot, (uint8_t)i)) continue;
+        if (played < 0 || v[i].serial < v[played].serial) played = i;
     }
-    return settled >= 0 ? settled : unused;
+    return played >= 0 ? played : unused;
 }
 
 // The text of every node of the live copy. Nodes without one get that of the node around them.
@@ -538,7 +536,7 @@ bool Runtime::Mapper::map(const tc::Program& p, int slot, const tc::Event& e, fl
                           tc::Entry& out) {
     const tc::MapWarnings& w = warnings(slot);  // it only keeps the last name: look after every note
     const uint32_t unknown = w.unknownName, noSound = w.noSound, mods = w.droppedMods, filters = w.filterClash,
-                   ignored = w.ignored, clash = w.clash;
+                   ignored = w.ignored;
     const bool plays = tc::TrackerMapper::map(p, slot, e, samplesPerCycle, lenSamples, out);
     if (w.unknownName != unknown) {
         const int n = tc::synthNumber(w.lastUnknown);
@@ -551,7 +549,6 @@ bool Runtime::Mapper::map(const tc::Program& p, int slot, const tc::Event& e, fl
             r->note(code::kName, slot, "no instrument or synth named '%s'", w.lastUnknown);
         }
     }
-    if (w.clash != clash) r->note(code::kName, slot, "'%s' is an instrument and a synth: playing the instrument", w.lastClash);
     if (w.ignored != ignored) r->note(code::kIgnored, slot, "'%s' does nothing on this sound", w.lastIgnored);
     if (w.noSound != noSound) r->note(code::kIgnored, slot, "a note without a sound: add s");
     if (w.droppedMods != mods) r->note(code::kIgnored, slot, "too many controls on one note");
@@ -563,7 +560,8 @@ bool Runtime::Mapper::map(const tc::Program& p, int slot, const tc::Event& e, fl
     return plays;
 }
 
-// Queues a warning, unless it waits already or was sent less than a second ago: then nullptr.
+// Queues a warning, unless the same one waits already: then nullptr. Sent at the end of the pass, as SuperDirt
+// says it for every event.
 Runtime::Warning* Runtime::note(const char* code, int slot, const char* fmt, ...) {
     char msg[sizeof warn_[0].msg];
     va_list ap;
@@ -578,11 +576,10 @@ Runtime::Warning* Runtime::note(const char* code, int slot, const char* fmt, ...
             return nullptr;
         }
     }
-    if (!place) return nullptr;  // over kWarnings different ones in a second
+    if (!place) return nullptr;
     place->code = code;
     place->slot = slot;
     place->synth = -1;
-    place->pending = true;
     memcpy(place->msg, msg, sizeof msg);
     return place;
 }
@@ -593,17 +590,14 @@ void Runtime::reportWarnings() {
         Lock lock(hooks_);
         voices = pool_.takeOutOfVoices();
     }
-    const uint32_t now = nowMs();
-    for (Warning& w : warn_)
-        if (w.code && !w.pending && now - w.sentMs >= kWarnEveryMs) w.code = nullptr;
     for (int i = 0; i < VoicePool::kMaxSynths && voices >> i; i++)
         if (voices >> i & 1) note(code::kVoices, i, "synth %d ran out of voices (%d), so older notes were cut off", i + 1, pool_.synthVoices(i));
     for (Warning& w : warn_) {
-        if (!w.code || !w.pending) continue;
-        w.pending = false;
-        w.sentMs = now;
+        if (!w.code) continue;
+        const char* code = w.code;
+        w.code = nullptr;
         if (w.synth >= 0 && names_.synthName(w.synth)) continue;  // it has got one since
-        events_->warn(w.code, w.slot, w.msg, w.synth);
+        events_->warn(code, w.slot, w.msg, w.synth);
     }
 }
 

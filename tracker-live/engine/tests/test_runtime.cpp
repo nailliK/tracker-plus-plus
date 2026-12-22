@@ -488,7 +488,7 @@ void testLoadWhilePlaying() {
     REXPECT(starts(kA, from) == 0 && starts(0, from) > 0 && codeOf(load(kA, 4, "acid")) == "started", "an empty slot stays silent");
 }
 
-// A synth without a patch: said once a second, with the synth's number, until a load has started.
+// A synth without a patch: said as it comes, with the synth's number, until a load has started.
 void testNoPatch() {
     startOneHz();
     good("d1 $ n \"0*4\" # s \"" + kSynA + "\"");
@@ -551,7 +551,8 @@ void testBindings() {
         if (p.slot == 1) REXPECT(!p.synth && p.chan == 3, "the instrument wins");
         if (p.slot == 2) REXPECT(p.synth && p.target == 0, "synN is always the slot");
     }
-    REXPECT(gRec.warned("name", 1, "acid") == 1 && gRec.warns.size() == 1, "a clash is reported: %zu warnings", gRec.warns.size());
+    REXPECT(gRec.warns.empty(), "an instrument and a synth of one name: the instrument plays, as a sample bank does in SuperDirt; "
+                                "%zu warnings", gRec.warns.size());
     load(0, 0, "acid");
     finishLoad();
     size_t from = gRec.notes.size();
@@ -562,19 +563,6 @@ void testBindings() {
     from = gRec.notes.size();
     run(1000);
     REXPECT(starts(0, from) == 1 && gRec.warned("name", 0, "glass_pad") > 0, "evaluated again, the old name is unknown");
-}
-
-// The whole warning, with the longest name there can be.
-void testLongClash() {
-    start();
-    gHost.instruments.push_back(fake::sample("abcdefghijklmno.wav"));
-    gHost.patches.push_back({"FAT", "abcdefghijklmno", 8});
-    gHost.put(0, 3, 4);
-    startHost();
-    good("d1 $ s \"abcdefghijklmno\"");
-    runTo(2000);
-    REXPECT(gRec.warned("name", 0, "'abcdefghijklmno' is an instrument and a synth: playing the instrument") == 1, "[%s]",
-            gRec.warns.empty() ? "" : gRec.warns[0].msg.c_str());
 }
 
 // Fills the live program until eval says busy. `refused`: make the evaluation that is refused too.
@@ -644,14 +632,15 @@ void testWarnings() {
     REXPECT(gRec.warned("ignored", 5, "s"), "a note without a sound");
     REXPECT(gRec.warned("voices", 1, "synth 2 ran out of voices (2), so older notes were cut off") && !gRec.warned("voices", 3, ""),
             "voices: the synth slot");
+    // as they come, as SuperDirt says it of every note: again whenever they come again, once for what one pass queues
     std::map<std::string, uint32_t> last;
-    int soon = 0, again = 0;
+    int twice = 0, again = 0, soon = 0;
     for (const Warned& w : gRec.warns) {
         const std::string key = w.code + "|" + std::to_string(w.slot) + "|" + w.msg;
-        if (last.count(key)) again++, soon += w.ms - last[key] < 1000;
+        if (last.count(key)) again++, twice += w.ms == last[key], soon += w.ms - last[key] < 1000;
         last[key] = w.ms;
     }
-    REXPECT(soon == 0 && again > 4, "%d of %d repeated within a second", soon, again);
+    REXPECT(twice == 0 && soon > 0, "%d of %d sent twice at once, %d within a second", twice, again, soon);
 }
 
 // ---- samples on tracks --------------------------------------------------------------------
@@ -930,7 +919,6 @@ void testRuntime(int& pass, int& fail) {
     testNoPatch();
     testNamesWhileLoading();
     testBindings();
-    testLongClash();
     testBusy();
     testWarnings();
     testTracks();

@@ -439,12 +439,14 @@ changing when the version starts).
   played well (without a gap) and sends this event with `err` and `errhash`, the
   hash of the version that failed. `pos`, if known, is a range in that version's
   body. `hash` is, as always, the version playing now: the one it went back to.
-- `warn` codes: `name` (name clash or unknown sound name), `nopatch` (`synN` is a
+- `warn` codes: `name` (unknown sound name), `nopatch` (`synN` is a
   synth slot without a patch, so the note was skipped; `synth` is its number),
   `ignored` (a control or note ignored), `voices` (a synth dropped a note),
   `overload` (the device silenced its synths for a moment, as they took too long). `slot`, if present, is the pattern slot (or the synth slot for
-  `voices`). A `warn` with the same code, slot and message is sent at most once
-  a second. `nopatch` is not sent any more once a patch is loaded or loading
+  `voices`). A `warn` comes as the notes it is about are queued, as SuperDirt says it for each
+  event: the same code, slot and message once for each pass of the device's main loop that has it.
+  A name of both an instrument and a loaded patch plays the instrument, without a `warn`, as
+  SuperDirt plays a sample bank before a synth of that name. `nopatch` is not sent any more once a patch is loaded or loading
   there, so the host can take it off the screen at the `synth` event with `ok=1`.
 - `synth` failure example: `@! synth slot=4 ok=0 err="no patch 'x'"`.
 
@@ -543,8 +545,9 @@ How the device plays what `eval` accepts.
 **Controls**
 - On a synth, `gain` works. Other sound controls (`pan`, `room`, `cutoff`, `crush`
   and so on) are ignored with `warn code=ignored`, and the note still plays: they
-  would change the synth's own settings in the project. A synth note without `gain`
-  or `velocity` has velocity 100, as a step in the song.
+  would change the synth's own settings in the project. A synth note's velocity is
+  SuperDirt's for a MIDI note: 127 × `amp` × min(`gain`, 2)⁴ × `velocity`, whole, so 50
+  without them (`amp` 0.4).
 - `size`, `delaytime` and `delayfeedback` are refused with `err code=check`: they would
   change the project's one reverb and delay. So are `voices` (a track plays one
   sample at a time) and the controls the device doesn't map, such as `ccn` and

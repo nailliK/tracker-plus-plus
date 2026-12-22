@@ -72,7 +72,7 @@ ones, although their headers are unchanged. Every change to a vendored file is l
   - `core/tree.h`: no `kSampleSlots` (was 8).
   - `core/mapping.h`, `core/mapping.cpp`: the MIDI branch of `map` became the synth branch (same pitch, velocity and
     length). Added `TrackerHost::synthSlots` and `synthName`, `SoundBindings`, `setBindings`, `begin`, `patchToken`,
-    and `ignored` and `clash` in `MapWarnings`. The MIDI controls and `TMod` entries stay; `map` sets none of them,
+    and `ignored` in `MapWarnings`. An instrument comes before a loaded patch of the same name, as in SuperDirt. The MIDI controls and `TMod` entries stay; `map` sets none of them,
     and the checker refuses them as controls the Tracker doesn't map. `fallbackInstrument` is asked after the synths, by `map`
     (`findInstrument` no longer asks it), and no longer cached. The name cache replaces the entry unused for longest
     among 8 places; it used to stop taking names when full. `trackerLibIssue` lost its `slot` argument, and the
@@ -145,8 +145,9 @@ ones, although their headers are unchanged. Every change to a vendored file is l
   `core/mapping.h`: `setRate`. `Mapper::restarted`. `tests/test_core.cpp`: calls `testFollow` (`tests/test_follow.cpp`).
 - An external clock: `core/scheduler.h`, `core/scheduler.cpp`: `Transport::pulse`; `tickFollow` goes by every pulse and waits for the
   next one (`Now::span`, the ticks a block plays), and keeps the last tempo while the host has none.
-- `core/mapping.cpp`: a synth note without gain or velocity has velocity 100 (`kSynthVelocity`), as a step in the Tracker's song;
-  upstream's MIDI notes have 127.
+- `core/mapping.cpp`: a synth note's velocity is SuperDirt's for a MIDI note, `asInteger((amp * 127).clip(0, 127))` with amp
+  × min(gain, 2)^4 (`DirtEventTypes.sc`, SuperCollider's `Event.sc`), times `velocity`: 50 without them. Upstream's MIDI
+  notes have 127.
 - Shared with `live`: `core/mapping.h`, `core/mapping.cpp`: `fnv1a` and `nameIs` are public, and so is
   `TrackerMapper::kVersions`. `core/tree.h`: `Error::unknownName`, which `core/parse.cpp` sets for an unknown function or
   operator. `core/scheduler.h`: the lookahead and the late limit are named once (`kLookaheadS`, `kLateS`), with upstream's values.

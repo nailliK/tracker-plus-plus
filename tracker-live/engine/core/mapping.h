@@ -89,8 +89,6 @@ struct MapWarnings {
     char lastUnknown[24];   // the last unknown `s` name
     uint32_t ignored;       // controls without effect on the sound that played: per note and control
     char lastIgnored[16];   // the last one's name
-    uint32_t clash;         // names of both an instrument (played) and a loaded patch: once per name
-    char lastClash[16];     // the last one
 };
 
 // The synth slots the patch names of a block stood for when it was evaluated.
@@ -133,7 +131,9 @@ uint32_t fnv1a(const char* s, int len);
 
 class TrackerMapper : public Mapper {
 public:
-    static constexpr int kVersions = 8;  // of a slot's pattern: begin() takes numbers below it
+    // Of a slot's pattern: begin() takes numbers below it. The scheduler keeps three (playing, queued and the
+    // one to go back to) and an evaluation makes a fourth.
+    static constexpr int kVersions = 4;
     void init(const TrackerHost* host, float sampleRate);
     // Units of `lenSamples` a second, for lengths in seconds (follow mode: ticks).
     void setRate(float perSecond) { fs_ = perSecond; }
@@ -169,26 +169,16 @@ private:
     };
     static constexpr int kCache = 64;
     static constexpr int kCacheProbe = 8;  // places a name can be in; the one unused for longest goes
-    // Clashing names already counted; a full list forgets the oldest, so more
-    // than this many at once would be counted again.
-    static constexpr int kClashes = 32;
-    struct Clash {
-        char name[16];
-        uint16_t slots;  // bit per pattern slot that counted it
-    };
 
     int boundSynth(int slot, const char* name) const;
     int loadedSynth(const char* name) const;
     Sound findSound(int slot, const char* name);
-    void countClash(int slot, const char* name);
 
     const TrackerHost* host_ = nullptr;
     float fs_ = 44100.0f;
     CacheSlot cache_[kCache] = {};
     uint32_t cacheClock_ = 0;
     MapWarnings warn_[kSlots] = {};
-    Clash clashes_[kClashes] = {};
-    int nextClash_ = 0;
     const SoundBindings* bindings_[kSlots][kVersions] = {};
     uint8_t version_ = 0;  // from begin()
     // controls (bit = key) that do something on one kind of sound only

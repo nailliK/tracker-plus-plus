@@ -162,9 +162,10 @@ public:
 
 private:
     static constexpr int kVersions = tc::TrackerMapper::kVersions;  // per slot
-    static constexpr int kStarts = 8;
+    static constexpr int kStarts = kVersions;  // each is a switch to one of the slot's versions
     static constexpr int kQueryEvents = 256;
-    static constexpr int kWarnings = 64;
+    // What one pass can queue: the six kinds Mapper::map() says, for each slot, and each synth's voices.
+    static constexpr int kWarnings = tc::kSlots * 6 + VoicePool::kMaxSynths;
 
     struct NodeRange {
         uint16_t node;        // in live_
@@ -207,8 +208,6 @@ private:
         const char* code;       // nullptr = free
         int slot;
         int synth;              // without a patch; -1 = it isn't about that
-        bool pending;           // else sent at sentMs, and kept for a second
-        uint32_t sentMs;
         char msg[96];
     };
 
@@ -268,7 +267,6 @@ private:
     RuntimeEvents* events_ = nullptr;
     tc::SchedulerHooks hooks_{nullptr, nullptr};
     int tracks_ = 0;
-    int32_t settledBlocks_ = 0;  // a version whose last note was due longer ago has none left in the rings
     bool lit_ = false;
     uint32_t lastSerial_ = 0;
 

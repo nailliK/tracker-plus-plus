@@ -298,7 +298,7 @@ def test_synth_notes_in_the_log(sim):
     c.eval('d3 $ n "4" # s "syn1" # legato 0.5')
     ms, slot, rest = wait_for(s.notes, 10)[0]
     first = SETTINGS.synths[0][0].lower()
-    assert slot == "d3" and re.fullmatch(rf"synth 1 track=3 {first} note=\d+ vel=100 dur=(99\d|100\d)", rest), rest
+    assert slot == "d3" and re.fullmatch(rf"synth 1 track=3 {first} note=\d+ vel=50 dur=(99\d|100\d)", rest), rest
 
 
 def synth_notes(sim, pattern, cycles=2):
