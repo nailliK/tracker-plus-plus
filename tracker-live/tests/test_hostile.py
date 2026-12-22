@@ -23,7 +23,7 @@ def test_text_from_the_tracker_is_never_a_command_for_the_terminal(terminal, dev
             case ["list", "patches"]:
                 return [f'@{id} item engine="F{odd}" patch="{odd}" name="b{odd}" voices=4', f"@{id} ok"]
             case ["list", "instruments"]:
-                return [f'@{id} item i=0 kind=oneshot slices=0 name="b{odd}"', f"@{id} ok"]
+                return [f'@{id} item name="b{odd}"', f"@{id} ok"]
             case ["eval", _] if b"refused" in body:
                 return [f'@{id} err code=check msg="refused {odd}"']
         return [f"@{id} ok"]

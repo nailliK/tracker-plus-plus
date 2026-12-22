@@ -38,7 +38,7 @@ class SimProcess:
         self._args = args
         self._process: Process | None = None  # its link is removed before this changes
         self._link_lock = threading.Lock()  # for _process and removing the link
-        self._tasks: set[asyncio.Task[None]] = set()
+        self._drains: list[asyncio.Task[None]] = []  # of its output
 
     @property
     def port(self) -> str:
@@ -68,16 +68,10 @@ class SimProcess:
     async def _clean_up(self) -> None:
         try:
             await self._stop_process()
-            if self._tasks:
-                await asyncio.wait(self._tasks)
+            if self._drains:
+                await asyncio.wait(self._drains)
         finally:
             shutil.rmtree(self._folder, ignore_errors=True)
-
-    def _spawn(self, coroutine) -> asyncio.Task[None]:
-        task = asyncio.create_task(coroutine)
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-        return task
 
     async def _start(self) -> None:
         """Returns when the port is there."""
@@ -98,8 +92,7 @@ class SimProcess:
         except TimeoutError:
             raise SimError(f"tracker-sim wasn't ready after {START_TIMEOUT:g} s") from None
         # Nobody needs the rest, such as notes, but a full pipe would stop the simulator.
-        self._spawn(_drain(process.stdout))
-        self._spawn(_drain(process.stderr))
+        self._drains = [asyncio.create_task(_drain(stream)) for stream in (process.stdout, process.stderr)]
 
     async def _stop_process(self) -> None:
         """End the process, if it hasn't ended yet, and remove its link."""

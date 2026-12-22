@@ -1800,6 +1800,7 @@ async def test_lit_with_an_impossible_time_lights_nothing(session):
     assert session.lit_spans(lit(0, step), [b])
     for bad in ("²", "9" * 5000, 2**32):
         assert session.lit_spans(lit(bad, step), [b]) == []
+    assert session.lit_spans(Message("event", None, "lit", {"steps": "x"}, (step,)), [b]) == []
 
 
 # ---- a Tracker+ ------------------------------------------------------------------------------------

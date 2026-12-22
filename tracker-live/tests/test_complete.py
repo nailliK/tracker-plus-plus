@@ -233,3 +233,4 @@ def test_limit():
     lib = Library(instruments=[{"name": f"s{i}"} for i in range(100)])
     assert len(candidates(Context("sound", "s", 0), lib)) == 50
     assert len(candidates(Context("sound", "s", 0), lib, limit=3)) == 3
+    assert len(candidates(Context("sound", "s", 0), lib, limit=None)) == 100

@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Split a document into the blocks the player evaluates.
 
-Mirrors the engine's parseFile (tidal/core/parse.cpp), plus `synth` as a statement.
+Mirrors the engine's parseFile (engine/core/parse.cpp), plus `synth` as a statement.
 Offsets are character offsets; the wire format uses UTF-8 bytes.
 """
 
 import re
 from dataclasses import dataclass
-from functools import lru_cache
 from typing import Literal
 
 from tracker_live.protocol import number
@@ -53,11 +52,6 @@ def starts_statement(line: str) -> bool:
 
 
 def _classify(body: str) -> tuple[str, int | None]:
-    # After a key press all blocks but one are the same. Every version of a long one would fill the memory.
-    return _classify_short(body) if len(body) <= 200 else _classify_any(body)
-
-
-def _classify_any(body: str) -> tuple[str, int | None]:
     m = _WORD.match(body.lstrip(_SPACE))
     word = m.group() if m else ""
     rest = body.lstrip(_SPACE)[len(word):]
@@ -73,9 +67,6 @@ def _classify_any(body: str) -> tuple[str, int | None]:
     if re.fullmatch(r"d[0-9]+", word):
         return "pattern", number(word[1:])
     return "other", None
-
-
-_classify_short = lru_cache(maxsize=4096)(_classify_any)
 
 
 def split_blocks(text: str) -> list[Block]:

@@ -212,9 +212,7 @@ def _parse(line: bytes) -> Message | None:
         name = etype.decode("ascii")
         lit: tuple[LitStep, ...] = ()
         if name == "lit":
-            if "steps" not in fields or "now" not in fields:
-                return None
-            parsed = _parse_steps(fields["steps"])
+            parsed = _parse_steps(fields.get("steps", ""))
             if parsed is None:
                 return None
             lit = parsed

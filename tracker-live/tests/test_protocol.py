@@ -44,7 +44,7 @@ def test_parse_simple_replies():
     m = parse_line(b"@17 ok slot=4 hash=9c1f02aa\r\n")
     assert m == Message("ok", 17, "", {"slot": "4", "hash": "9c1f02aa"})
     assert parse_line(b"@3 ok").fields == {}
-    assert parse_line(b"@3 item i=0 kind=oneshot name=\"bd_01\"\n").kind == "item"
+    assert parse_line(b"@3 item name=\"bd_01\"\n").kind == "item"
 
 
 def test_parse_quoted_fields():
@@ -97,6 +97,7 @@ def test_parse_lit():
     assert m.lit[1] == LitStep(1, 1, 0, 3, 995, 60)
     assert m.fields["now"] == "1000"
     assert parse_line(b"@! lit now=1 steps=").lit == ()
+    assert parse_line(b"@! lit now=1").lit == ()  # whoever uses it sees what is missing
 
 
 @pytest.mark.parametrize("junk", [b"", b"boot ok", b"@", b"@x ok", b"@5", b'@5 ok a="unterminated',
@@ -107,7 +108,7 @@ def test_junk_is_ignored(junk): assert parse_line(junk) is None
 @pytest.mark.parametrize("junk", [
     b"@0 ok", b"@2147483648 ok", b"@-1 ok", b"@5 maybe", b"@5 ok novalue", b"@5 ok =x",
     b'@5 ok a="x"y', b'@5 ok a="\\q"', b'@5 ok a="\\x4"', b'@5 ok a="\\xzz"', b'@5 ok a="x\\',
-    b"@! ", b"@! 9x", b"@! lit now=1", b"@! lit steps=1:2:3-4:5", b"@!lit", b"@5ok",
+    b"@! ", b"@! 9x", b"@! lit steps=1:2:3-4:5", b"@!lit", b"@5ok",
     b"@! lit steps=4:9c1f02aa:10-12:990:125,", b"@! lit steps=4:zz:10-12:990:125",
     b"@! lit steps=-4:9c1f02aa:10-12:990:125",
 ])
