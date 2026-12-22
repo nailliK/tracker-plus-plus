@@ -297,7 +297,7 @@ constexpr std::array<ModDescriptor, kBuiltModCount> kMods{ {
     .init = live::init, // forgets its objects (DTCM); sets up the port's state (SDRAM)
     .load = nullptr,
     .apply = nullptr,
-    .reset = live::reset, // Live is off after every project load
+    .reset = nullptr,
     .storeIfEdited = nullptr,
     .stored = nullptr,
   },

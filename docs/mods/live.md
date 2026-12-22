@@ -108,10 +108,3 @@ If Live can't be turned on, a message says so:
   go and connects again by itself afterwards.
 - **With an external MIDI clock** (Config → MIDI → Clock in), the tempo is the clock's: `setcps` is refused with
   "the tempo comes from an external clock", and the project's tempo stays as it was.
-
-## If the Tracker freezes at start
-
-With Live mode switched on, the Tracker checks Live mode once in its first moments after it starts. If it ever
-freezes there, switch it off, take the card out and put it in a computer. Delete the file `mods.cfg` in the card's
-`Mods` folder. Put the card back and switch the Tracker on: every mod starts Off. Turn the mods you use back on in
-**Config → Mods**, all but Live mode, and tell us what happened.

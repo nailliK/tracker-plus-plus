@@ -27,7 +27,7 @@ enum class State : uint8_t
 {
     off,
     on,
-    failed, // until the next power-on: its stack overflowed, or the start-up check failed
+    failed, // until the next power-on: its stack overflowed
 };
 
 // The longest a main-loop pass may start new engine work for (tl::Runtime::update's budget).
@@ -37,7 +37,6 @@ constexpr uint32_t kUpdateBudgetUs = 2000;
 inline void init() {} // the host tests have no engine
 inline void update() {}
 inline bool wantsUpdate() { return false; }
-inline void reset() {}
 inline bool setLive(bool) { return false; }
 #else
 // Boot, before mods.cfg is read (mods::init, from TrackerImpl::init, after main's SEMC_Init): zeroes the mod's DTCM
@@ -46,14 +45,11 @@ inline bool setLive(bool) { return false; }
 void init();
 
 // Main loop, every pass, from mods::update() while wantsUpdate(): the switch is On (Live on or off: the editor is
-// answered either way), or has just gone Off and the editor hasn't been told yet (livePort.h). The first pass with the switch On runs the engine's start-up check (liveStack.h's selfTest),
-// once per boot. The engine's work runs on Live mode's own stack; an overflow there stops Live mode.
+// answered either way), or has just gone Off and the editor hasn't been told yet (livePort.h). The first pass with
+// the switch On makes the engine, once per boot. The engine's work runs on Live mode's own stack; an overflow there
+// stops Live mode.
 void update();
 bool wantsUpdate();
-
-// The registry's reset, when a Workspace has loaded: Live is off after every power-on and project load.
-// (mods::onProjectLeaving turns it off before the old project's data goes.)
-void reset();
 
 // Main loop. On: the song's notes stop and its steps stay silent until Live is off again; the engine starts
 // empty. Off: every live note stops, and the song plays again. The transport and the project aren't touched.
@@ -62,9 +58,6 @@ void reset();
 bool setLive(bool on);
 
 State state();
-
-// The longest update() of the last second or so, in microseconds.
-uint32_t lastUpdateUs();
 
 // Read by the song's steps in the audio interrupt (mtSequencer.cpp), set by setLive() only. DTCM.
 extern volatile bool gSilenceSong;

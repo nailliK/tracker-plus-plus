@@ -1,9 +1,8 @@
 // Modular-Trackular mods. SPDX-License-Identifier: GPL-3.0-or-later WITH additional permissions
 // (see core/mods/live/engine/ADDITIONAL-PERMISSION)
 //
-// A screen of its own (a CE module) and not a page over the Pattern screen, as Arp Fill is: nothing of the pattern
-// shows here, CE's own code then gives every other screen button its usual work, and the Pattern screen's popups,
-// pads and edit keys can't get at it. CE deletes a screen's controls when it is left: they are made on each entry.
+// A screen of its own (a CE module): nothing of the pattern shows here, CE's own code gives every other screen
+// button its usual work, and the Pattern screen's popups, pads and edit keys can't get at it. CE deletes a screen's controls when it is left: they are made on each entry.
 //
 // Main loop only. The rows are read into Shown ten times a second and drawn again only when something in it changed.
 
@@ -15,8 +14,6 @@
 #include <cstring>
 
 #include "FT812.h"
-#include "Platform.h"
-#include "Tracker.h"
 #include "core/interface.h"
 #include "core/interfaceDefs.h"
 #include "core/interfacePopups.h"
@@ -29,6 +26,7 @@
 #include "liveMemory.h"
 #include "livePort.h"
 #include "modsSdram.h"
+#include "modsTime.h"
 #include "mtPadsBacklight.h"
 #include "mtSequencer.h"
 #include "mtStructs.h"
@@ -98,14 +96,11 @@ struct ScreenState // set in initDisplayControls() and start()
     Shown next;
     uint32_t readMs;
     hControl view, bottom, label[8];
-    alignas(strLabelData) uint8_t line[sizeof(strLabelData)]; // it has default values: not for SDRAM as it is
+    // a strLabelData has default member values, which MT_SDRAM refuses (a static constructor): its bytes, built on
+    // the stack in initDisplayControls() and copied here
+    alignas(strLabelData) uint8_t line[sizeof(strLabelData)];
 };
 MT_SDRAM(ScreenState) st;
-
-uint32_t nowMs()
-{
-    return Tracker::getInstance()->getPlatform()->getTimer()->millis();
-}
 
 // -- what to show --
 
@@ -213,9 +208,9 @@ class cLiveView : public cDisplayControl
         style = properties->style;
     }
     void setStyle(uint32_t s) override { style = s; }
-    void setText(const char* t) override { text = t; }
-    void setValue(int v) override { value = v; }
-    void setColors(const uint32_t* c) override { colors = c; }
+    void setText(const char*) override {}
+    void setValue(int) override {}
+    void setColors(const uint32_t*) override {}
     void setData(void*) override {}
 
     void update() override

@@ -34,23 +34,17 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
   lit steps on ARM. It makes each arena event 8 B larger (tracker-live `firmware-notes.md`): `sizeof(Runtime)` is
   1,004,424 B with it and 1,001,352 B without, so it costs 3,072 B of the block.
 * Stack: the engine runs on its own 32 KB (liveStack.h), so the main stack is not deeper with Live
-  mode On: 8,124 B in the boot rig with the start-up check run, as with it Off (ceiling 12,288 B).
-  The start-up check's figures on ARM (boot rig, tools/emu/test_live.py):
+  mode On: 8,124 B in the boot rig with both patterns below run, as with it Off (ceiling 12,288 B).
+  Two patterns' figures on ARM (boot rig, tools/emu/test_live.py):
   * pattern 0 (`d1 $ every 2 (fast 2) $ s "bd*2 [sn bd] sn"`): deepest 9,472 B of the 32 KB;
     `Runtime::eval` 1,203,289 instructions.
   * pattern 1 (the deep chord inside `arp`): deepest 21,864 B; `Runtime::eval` 14,353,761
     instructions; `Runtime::update()` at most 270,232 instructions a call (16 blocks a call).
-  * Both evaluate and play (report `ok` 1, 77 notes queued). The engine before tracker-live 4f83c25
-    printed numbers with `%lld`, which newlib-nano prints as `ld`; the start-up check found it.
+  * Both evaluate and play (77 notes queued). The engine before tracker-live 4f83c25
+    printed numbers with `%lld`, which newlib-nano prints as `ld`.
   * `Runtime::tick()` at most 1,003 instructions a block (417 typical) for these patterns.
   * Instructions, not time: the rig has no clock. At 528 MHz and about one instruction a cycle
-    pattern 1's eval would be about 27 ms; the report's `evalUs` and `updateUs` are the device's
-    reading (0 in the rig).
-  * A one-time stall: the check runs in the first `live::update()` after boot with the switch On, or
-    when the switch is turned On. Pattern 1's `Runtime::eval` alone is about 14.35M instructions
-    (about 27 ms or more at 528 MHz), and the 4 cycles of both patterns add `update()` and `tick()` work
-    on top. The main loop stalls that once: audio (the interrupt) is unaffected, SD streaming may be
-    delayed that once. Not repeated until the next power-on (switching Off and On again doesn't run it again).
+    pattern 1's eval would be about 27 ms, in the main loop: audio (the interrupt) is unaffected.
 * Live on and off (Task 16, `live.cpp`, `liveHost.*`), against the build before it: DTCM and ITCM free unchanged
   (4,224 B and about 31.5 KB: its three bytes, `gSilenceSong`, `gState` and `checked`, fit in padding); flash
   4,136 B; `sizeof(Parts)` 1,020,640 B to 1,024,280 B (the host's copy of the project's names, 3.6 KB), in the
@@ -103,10 +97,7 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
   virtual_com.c) keeps it from `--gc-sections` now that `DevConsole_TxRead` is linked.
   The lockup recorder build (`MT_LOCKUP_RECORDER`) leaves the console out (makefiles): its own fault handlers
   (BusFault and the others) would be replaced by the console's, and test_lockup_recorder failed that way; with
-  the console in it had 4,072 B of DTCM free, under the floor. live.cpp has a weak do-nothing `DevConsole_Printf` for it.
-  Start-up line: `live: selftest ok parts=1020520 stack=21864 events=77 sdram=1280K`, or
-  `live: selftest FAILED <reason>`: `stack overflow`, `pattern N: <the engine's text>` (cut to 56 B) or
-  `no notes queued`. The check's fake clock plays at most 4,096 blocks (0 for a cps not above 0).
+  the console in it had 4,072 B of DTCM free, under the floor. live.cpp calls `DevConsole_Printf` only where `ENABLE_DEV_CONSOLE` is defined (devconsole.mk).
 * With 16 patterns playing (Task 21, `cost16` and `downbeat` in test_live.py; `cost16` on the images the release tier ran,
   `downbeat` on the final ones): the project `LV2 sixteen patterns` (make_live_test_projects.py; synths 1 to 4 at 8
   voices) and its `LV2.tidal`, 8 sample patterns and 8 synth patterns, chords among them, 19 notes starting together on
@@ -121,10 +112,9 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
     longest 17,047 = 4.5 % (the gate is 5 %), average 0.82 %. Task 17's 11.4 % was 16 single notes; 19 notes with
     chords on synths cost more than the song's own 16 notes at once (15.6 %). The device's Profiler decides
     (DEVICE_TEST_LADDER.md, the Live mode set, step 8).
-  * `eval` of the start-up check's patterns as `d16`, while the 16 play: pattern 0 `Runtime::eval` 407,309,
+  * `eval` of those two patterns as `d16`, while the 16 play: pattern 0 `Runtime::eval` 407,309,
     `Scheduler::trial` 355,378; pattern 1 (the deepest) `Runtime::eval` 7,655,999 (about 14.5 ms, in the main loop),
-    `Scheduler::trial` 7,430,126 of it. (The start-up check's 14.35M is the same pattern with its first cycles queued
-    on the check's fake clock.)
+    `Scheduler::trial` 7,430,126 of it. (The 14.35M above is the same pattern with its first cycles queued.)
   * The queue that `eval()` and `silence()` run with no time limit (the review's deferred minor (9)): `Runtime::queue`
     inside `eval` 10,016 instructions, `Runtime::silence` whole 10,588; right after a Stop and Play, when every ring
     is empty, 10,030 and 10,796. So it stays near 10,000 instructions (19 us): the rings hold a short window, and the
@@ -139,7 +129,7 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
     allows, so never queued). So Task 11's ruling holds: one main-loop pass of silence, and past 20 ms the first beat
     is gone. A pass that long comes with an `eval` of a deep pattern (14.5 ms above, 28 ms at start-up) or a card load.
     Not changed here; the ladder's step 8 presses Stop and Play quickly on the unit.
-  * Live's stack (PSP) high-water: 21,928 B of 32,768 (the start-up check at power-on included); the main stack
+  * Live's stack (PSP) high-water: 21,928 B of 32,768; the main stack
     8,124 B (ceiling 12,288 B), as without Live.
   * The playing of LV2 for 20 cycles at 480 BPM (`projects`): 1,577 notes, none dropped, no load warning.
 * Live mode Off, in the song's sequencer (the release tier's `cost`, test_bundle_cost.py, the worst-case project):
@@ -183,7 +173,7 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
   block at 0x83e35c40; its copy of a pattern while a paste waits), then Copy Pattern's `job`, Acid
   Fill's `settingsBytes` and `mtFxItems`: a pending paste would be corrupted first. The linker picks
   the order, so another build can put something else there. The deepest engine stack measured is
-  21,864 B of the 32 KB (start-up pattern 1, its interrupts' 104-byte frames included), 11 KB short
+  21,864 B of the 32 KB (pattern 1 above, its interrupts' 104-byte frames included), 11 KB short
   of the guard, so an overflow needs a pattern far deeper than the deepest known one, plus 4 KB.
   An MPU region on the guard would catch it at the first write; not done.
 

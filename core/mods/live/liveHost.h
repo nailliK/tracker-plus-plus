@@ -72,11 +72,6 @@ class Host final : public tl::LiveHost, public tl::VoiceSink
     uint8_t lastSource(int slot) const { return sources[slot]; }
     void forgetSources(); // main loop, while no note can start
 
-    struct Counts
-    {
-        uint32_t starts, stops, drops, allOffs;
-    };
-    Counts counts; // since init()
 
   private:
     struct Instrument

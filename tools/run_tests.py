@@ -35,7 +35,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EMU = ROOT / "tools" / "emu"
-LIVETEST = ROOT / "build" / "emu" / "TrackerPlus_MT_livetest.axf"   # MT_LIVE_TEST_HOOKS: test_live.py's stack section
+LIVETEST = ROOT / "build" / "emu" / "TrackerPlus_MT_livetest.axf"   # MT_LIVE_TEST_HOOKS (make livetest): test_live.py
 sys.path.insert(0, str(EMU))
 import cpu_limit  # noqa: E402
 CACHE = ROOT / "build" / "test_cache.json"
@@ -121,24 +121,23 @@ def jobs_for(args, projects):
     mods, ref = args.mods, args.reference
     both = (mods, ref)
     e = EMU
-    livetest = [LIVETEST] if LIVETEST.exists() else []
+    # test_live.py's sections, with what each needs: the release image, the test image, or a project too
+    listed = subprocess.run([sys.executable, str(e / "test_live.py"), "--list"], capture_output=True, text=True,
+                            check=True).stdout.split("\n")
+    live_sections = [ln.split() for ln in listed if ln]
 
-    def live_job(name, *sections, project=None):
-        return Job(name, e / "test_live.py", mods, *livetest, "--ref", ref, "--only", ",".join(sections),
-                   *(["--project", project] if project else []),
-                   inputs=[mods, ref, *livetest, *([project] if project else [])])
+    def live_job(section, project=None):
+        return Job(f"live {section.replace('_', ' ')}", e / "test_live.py", mods, LIVETEST, "--ref", ref,
+                   "--only", section, *(["--project", project] if project else []),
+                   inputs=[mods, ref, LIVETEST, *([project] if project else [])])
 
     jobs = [
         Job("step0", e / "test_step0.py", mods, inputs=[mods]),
         # no static constructor may touch SDRAM, and no data or bss section may be in it
         Job("static init", e / "test_static_init.py", mods, inputs=[mods]),
-        # Live mode: its memory block in SDRAM (placement new, taken from sample memory), the switch Off leaves it
-        # alone; its own stack on the PSP (with the MT_LIVE_TEST_HOOKS image, when built) and the start-up check
-        # (test_live.py's sections as jobs of their own, in parallel; the rest of them play the project, below)
-        live_job("live memory", "memory", "stack"),
-        live_job("live selftest", "selftest"),
-        live_job("live console", "console"),
-        live_job("live fault", "fault"),
+        # Live mode's sections that need no project, each a job of its own: its memory, its stack, the console
+        # and a fault (the rest play the project, below)
+        *[live_job(section) for section, needs in live_sections if needs != "project"],
         # the unit's own start up to SDRAM's set-up, with all RAM junk: nothing may touch SDRAM before it
         # (the boot, play and simulator rigs all start this way too: machine.py's power-on mode)
         Job("power on", e / "test_power_on.py", mods, inputs=[mods]),
@@ -220,22 +219,8 @@ def jobs_for(args, projects):
                 jobs.append(Job(f"boot {label} {firmware}", boot, axf, folder, "--blocks", 300, inputs=[axf, folder]))
                 jobs.append(Job(f"preempt {label} {firmware}", boot, axf, folder, "--blocks", worst_loops[label],
                                 "--preempt", "3000,120000", "--preempt-play", play_gaps, inputs=[axf, folder]))
-        # Live mode on and off: the switch, the song's silence, a project opened while it is on, the main-loop
-        # work's length, an overflow of its stack, its clock and its share of the audio interrupt (needs LIVETEST)
-        for section in ("switch", "silence", "open_while_on", "new_while_on", "update_budget", "overflow",
-                        "clock", "clock_play", "midi_start",
-                        # an external clock: steady and from Start, tempo jumps and a ramp, a pause without Stop
-                        "ext_clock", "ext_slower", "ext_faster", "ext_ramp", "ext_stall", "overload", "interrupt_cost", "preempt", "export",
-                        # an export after a Stop; a pad or a MIDI note held on Live's track
-                        "export_stopped", "pads", "pads_midi",
-                        # the host's notes, on LV1 (make_live_test_projects.py)
-                        "notes", "fine_tune", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
-                        "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
-                        "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_reset", "port_failed",
-                        "screen", "screen_states", "screen_leave", "screen_failed", "screen_full",
-                        # the device ladder's projects (Task 21) and the figures with 16 patterns
-                        "projects", "cost16", "downbeat"):
-            jobs.append(live_job(f"live {section.replace('_', ' ')}", section, project=Path(args.project)))
+        # Live mode's sections that play the project (test_live.py's top says what each checks)
+        jobs += [live_job(section, Path(args.project)) for section, needs in live_sections if needs == "project"]
         # page 4 of the Pattern screen's buttons: the mods' sixth button, and Live's own place
         for name, part in (("pattern page 4", "mods"), ("live pattern page 4", "live")):
             jobs.append(Job(name, e / "test_patternpage4.py", mods, args.project, part,
@@ -390,6 +375,8 @@ def main():
 
     missing = [f"{p.relative_to(ROOT)}: build it (see SYNTHFX_RIG in tools/run_tests.py)"
                for p in (SYNTHFX_RIG, SYNTHFX_PACK, LEVEL_A) if not p.exists()]
+    if not LIVETEST.exists():
+        missing.append(f"{LIVETEST.relative_to(ROOT)}: build it with make livetest")
     if args.tier != "quick":
         if not args.diag:
             missing.append("--diag: the lockup recorder wouldn't be tested")

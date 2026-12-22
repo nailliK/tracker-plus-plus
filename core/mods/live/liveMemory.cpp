@@ -29,13 +29,6 @@ static_assert((kGuardBytes + kStackBytes) % 32 == 0, "Parts must start 32-byte a
 // start either: construct() makes everything it uses.
 MT_SDRAM_ALIGNED(32, uint8_t) block[MT_LIVE_BLOCK_KIB * 1024];
 
-// Parts has no virtual base, so offsetof is exact for it; GCC only warns that the type isn't standard-layout.
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Winvalid-offsetof"
-const Sizes kSizes = {sizeof(Parts), sizeof(block), SAMPLE_MEMORY_SIZE, offsetof(Parts, report),
-                      offsetof(Parts, server), offsetof(Parts, host), offsetof(Parts, host.counts)};
-#pragma GCC diagnostic pop
-
 namespace
 {
 Parts* made; // DTCM (zero-initialised .bss); set by construct() only
@@ -46,8 +39,6 @@ Parts* construct()
     if (made == nullptr)
     {
         made = new (block + kGuardBytes + kStackBytes) Parts;
-        memset(&made->report, 0, sizeof(made->report));
-        memset(&made->times, 0, sizeof(made->times));
         memset(&made->usage, 0, sizeof(made->usage));
         made->exportStopped = false;
     }
@@ -62,9 +53,6 @@ Parts* parts()
 void reset()
 {
     made = nullptr;
-    // Takes kSizes' address and writes nothing, so the linker keeps it for the rig (--gc-sections drops
-    // what nothing refers to). The block itself is kept by construct() and the stack's functions.
-    asm volatile("" : : "r"(&kSizes));
 }
 
 uint8_t* stackBase()

@@ -271,7 +271,7 @@ void cPatternEditor::update()
             break;
         }
 #endif
-#if MT_HAS_ACIDFILL // MT: Acid Fill: the same
+#if MT_HAS_ACIDFILL // MT: a key held since before Acid Fill opened shows no popup over it
         if (fillState == 3)
         {
             break;
@@ -375,7 +375,7 @@ void cPatternEditor::start(uint32_t options)
 #if MT_HAS_ARPFILL // MT: CE restarts the screen after some of its file jobs and on their errors: as Cancel
     mods::arpfill::close();
 #endif
-#if MT_HAS_ACIDFILL // MT: Acid Fill: the same
+#if MT_HAS_ACIDFILL // MT: CE restarts the screen after some of its file jobs and on their errors: as Cancel
     mods::acidfill::close();
 #endif
     if (fillState)
@@ -446,7 +446,7 @@ void cPatternEditor::stop()
 #if MT_HAS_ARPFILL // MT: leaving the screen with Arp Fill open is Cancel
     mods::arpfill::close();
 #endif
-#if MT_HAS_ACIDFILL // MT: Acid Fill: the same
+#if MT_HAS_ACIDFILL // MT: leaving the screen with Acid Fill open is Cancel
     mods::acidfill::close();
 #endif
     if (fillState)
@@ -831,7 +831,7 @@ void cPatternEditor::refreshPattern()
                 if (seqStep.instrument >= SYNTH_INSTRUMENTS_START_IDX)
                 {
                     row.instr[0] = 'S';
-#if MT_HAS_MORESYNTHS // MT: S1 to S6, and S7 to S12 from old projects
+#if MT_SYNTH_PARTS > 9 // MT: S10 on take two digits
                     const int mtSynth = seqStep.instrument - SYNTH_INSTRUMENTS_START_IDX + 1;
                     row.instr[1] = mtSynth < 10 ? '0' + mtSynth : '0' + mtSynth / 10;
                     row.instr[2] = mtSynth < 10 ? 0 : '0' + mtSynth % 10;
@@ -1147,7 +1147,7 @@ void cPatternEditor::moveCursorByStepParallel()
         return;
     }
 #endif
-#if MT_HAS_ACIDFILL // MT: Acid Fill: the same
+#if MT_HAS_ACIDFILL // MT: a MIDI note isn't written under Acid Fill (Sequencer::handleNoteOn), so no step on
     if (fillState == 3)
     {
         return;
@@ -1382,7 +1382,7 @@ void cPatternEditor::changeActualPattern(int16_t value)
 #if MT_HAS_ARPFILL // MT: another pattern comes: Arp Fill closes as Cancel first
     mods::arpfill::beforePatternLoad();
 #endif
-#if MT_HAS_ACIDFILL // MT: Acid Fill: the same
+#if MT_HAS_ACIDFILL // MT: another pattern comes: Acid Fill closes as Cancel first
     mods::acidfill::beforePatternLoad();
 #endif
     sequencer.sequencialSwitch_Reset();
@@ -1418,7 +1418,7 @@ void cPatternEditor::setActualPattern(int16_t value)
 #if MT_HAS_ARPFILL // MT: the same, a MIDI Program Change among others (processPendingMidiProgramChange)
     mods::arpfill::beforePatternLoad();
 #endif
-#if MT_HAS_ACIDFILL // MT: Acid Fill: the same
+#if MT_HAS_ACIDFILL // MT: another pattern comes, a MIDI Program Change among others: Acid Fill closes as Cancel first
     mods::acidfill::beforePatternLoad();
 #endif
     if (sequencer.getSeqState() != sequencer.SEQ_STATE_PLAY_PERFORMANCE)
@@ -5869,6 +5869,39 @@ const mods::PatternButton* mods::patternEditorButton(size_t n)
                             sizeof(modPatternButtons) / sizeof(modPatternButtons[0]),
                             n);
 }
+
+#if MT_HAS_LIVE // MT: Live mode's screen
+static void functLive(uint8_t state)
+{
+    if (state == buttonPress)
+    {
+        mods::live::screen::open();
+    }
+}
+static const mods::PatternButton liveButton = { mods::Mod::live, "Live", nullptr, functLive };
+#endif
+
+const mods::PatternButton* mods::patternEditorLiveButton()
+{
+#if MT_HAS_LIVE
+    return liveOn() ? &liveButton : nullptr;
+#else
+    return nullptr;
+#endif
+}
+
+// A mod's button on interfaceButton0 + index: a hold button in every mode, a press button in edit mode
+void cPatternEditor::bindModButton(uint8_t index, const mods::PatternButton* button)
+{
+    if (button->hold != nullptr)
+    {
+        ip->setButtonObj(interfaceButton0 + index, button->hold);
+    }
+    else if (editMode)
+    {
+        ip->setButtonObj(interfaceButton0 + index, buttonPress, button->press);
+    }
+}
 #endif
 
 // third buttons page
@@ -5887,55 +5920,25 @@ void cPatternEditor::setActionButtonPage3Funct()
         {
             break;
         }
-        if (button->hold != nullptr)
-        {
-            ip->setButtonObj(interfaceButton0 + mods::kPatternButtonFirst + i, button->hold);
-        }
-        else if (editMode)
-        {
-            ip->setButtonObj(interfaceButton0 + mods::kPatternButtonFirst + i, buttonPress, button->press);
-        }
+        bindModButton(mods::kPatternButtonFirst + i, button);
     }
 #endif
 
     ip->setButtonObj(interfaceButton7, buttonPress, functNextActionButtonPage);
 }
 
-#if MT_HAS_LIVE // MT: Live mode's screen
-static void functLive()
-{
-    mods::live::screen::open();
-}
-#endif
-
 #if MT_MODS // MT: page 4, the mods' buttons past page 3's five, and Live; it exists only when there is one of them
 void cPatternEditor::setActionButtonPage4Funct()
 {
     ip->clearButtonsRange(interfaceButton0, interfaceButton6);
 
-    for (uint8_t i = 0; i < mods::kPatternOverflowSlots; i++)
+    for (uint8_t i = 0; i < mods::kPatternPage4Slots; i++)
     {
-        const mods::PatternButton* button = mods::patternEditorOverflowButton(i);
-        if (button == nullptr)
+        if (const mods::PatternButton* button = mods::patternEditorPage4Button(i))
         {
-            break;
-        }
-        if (button->hold != nullptr)
-        {
-            ip->setButtonObj(interfaceButton0 + i, button->hold);
-        }
-        else if (editMode)
-        {
-            ip->setButtonObj(interfaceButton0 + i, buttonPress, button->press);
+            bindModButton(i, button);
         }
     }
-
-#if MT_HAS_LIVE // MT: in edit mode or not
-    if (mods::liveOn())
-    {
-        ip->setButtonObj(interfaceButton0 + mods::kPatternLiveSlot, buttonPress, functLive);
-    }
-#endif
 
     ip->setButtonObj(interfaceButton7, buttonPress, functNextActionButtonPage);
 }
@@ -5943,10 +5946,13 @@ void cPatternEditor::setActionButtonPage4Funct()
 
 uint8_t cPatternEditor::actionButtonsPagesCount() const
 {
-#if MT_MODS // MT: a fourth page when a mod's button doesn't fit page 3, and for Live
-    if (mods::patternEditorOverflowButton(0) != nullptr || mods::liveOn())
+#if MT_MODS // MT: a fourth page when it has a button: a mod's that doesn't fit page 3, or Live's
+    for (uint8_t i = 0; i < mods::kPatternPage4Slots; i++)
     {
-        return 4;
+        if (mods::patternEditorPage4Button(i) != nullptr)
+        {
+            return 4;
+        }
     }
 #endif
     return 3;

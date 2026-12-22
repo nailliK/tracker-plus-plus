@@ -464,16 +464,11 @@ void Port::serverFailed(bool wasOn)
 #if !defined(MT_HOST_TEST)
 
 #include "DevConsoleLivePort.h"
-#include "Tracker.h"
 #include "live.h"
 #include "liveMemory.h"
 #include "liveStack.h"
 #include "modsSdram.h"
-
-// The lockup recorder's build has no console (live.cpp): these keep it linking, and DevConsole.cpp's take their
-// place where it is built.
-extern "C" __attribute__((weak)) void DevConsole_SetLivePort(const struct DevConsoleLivePort*) {}
-extern "C" __attribute__((weak)) void DevConsole_ConsoleRx(const uint8_t*, size_t) {}
+#include "modsTime.h"
 
 namespace mods
 {
@@ -486,12 +481,6 @@ namespace
 {
 
 MT_SDRAM(Port) thePort; // set up by init(), before the console knows it
-
-// Milliseconds that run also while Live is off, when tl::Runtime::nowMs() stands still.
-uint32_t nowMs()
-{
-    return Tracker::getInstance()->getPlatform()->getTimer()->millis();
-}
 
 // What the port says when it answers by itself, nullptr while the server has the port.
 const char* alone()
@@ -546,15 +535,19 @@ uint32_t passStartedUs; // DTCM, 4 bytes
 
 void init()
 {
+#if defined(ENABLE_DEV_CONSOLE)
     thePort.init(DevConsole_ConsoleRx);
     DevConsole_SetLivePort(&kHooks);
+#else
+    thePort.init([](const uint8_t*, size_t) {}); // no serial port: nothing comes in
+#endif
 }
 
 void receive()
 {
     tl::Server& server = memory::parts()->server;
-    passStartedUs = microsNow();
-    thePort.receive(server, nowMs(), [] { return microsNow() - passStartedUs >= kUpdateBudgetUs; });
+    passStartedUs = nowUs();
+    thePort.receive(server, nowMs(), [] { return nowUs() - passStartedUs >= kUpdateBudgetUs; });
     server.poll(nowMs());
 }
 

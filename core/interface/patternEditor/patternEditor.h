@@ -373,6 +373,7 @@ class cPatternEditor : public ModuleBase
     void showActionButtonPage4Labels(); // MT
 #if MT_MODS
     void showModButton(uint8_t index, const mods::PatternButton* button); // MT
+    void bindModButton(uint8_t index, const mods::PatternButton* button); // MT
 #endif
 
     //--------------------------------------------------------

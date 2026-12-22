@@ -585,7 +585,7 @@ void cPatternEditor::showFillPopup()
         return;
     }
 #endif
-#if MT_HAS_ACIDFILL // MT: Acid Fill: the same
+#if MT_HAS_ACIDFILL // MT: a view change with Acid Fill open draws its page, not Fill's
     if (fillState == 3)
     {
         mods::acidfill::redraw();
@@ -1746,30 +1746,13 @@ void cPatternEditor::showActionButtonPage4Labels()
         display.refreshControl(label[i]);
     }
 
-    for (uint8_t i = 0; i < mods::kPatternOverflowSlots; i++)
+    for (uint8_t i = 0; i < mods::kPatternPage4Slots; i++)
     {
-        const mods::PatternButton* button = mods::patternEditorOverflowButton(i);
-        if (button == nullptr)
+        if (const mods::PatternButton* button = mods::patternEditorPage4Button(i))
         {
-            break;
+            showModButton(i, button);
         }
-        showModButton(i, button);
     }
-
-#if MT_HAS_LIVE // MT: in edit mode or not
-    if (mods::liveOn())
-    {
-        const uint8_t i = mods::kPatternLiveSlot;
-        display.setControlText(label[i], "Live");
-        display.setControlColors(label[i], display.getTheme().activeButtonLabelsColors);
-        display.setControlData(label[i], &labelDataGreen);
-        display.setControlValue(label[i], 0);
-        display.setControlStyle(label[i],
-                                controlStyleCenterX | controlStyleCenterY | controlStyleFont3 | controlStyleShow |
-                                  (display.getTheme().patternEditorBottomButtonsLines ? controlStyleSpecialFx : 0));
-        display.refreshControl(label[i]);
-    }
-#endif
 
     labelDataMore.dotIndicator.current = 3;
 

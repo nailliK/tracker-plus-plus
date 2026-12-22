@@ -23,7 +23,7 @@ MINI_POSTFIX     ?= $(EDITION_NAME)_$(MINI_VER_MAJOR).$(MINI_VER_MINOR).$(MINI_V
 
 .DEFAULT_GOAL := all
 
-.PHONY: all original plus mini mini-usb-debug plus-usb-debug ptfx psyn clean version bump-patch bump-minor
+.PHONY: all original plus mini mini-usb-debug plus-usb-debug ptfx psyn clean version bump-patch bump-minor livetest
 
 all: original plus mini psyn
 
@@ -173,6 +173,19 @@ ptfx:
 		base=$$(basename "$$src" .c); \
 		python3 "$(ROOT_DIR)/editor-fx-sdk/ptfx_builder.py" "$$src" -o "$(ROOT_DIR)/editor-fx-sdk/build/System/Effects/$$base.ptfx" --toolchain "$(TOOLCHAIN)"; \
 	done
+
+# MT: the emulator's Live mode test image (MT_LIVE_TEST_HOOKS) for tools/run_tests.py, in build/emu. Make doesn't
+# track -D flags, so it builds the Tracker+ from clean and cleans again after, so that the next `make plus` isn't
+# built with the hooks. Only the three Tracker+ folders are cleaned, never build/. Its .ptf is named _livetest: not
+# for a unit.
+TRACKER_PLUS_CLEAN = $(MAKE) -C "$(SYNTH_DIR)" clean PLATFORM=IMX PRODUCT=TrackerPlus && \
+	$(MAKE) -C "$(CORE_DIR)" clean PLATFORM=IMX PRODUCT=PLUS && $(MAKE) -C "$(IMX_DIR)" clean PRODUCT=PLUS
+livetest:
+	$(TRACKER_PLUS_CLEAN)
+	$(MAKE) plus CUSTOM_DEFINES=-DMT_LIVE_TEST_HOOKS PLUS_POSTFIX=$(PLUS_POSTFIX)_livetest
+	@mkdir -p "$(OUT_DIR)/emu"
+	cp "$(IMX_DIR)/build-PLUS/TrackerPlus.axf" "$(OUT_DIR)/emu/TrackerPlus_MT_livetest.axf"
+	$(TRACKER_PLUS_CLEAN)
 
 clean:
 	$(MAKE) -C "$(SYNTH_DIR)" clean PLATFORM=IMX PRODUCT=TrackerPlus

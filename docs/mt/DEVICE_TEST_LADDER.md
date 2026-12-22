@@ -252,13 +252,12 @@ Before any other Live mode step on the unit, the gate firmware (`docs/mt/LIVE_PL
 one device test, with `/.develop` on the card and today's firmware beside it for going back:
 
 1. Flash it. It must boot to the Pattern screen, with the switch Off (Live mode is Off after every power-on).
-2. Config -> Mods -> Live mode: On, then power off and on. The start-up check runs once in the first main loop
-   (a stall of about 30 ms or more, once).
+2. Config -> Mods -> Live mode: On, then power off and on. It must boot to the Pattern screen again.
 3. With `/.develop`, Config shows free heap, max stack and audio CPU; with the USB cable in, the serial console
-   prints one `live: selftest ok ...` line (or `FAILED ...`) and answers `ping`.
+   answers `ping`.
 4. Open a project and play it for a minute with Live mode On, then Off. No crackle, no hang.
 
-A `FAILED` line, a hang or no boot: stop, and read the lockup record (`/mfx_log.txt`) only on the diagnostic build.
+A hang or no boot: stop, and read the lockup record (`/mfx_log.txt`) only on the diagnostic build.
 
 ## The Live mode set
 
@@ -302,12 +301,10 @@ saw and the figures, and send them.
    and `max`. Stop if: no boot, a hang, or the next start shows a lockup in `/mfx_log.txt`.
 1. **Start-up with 6 synths.** Flash `TrackerPlus_MT_live.ptf`. Config → Mods → Live mode stays On (the switch is
    kept on the card). Open `LV3 synth chords at the total`, so that it is the project the Tracker opens at start, and
-   switch off and on. At start Live mode checks itself once, with this project's 6 synths loaded; until now only the
-   emulator has run that. Look: it starts to the Pattern screen with LV3 open, and the editor connects (it shows
+   switch off and on. Look: it starts to the Pattern screen with LV3 open, and the editor connects (it shows
    the Tracker, with Live Off). Then read Config's free heap, max stack and audio CPU (`max` after Play in
-   Config, the song playing for 10 seconds): the first reading of them with Live mode in the firmware. Stop if: a
-   freeze at start (then `docs/mods/live.md`'s "If the Tracker freezes at start"), or the editor says Live mode
-   failed.
+   Config, the song playing for 10 seconds): the first reading of them with Live mode in the firmware. Stop if: it
+   doesn't start, or the editor says Live mode failed.
 2. **LV1, one pattern.** Open `LV1 one pattern`, press Play, open the Live screen (button page 4, `Live`) and turn Live
    On (Live itself is Off after every power-on and every project open). In the editor open `LV1.tidal`, put the
    cursor on `d1` and press `^E`. Listen: two sounds in turn, four notes a bar, in time with the Tracker. Look: Load

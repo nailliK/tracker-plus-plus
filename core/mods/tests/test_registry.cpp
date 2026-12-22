@@ -190,7 +190,7 @@ const std::vector<Expected> kExpected = {
     { Mod::wr2, wr2::kRecord, wr2::kRecordVersion, wr2::init, wr2::load, wr2::apply, nullptr, nullptr, nullptr },
 #endif
 #if MT_HAS_LIVE
-    { Mod::live, live::kRecord, live::kRecordVersion, live::init, nullptr, nullptr, live::reset, nullptr,
+    { Mod::live, live::kRecord, live::kRecordVersion, live::init, nullptr, nullptr, nullptr, nullptr,
       nullptr },
 #endif
 };

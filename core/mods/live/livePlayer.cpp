@@ -125,11 +125,7 @@ bool playerEngine::modsLiveNoteOn(uint8_t instrument, int8_t note, int8_t volume
     const strInstrument& own = mtProject.instrument[instrument];
     const uint16_t start = c.has(SampleControls::kBegin) ? c.value[SampleControls::kBegin] : own.startPoint;
     const uint16_t end = c.has(SampleControls::kEnd) ? c.value[SampleControls::kEnd] : own.endPoint;
-    const bool points = c.has(SampleControls::kBegin) || c.has(SampleControls::kEnd);
-    if (points && start >= end)
-    {
-        return false; // nothing of the sample is left
-    }
+    const bool points = c.has(SampleControls::kBegin) || c.has(SampleControls::kEnd); // CE's players skip Begin >= End
 
     int8_t fineTune = 0;
     if (c.has(SampleControls::kFineTune))

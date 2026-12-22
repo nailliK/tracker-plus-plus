@@ -14,18 +14,16 @@
 #include "liveMemory.h"
 #include "livePort.h"
 #include "liveStack.h"
+#include "modsTime.h"
 #include "mtSequencer.h"
 
 #if MT_HAS_LIVE && !defined(MT_HOST_TEST)
 
-#include <cstdio>
-
+#if defined(ENABLE_DEV_CONSOLE)
 // The dev console's log (platforms/imx/source/DevConsole.cpp): queued, sent whole-line by the main loop's USB
-// task once /.develop has put the serial port on. In every mods build (the makefiles define ENABLE_DEV_CONSOLE).
+// task once /.develop has put the serial port on.
 extern "C" void DevConsole_Printf(const char* format, ...) __attribute__((format(printf, 1, 2)));
-// A build without the console (the lockup recorder's, whose fault handlers the console's would replace) keeps
-// this weak do-nothing one: DevConsole.cpp's own takes its place when it is linked.
-extern "C" __attribute__((weak)) void DevConsole_Printf(const char*, ...) {}
+#endif
 
 namespace mods
 {
@@ -37,35 +35,22 @@ volatile bool gSilenceSong; // DTCM (.bss), as the two below: 3 bytes in all
 namespace
 {
 volatile State gState; // Live on: the audio interrupt may play the engine
-bool checked;          // the start-up check has run since boot
+bool prepared;         // the engine has been made since boot
 } // namespace
-
-// "live: selftest ok parts=<bytes> stack=<high water> events=<n> sdram=<MT_LIVE_SDRAM_KIB>K" or
-// "live: selftest FAILED <reason>", with no line break: plain log text, never an "@" line.
-int formatSelfTestLine(char* out, size_t size, const SelfTestReport& r)
-{
-    if (r.ok)
-    {
-        return snprintf(out, size, "live: selftest ok parts=%lu stack=%lu events=%lu sdram=%luK",
-                        static_cast<unsigned long>(r.partsBytes), static_cast<unsigned long>(r.stackHighWater),
-                        static_cast<unsigned long>(r.queryEvents), static_cast<unsigned long>(MT_LIVE_SDRAM_KIB));
-    }
-    return snprintf(out, size, "live: selftest FAILED %.*s", static_cast<int>(sizeof(r.reason)), r.reason);
-}
 
 void init()
 {
     memory::reset();
     resetStack();
-    checked = false;
+    prepared = false;
     gState = State::off;
     gSilenceSong = false;
     resetClock();
     port::init();
 #if defined(MT_LIVE_TEST_HOOKS)
     // The test image's hooks, which only the rig calls: their addresses keep them past --gc-sections.
-    asm volatile("" : : "r"(&testDeepCall), "r"(&stackHighWater), "r"(&testBlocks), "r"(&testBadPattern),
-                 "r"(&testDeepUpdate), "r"(&testReceive), "r"(&testSend), "r"(&lastUpdateUs), "r"(&port::hostConnected));
+    asm volatile("" : : "r"(&testDeepCall), "r"(&stackHighWater), "r"(&testDeepUpdate), "r"(&testReceive),
+                 "r"(&testSend), "r"(&port::hostConnected));
 #endif
 }
 
@@ -101,7 +86,9 @@ void fail()
     }
     resetSongSteps();
     gSilenceSong = false;
+#if defined(ENABLE_DEV_CONSOLE)
     DevConsole_Printf("live: stopped: its stack overflowed\n");
+#endif
 }
 
 bool run(void (*fn)(void*), void* arg)
@@ -191,7 +178,7 @@ void pass(void* arg)
     }
     p.host.pollFinished(p.runtime);
     p.host.warnIgnored(p.server, p.runtime.nowMs());
-    p.runtime.update(microsNow, kUpdateBudgetUs);
+    p.runtime.update(nowUs, kUpdateBudgetUs);
     port::send();
 #if defined(MT_LIVE_TEST_HOOKS)
     if (const uint8_t depth = testDeepUpdate)
@@ -204,32 +191,21 @@ void pass(void* arg)
 
 // -- main stack --
 
-// The engine made, checked and joined to the project: once per boot, with the switch On. False: it failed.
+// The engine made and joined to the project: once per boot, with the switch On. False: it failed.
 bool prepare()
 {
     if (gState == State::failed)
     {
         return false;
     }
-    if (checked)
+    if (prepared)
     {
         return true;
     }
-    checked = true;
-    SelfTestReport report;
-    const bool ok = selfTest(report);
+    prepared = true;
     Parts* parts = memory::construct();
-    parts->report = report;
-    char line[128];
-    formatSelfTestLine(line, sizeof(line), report);
-    DevConsole_Printf("%s\n", line); // one write: a whole line
-    if (!ok)
-    {
-        gState = State::failed;
-        return false;
-    }
     parts->host.init();
-    return run(prepareEngine, parts); // afresh: the check left its own host in the runtime
+    return run(prepareEngine, parts);
 }
 
 // The project's data is being replaced (the file manager's steps run over many passes).
@@ -253,17 +229,6 @@ bool instrumentsChanging()
     case fmReloadSamples: return true;
     default: return false;
     }
-}
-
-void noteTime(UpdateTimes& t, uint32_t now, uint32_t us)
-{
-    if (now - t.startedUs >= 1000000)
-    {
-        t.last = t.current;
-        t.current = 0;
-        t.startedUs = now;
-    }
-    t.current = us > t.current ? us : t.current;
 }
 
 uint8_t percent(int used, int all)
@@ -316,7 +281,7 @@ void update()
     {
         return;
     }
-    const uint32_t started = microsNow();
+    const uint32_t started = nowUs();
     if (sequencer.isRenderMode())
     {
         stopForExport();
@@ -332,8 +297,7 @@ void update()
     }
     if (run(pass, &job))
     {
-        const uint32_t now = microsNow();
-        noteTime(job.parts->times, now, now - started);
+        const uint32_t now = nowUs();
         noteUsage(*job.parts, now, now - started);
     }
     port::afterPass();
@@ -375,24 +339,9 @@ bool setLive(bool on)
     return true;
 }
 
-void reset()
-{
-    setLive(false);
-}
-
 State state()
 {
     return gState;
-}
-
-uint32_t lastUpdateUs()
-{
-    const Parts* parts = memory::parts();
-    if (parts == nullptr)
-    {
-        return 0;
-    }
-    return parts->times.last > parts->times.current ? parts->times.last : parts->times.current;
 }
 
 #if defined(MT_LIVE_TEST_HOOKS)

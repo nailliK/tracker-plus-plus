@@ -7,6 +7,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 #include "Synth.h"
 #include "ampLogarythmicValues.h"
@@ -43,6 +44,19 @@ constexpr Name kNames[] = {
     { tc::TMod::Macro5, "macro5" },   { tc::TMod::Macro6, "macro6" },
 };
 static_assert(static_cast<int>(tc::TMod::Count) <= 32, "Host::ignored holds a bit for each");
+constexpr const char* kNothingOne = " does nothing on this sound";
+constexpr const char* kNothingMore = " do nothing on this sound";
+constexpr size_t kWarningBytes = 120;
+constexpr size_t longestWarning() // every name, each with ", ", and the longer ending
+{
+    size_t bytes = std::char_traits<char>::length(kNothingMore) + 1;
+    for (const Name& n : kNames)
+    {
+        bytes += std::char_traits<char>::length(n.name) + 2;
+    }
+    return bytes;
+}
+static_assert(longestWarning() <= kWarningBytes, "Host::warnIgnored's line holds every name");
 
 tc::InstrKind kindOf(const strInstrument& i)
 {
@@ -90,7 +104,6 @@ void Host::init()
     memset(instruments, 0, sizeof(instruments));
     memset(parts, 0, sizeof(parts));
     memset(synths, 0, sizeof(synths));
-    counts = {};
     memset(sampleId, 0, sizeof(sampleId));
     memset(sampleTracks, 0, sizeof(sampleTracks));
     memset(synthNotes, 0, sizeof(synthNotes));
@@ -270,7 +283,6 @@ const SampleControls* startingNote()
 
 void Host::start(const tl::NoteStart& n)
 {
-    counts.starts++;
     sources[n.slot] = static_cast<uint8_t>(n.synth ? kFirstSynth + n.target : kFirstSample + n.e->chan);
     if (n.synth)
     {
@@ -375,7 +387,7 @@ void Host::startSynth(const tl::NoteStart& n)
     {
         return;
     }
-    for (SynthNote& place : synthNotes[n.target])
+    for (SynthNote& place : synthNotes[n.target]) // the engine's VoicePool keeps a part to kVoices notes: one is free
     {
         if (place.id == 0)
         {
@@ -408,7 +420,6 @@ void Host::endSynthNote(int part, SynthNote& n)
 
 void Host::stop(bool synth, int target, uint32_t id)
 {
-    counts.stops++;
     if (synth)
     {
         if (target < 0 || target >= kSynthInstrumentsCount)
@@ -437,7 +448,6 @@ void Host::stop(bool synth, int target, uint32_t id)
 
 void Host::dropped(int, char)
 {
-    counts.drops++;
 }
 
 // A sample's player fades with CE's own mute; a synth part doesn't know the track its note is from.
@@ -462,7 +472,6 @@ void Host::muteBlock()
 
 void Host::allNotesOff(bool silence)
 {
-    counts.allOffs++;
     disableAudioInterrupt();
     for (int t = 0; t < kSampleTracks; t++)
     {
@@ -525,20 +534,19 @@ void Host::warnIgnored(tl::Server& server, uint32_t nowMs)
         ignoredTold[slot] = true;
         ignoredToldMs[slot] = nowMs;
 
-        char msg[120];
+        char msg[kWarningBytes];
         int used = 0;
         int count = 0;
         for (const Name& n : kNames)
         {
-            if ((which >> static_cast<int>(n.control) & 1) != 0 && used < static_cast<int>(sizeof(msg)) - 40)
+            if ((which >> static_cast<int>(n.control) & 1) != 0)
             {
                 used += snprintf(msg + used, sizeof(msg) - used, used ? ", %s" : "%s", n.name);
                 count++;
             }
         }
         snprintf(msg + used, sizeof(msg) - used, "%s",
-                 count == 0 ? "a control does nothing on this sound"
-                 : count == 1 ? " does nothing on this sound" : " do nothing on this sound");
+                 count == 0 ? "a control does nothing on this sound" : count == 1 ? kNothingOne : kNothingMore);
         server.warn("ignored", slot, msg);
     }
 }
