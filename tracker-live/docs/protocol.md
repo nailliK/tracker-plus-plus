@@ -118,7 +118,7 @@ reply = "@" id SP ("ok" / "item" / "err") *(SP field) LF
   event, so the 2 s limit does not cover loading.)
 - The exceptions are `status` and `list`, which change nothing: the host MAY ask
   for them again, as without them it doesn't know what plays and which names there
-  are. It asks for each one again after a fixed pause, until it comes.
+  are.
 
 ### 4.1 hello
 
@@ -133,10 +133,10 @@ Reply fields:
 | `device` | Quoted. Product name |
 | `patterns` | Number of pattern slots (`d1` to `dN`) |
 | `tracks` | The project's track count (4, 8, 12 or 16), see section 8.1 |
-| `synths` | Number of synth slots |
-| `voices` | Most voices any one synth slot can have |
+| `synths` | Number of synth slots: on the Tracker+, as `my-settings.h` sets them |
+| `voices` | Most voices any one synth slot can have (`MY_VOICES_PER_SYNTH`) |
 | `body` | Largest body in bytes this device accepts |
-| `voicetotal` | Most synth voices that sound at once over all synths |
+| `voicetotal` | Most synth voices that sound at once over all synths (`MY_TOTAL_VOICES`) |
 | `live` | `on`, or `off` while Live mode is switched off on the device: see `off` in section 4.7 |
 
 If the device does not speak the host's version it replies
@@ -151,9 +151,11 @@ fetches the lists and `status` after it. A device that notices by itself that
 another program has opened the port also forgets unanswered requests, replies
 not sent yet and half a request from before.
 
+S, V and T stand for the numbers of `synths`, `voices` and `voicetotal`.
+
 ```
 > 1 hello 3
-< @1 ok proto=3 device="Polyend Tracker+" patterns=16 tracks=16 synths=6 voices=8 body=4096 voicetotal=16 live=on
+< @1 ok proto=3 device="Polyend Tracker+" patterns=16 tracks=16 synths=S voices=V body=4096 voicetotal=T live=on
 > 2 hello 2
 < @2 err code=version proto=3 msg="protocol 3 only"
 ```
@@ -305,8 +307,8 @@ Loading is a thing a device can do or not. One that can't reads the body and
 answers every `synth` with `err code=unsupported`: its synths are those of its
 project. The Tracker+ firmware can't yet; the simulator can.
 
-- 0 keeps the slot's current voice count; for a slot that has none yet it gives
-  4, or the engine's maximum if lower.
+- 0 keeps the slot's current voice count, or the engine's maximum if lower. A
+  slot without voices refuses it with `range`.
 - Any other number is loaded exactly or refused with `range`, also if it is only
   above the engine's maximum for the patch. The `synth` event reports that number.
 - The device replies `ok` at once if the request is valid and the load is
@@ -317,10 +319,11 @@ project. The Tracker+ firmware can't yet; the simulator can.
   loading). The slot keeps its previous patch whenever possible.
 - They are checked in this order: the slot and `VOICES` against `synths` and
   `voices` (`range`), then `busy`, then the patch (`check`), then `VOICES` against
-  the engine's maximum (`range`). So `check` also says that the slot isn't loading.
+  the engine's maximum and 0 against a slot without voices (`range`). So `check`
+  also says that the slot isn't loading.
 
 ```
-> 30 synth 4 0 9
+> 30 synth 4 4 9
 > glass_pad
 < @30 ok
 < @! synth slot=4 ok=1 engine="FAT" patch="Glass Pad" name="glass_pad" voices=4
@@ -424,7 +427,7 @@ changing when the version starts).
 | `tracks` | `tracks`, `voicetotal` | The project changed, such as its track count or a synth's voices: fetch `list synths` again. A `library` event comes with it |
 | `transport` | `play` (`0` or `1`), `cps` | Each Play and Stop on the device, and at most four times a second when its tempo changes; the fields are as in `status` |
 | `live` | `on` (`0` or `1`) | Live mode was switched on or off on the device |
-| `bye` | none | The device changes its USB mode next, and the port goes away. The host closes the port at once and connects again when it is back |
+| `bye` | none | The device changes its USB mode next, and the port goes away. The host closes the port at once and searches again, as for any port that is lost |
 
 - `slot`: `slot` is the pattern slot; the other fields are as in `status`. When a
   pattern fails while playing, the device goes back to the last version that
@@ -447,7 +450,7 @@ changing when the version starts).
 @! warn code=voices slot=4 msg="synth 4 ran out of voices (6), so older notes were cut off"
 @! warn code=nopatch slot=1 synth=4 msg="synth 4 has no patch loaded: evaluate synth 4 \"…\""
 @! warn code=overload msg="the Tracker silenced its synths for a moment: they took too long"
-@! tracks tracks=8 voicetotal=16
+@! tracks tracks=8 voicetotal=T
 @! transport play=1 cps=0.5
 @! live on=0
 @! bye
@@ -593,7 +596,7 @@ How the device plays what `eval` accepts.
 
 ```
 > 1 hello 3
-< @1 ok proto=3 device="tracker-sim" patterns=16 tracks=16 synths=6 voices=8 body=4096 voicetotal=16 live=on
+< @1 ok proto=3 device="tracker-sim" patterns=16 tracks=16 synths=S voices=V body=4096 voicetotal=T live=on
 > 2 lit on
 < @2 ok
 > 3 eval 13

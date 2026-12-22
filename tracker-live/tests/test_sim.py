@@ -7,21 +7,18 @@ import signal
 import statistics
 import subprocess
 import time
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 import serial
 
+from my_settings import SETTINGS
 from tracker_live.complete import ARP_MODES
 from tracker_live.protocol import encode_request, parse_line
 
 CYCLE_MS = 2000  # at the sequencer's 120 bpm
 # The simulator's own times are whole milliseconds, so a wait can end up to 1 ms early.
-SETTINGS = (Path(__file__).parent.parent.parent / "my-settings.h").read_text()
-MY_SYNTHS = re.findall(r'^#define MY_SYNTH_\d+\s+"(\w+)",\s*(\d+)', SETTINGS, re.M)
-MY_TOTAL_VOICES = re.search(r"^#define MY_TOTAL_VOICES (\d+)", SETTINGS, re.M)[1]
-MY_VOICES_PER_SYNTH = re.search(r"^#define MY_VOICES_PER_SYNTH (\d+)", SETTINGS, re.M)[1]
+SYNTHS, MOST = len(SETTINGS.synths), SETTINGS.voices_per_synth  # my-settings.h's synth slots, and voices of one
 
 
 def fnv(text: str) -> str:
@@ -264,26 +261,26 @@ def test_own_project(sim, tmp_path, built):
     project.write_text(
         "# mine\ntracks 1\n\n"
         'instrument oneshot "Short.wav" 100  # plays 100 ms\ninstrument oneshot "Long.wav" 3000\n'
-        'instrument slice 4 "say \\"é\\".wav"\npatch FAT 6 "Big One"\nload 2 "fat/big_one" 5\n'
+        f'instrument slice 4 "say \\"é\\".wav"\npatch FAT {MOST} "Big One"\nload 2 "fat/big_one" {MOST - 1}\n'
     )
     c = sim("--project", project).connect()
     hello, _ = c.ask("hello", 3)
     assert hello.fields["tracks"] == "1"
     assert [i.fields["name"] for i in c.ask("list", "instruments")[1]][:2] == ["short", "long"]
     synths = {i.fields["slot"]: i.fields for i in c.ask("list", "synths")[1]}
-    assert synths["2"] == {"slot": "2", "engine": "FAT", "patch": "Big One", "name": "big_one", "voices": "5"}
+    assert synths["2"] == {"slot": "2", "engine": "FAT", "patch": "Big One", "name": "big_one", "voices": str(MOST - 1)}
     assert c.ask("eval", body=b'd2 $ s "short"')[0].fields["code"] == "range"  # one track
 
     # the order of the lines doesn't matter
-    project.write_text('load 6 "a" 3\nload 2 "fat/a" 4\npatch FAT 8 "A"\ntracks 3\n')
+    project.write_text(f'load {SYNTHS} "a" 1\nload 2 "fat/a" {MOST}\npatch FAT {MOST} "A"\ntracks 3\n')
     c = sim("--project", project).connect()
     synths = {i.fields["slot"]: i.fields["voices"] for i in c.ask("list", "synths")[1]}
-    assert (synths["2"], synths["6"]) == ("4", "3")
+    assert (synths["2"], synths[str(SYNTHS)]) == (str(MOST), "1")
     for text, line in (
-        (f'patch FAT 8 "A"\nload {len(MY_SYNTHS) + 1} "a" 4\n', 2),
-        ('load 1 "a" 5\npatch FAT 4 "A"\n', 1),
-        ('\nload 1 "a" 1\npatch FAT 4 "A"\npatch VAP 4 "A"\n', 2),
-        ('load 0 "a" 1\npatch FAT 4 "A"\n', 1),
+        (f'patch FAT {MOST} "A"\nload {SYNTHS + 1} "a" 1\n', 2),
+        ('load 1 "a" 2\npatch FAT 1 "A"\n', 1),
+        ('\nload 1 "a" 1\npatch FAT 1 "A"\npatch VAP 1 "A"\n', 2),
+        ('load 0 "a" 1\npatch FAT 1 "A"\n', 1),
     ):
         project.write_text(text)
         assert f"{project}:{line}: " in refused(built("tracker-sim"), "--project", project)
@@ -299,7 +296,8 @@ def test_synth_notes_in_the_log(sim):
     c = s.connect()
     c.eval('d3 $ n "4" # s "syn1" # legato 0.5')
     ms, slot, rest = wait_for(s.notes, 10)[0]
-    assert slot == "d3" and re.fullmatch(r"synth 1 track=3 perc note=\d+ vel=100 dur=(99\d|100\d)", rest), rest
+    first = SETTINGS.synths[0][0].lower()
+    assert slot == "d3" and re.fullmatch(rf"synth 1 track=3 {first} note=\d+ vel=100 dur=(99\d|100\d)", rest), rest
 
 
 def synth_notes(sim, pattern, cycles=2):
@@ -589,10 +587,11 @@ def greeted(sim, *args):
 def test_hello_has_my_settings(sim):
     _, c, fields = greeted(sim)
     assert (fields["proto"], fields["tracks"], fields["live"]) == ("3", "16", "on")
-    assert (fields["synths"], fields["voicetotal"], fields["voices"]) == (str(len(MY_SYNTHS)), MY_TOTAL_VOICES, MY_VOICES_PER_SYNTH)
+    assert (fields["synths"], fields["voicetotal"], fields["voices"]) == (str(SYNTHS), str(SETTINGS.total_voices), str(MOST))
     synths = [(i.fields["slot"], i.fields["engine"], i.fields["name"], i.fields["voices"]) for i in c.ask("list", "synths")[1]]
-    assert synths == [(str(n), engine, engine.lower(), voices) for n, (engine, voices) in enumerate(MY_SYNTHS, 1)]
-    c.eval(f'd1 $ n "0" # s "syn{len(MY_SYNTHS) + 1}"')
+    on = [(str(n), engine, engine.lower(), str(voices)) for n, (engine, voices) in enumerate(SETTINGS.synths, 1) if voices]
+    assert synths == on
+    c.eval(f'd1 $ n "0" # s "syn{SYNTHS + 1}"')
     assert c.wait_event("warn", code="name")
     end, _ = c.ask("status")
     assert (end.fields["cps"], end.fields["play"]) == ("0.5", "1")  # it plays from the start
@@ -652,10 +651,10 @@ def test_tempo(sim):
 
 def test_synths_are_the_projects(sim):
     s, c, _ = greeted(sim)
-    s.control("voices 1 6")
-    assert c.wait_event("tracks").fields == {"tracks": "16", "voicetotal": MY_TOTAL_VOICES}
+    s.control(f"voices 1 {MOST}")
+    assert c.wait_event("tracks").fields == {"tracks": "16", "voicetotal": str(SETTINGS.total_voices)}
     c.wait_event("library")
-    assert c.ask("list", "synths")[1][0].fields["voices"] == "6"
+    assert c.ask("list", "synths")[1][0].fields["voices"] == str(MOST)
     c.eval('d5 $ n "c\'maj" # s "syn1"')
     notes = wait_for(lambda: len(n := s.notes()) >= 3 and n)
     assert all(slot == "d5" and rest.startswith("synth 1 track=5 perc ") for _, slot, rest in notes)
@@ -748,7 +747,7 @@ def test_usb_reset(sim, tmp_path):
 
 
 def test_unknown_control_lines(built):
-    wrong = ["frobnicate", "bpm 5", "tracks 7", "play 128", "voices 1", f"voices 1 {MY_TOTAL_VOICES}"]
+    wrong = ["frobnicate", "bpm 5", "tracks 7", "play 128", "voices 1", f"voices 1 {MOST + 1}"]
     r = subprocess.run(
         [built("tracker-sim"), "--exit-with-stdin"], input="\n".join(wrong) + "\nplay\n", capture_output=True, text=True,
         timeout=10,

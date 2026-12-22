@@ -8,7 +8,7 @@
 #include <iomanip>
 #include <sstream>
 
-#include "../../my-settings.h"
+#include "mysettings.h"
 
 namespace tl {
 
@@ -16,44 +16,7 @@ namespace {
 
 constexpr int kMaxInstruments = 127;  // the mapper keeps their numbers in an int8_t
 
-// What a new project's synths start with, as the firmware makes them (core/mods/moresynths.h).
-struct MySynth {
-    const char* engine;
-    int voices;
-};
-constexpr MySynth kMySynths[] = {
-    {MY_SYNTH_1}, {MY_SYNTH_2}, {MY_SYNTH_3},  // 3 to 12 of them
-#ifdef MY_SYNTH_4
-    {MY_SYNTH_4},
-#endif
-#ifdef MY_SYNTH_5
-    {MY_SYNTH_5},
-#endif
-#ifdef MY_SYNTH_6
-    {MY_SYNTH_6},
-#endif
-#ifdef MY_SYNTH_7
-    {MY_SYNTH_7},
-#endif
-#ifdef MY_SYNTH_8
-    {MY_SYNTH_8},
-#endif
-#ifdef MY_SYNTH_9
-    {MY_SYNTH_9},
-#endif
-#ifdef MY_SYNTH_10
-    {MY_SYNTH_10},
-#endif
-#ifdef MY_SYNTH_11
-    {MY_SYNTH_11},
-#endif
-#ifdef MY_SYNTH_12
-    {MY_SYNTH_12},
-#endif
-};
-constexpr int kSynths = (int)(sizeof kMySynths / sizeof kMySynths[0]);
-static_assert(kSynths <= VoicePool::kMaxSynths && MY_VOICES_PER_SYNTH <= VoicePool::kMaxPerTarget,
-              "my-settings.h has more synths or voices than the engine has room for");
+constexpr int kSynths = kMySynthCount;
 
 // The rest of `in` is nothing, or a comment.
 bool atEnd(std::istream& in) {
@@ -114,8 +77,8 @@ std::string parseItem(std::istream& in, int number, Project& p, std::vector<Load
         p.instruments.push_back(i);
     } else if (item == "patch") {
         Project::Patch patch{};
-        if (!(in >> patch.engine) || !readNumber(in, 1, MY_VOICES_PER_SYNTH, patch.maxVoices))
-            return "expected an engine and its voices, 1 to " + std::to_string(MY_VOICES_PER_SYNTH);
+        if (!(in >> patch.engine) || !readNumber(in, 1, kMyVoicesPerSynth, patch.maxVoices))
+            return "expected an engine and its voices, 1 to " + std::to_string(kMyVoicesPerSynth);
         if (!readName(in, patch.name)) return "expected the patch's name in quotes";
         p.patches.push_back(patch);
     } else if (item == "load") {
@@ -176,7 +139,7 @@ std::vector<int> findPatches(const Project& project, const std::string& name) {
 
 // ---- the host ------------------------------------------------------------------------------------
 
-const int ProjectHost::kVoiceTotal = MY_TOTAL_VOICES;
+const int ProjectHost::kVoiceTotal = kMyTotalVoices;
 
 void ProjectHost::init(const Project& project, uint32_t loadMs, const std::string& failing) {
     project_ = project;
@@ -232,7 +195,7 @@ uint8_t ProjectHost::volumeStep(int, float ratio) const {
 }
 
 int ProjectHost::synthSlots() const { return kSynths; }
-int ProjectHost::voicesPerSynth() const { return MY_VOICES_PER_SYNTH; }
+int ProjectHost::voicesPerSynth() const { return kMyVoicesPerSynth; }
 int ProjectHost::patchCount() const { return (int)project_.patches.size(); }
 
 bool ProjectHost::patch(int i, const char*& engine, const char*& name, int& maxVoices) const {

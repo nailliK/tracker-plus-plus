@@ -44,9 +44,14 @@ void resetHost() {
                          {false, InstrKind::OneShot, 0, ""},
                          {true, InstrKind::Wavetable, 0, "say \"\\\xc3\xa9.wav"}};
     gHost.patches = {{"FAT", "Glass Pad", 8}, {"VAP", "Glass Pad", 2}, {"ACD", "Acid", 6}};
-    gHost.synths.assign(5, tl::SynthState{});
+    gHost.synths.assign(tl::VoicePool::kMaxSynths, tl::SynthState{});
     gHost.put(0, 0, 4);
 }
+
+// The synth the tests load into, the last of my-settings.h's, and the numbers as sent.
+constexpr int kA = tl::VoicePool::kMaxSynths - 1;
+const std::string kN = std::to_string(kA + 1), kSynths = std::to_string(tl::VoicePool::kMaxSynths);
+const std::string kPast = std::to_string(tl::VoicePool::kMaxSynths + 1), kPerSynth = std::to_string(tl::kMyVoicesPerSynth);
 // The sequencer plays from tick 0 at the project's tempo.
 void start(const tl::DeviceInfo& info = tl::DeviceInfo{"Test \"Tracker\"", 6, 0}) {
     gHost.bpm = 120;  // setcps changes it
@@ -164,20 +169,20 @@ bool wellFormed(const std::string& line) {
 void testHello() {
     start();
     expectReply("1 hello 3\n",
-                "@1 ok proto=3 device=\"Test \\\"Tracker\\\"\" patterns=16 tracks=6 synths=5 voices=8 body=4096"
-                " voicetotal=0 live=on\n");
+                "@1 ok proto=3 device=\"Test \\\"Tracker\\\"\" patterns=16 tracks=6 synths=" + kSynths + " voices=" + kPerSynth +
+                    " body=4096 voicetotal=0 live=on\n");
     const std::string other = ask("2 hello 2\n");
     SEXPECT(other == "@2 err code=version proto=3 msg=\"protocol 3 only\"\n", "[%s]", other.c_str());
     expectError("3 hello x\n", "3", "range");
-    gHost.perSynth = 6;
+    gHost.perSynth = 2;
     start(tl::DeviceInfo{"Polyend Tracker+", 16, 32});
     expectReply("1 hello 3\n",
-                "@1 ok proto=3 device=\"Polyend Tracker+\" patterns=16 tracks=16 synths=5 voices=6 body=4096"
-                " voicetotal=32 live=on\n");
+                "@1 ok proto=3 device=\"Polyend Tracker+\" patterns=16 tracks=16 synths=" + kSynths +
+                    " voices=2 body=4096 voicetotal=32 live=on\n");
     expectReply("2 list patches\n",
-                "@2 item engine=\"FAT\" patch=\"Glass Pad\" name=\"glass_pad\" voices=6\n"
+                "@2 item engine=\"FAT\" patch=\"Glass Pad\" name=\"glass_pad\" voices=2\n"
                 "@2 item engine=\"VAP\" patch=\"Glass Pad\" name=\"glass_pad\" voices=2\n"
-                "@2 item engine=\"ACD\" patch=\"Acid\" name=\"acid\" voices=6\n"
+                "@2 item engine=\"ACD\" patch=\"Acid\" name=\"acid\" voices=2\n"
                 "@2 ok\n");
     resetHost();
 }
@@ -280,26 +285,27 @@ void testFailedSlot() {
 
 void testSynth() {
     start();
-    expectReply(body("30 synth 4 0", "acid"), "@30 ok\n");
-    SEXPECT(gHost.loads.size() == 1 && gHost.loads[0].slot == 3 && gHost.loads[0].patch == 2 && gHost.loads[0].voices == 4,
+    expectError(body("29 synth " + kN + " 0", "acid"), "29", "range");  // it has no voices to keep
+    expectReply(body("30 synth " + kN + " 4", "acid"), "@30 ok\n");
+    SEXPECT(gHost.loads.size() == 1 && gHost.loads[0].slot == kA && gHost.loads[0].patch == 2 && gHost.loads[0].voices == 4,
             "the load it started");
-    expectError(body("31 synth 4 0", "acid"), "31", "busy");
-    gHost.put(3, 2, 4);
-    gR.loadDone(3, true, nullptr);
+    expectError(body("31 synth " + kN + " 0", "acid"), "31", "busy");
+    gHost.put(kA, 2, 4);
+    gR.loadDone(kA, true, nullptr);
     std::string got = drain();
-    SEXPECT(got == "@! synth slot=4 ok=1 engine=\"ACD\" patch=\"Acid\" name=\"acid\" voices=4\n@! library\n", "[%s]", got.c_str());
-    ask(body("32 synth 4 2", "fat/glass_pad"));
-    gR.loadDone(3, false, "no patch 'x'");
+    SEXPECT(got == "@! synth slot=" + kN + " ok=1 engine=\"ACD\" patch=\"Acid\" name=\"acid\" voices=4\n@! library\n", "[%s]", got.c_str());
+    ask(body("32 synth " + kN + " 2", "fat/glass_pad"));
+    gR.loadDone(kA, false, "no patch 'x'");
     got = drain();
-    SEXPECT(got == "@! synth slot=4 ok=0 err=\"no patch 'x'\"\n", "[%s]", got.c_str());
-    expectError(body("33 synth 6 0", "acid"), "33", "range");
+    SEXPECT(got == "@! synth slot=" + kN + " ok=0 err=\"no patch 'x'\"\n", "[%s]", got.c_str());
+    expectError(body("33 synth " + kPast + " 0", "acid"), "33", "range");
     expectError(body("34 synth 0 0", "acid"), "34", "range");
     expectError(body("35 synth x 0", "acid"), "35", "range");
-    expectError(body("36 synth 4 9", "acid"), "36", "range");
-    expectError(body("37 synth 4 x", "acid"), "37", "range");
-    expectError(body("38 synth 4 99999999999999999999", "acid"), "38", "range");
-    expectError(body("39 synth 4 0", "glass_pad"), "39", "check");
-    expectError("40 synth 4 0 0\n", "40", "check");
+    expectError(body("36 synth " + kN + " " + std::to_string(tl::kMyVoicesPerSynth + 1), "acid"), "36", "range");
+    expectError(body("37 synth " + kN + " x", "acid"), "37", "range");
+    expectError(body("38 synth " + kN + " 99999999999999999999", "acid"), "38", "range");
+    expectError(body("39 synth " + kN + " 0", "glass_pad"), "39", "check");
+    expectError("40 synth " + kN + " 0 0\n", "40", "check");
     expectReply("41 hush\n", "@41 ok\n");  // none of them upset the input
     resetHost();
 }
@@ -330,14 +336,14 @@ void testBadRequests() {
 void testPieces() {
     start();
     std::string got;
-    for (char c : body("1 eval", "d1 $ s \"a\"") + "2 unmute\r\n" + body("3 synth 2 0", "acid")) {
+    for (char c : body("1 eval", "d1 $ s \"a\"") + "2 unmute\r\n" + body("3 synth 2 1", "acid")) {
         feed(std::string(1, c));
         got += drain();
     }
     SEXPECT(got == "@1 ok slot=1 hash=58ea5612\n@2 ok\n@3 ok\n", "byte by byte: [%s]", got.c_str());
     resetHost();
     start();
-    feed(body("1 eval", "d1 $ s \"a\"") + "2 unmute\r\n" + body("3 synth 2 0", "acid") + "4 unmu");
+    feed(body("1 eval", "d1 $ s \"a\"") + "2 unmute\r\n" + body("3 synth 2 1", "acid") + "4 unmu");
     got = drain();
     SEXPECT(got == "@1 ok slot=1 hash=58ea5612\n@2 ok\n@3 ok\n", "in one write: [%s]", got.c_str());
     expectReply("te\n", "@4 ok\n@! slot slot=1 state=queued hash=00000000 next=58ea5612 muted=0\n");
@@ -614,10 +620,10 @@ void testMissedEvents() {
     }
     for (int i = 0; i < 7; i++) gR.mute(i, i == 4);
     gR.update();
-    gR.loadSynth(1, 0, "acid", 4);
+    gR.loadSynth(1, 4, "acid", 4);
     gHost.put(1, 2, 4);
     gR.loadDone(1, true, nullptr);
-    gR.loadSynth(2, 0, "acid", 4);
+    gR.loadSynth(2, 4, "acid", 4);
     gR.loadDone(2, false, "card removed");
     const std::string got = drain();
     std::string last[8];

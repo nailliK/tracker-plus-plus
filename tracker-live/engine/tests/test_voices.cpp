@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -131,22 +132,23 @@ void testSynthVoices() {
 }
 
 void testSetVoices() {
-    Fix f(1, 1, 6);
+    const int most = tl::VoicePool::kMaxPerTarget;
+    Fix f(1, 1, most);
     VEXPECT(f.pool.sounding(0) == 0, "starts empty");
-    for (int i = 0; i < 6; i++) f.play(0, synth(0));
-    VEXPECT(f.pool.sounding(0) == 6 && f.pool.takeOutOfVoices() == 0, "6 voices");
+    for (int i = 0; i < most; i++) f.play(0, synth(0));
+    VEXPECT(f.pool.sounding(0) == most && f.pool.takeOutOfVoices() == 0, "%d voices", most);
     const uint32_t first = f.rec.ids[0], last = f.lastId();
     f.pool.setSynthVoices(0, 2);
     VEXPECT(f.pool.sounding(0) == 2 && !f.rec.alive(first) && f.rec.alive(last), "the oldest above the new count stop");
     VEXPECT(f.pool.takeOutOfVoices() == 0, "asked for, not cut off");
     f.pool.setSynthVoices(0, 100);
     for (int i = 0; i < 10; i++) f.play(0, synth(0));
-    VEXPECT(f.pool.sounding(0) == 6 && f.pool.synthVoices(0) == 6, "clamped to voicesPerSynth, got %d", f.pool.sounding(0));
+    VEXPECT(f.pool.sounding(0) == most && f.pool.synthVoices(0) == most, "clamped to voicesPerSynth, got %d", f.pool.sounding(0));
     f.pool.setSynthVoices(0, 0);
     VEXPECT(f.pool.sounding(0) == 1 && f.pool.synthVoices(0) == 1, "clamped to 1, got %d", f.pool.sounding(0));
-    f.pool.setSynthVoices(16, 3);  // out of range: nothing
+    f.pool.setSynthVoices(tl::VoicePool::kMaxSynths, 3);  // out of range: nothing
     f.pool.setSynthVoices(-1, 3);
-    VEXPECT(f.pool.synthVoices(16) == 0 && f.pool.synthVoices(-1) == 0, "no such synth");
+    VEXPECT(f.pool.synthVoices(tl::VoicePool::kMaxSynths) == 0 && f.pool.synthVoices(-1) == 0, "no such synth");
     Fix g(1, 1, 99);
     VEXPECT(g.pool.voicesPerSynth() == tl::VoicePool::kMaxPerTarget, "at most kMaxPerTarget: %d", g.pool.voicesPerSynth());
 }
@@ -279,9 +281,11 @@ void testNothingToPlayOn() {
     }
     {
         Fix f(100, 100);  // clamped
-        for (int i = 0; i < 16; i++) f.play(i, synth(i));
-        VEXPECT(f.rec.starts == 16, "16 tracks and 16 synths at most");
-        VEXPECT(f.play(0, synth(16)) == 0 && f.play(16, synth(0)) == 0, "no 17th");
+        const int most = std::min(tl::VoicePool::kMaxTracks, tl::VoicePool::kMaxSynths);
+        for (int i = 0; i < most; i++) f.play(i, synth(i));
+        VEXPECT(f.rec.starts == most, "as many tracks as CE has and synths as my-settings.h has, at most");
+        VEXPECT(f.play(0, synth(tl::VoicePool::kMaxSynths)) == 0 && f.play(tl::VoicePool::kMaxTracks, synth(0)) == 0,
+                "none past them");
     }
 }
 
@@ -334,10 +338,11 @@ void testRandom() {
         rng = rng * 1664525u + 1013904223u;
         return (rng >> 8) % n;
     };
-    Fix f(12, 4, 6);
-    int tracks = 12, voices[4];  // the limits in force
-    for (int& v : voices) v = 6;
-    bool silent[4] = {};
+    constexpr int S = std::min(4, tl::VoicePool::kMaxSynths), V = std::min(6, tl::VoicePool::kMaxPerTarget);
+    Fix f(12, S, V);
+    int tracks = 12, voices[S];  // the limits in force
+    for (int& v : voices) v = V;
+    bool silent[S] = {};
     struct Note { int slot; Entry e; uint16_t tag; uint32_t id; };
     std::vector<Note> notes;
     int cuts = 0;
@@ -345,10 +350,10 @@ void testRandom() {
         const uint32_t op = next(100);
         if (op < 45) {
             const int slot = (int)next(16);
-            Entry e = (next(2) ? sample(next(4) ? 100 : 0) : synth((int)next(5), next(4) ? 100 : 0));
+            Entry e = (next(2) ? sample(next(4) ? 100 : 0) : synth((int)next(S + 1), next(4) ? 100 : 0));
             const size_t before = f.rec.ids.size();
             const uint16_t tag = f.play(slot, e);
-            const bool valid = slot < tracks && (e.kind == EntryKind::Note ? slot < tl::VoicePool::kSampleTracks : e.chan < 4 && !silent[e.chan]);
+            const bool valid = slot < tracks && (e.kind == EntryKind::Note ? slot < tl::VoicePool::kSampleTracks : e.chan < S && !silent[e.chan]);
             VEXPECT((tag != 0) == valid && (f.rec.ids.size() > before) == valid, "start iff accepted");
             if (tag) notes.push_back({slot, e, tag, f.lastId()});
             if (tag && e.kind == EntryKind::Note) VEXPECT(f.rec.targetOf(f.lastId()) == slot, "pattern %d on its own track", slot + 1);
@@ -361,14 +366,14 @@ void testRandom() {
             f.finish(notes[k].id);
             if (next(2)) notes.erase(notes.begin() + (long)k);
         } else if (op < 86) {
-            const int s = (int)next(5), n = (int)next(10);
+            const int s = (int)next(S + 1), n = (int)next(10);
             f.pool.setSynthVoices(s, n);
-            if (s < 4) voices[s] = n < 1 ? 1 : n > 6 ? 6 : n;
+            if (s < S) voices[s] = n < 1 ? 1 : n > V ? V : n;
         } else if (op < 88) {
-            const int s = (int)next(5);
+            const int s = (int)next(S + 1);
             const bool on = next(2);
             f.pool.setSilent(s, on);
-            if (s < 4) silent[s] = on;
+            if (s < S) silent[s] = on;
         } else if (op < 90) {
             tracks = (int)next(17);
             f.pool.setTracks(tracks);
@@ -379,12 +384,12 @@ void testRandom() {
         }
         cuts += f.pool.takeOutOfVoices() != 0;
         // limits, after every call
-        for (int s = 0; s < 4; s++) {
+        for (int s = 0; s < S; s++) {
             VEXPECT(f.pool.sounding(s) == f.rec.onTarget(true, s), "pool and sink agree on synth %d", s);
             VEXPECT(f.pool.sounding(s) <= voices[s], "synth %d: %d notes, %d voices", s, f.pool.sounding(s), voices[s]);
             VEXPECT(!silent[s] || f.pool.sounding(s) == 0, "silent synth %d sounds", s);
         }
-        VEXPECT(f.pool.sounding(4) == 0, "no synth 5");
+        VEXPECT(f.pool.sounding(S) == 0, "no synth %d", S + 1);
         for (int t = 0; t < tl::VoicePool::kSampleTracks; t++) VEXPECT(f.rec.onTarget(false, t) <= 1, "track %d holds two samples", t + 1);
         for (const auto& kv : f.rec.live) VEXPECT(kv.second.slot < tracks, "pattern %d rings without a track", kv.second.slot + 1);
         VEXPECT(f.rec.bad == 0, "sink saw a bad start or stop");

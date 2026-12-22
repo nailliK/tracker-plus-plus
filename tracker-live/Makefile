@@ -19,7 +19,7 @@ endif
 # Always applied; CXXFLAGS is for the caller (optimisation, debug info, sanitizers).
 BASEFLAGS := -std=c++17 $(WARN)
 CXXFLAGS ?= -O2 -g
-CPPFLAGS += -Iengine/core -Iengine/live -MMD -MP
+CPPFLAGS += -Iengine/core -Iengine/live -I.. -MMD -MP  # ..: my-settings.h
 
 CORE_SRC := $(wildcard engine/core/*.cpp)
 CORE_OBJ := $(CORE_SRC:%.cpp=$(BUILD)/%.o)

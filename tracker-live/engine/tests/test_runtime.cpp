@@ -46,12 +46,18 @@ using fake::Lit;
 using fake::Played;
 using fake::Warned;
 
-// Three samples, three patches on the card, 8 empty synth slots.
+// The synths the tests load into: the last two of my-settings.h's.
+constexpr int kA = tl::VoicePool::kMaxSynths - 1, kB = kA - 1;
+static_assert(kB >= 1, "the synth tests use synths 1, kB + 1 and kA + 1");
+const std::string kSynA = "syn" + std::to_string(kA + 1), kSynB = "syn" + std::to_string(kB + 1);
+std::string synth(int slot, const std::string& rest) { return "synth " + std::to_string(slot + 1) + rest; }
+
+// Three samples, three patches on the card, my-settings.h's synth slots, all empty.
 void resetHost() {
     gHost.reset();
     gHost.instruments = {fake::sample("kick.wav"), fake::sample("snare.wav"), fake::sample("hat.wav")};
-    gHost.patches = {{"FAT", "Glass Pad", 8}, {"VAP", "Glass Pad", 2}, {"ACD", "Acid", 8}};
-    gHost.synths.assign(8, tl::SynthState{});
+    gHost.patches = {{"FAT", "Glass Pad", tl::kMyVoicesPerSynth}, {"VAP", "Glass Pad", 2}, {"ACD", "Acid", tl::kMyVoicesPerSynth}};
+    gHost.synths.assign(tl::VoicePool::kMaxSynths, tl::SynthState{});
 }
 
 uint32_t now() { return gR.nowMs(); }
@@ -347,40 +353,43 @@ std::string codeOf(const tl::LoadResult& r) { return r.code ? r.code : "started"
 
 void testLoadChecks() {
     start();
-    tl::LoadResult r = load(3, 0, "glass_pad");
+    tl::LoadResult r = load(kA, 0, "glass_pad");
     REXPECT(codeOf(r) == "check" && strstr(r.msg, "fat/glass_pad") && strstr(r.msg, "vap/glass_pad"), "two engines: %s", r.msg);
     for (const char* n : {"", "nothing", "fat/acid", "x/glass_pad", "fat/", "/acid"})
-        REXPECT(codeOf(load(3, 0, n)) == "check", "[%s] isn't a patch", n);
-    REXPECT(codeOf(load(3, 0, std::string(300, 'a'))) == "check", "a long name");
-    REXPECT(codeOf(load(-1, 0, "acid")) == "range" && codeOf(load(8, 0, "acid")) == "range", "synth slots");
-    REXPECT(codeOf(load(3, -1, "acid")) == "range" && codeOf(load(3, 9, "acid")) == "range", "voices");
-    r = load(3, 3, "vap/glass_pad");
+        REXPECT(codeOf(load(kA, 0, n)) == "check", "[%s] isn't a patch", n);
+    REXPECT(codeOf(load(kA, 0, std::string(300, 'a'))) == "check", "a long name");
+    REXPECT(codeOf(load(-1, 0, "acid")) == "range" && codeOf(load(tl::VoicePool::kMaxSynths, 0, "acid")) == "range", "synth slots");
+    REXPECT(codeOf(load(kA, -1, "acid")) == "range" && codeOf(load(kA, tl::kMyVoicesPerSynth + 1, "acid")) == "range", "voices");
+    r = load(kA, 3, "vap/glass_pad");
     REXPECT(codeOf(r) == "range" && strstr(r.msg, "2"), "more voices than the patch has: %s", r.msg);
-    gHost.perSynth = 6;
+    gHost.perSynth = 2;
     startHost();
-    r = load(3, 7, "acid");
-    REXPECT(codeOf(r) == "range" && !strcmp(r.msg, "a synth has 1 to 6 voices"), "more voices than the Tracker's synths: %s", r.msg);
+    r = load(kA, 3, "acid");
+    REXPECT(codeOf(r) == "range" && !strcmp(r.msg, "a synth has 1 to 2 voices"), "more voices than the Tracker's synths: %s", r.msg);
     REXPECT(gHost.loads.empty() && gRec.synths.empty(), "refused, nothing started");
     gHost.canLoad = false;
-    r = load(3, 0, "acid");
+    r = load(kA, 0, "acid");
     REXPECT(codeOf(r) == "unsupported" && !strcmp(r.msg, "this Tracker loads no patches: set its synths in the project") &&
                 gHost.loads.empty(),
             "a host that loads none: %s", r.msg);
     gHost.canLoad = true;
-    gHost.perSynth = 8;
+    gHost.perSynth = tl::kMyVoicesPerSynth;
     startHost();
 
-    REXPECT(codeOf(load(3, 0, "fat/glass_pad")) == "started" && gHost.loads.back().patch == 0 && gHost.loads.back().voices == 4, "4 voices");
-    REXPECT(codeOf(load(3, 0, "acid")) == "busy" && gHost.loads.size() == 1, "loading already");
-    REXPECT(codeOf(load(2, 0, "vap/glass_pad")) == "started" && gHost.loads.back().voices == 2, "2 voices at most");
+    r = load(kA, 0, "fat/glass_pad");
+    REXPECT(codeOf(r) == "range" && r.msg == synth(kA, " has no voices: say how many it gets") && gHost.loads.empty(),
+            "0 into a synth without voices: %s", r.msg);
+    REXPECT(codeOf(load(kA, 4, "fat/glass_pad")) == "started" && gHost.loads.back().patch == 0 && gHost.loads.back().voices == 4, "4 voices");
+    REXPECT(codeOf(load(kA, 0, "acid")) == "busy" && gHost.loads.size() == 1, "loading already");
+    REXPECT(codeOf(load(kB, 2, "vap/glass_pad")) == "started" && gHost.loads.back().voices == 2, "2 voices");
     finishLoad();
-    gR.loadDone(2, true, nullptr);  // once more: not expected
+    gR.loadDone(kB, true, nullptr);  // once more: not expected
     gR.loadDone(-1, true, nullptr), gR.loadDone(50, true, nullptr);
-    REXPECT(gRec.synths == std::vector<std::string>{"2 ok"}, "one event per load");
-    REXPECT(codeOf(load(2, 0, "ACD/Acid")) == "started" && gHost.loads.back().voices == 2, "0 keeps the count");
+    REXPECT(gRec.synths == std::vector<std::string>{std::to_string(kB) + " ok"}, "one event per load");
+    REXPECT(codeOf(load(kB, 0, "ACD/Acid")) == "started" && gHost.loads.back().voices == 2, "0 keeps the count");
     finishLoad();
-    REXPECT(codeOf(load(2, 6, "Glass Pad")) == "check" && codeOf(load(2, 6, "FAT/Glass Pad")) == "started" &&
-                gHost.loads.back().voices == 6,
+    REXPECT(codeOf(load(kB, 3, "Glass Pad")) == "check" && codeOf(load(kB, 3, "FAT/Glass Pad")) == "started" &&
+                gHost.loads.back().voices == 3,
             "names that aren't shortened");
 }
 
@@ -395,64 +404,64 @@ void testLoadWhilePlaying() {
     start();
     gHost.put(0, 2, 4);
     gHost.put(1, 2, 4);
-    gHost.put(3, 0, 4);
+    gHost.put(kA, 0, 4);
     startHost();  // used as they are
     good("setcps 1");
     good("d1 $ n \"0*8\" # s \"syn1\"");
-    good("d2 $ n \"0*8\" # s \"glass_pad\"");  // bound to slot 3
+    good("d2 $ n \"0*8\" # s \"glass_pad\"");  // bound to slot kA
     good("d3 $ s \"kick*8\"");
     runTo(3030);
-    REXPECT(ringing(3) == 1 && ringing(0) == 1, "both sound");
-    REXPECT(codeOf(load(3, 1, "acid")) == "started", "load");
-    REXPECT(ringing(3) == 0 && ringing(0) == 1 && fake::gUnlocked == 0, "its notes stop, the other's don't");
+    REXPECT(ringing(kA) == 1 && ringing(0) == 1, "both sound");
+    REXPECT(codeOf(load(kA, 1, "acid")) == "started", "load");
+    REXPECT(ringing(kA) == 0 && ringing(0) == 1 && fake::gUnlocked == 0, "its notes stop, the other's don't");
     size_t from = gRec.notes.size();
     run(2000);
-    REXPECT(starts(3, from) == 0 && starts(0, from) == 16 && gRec.notes.size() == from + 32, "only the loading synth is silent");
+    REXPECT(starts(kA, from) == 0 && starts(0, from) == 16 && gRec.notes.size() == from + 32, "only the loading synth is silent");
     finishLoad();
     from = gRec.notes.size();
     run(1000);
-    REXPECT(starts(3, from) == 8 && gRec.notes[from].chan >= 0, "the pattern goes on with the new patch: %d notes", starts(3, from));
+    REXPECT(starts(kA, from) == 8 && gRec.notes[from].chan >= 0, "the pattern goes on with the new patch: %d notes", starts(kA, from));
     REXPECT(gRec.warns.empty(), "no warnings: %s", gRec.warns.empty() ? "" : gRec.warns[0].msg.c_str());
-    good("d4 $ n \"[0,1]\" # s \"syn4\"");  // one voice now
+    good("d4 $ n \"[0,1]\" # s \"" + kSynA + "\"");  // one voice now
     run(1500);
-    REXPECT(gRec.warned("voices", 3, "synth 4 ran out of voices (1), so older notes were cut off") > 0, "it has the voices it was loaded with");
+    REXPECT(gRec.warned("voices", kA, synth(kA, " ran out of voices (1), so older notes were cut off").c_str()) > 0, "it has the voices it was loaded with");
 
     // a failed load: the host put the old patch back
     from = gRec.notes.size();
-    REXPECT(codeOf(load(3, 8, "fat/glass_pad")) == "started", "load");
+    REXPECT(codeOf(load(kA, 8, "fat/glass_pad")) == "started", "load");
     run(300);
-    gHost.synths[3].loaded = true;
-    gR.loadDone(3, false, "no memory");
-    REXPECT(gRec.synths.back() == "3 failed no memory" && starts(3, from) == 0, "%s", gRec.synths.back().c_str());
+    gHost.synths[kA].loaded = true;
+    gR.loadDone(kA, false, "no memory");
+    REXPECT(gRec.synths.back() == std::to_string(kA) + " failed no memory" && starts(kA, from) == 0, "%s", gRec.synths.back().c_str());
     run(1000);
-    REXPECT(starts(3, from) > 0 && ringing(3) <= 1, "the patch before it plays, with its voices");
+    REXPECT(starts(kA, from) > 0 && ringing(kA) <= 1, "the patch before it plays, with its voices");
     // and one that couldn't
-    load(3, 8, "fat/glass_pad");
-    gR.loadDone(3, false, nullptr);
+    load(kA, 8, "fat/glass_pad");
+    gR.loadDone(kA, false, nullptr);
     from = gRec.notes.size();
     run(1000);
-    REXPECT(starts(3, from) == 0 && starts(0, from) > 0 && codeOf(load(3, 0, "acid")) == "started", "an empty slot stays silent");
+    REXPECT(starts(kA, from) == 0 && starts(0, from) > 0 && codeOf(load(kA, 4, "acid")) == "started", "an empty slot stays silent");
 }
 
-// syn4 without a patch: said once a second, with the synth's number, until a load has started.
+// A synth without a patch: said once a second, with the synth's number, until a load has started.
 void testNoPatch() {
     startOneHz();
-    good("d1 $ n \"0*4\" # s \"syn4\"");
+    good("d1 $ n \"0*4\" # s \"" + kSynA + "\"");
     good("d2 $ s \"syn99\"");  // no such synth
     run(3000);
-    const char* const want = "synth 4 has no patch loaded: evaluate synth 4 \"\xe2\x80\xa6\"";
-    REXPECT(gRec.warned("nopatch", 0, want) >= 2 && gRec.notes.empty(), "%zu warnings, the first: %s", gRec.warns.size(),
+    const std::string want = synth(kA, " has no patch loaded: evaluate ") + synth(kA, " \"\xe2\x80\xa6\"");
+    REXPECT(gRec.warned("nopatch", 0, want.c_str()) >= 2 && gRec.notes.empty(), "%zu warnings, the first: %s", gRec.warns.size(),
             gRec.warns.empty() ? "" : gRec.warns[0].msg.c_str());
-    for (const Warned& w : gRec.warns) REXPECT(w.synth == (w.code == "nopatch" ? 3 : -1), "%s: synth %d", w.msg.c_str(), w.synth);
+    for (const Warned& w : gRec.warns) REXPECT(w.synth == (w.code == "nopatch" ? kA : -1), "%s: synth %d", w.msg.c_str(), w.synth);
     REXPECT(gRec.warned("name", 1, "no instrument or synth named 'syn99'") > 0 && !gRec.warned("nopatch", 1, ""), "syn99");
     good("d2 $ s \"~\"");
     run(2000);
-    load(3, 0, "acid");
+    load(kA, 4, "acid");
     gRec.warns.clear();
     run(2000);
     finishLoad();
     run(1500);
-    REXPECT(gRec.warns.empty() && starts(3, 0) >= 4, "%zu warnings after the load began, %d notes", gRec.warns.size(), starts(3, 0));
+    REXPECT(gRec.warns.empty() && starts(kA, 0) >= 4, "%zu warnings after the load began, %d notes", gRec.warns.size(), starts(kA, 0));
 
     // a Tracker that loads no patches: the project turns its synths on
     resetHost();
@@ -460,22 +469,22 @@ void testNoPatch() {
     gHost.bpm = 240;
     startHost();
     runTo(200);
-    good("d1 $ n \"0*4\" # s \"syn4\"");
+    good("d1 $ n \"0*4\" # s \"" + kSynA + "\"");
     run(2000);
-    REXPECT(gRec.warned("nopatch", 0, "synth 4 is off: give it voices in the project") > 0 && gRec.notes.empty(), "%s",
+    REXPECT(gRec.warned("nopatch", 0, synth(kA, " is off: give it voices in the project").c_str()) > 0 && gRec.notes.empty(), "%s",
             gRec.warns.empty() ? "no warning" : gRec.warns[0].msg.c_str());
 }
 
 void testNamesWhileLoading() {
     startOneHz();
-    load(2, 0, "acid");  // into an empty slot
+    load(kB, 4, "acid");  // into an empty slot
     good("d1 $ n \"0*4\" # s \"acid\"");
-    good("d2 $ n \"0*4\" # s \"syn3\"");
+    good("d2 $ n \"0*4\" # s \"" + kSynB + "\"");
     run(2000);
     REXPECT(gRec.notes.empty() && gRec.warns.empty(), "its names are known, and it is silent");
     finishLoad();
     run(1000);
-    REXPECT(starts(2, 0) == 8, "both play it: %d notes", starts(2, 0));
+    REXPECT(starts(kB, 0) == 8, "both play it: %d notes", starts(2, 0));
 }
 
 void testBindings() {
@@ -483,8 +492,8 @@ void testBindings() {
     gHost.instruments.push_back(fake::sample("acid.wav"));
     gHost.patches.push_back({"FAT", "syn1", 8});
     gHost.put(0, 0, 4);
-    gHost.put(4, 2, 4);
-    gHost.put(5, 3, 4);  // a patch called syn1 in slot 6
+    gHost.put(kB, 2, 4);
+    gHost.put(kA, 3, 4);  // a patch called syn1 in another slot
     startHost();
     good("setcps 1");
     runTo(200);
@@ -845,12 +854,12 @@ void testInitAgain() {
     startOneHz();
     good("d1 $ s \"kick*8\"");
     gR.mute(2, true);
-    load(0, 0, "acid");
+    load(0, 4, "acid");
     runTo(2000);
     start();
     run(3000);
     REXPECT(gRec.notes.empty() && gRec.slots.empty() && gR.status(0).state == tl::SlotStatus::Stopped && !gR.status(2).muted &&
-                codeOf(load(0, 0, "acid")) == "started",
+                codeOf(load(0, 4, "acid")) == "started",
             "init starts over");
 }
 

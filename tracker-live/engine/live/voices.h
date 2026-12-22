@@ -6,6 +6,7 @@
 #pragma once
 #include <stdint.h>
 
+#include "mysettings.h"
 #include "scheduler.h"
 
 namespace tl {
@@ -30,11 +31,11 @@ public:
 class VoicePool : public tc::Voice {
 public:
     static constexpr int kMaxTracks = tc::kSlots;  // of a project; pattern N plays on track N
-    static constexpr int kSampleTracks = 8;        // CE: tracks 1 to 8 play samples, those above synths only
-    static constexpr int kMaxSynths = 16;          // synth slots there is room for
-    static constexpr int kMaxPerTarget = 8;        // voices of one synth: the synth engines have at most 8
+    static constexpr int kSampleTracks = 8;        // CE's kSampleTracks (mtStructs.h): tracks above play synths only
+    static constexpr int kMaxSynths = kMySynthCount;          // my-settings.h's
+    static constexpr int kMaxPerTarget = kMyVoicesPerSynth;   // voices of one synth: my-settings.h's
 
-    // Counts are clamped to the maximums. Forgets every note without stopping it; tags from before
+    // Counts are clamped to my-settings.h's. Forgets every note without stopping it; tags from before
     // don't work afterwards. voicesPerSynth: the most a synth slot can have, 1..kMaxPerTarget.
     void init(int tracks, int synths, int voicesPerSynth, VoiceSink* sink);
     // The track count changed. The notes of patterns at or above it stop (not reported).

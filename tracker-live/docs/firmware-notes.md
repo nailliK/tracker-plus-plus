@@ -14,7 +14,7 @@ Nothing here was measured on a Tracker+. All numbers are from a Mac.
 ## Before planning
 
 **Read the current state of the base firmware first.** The firmware will be built on another custom firmware for the
-Tracker+, which is being worked on at the same time. It has 6 synths (12 until 2026-12-22) and a total of 16 voices. It has limits of its own on the number of
+Tracker+, which is being worked on at the same time. Its synths, their voices and the total of voices are what `my-settings.h` sets. It has limits of its own on the number of
 synths and on the total of voices, which all synths share, and these limits are changing. So no number from this file, or
 from any older note, may be used to plan for them.
 
@@ -45,7 +45,7 @@ from any older note, may be used to plan for them.
     nothing by itself and waits for `@! live on=1`; then it asks for `lit on`, the lists and `status`. So that event must not
     be lost. If the mod is switched off in Config while an editor is connected, `@! live on=0` should be sent too, and
     `on=1` only when Live is on again.
-  - After `bye` it closes the port and doesn't open it again until it has gone away, or for 5 s.
+  - After `bye` it closes the port and searches again, as for any port that is lost.
   - It learns the tempo from `status` and `setcps` only. If the tempo is changed on the Tracker, the header shows the old one
     until the next connection: there is no event for it.
 
@@ -135,6 +135,10 @@ The host calls `Runtime::tick(Transport)` in every audio block, also while stopp
 - Every started note ends with exactly one `stop` or one `finished`. The firmware must call `Runtime::finished` for a sample
   that has played out by itself. Otherwise the engine stops it later, with an id the host has finished already.
 - A host must not call `Runtime::loadDone` from inside `startLoad`.
+- `engine/live/mysettings.h` includes `my-settings.h`, so the engine's build needs the repo's top folder on its include path.
+  The voice pool is sized from it: as many synth slots as `MY_SYNTH_n` lines (counted as `modsBuild.h` counts
+  `MT_SYNTH_PARTS`), and `MY_VOICES_PER_SYNTH` voices each. `LiveHost::synthSlots()` and `voicesPerSynth()` should give the
+  same numbers.
 
 ## Samples and synths
 

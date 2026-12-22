@@ -43,7 +43,7 @@ struct FakeHost : tl::LiveHost {
     float most = tl::Runtime::kMaxBpm;
     bool canLoad = true;      // loadsSynths()
     bool freesOnLoad = true;  // a host that frees the old patch first
-    int perSynth = 8;         // voicesPerSynth()
+    int perSynth = tl::kMyVoicesPerSynth;  // voicesPerSynth()
     bool external = false, live = true;
     void (*mapping)() = nullptr;  // called once when a note is mapped, in the middle of update()
 

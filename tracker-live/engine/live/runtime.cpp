@@ -16,7 +16,6 @@ namespace {
 
 constexpr uint32_t kWarnEveryMs = 1000;
 constexpr tc::SrcRange kNowhere{-1, -1};
-constexpr int kDefaultSynthVoices = 4;  // of a load with voices 0 into a synth that has none
 
 static_assert(VoicePool::kMaxSynths <= 32 && tc::kSlots <= 32, "bit masks");
 static_assert(Runtime::kMaxBody <= 65535, "NodeRange has 16 bits");
@@ -424,10 +423,10 @@ LoadResult Runtime::loadSynth(int slot, int voices, const char* name, int len) {
     }
     if (found < 0) return refuse(code::kCheck, "no patch '%s%s%s'", engine, slash ? "/" : "", patch);
     if (voices > most) return refuse(code::kRange, "'%s' has at most %d voices", patch, most);
-    if (voices == 0) {
+    if (voices == 0) {  // the synth keeps its voices
         const SynthState& now = host_->synth(slot);
-        voices = now.loaded && now.voices > 0 ? now.voices : kDefaultSynthVoices;
-        if (voices > most) voices = most;
+        if (!now.loaded || now.voices < 1) return refuse(code::kRange, "synth %d has no voices: say how many it gets", slot + 1);
+        voices = now.voices > most ? most : now.voices;
     }
 
     loading_ |= 1u << slot;
