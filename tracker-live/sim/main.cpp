@@ -160,7 +160,7 @@ struct Sequencer {
         playing = true;
         ticks = -((16 - step % 16) % 16) * (tc::kTicksPerCycle / 16);
     }
-    tc::Transport transport(float bpm) const { return tc::Transport{playing, playing ? (int32_t)floor(ticks) : 0, bpm}; }
+    tc::Transport transport(float bpm) const { return tc::Transport{playing, playing ? (int64_t)floor(ticks) : 0, bpm}; }
     void advance(float bpm) {  // one audio block
         if (playing) ticks += (double)bpm / 240 * tc::kTicksPerCycle * tc::kBlockSamples / kSampleRate;
     }

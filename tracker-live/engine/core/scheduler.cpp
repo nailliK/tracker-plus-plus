@@ -140,7 +140,9 @@ int64_t Scheduler::lateLimit() const {
     return follow_ ? (int64_t)(kLateS * unitsPerSecond()) : (int64_t)lateBlocks_ * kBlockSamples;
 }
 int64_t Scheduler::entryTime(const Entry& e) const {
-    return follow_ ? (int64_t)(int32_t)e.block : (int64_t)e.block * kBlockSamples + e.offset;
+    if (!follow_) return (int64_t)e.block * kBlockSamples + e.offset;
+    const int64_t now = this->now();  // the entry is the low 32 bits of a tick near now
+    return now + (int32_t)(e.block - (uint32_t)now);
 }
 
 bool Scheduler::queued(int i, uint8_t version) const {
@@ -155,7 +157,7 @@ bool Scheduler::queued(int i, uint8_t version) const {
 void Scheduler::restart() {
     const uint32_t epoch = epoch_;
     fence();
-    const int32_t start = startTick_, end = endTick_;
+    const int64_t start = readWhole(startTick_), end = readWhole(endTick_);
     const Q at = qint(start / kTicksPerCycle);
     for (int i = 0; i < kSlots; i++) {
         truncate(i, INT64_MIN);
@@ -641,7 +643,7 @@ void Scheduler::tickFollow(Voice& v, const Transport& t) {
     const float step = followCps_ * 240.0f * stepPerBpm_;
     float span = step;
     const bool was = tick_ != kStopped;
-    int32_t start = -1;  // of a new epoch, if there is one
+    int64_t start = -1;  // of a new epoch, if there is one
     if (!t.playing) {
         if (was) {
             start = 0;
@@ -650,8 +652,12 @@ void Scheduler::tickFollow(Voice& v, const Transport& t) {
         tick_ = kStopped;
     } else {
         const bool jump = was && (t.ticks < host_ || t.ticks - tick_ > kTicksPerCycle);  // it steps back at a Play only
-        int32_t bar = t.ticks / kTicksPerCycle;
-        if (bar * kTicksPerCycle > t.ticks) bar--;
+        // the bar's first tick, divided out only when the host has left the bar (a 64-bit division is a call)
+        int64_t bar = bar_;
+        if (!was || t.ticks < bar || t.ticks - bar >= kTicksPerCycle) {
+            bar = t.ticks / kTicksPerCycle * kTicksPerCycle;
+            if (bar > t.ticks) bar -= kTicksPerCycle;
+        }
         if (jump || (!was && t.ticks >= kTicksPerCycle)) start = t.ticks < 0 ? 0 : t.ticks - t.ticks % kTicksPerCycle;
         if (jump) endTick_ = tick_;
         // up to the first bar line the host's swing can start anywhere: go by it in every block
@@ -659,11 +665,11 @@ void Scheduler::tickFollow(Voice& v, const Transport& t) {
             tick_ = t.ticks;
             frac_ = 0;
         } else if (t.pulse > 0 && t.ticks != host_) {  // a pulse: what lies before it is due in this block too
-            const float behind = (float)(t.ticks - tick_) - frac_;
+            const float behind = (float)(int32_t)(t.ticks - tick_) - frac_;
             if (behind > 0) span += behind;
         }
         if (t.pulse > 0) {
-            const float most = (float)(t.ticks - tick_ + t.pulse) - frac_;  // what the next pulse brings waits for it
+            const float most = (float)(int32_t)(t.ticks - tick_ + t.pulse) - frac_;  // what the next pulse brings waits for it
             if (span > most) span = most > 0 ? most : 0;
         }
         bar_ = bar;

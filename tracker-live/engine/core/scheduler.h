@@ -44,7 +44,7 @@ constexpr int32_t kTicksInStep = 576, kStepsPerBeat = 4, kBeatsPerCycle = 4;
 constexpr int32_t kTicksPerCycle = kTicksInStep * kStepsPerBeat * kBeatsPerCycle;
 struct Transport {
     bool playing;
-    int32_t ticks;  // since the first bar line after Play; negative before it
+    int64_t ticks;  // since the first bar line after Play; negative before it
     float bpm;      // the project's tempo; cps = bpm / 240. Up to 1: not known, the last one stays
     // With an external clock: the ticks of one of its pulses. `ticks` is then where the last pulse began,
     // and stands still until the next one. 0: the ticks run evenly.
@@ -284,8 +284,8 @@ public:
 
     // Follow mode: as the last tickFollow() saw them.
     bool transportPlaying() const { return tick_ != kStopped; }
-    int32_t tick() const {
-        const int32_t t = tick_;  // once: the interrupt may stop in between
+    int64_t tick() const {
+        const int64_t t = tickNow();
         return t != kStopped ? t : 0;
     }
     float followCps() const { return followCps_; }
@@ -296,7 +296,7 @@ public:
     // The main loop's clock: samples since the start (follow mode: ticks; just before 0 while stopped).
     int64_t now() const {
         if (!follow_) return (int64_t)block_ * kBlockSamples;
-        const int32_t t = tick_;  // once, as in tick()
+        const int64_t t = tickNow();
         return t != kStopped ? t : -1;
     }
     float unitsPerSecond() const { return follow_ ? followCps_ * (float)kTicksPerCycle : (float)fsNum_ / (float)fsDen_; }
@@ -360,11 +360,20 @@ private:
     // The time of one audio block, for play().
     struct Now {
         uint32_t block;
-        int32_t tick;       // follow mode: the position at its start
+        int64_t tick;       // follow mode: the position at its start
         float frac, step;   // of `tick`; ticks in a block at this tempo
         float span;         // ticks that this block plays: `step`, but with an external clock other ones
     };
-    static constexpr int32_t kStopped = INT32_MIN;
+    static constexpr int64_t kStopped = INT64_MIN;
+    // Main loop: a 64-bit value the interrupt writes, as one. It is two words, which the interrupt can write
+    // between; the interrupt itself runs to its end, so two reads that agree are one value.
+    static int64_t readWhole(const volatile int64_t& v) {
+        int64_t a, b;
+        do a = v, b = v;
+        while (a != b);
+        return a;
+    }
+    int64_t tickNow() const { return readWhole(tick_); }
 
     void play(Voice& v, const Now& n);
     int32_t lateBy(const Now& n, uint32_t at) const;
@@ -419,12 +428,12 @@ private:
     volatile uint32_t block_;
     bool follow_;
     float frac_;                  // of tick_
-    int32_t bar_, host_;          // the host's last position, and its bar
+    int64_t bar_, host_;          // the host's last position, and the tick its bar starts at
     float stepPerBpm_;            // ticks a block at 1 bpm
-    volatile int32_t tick_;       // follow mode: the position, kStopped while stopped
+    volatile int64_t tick_;       // follow mode: the position, kStopped while stopped
     volatile float followCps_;
-    volatile int32_t startTick_;  // where the patterns start in this epoch: a multiple of kTicksPerCycle
-    volatile int32_t endTick_;    // the position that the last epoch ended at
+    volatile int64_t startTick_;  // where the patterns start in this epoch: a multiple of kTicksPerCycle
+    volatile int64_t endTick_;    // the position that the last epoch ended at
     volatile uint32_t epoch_;     // counts Stops and jumps (interrupt)
     volatile uint32_t ready_;     // the epoch the rings are for (main loop): no other one plays them
     volatile uint32_t hushReq_;   // incremented by hush()

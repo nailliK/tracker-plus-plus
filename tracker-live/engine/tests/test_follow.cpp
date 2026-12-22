@@ -117,6 +117,19 @@ void testGrid() {
     gRec.notes.clear();
     playTo(3004.0 * 9216 - 100);
     onGrid("late in a set", 3002.0 * 9216, 2304, 3004.0 * 9216 - 100);
+
+    // past 2^31 and 2^32 ticks (14 and 28 days at 120 BPM), and 10^7 bars on (231 days): the patterns go on, without
+    // starting again
+    for (const double bar : {233016.0, 466033.0, 1e7}) {
+        start();
+        good("d1 $ s \"bd*4\"");
+        play(bar * 9216);
+        playTo((bar + 2) * 9216 - 100);
+        gRec.notes.clear();
+        playTo((bar + 4) * 9216 - 100);
+        onGrid("past 2^31 ticks", (bar + 2) * 9216, 2304, (bar + 4) * 9216 - 100);
+        FEXPECT(gR.status(0).state == tl::SlotStatus::Playing, "still playing at bar %.0f", bar);
+    }
 }
 
 void testTempoChange() {
@@ -521,7 +534,7 @@ void testJumps() {
     FEXPECT(gRec.ringing.empty(), "bars ahead: what rang ends");
     playTo(gSeq.pos + 9216 + 2000);
     FEXPECT(gRec.ringing.size() == 1, "rings again in the next cycle");
-    gR.tick(Transport{true, (int32_t)gSeq.pos - 20, 120});
+    gR.tick(Transport{true, (int64_t)gSeq.pos - 20, 120});
     FEXPECT(gRec.ringing.empty(), "a step back is a new start: the host's position steps back at a Play only");
 }
 

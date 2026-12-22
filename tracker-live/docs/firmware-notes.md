@@ -124,7 +124,10 @@ These decisions bind the firmware:
 
 The host calls `Runtime::tick(Transport)` in every audio block, also while stopped.
 
-- `ticks` counts from the first bar line after Play and is negative before it. The engine runs evenly at `bpm` and takes the
+- `ticks` (64 bits) counts from the first bar line after Play and is negative before it, with no limit: a step back is a
+  Play, so the host keeps counting past CE's 32-bit timer (`getSeqTimer`, which runs over after 2^32 ticks, 258 h at
+  120 BPM) rather than going back. Patterns go on until their cycle passes what `Q` holds (2^31 cycles, less a
+  pattern's own factor: `fast 16` at cycle 2^27, 8.5 years at 120 BPM). The engine runs evenly at `bpm` and takes the
   host's position over at bar lines only, so swing doesn't move live notes. With swing that position is up to about 4 ticks (1 ms
   at 120 bpm) off, as the first block of a bar begins inside it.
 - While stopped the first 250 ms from cycle 0 are queued already, so that Play starts on time.

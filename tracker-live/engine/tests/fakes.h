@@ -138,10 +138,10 @@ struct Sequencer {
     double pairs = 0;    // where a pair of steps starts: at Play
     double drift = 1;    // of its real speed, against its tempo
     double step() const { return bpm / 240 * tc::kTicksPerCycle * tc::kBlockSamples / tl::kSampleRate * drift; }
-    int32_t reported() const {
+    int64_t reported() const {
         const double pair = pairs + floor((pos - pairs) / 1152) * 1152, in = (pos - pair) / 1152;
         const double warped = in < swing ? in / swing * 0.5 : 0.5 + (in - swing) / (1 - swing) * 0.5;
-        return (int32_t)floor(pair + warped * 1152);
+        return (int64_t)floor(pair + warped * 1152);
     }
     tc::Transport transport() const { return tc::Transport{playing, playing ? reported() : 0, (float)bpm}; }
     // One audio block.
