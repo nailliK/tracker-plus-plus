@@ -11,7 +11,6 @@ from rich.text import Text
 from textual.app import RenderResult
 from textual.widget import Widget
 
-from tracker_live.faults import guarded
 from tracker_live.session import Marker, SlotState
 
 
@@ -88,6 +87,4 @@ class SlotLine(Widget, can_focus=False):
             self.refresh()
 
     def render(self) -> RenderResult:
-        with guarded():
-            return slot_line(self._states, self.size.width)
-        return ""
+        return slot_line(self._states, self.size.width)

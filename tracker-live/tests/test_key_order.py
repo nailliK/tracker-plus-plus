@@ -15,7 +15,6 @@ from tracker_live.document import split_blocks
 from tracker_live.link import Reply
 from tracker_live.session import Library
 from tracker_live.ui.code_area import CodeArea
-from tracker_live.ui.screens import ChoiceScreen
 
 CHARACTERS = {"enter": "\r", "tab": "\t", "space": " "}
 
@@ -27,9 +26,8 @@ def burst(d, *keys):
 
 
 async def calm(d):
-    """Wait until no key is held, and all have had their effect."""
+    """Wait until all keys have had their effect."""
     await d.pilot.pause()
-    await until(lambda: not d.app.keys.holding)
     await d.pilot.pause()
 
 
@@ -83,22 +81,15 @@ async def test_a_fault_in_a_moving_key_does_not_stop_the_next(tmp_path, monkeypa
     async with alone(tmp_path) as d:
         burst(d, "a", "left", "b")
         await calm(d)
-        assert d.area.text == "ab" and "Something went wrong" in d.app.status_text
+        assert d.area.text == "ab" and "Something went wrong" in d.message
 
 
 def test_what_this_needs_of_textual():
-    """`run_bindings` looks keys up in `_bindings`, and the app takes keys in `on_event`.
-
-    If this fails after an upgrade of Textual, see ui/bindings.py and ui/keys.py.
-    """
+    """`run_bindings` looks keys up in `_bindings`. If this fails after an upgrade of Textual, see ui/bindings.py."""
     for widget in (TextArea(), CodeArea()):
         for key, action in {"backspace": "delete_left", "left": "cursor_left", "ctrl+z": "undo"}.items():
             assert [b.action for b in widget._bindings.key_to_bindings[key]] == [action]
     assert [b.action for b in Input()._bindings.key_to_bindings["backspace"]] == ["delete_left"]
-    event = events.Key("a", "a")
-    assert not event.is_forwarded
-    event._set_forwarded()
-    assert event.is_forwarded
 
 
 # ---- commands ----------------------------------------------------------------------------------
@@ -114,28 +105,22 @@ async def test_commands_see_the_text_as_it_was_at_the_key(desk):
         assert d.area.text == 'd1 $ s "bd_0z"'
 
 
-@pytest.mark.parametrize("what", ["editor", "prompt", "opening", "closing"])
+@pytest.mark.parametrize("what", ["editor", "prompt"])
 async def test_hush_waits_for_nothing(tmp_path, what):
-    """It goes out although the widgets are stuck, and although keys are held."""
+    """It goes out although the widgets are stuck."""
     async with alone(tmp_path) as d:
         hushed, go = [], asyncio.Event()
         hush = d.app.command_hush
         d.app.command_hush = lambda: (hushed.append(1), hush())
-        if what == "prompt" or what == "closing":
+        if what == "prompt":
             await d.press("ctrl+f")
             await d.asked("Find:")
-        if what == "opening":
-            await d.app.filing._turn.acquire()
-            burst(d, "ctrl+f", "a")
-        else:
-            (d.app.focused).call_later(go.wait)
-        burst(d, "a", *(["escape", "b"] if what == "closing" else []), "ctrl+k")
+        d.app.focused.call_later(go.wait)
+        burst(d, "a", "ctrl+k")
         try:
             await until(lambda: hushed, 0.3)
         finally:
             go.set()
-            if what == "opening":
-                d.app.filing._turn.release()
 
 
 async def test_nothing_that_was_evaluated_before_a_hush_plays_after_it(desk):
@@ -156,12 +141,11 @@ async def test_nothing_that_was_evaluated_before_a_hush_plays_after_it(desk):
             await until(lambda: not d.app.session.plays())
 
 
-E, A, K, V = "ctrl+e", "ctrl+a", "ctrl+k", "ctrl+v"
+E, A, K = "ctrl+e", "ctrl+a", "ctrl+k"
 TWO = 'd1 $ s "bd_01*8"\n\nd2 $ s "sn_01*8"'
 SYNTH = 'synth 4 "acid"\n\n'
 
 
-@pytest.mark.parametrize("held", [False, True])
 @pytest.mark.parametrize(
     "text, keys, plays",
     [
@@ -189,13 +173,13 @@ SYNTH = 'synth 4 "acid"\n\n'
         (TWO + "\n\nhush", [A, E], set()),
     ],
 )
-async def test_what_was_evaluated_after_the_last_hush_plays_and_nothing_else(desk, text, keys, plays, held):
+async def test_what_was_evaluated_after_the_last_hush_plays_and_nothing_else(desk, text, keys, plays):
     """On the wire, and on the Tracker."""
     async with desk("--load-time", "200", text=text) as d:
         for _ in range(3):  # at first, everything is stopped; then there is something to stop
             wire = d.wire()
             d.area.move_cursor(d.area.document.end)
-            burst(d, *(["ctrl+f", "escape"] if held else []), *keys)
+            burst(d, *keys)
             await calm(d)
             await d.settled()
             last = max((i for i, (command, _) in enumerate(wire) if command == "hush"))
@@ -208,35 +192,10 @@ async def test_what_was_evaluated_after_the_last_hush_plays_and_nothing_else(des
 # ---- paste -------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "keys, text",
-    [
-        ("a ctrl+v backspace b", "TaCLIb"),
-        ("ctrl+v b", "TCLIPb"),
-        ("ctrl+v ctrl+v b ctrl+v", "TCLIPCLIPbCLIP"),
-        ("a shift+home ctrl+v left b", "CLIbP"),
-        ("ctrl+v ctrl+z b", "Tb"),
-        ("a ctrl+v b ctrl+z", "TaCLIP"),
-        ("ctrl+f ctrl+v escape ctrl+v b", "TCLIPb"),
-        ("shift+home ctrl+c end ctrl+v b", "TTb"),
-        ("shift+home ctrl+u ctrl+v b", "Tb"),
-    ],
-)
-async def test_a_paste_comes_before_the_keys_behind_it(tmp_path, clipboard, keys, text):
+async def test_copy_never_takes_what_is_selected_later(tmp_path, clipboard):
     clipboard.write_text("CLIP")
     async with alone(tmp_path, text="T") as d:
-        burst(d, *keys.split())
-        await calm(d)
-        await calm(d)
-        assert d.area.text == text
-
-
-@pytest.mark.parametrize("before", [[], ["ctrl+f", "b"], ["ctrl+p", "b"]])
-async def test_copy_never_takes_what_is_selected_later(tmp_path, clipboard, before):
-    clipboard.write_text("CLIP")
-    async with alone(tmp_path, text="T") as d:
-        give(d, library())
-        burst(d, *before, "ctrl+c", "shift+home")
+        burst(d, "ctrl+c", "shift+home")
         await calm(d)
         await until(lambda: d.area.selected_text == "T")
         assert (d.app.clipboard, clipboard.read_text()) == ("", "CLIP")
@@ -251,181 +210,6 @@ async def test_copy_takes_what_the_mouse_selected_elsewhere(tmp_path, clipboard)
         await until(lambda: clipboard.exists() and clipboard.read_text() == "a message")
 
 
-async def test_a_paste_in_a_prompt_too(tmp_path, clipboard):
-    clipboard.write_text("CLIP")
-    async with alone(tmp_path, text="T") as d:
-        give(d, library())
-        burst(d, "ctrl+f", "ctrl+v", "b")
-        await d.asked("Find: CLIPb")
-        burst(d, "left", "ctrl+v", "backspace", "x", "escape", "y")
-        await closed(d)
-        assert d.area.text == "Ty" and d.app._finding._last == "CLIPCLIxb"
-        clipboard.write_text("sn")
-        burst(d, "ctrl+p", "ctrl+v", "backspace", "enter", "z")  # what `s` finds first
-        await closed(d)
-        assert d.area.text.startswith("Ty") and d.area.text.endswith("z") and len(d.area.text) > 4
-
-
-@pytest.fixture
-def stuck(tmp_path, monkeypatch):
-    """`pbpaste` waits until this is called."""
-    (tmp_path / "bin").mkdir()
-    program = tmp_path / "bin" / "pbpaste"
-    program.write_text(f"#!/bin/sh\nwhile [ ! -e {tmp_path}/go ]; do sleep 0.01; done\nprintf CLIP\n")
-    program.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path / "bin"), prepend=":")
-    yield (tmp_path / "go").touch
-    (tmp_path / "go").touch()
-
-
-async def test_keys_do_not_wait_for_ever_for_a_paste_and_hush_not_at_all(tmp_path, stuck):
-    async with alone(tmp_path, text="T") as d:
-        hushed, hush = [], d.app.command_hush
-        d.app.command_hush = lambda: (hushed.append((d.app.keys.holding, "b" in d.area.text)), hush())
-        burst(d, "a", "ctrl+v", "b", "ctrl+k")
-        await until(lambda: hushed)
-        assert hushed[0] == (True, False)  # at that moment
-        await until(lambda: d.area.text == "Tab", 2)
-        burst(d, "ctrl+v", "c")  # this one waits for the first one
-        stuck()
-        await calm(d)
-        assert d.area.text == "TaCLIPbCLIPc"
-
-
-@pytest.mark.faults("no paste")
-@pytest.mark.parametrize("what", ["refused", "failed", "nothing"])
-async def test_a_paste_that_comes_to_nothing_holds_nothing(tmp_path, clipboard, monkeypatch, what):
-    """The limit is so high here that the test would fail if it were needed."""
-    monkeypatch.setattr("tracker_live.ui.keys.PATIENCE", 60)
-
-    def fail(*args):
-        raise RuntimeError("no paste")
-
-    async with alone(tmp_path, text="T") as d:
-        if what == "nothing":
-            clipboard.write_text("")
-        elif what == "failed":
-            monkeypatch.setattr(d.area, "paste_at", fail)
-        else:
-            paste = d.app._clipboard_of_system.paste
-
-            async def late():
-                d.app.filing._questions += 1
-                return await paste()
-
-            monkeypatch.setattr(d.app._clipboard_of_system, "paste", late)
-        burst(d, "ctrl+v", "b")
-        await until(lambda: d.area.text == "Tb")
-        assert not d.app.keys.holding
-
-
-async def test_a_paste_key_where_nothing_is_pasted_holds_nothing(tmp_path, monkeypatch):
-    monkeypatch.setattr("tracker_live.ui.keys.PATIENCE", 60)
-    async with alone(tmp_path, text="T") as d:
-        burst(d, "ctrl+g", "ctrl+v", "escape", "b")
-        await until(lambda: d.area.text == "Tb")
-
-
-async def test_keys_behind_a_paste_are_no_answer_to_a_question(tmp_path, stuck):
-    async with alone(tmp_path, text="T") as d:
-        burst(d, "ctrl+x", "ctrl+v", "y")
-        await d.asked("Save changes?")
-        stuck()
-        await calm(d)
-        await d.pilot.pause(0.6)
-        assert isinstance(d.app.screen, ChoiceScreen) and "Save changes?" in d.bottom
-        await d.press("escape")
-        await closed(d)
-
-
-# ---- what a key opens --------------------------------------------------------------------------
-
-
-async def closed(d):
-    await until(lambda: len(d.app.screen_stack) == 1)
-    await calm(d)
-
-
-async def test_letters_behind_a_key_that_opens_something(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "b.tidal").write_text("text b")
-    async with alone(tmp_path) as d:
-        give(d, library())
-        burst(d, *'d1 $ s "', "ctrl+p", *"bd", "down", "enter", *'x"')
-        await until(lambda: d.area.text.endswith('x"'))
-        assert d.area.text == 'd1 $ s "bd_02x"'
-        burst(d, "ctrl+f", *"bd", "escape", "y")
-        await until(lambda: "y" in d.area.text)
-        await closed(d)
-        assert d.area.text == 'd1 $ s "ybd_02x"'
-        burst(d, "ctrl+o", *"a.tidal", "enter", "z")
-        await until((tmp_path / "a.tidal").exists)
-        await closed(d)
-        assert d.area.text == 'd1 $ s "yzbd_02x"'
-        assert (tmp_path / "a.tidal").read_text() == 'd1 $ s "ybd_02x"\n'
-        await d.press("ctrl+o")
-        await d.says("Saved a.tidal")
-        burst(d, "ctrl+r", *"b.tidal", "enter", "z")
-        await until(lambda: d.area.text == "ztext b")
-
-
-async def test_a_paste_behind_it_too(tmp_path):
-    async with alone(tmp_path, text="one two") as d:
-        burst(d, "ctrl+f")
-        d.app.post_message(events.Paste("two"))
-        await d.asked("Find: two")
-        assert d.area.text == "one two"
-
-
-async def test_a_command_of_the_browser_that_opens_another_prompt(tmp_path):
-    async with alone(tmp_path, text="two one") as d:
-        give(d, library())
-        burst(d, "ctrl+p", "b", "ctrl+f", *"one")
-        await d.asked("Find: one")
-        assert d.area.text == "two one"
-
-
-async def test_letters_are_no_answer_to_a_question_that_came_instead(tmp_path):
-    (tmp_path / "a.tidal").write_text("text a")
-    async with alone(tmp_path, tmp_path / "a.tidal") as d:
-        await d.press("x")
-        burst(d, "ctrl+r", *"sdsd", "enter", *"sd")
-        await d.asked("Save changes first?")
-        await calm(d)
-        assert isinstance(d.app.screen, ChoiceScreen) and d.area.text == "xtext a"
-        await d.press("escape")
-        await closed(d)
-        burst(d, "ctrl+r", "s", "escape", "y")
-        await until(lambda: d.area.text == "xytext a")
-
-
-async def test_if_nothing_opens_the_letters_are_text(tmp_path):
-    async with alone(tmp_path, text="a ") as d:
-        burst(d, "ctrl+p", *"bd")
-        await until(lambda: d.area.text == "a bd")
-        assert "are known" in d.app.status_text and len(d.app.screen_stack) == 1
-        await d.press("ctrl+z")
-        assert d.area.text == "a "
-
-
-async def test_if_it_has_to_wait_the_letters_are_text_after_a_moment(tmp_path):
-    async with alone(tmp_path, text="a ") as d:
-        await d.app.filing._turn.acquire()
-        burst(d, "ctrl+f", *"bd")
-        await d.pilot.pause(0.1)
-        assert d.area.text == "a "
-        await until(lambda: d.area.text == "a bd", 2)
-        d.app.filing._turn.release()
-        await d.asked("Find:")
-
-
-async def test_a_save_under_a_known_name_holds_nothing(tmp_path):
-    async with alone(tmp_path, tmp_path / "a.tidal", text="a") as d:
-        burst(d, "ctrl+o", "b", "ctrl+f", *"ab")
-        await d.asked("Find: ab")
-        assert d.area.text == "ab"
-
-
 # ---- at random ---------------------------------------------------------------------------------
 
 KEYS = [*'bdskf_ "*$', "tab", "enter", "escape", "backspace", "delete"]
@@ -433,22 +217,9 @@ KEYS += ["left", "right", "up", "down", "home", "end", "pageup", "pagedown", "ct
 KEYS += ["shift+left", "shift+right", "shift+up", "shift+down", "shift+home", "shift+end"]
 KEYS += ["ctrl+shift+left", "ctrl+shift+right", "f6", "f7"]
 KEYS += ["ctrl+z", "ctrl+z", "ctrl+y", "ctrl+u", "ctrl+w", "ctrl+d", "alt+delete", "ctrl+shift+k"]
-KEYS += [V, V, V, E, E, E, K, K, "ctrl+c", "ctrl+c"]
-OPENED = [
-    ["ctrl+f", "b", "d", "enter", "escape"],
-    ["ctrl+f", "s", "backspace", "k", "ctrl+x"],
-    ["ctrl+p", "b", "d", "down", "enter"],
-    ["ctrl+p", "s", "escape"],
-    ["ctrl+p", "x", "ctrl+f", "d", "left", "s", "escape"],
-    ["ctrl+g", "x", "escape"],
-    ["ctrl+o", "n", "escape"],
-    ["ctrl+f", "b", V, "backspace", "d", "escape"],
-    ["ctrl+p", V, "backspace", "escape"],
-    ["ctrl+f", "b", "ctrl+c", "shift+home"],
-    ["ctrl+p", "b", E, K, E, "escape"],
-]
+KEYS += [E, E, E, K, K, "ctrl+c", "ctrl+c"]
 # Not more than two ^A: only the newest text waits, so that of three the second one can be left out.
-EVALUATED = [[E, K, E], [A, K, E], [E, K, A], [A, K, A], [E, K, "left", "backspace", E], ["b", V, "backspace", E]]
+EVALUATED = [[E, K, E], [A, K, E], [E, K, A], [A, K, A], [E, K, "left", "backspace", E]]
 
 
 class Player:
@@ -469,17 +240,13 @@ class Player:
 
 
 @pytest.mark.seeds(8)
-async def test_a_burst_does_what_the_same_keys_do_one_at_a_time(tmp_path, seed, clipboard, monkeypatch):
+async def test_a_burst_does_what_the_same_keys_do_one_at_a_time(tmp_path, seed, clipboard):
     """After each burst: the text, the cursor, the selection, the clipboard, the popup, and what plays."""
-    monkeypatch.setattr("tracker_live.ui.keys.PATIENCE", 10)  # a slow computer is no reason for another order
     random = Random(seed)
     first = 'synth 4 "gl"\n\nd1 $ s "bd sn" # fast 2\n  # s "kick"\n'
     bursts = []
     for _ in range(12):
         keys = random.choices(KEYS, k=random.randint(2, 12))
-        if random.random() < 0.3:
-            at = random.randint(0, len(keys))
-            keys[at:at] = ["escape", *random.choice(OPENED)]
         if random.random() < 0.6:
             at = random.randint(0, len(keys))
             keys[at:at] = random.choice(EVALUATED)

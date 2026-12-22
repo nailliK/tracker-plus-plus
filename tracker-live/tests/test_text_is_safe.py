@@ -124,7 +124,7 @@ async def test_an_old_save_does_not_take_over_the_next_document(tmp_path, disk, 
         await d.press("N")
         await given_up(d, disk)
         await d.press("ctrl+r")
-        await until(lambda: "Still writing a.tidal" in d.app.status_text)
+        await until(lambda: "Still writing a.tidal" in d.message)
         await d.press("M")  # typing goes on, after a moment in which the prompt could have come
         await until(lambda: d.area.text == "NMold a\n")
         assert len(d.app.screen_stack) == 1
@@ -135,7 +135,7 @@ async def test_an_old_save_does_not_take_over_the_next_document(tmp_path, disk, 
         await d.press("x", "ctrl+o")
         await d.says("Saved b.tidal")
         assert a.read_text() == "Nold a\n" and b.read_text() == "xtext b\n"
-        assert "b.tidal" in d.app.header_text
+        assert "b.tidal" in d.header
 
 
 async def test_save_as_waits_for_an_old_save(tmp_path, disk, monkeypatch):
@@ -150,7 +150,7 @@ async def test_save_as_waits_for_an_old_save(tmp_path, disk, monkeypatch):
         await answer(d, "Save changes?", "escape")
         await closed(d)
         await d.press("2", "ctrl+o")  # it has no name yet
-        await until(lambda: "Still writing a.tidal" in d.app.status_text)
+        await until(lambda: "Still writing a.tidal" in d.message)
         await d.pilot.pause()
         assert disk.waits == 1 and len(d.app.screen_stack) == 1
         disk.free()
@@ -175,7 +175,7 @@ async def test_hush_and_leaving_do_not_wait_for_an_old_save(tmp_path, disk, two)
         await d.press("N")
         await given_up(d, disk)
         await d.press("ctrl+r", "ctrl+k")
-        await until(lambda: "ot connected" in d.app.status_text)
+        await until(lambda: "ot connected" in d.message)
         await d.press("ctrl+x")
         await answer(d, "Save changes?", "n")
         await ended(d)
@@ -266,7 +266,7 @@ async def test_the_recovery_file_is_gone_when_the_save_is_told(tmp_path, two):
         await d.press("N")
         await until(lambda: texts(tmp_path) == ["Nold a\n"])
         await d.press("ctrl+o")
-        await until(lambda: d.app.status_text == "Saved a.tidal")
+        await until(lambda: d.message == "Saved a.tidal")
         assert texts(tmp_path) == []
 
 
@@ -543,7 +543,7 @@ async def test_a_file_that_stays_cut_off_keeps_its_recovery_file(tmp_path, disk,
         await d.press("N", "ctrl+o")
         await d.says("a.tidal was not saved: No space left on device")
         await d.press("ctrl+z")
-        assert d.app.filing.unsaved and "*" in d.app.header_text  # the file hasn't the old text any more
+        assert d.app.filing.unsaved and "*" in d.header  # the file hasn't the old text any more
         await d.press("ctrl+x")
         await answer(d, "Save changes?", "n")
         await ended(d)

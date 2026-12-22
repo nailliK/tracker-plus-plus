@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """An exception nobody expected must not end the editor: it would take the text along.
 
-Everything of ours that Textual or the event loop calls runs in `guarded`, which logs what goes wrong.
-`FaultLog` writes it to a file, with all other errors that the package logs, and tells the user.
+Textual ends the app at the first one. So `Guarded`, the base of our widgets and screens, and the app itself
+catch what their handlers, timers and workers raise, and log it with `fault`. `FaultLog` writes it to a file,
+with all other errors that the package logs, and tells the user.
 """
 
 from __future__ import annotations
@@ -13,21 +14,41 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
+from textual import events
+from textual.message import Message
+from textual.message_pump import MessagePump
+
 LOGGER = "tracker_live"  # the parent of all our loggers
 
 _log = logging.getLogger(__name__)
 
 
+def fault(error: BaseException, asked: bool = False) -> None:
+    """Log an exception that nobody expected. `asked`: a key caused it, and the user is told every time."""
+    _log.error("unexpected", exc_info=error, extra={"asked": asked})
+
+
 @contextmanager
 def guarded(asked: bool = False) -> Iterator[None]:
-    """Log an exception and go on behind the block. Also a decorator, but not for `async` functions.
-
-    `asked`: the user has just asked for this, and is told every time, not only the first.
-    """
+    """Log an exception and go on behind the block."""
     try:
         yield
-    except Exception:
-        _log.exception("unexpected", extra={"asked": asked})
+    except Exception as error:
+        fault(error, asked)
+
+
+def is_key(message: Message) -> bool:
+    return isinstance(message, events.Key | events.Paste)
+
+
+class Guarded(MessagePump):
+    """A fault in a handler is logged, and the next message is handled as usual."""
+
+    async def _on_message(self, message: Message) -> None:
+        try:
+            await super()._on_message(message)
+        except Exception as error:
+            fault(error, asked=is_key(message))
 
 
 class FaultLog(logging.Handler):
@@ -60,13 +81,12 @@ class FaultLog(logging.Handler):
         new = fault not in self._seen
         details = f"details are in {_short(self.path)}"
         if new:
+            self._seen.add(fault)
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 with self.path.open("a", encoding="utf-8", errors="backslashreplace") as file:
                     file.write(self.format(record) + "\n\n")
-                self._seen.add(fault)
             except OSError:
-                self._seen.add(fault)
                 details = f"{type(error).__name__}: {error}"
         if error and (new or getattr(record, "asked", False)):
             self._show(f"Something went wrong; {details}")

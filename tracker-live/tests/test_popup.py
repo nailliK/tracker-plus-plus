@@ -386,30 +386,15 @@ async def test_escape_does_not_silence_another_word_at_the_same_place(d, keys, t
     assert names(d)[0] == "sn_01"
 
 
-@pytest.mark.faults("no candidates today")
-async def test_a_fault_does_not_stop_typing(d, monkeypatch):
-    await d.press(*'d1 $ s "b')
-    assert popup(d)
-
-    def broken(*args, **kw):
-        raise RuntimeError("no candidates today")
-
-    monkeypatch.setattr("tracker_live.ui.popup.candidates", broken)
-    await d.press("d", "_")
-    assert d.area.text == 'd1 $ s "bd_' and not popup(d)
-    await d.press("tab", "x", "enter")
-    assert d.area.text == 'd1 $ s "bd_  x\n'
-
-
 async def test_commands_work_with_it_open(desk):
     async with desk(text='d1 $ s "bd_01*4"\n\n') as d:
         await d.press(*"d2 $ fast 2 $ ")
         for key, said in (("ctrl+a", None), ("ctrl+k", "Hushed"), ("ctrl+e", None)):
             await d.press("s")
             assert popup(d), key
-            before = d.app.status_text
+            before = d.message
             await d.press(key)
-            await until(lambda: d.app.status_text != before)
+            await until(lambda: d.message != before)
             assert not popup(d)
             await d.press("backspace")
         hushed = d.hushed_at()
@@ -682,7 +667,7 @@ async def test_known_names_stay_when_the_tracker_has_gone(desk):
     async with desk() as d:
         await d.press(*'d1 $ s "am')
         os.kill(d.sim._process.pid, signal.SIGKILL)
-        await until(lambda: "Looking for" in d.app.header_text)
+        await until(lambda: "Looking for" in d.header)
         assert names(d) == ["amen_break"]
         await d.press("tab", "space", "ctrl+p")
         await until(lambda: len(d.app.screen_stack) > 1)

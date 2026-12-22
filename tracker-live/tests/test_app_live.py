@@ -118,9 +118,9 @@ async def test_the_light_goes_out_at_once(desk, key):
 async def test_words_light_up_again_after_a_reconnect(desk):
     async with desk(text=TWO) as d:
         await d.kill()
-        await until(lambda: "○ Looking for a Tracker…" in d.app.header_text)
+        await until(lambda: "○ Looking for a Tracker…" in d.header)
         await d.start()
-        await until(lambda: "● tracker-sim" in d.app.header_text)
+        await until(lambda: "● tracker-sim" in d.header)
         await d.press("ctrl+e")
         await until(lambda: d.lit(0) == "bd_01")
 
@@ -148,7 +148,7 @@ async def test_a_synth_that_cannot_be_loaded(desk):
         d.write('synth 4 "acid"')
         await d.press("ctrl+e")
         await until(lambda: d.marker(0) == "error")
-        assert d.app.status_text.startswith("synth 4: ") and "acid" in d.app.status_text
+        assert d.message.startswith("synth 4: ") and "acid" in d.message
 
 
 async def test_pressed_again_while_it_loads_it_loads_again_afterwards(desk):
@@ -176,7 +176,7 @@ async def test_evaluate_all_plays_the_whole_set(desk):
         for slot in (1, 2, 3):
             await d.goes_on(slot)
         await until(lambda: [d.marker(y) for y in (6, 8, 10)] == ["▶ playing"] * 3)
-        assert "2 cps" in d.app.header_text and d.area.cursor_location == (3, 0)
+        assert "2 cps" in d.header and d.area.cursor_location == (3, 0)
         sent.clear()
         await d.press("ctrl+a")
         await d.says("All: 3 patterns")
@@ -186,8 +186,8 @@ async def test_evaluate_all_plays_the_whole_set(desk):
 async def test_a_patch_that_fails_does_not_keep_the_patterns_from_playing(desk):
     async with desk("--fail-load", "acid", text=SET, cursor=(8, 3)) as d:
         await d.press("ctrl+a")
-        await until(lambda: d.app.status_text.startswith("synth 4: ") and "acid" in d.app.status_text)
-        assert "more problem" not in d.app.status_text
+        await until(lambda: d.message.startswith("synth 4: ") and "acid" in d.message)
+        assert "more problem" not in d.message
         await d.goes_on(1)
         await d.goes_on(3)
         assert d.marker(2) == "error" and d.marker(4) == ""
@@ -213,7 +213,7 @@ async def test_several_mistakes_are_counted_and_each_is_marked(desk):
 async def test_nothing_to_evaluate(tmp_path, text):
     async with alone(tmp_path, text=text) as d:
         await d.press("ctrl+a")
-        assert d.app.status_text == "Nothing to evaluate here"
+        assert d.message == "Nothing to evaluate here"
 
 
 @pytest.mark.parametrize("text, says", [
@@ -241,7 +241,7 @@ async def test_hush_cancels_the_rest(desk):
         await until(lambda: d.app._evaluations._all is None)
         await d.pilot.pause()
         assert [s[0] for s in sent] == ["eval", "synth", "synth", "hush"]
-        assert d.app.status_text == "hush ok"
+        assert d.message == "hush ok"
         assert all(slot.state == "stopped" for slot in d.app.session.slots.values())
 
 
@@ -268,9 +268,9 @@ async def test_losing_the_tracker_ends_it(desk):
         await d.kill()
         await d.says("Not connected to a Tracker")
         await d.start()
-        await until(lambda: "● tracker-sim" in d.app.header_text and d.app.session.cps)
+        await until(lambda: "● tracker-sim" in d.header and d.app.session.cps)
         assert [s[0] for s in sent if s[0] in ("eval", "synth")] == ["eval", "synth", "synth"]
-        assert d.app.status_text == "Not connected to a Tracker"
+        assert d.message == "Not connected to a Tracker"
         assert [d.marker(y) for y in (2, 4, 6, 8, 10)] == [""] * 5
 
 
@@ -304,15 +304,15 @@ async def test_the_error_of_a_block_evaluated_meanwhile_stays_on_the_line(desk):
         await d.says("Loading synth 4: acid…")
         d.area.replace("xx ", (6, 3), (6, 5))
         await d.press("ctrl+e")
-        await until(lambda: "'xx'" in d.app.status_text)
-        error, said = d.app.status_text, d.messages()
+        await until(lambda: "'xx'" in d.message)
+        error, said = d.message, d.messages()
         await d.goes_on(3)
         await until(lambda: d.app._evaluations._all is None)
-        assert d.app.status_text == error and said == []
+        assert d.message == error and said == []
         await d.press("ctrl+a")  # a new press is to be seen, whatever was there
         assert said[0] == "Evaluating all…"
         await until(lambda: d.app._evaluations._all is None)
-        assert d.app.status_text == error
+        assert d.message == error
 
 
 async def test_nothing_is_said_if_newer_blocks_took_every_slot(desk):
@@ -335,15 +335,15 @@ async def test_all_after_a_hush_shows_at_once_that_it_is_waiting(desk):
         await d.press("ctrl+k")
         await d.says("hush ok")
         await d.press("ctrl+a")
-        assert d.app.status_text == "Evaluating all…" and d.app._evaluations._all.hushed
+        assert d.message == "Evaluating all…" and d.app._evaluations._all.hushed
         await d.says("All: 3 patterns")
 
 
 async def test_a_long_first_mistake_leaves_room_for_the_count(desk):
     async with desk(text="synth four\n\nsynth five") as d:
         await d.press("ctrl+a")
-        await until(lambda: d.app.status_text.endswith("… · 1 more problem"))
-        assert len(d.app.status_text) <= 78
+        await until(lambda: d.message.endswith("… · 1 more problem"))
+        assert len(d.message) <= 78
 
 
 # ---- a Tracker that does not answer at first ------------------------------------------------------
@@ -362,7 +362,7 @@ async def test_names_are_offered_although_the_first_lists_got_no_answer(desk):
         if d.app.link._connection:  # it was faster
             d.app.link._connection.lose("pulled out")
         d.app.session.library = Library()
-        await until(lambda: "● tracker-sim" in d.app.header_text and d.app.link._connection)
+        await until(lambda: "● tracker-sim" in d.header and d.app.link._connection)
         d.app.link._on_state = on_state
         await asyncio.sleep(2.4)
         library = d.app.session.library
@@ -378,17 +378,17 @@ async def test_names_are_offered_although_the_first_lists_got_no_answer(desk):
 
 async def test_the_header_shows_the_transport(desk):
     async with desk(text=TWO) as d:
-        await until(lambda: d.app.header_text.endswith("● tracker-sim  0.5 cps  ▶"))
+        await until(lambda: d.header.endswith("● tracker-sim  0.5 cps  ▶"))
         d.control("stop")
-        await until(lambda: d.app.header_text.endswith("● tracker-sim  0.5 cps  ■"))
+        await until(lambda: d.header.endswith("● tracker-sim  0.5 cps  ■"))
         await d.press("ctrl+e")
         await until(lambda: d.marker(0) == "… queued" and drawn(d).startswith(" 1… 2·"))
         d.control("play")
-        await until(lambda: d.app.header_text.endswith("0.5 cps  ▶") and d.marker(0) == "▶ playing")
+        await until(lambda: d.header.endswith("0.5 cps  ▶") and d.marker(0) == "▶ playing")
         await until(lambda: d.lit(0))
         assert "▶" in d.screen()[0]
         d.control("stop")
-        await until(lambda: d.app.header_text.endswith("0.5 cps  ■"))
+        await until(lambda: d.header.endswith("0.5 cps  ■"))
         await until(lambda: d.marker(0) == "… queued" and d.lit(0) == "")
 
 
@@ -420,16 +420,16 @@ async def test_live_off_and_on(desk):
         await until(lambda: d.lit(0))
         d.control("live off")
         await d.says(LIVE_OFF)
-        await until(lambda: f"● {LIVE_OFF}" in d.app.header_text and d.marker(0) == "")
+        await until(lambda: f"● {LIVE_OFF}" in d.header and d.marker(0) == "")
         d.app._show("")
         await d.press("ctrl+e")
         await d.says(LIVE_OFF)
         assert d.marker(0) == ""  # nothing is wrong with the block
         await d.press("ctrl+a")
-        await until(lambda: d.app._evaluations._all is None and d.app.status_text == LIVE_OFF)
+        await until(lambda: d.app._evaluations._all is None and d.message == LIVE_OFF)
         d.control("live on")
         await d.says("")
-        await until(lambda: "● tracker-sim  0.5 cps" in d.app.header_text and d.app.session.status_known)
+        await until(lambda: "● tracker-sim  0.5 cps" in d.header and d.app.session.status_known)
         await d.press("ctrl+e")
         await until(lambda: d.lit(0))  # asked for again
 
@@ -439,25 +439,26 @@ async def test_live_is_off_when_the_editor_connects(desk):
         d.control("live off")
         if d.app.link._connection:  # it was faster
             d.app.link._connection.lose("pulled out")
-        await until(lambda: f"● {LIVE_OFF}" in d.app.header_text)
+        await until(lambda: f"● {LIVE_OFF}" in d.header)
         await d.says(LIVE_OFF)
         d.control("live on")
-        await until(lambda: "● tracker-sim" in d.app.header_text and d.app.session.library.functions)
-        assert d.app.status_text == ""
+        await until(lambda: "● tracker-sim" in d.header and d.app.session.library.functions)
+        assert d.message == ""
 
 
 async def test_the_mod_is_off_in_config(desk):
     async with desk(text=TWO, connected=False) as d:
         d.control("mod off")
+        await until(lambda: LIVE_OFF in d.header)  # it may have connected before Live mode went off
         if d.app.link._connection:
             d.app.link._connection.lose("pulled out")
-        await until(lambda: f"○ {LIVE_OFF}" in d.app.header_text)
+        await until(lambda: f"○ {LIVE_OFF}" in d.header)
         await d.says(LIVE_OFF)
         d.app._show("")
         await d.press("ctrl+e")
         await d.says(LIVE_OFF)
         d.control("mod on")
-        await until(lambda: "● tracker-sim" in d.app.header_text)
+        await until(lambda: "● tracker-sim" in d.header)
         await d.says("")
 
 
@@ -465,9 +466,9 @@ async def test_bye(desk):
     async with desk(text=TWO) as d:
         d.control("usb-reset")
         await d.says(USB_MODE)
-        await until(lambda: "○ Looking for a Tracker…" in d.app.header_text)
-        await until(lambda: "● tracker-sim" in d.app.header_text)
-        assert d.app.status_text == ""
+        await until(lambda: "○ Looking for a Tracker…" in d.header)
+        await until(lambda: "● tracker-sim" in d.header)
+        assert d.message == ""
         d.control("play")
         await d.press("ctrl+e")
         await until(lambda: d.lit(0))

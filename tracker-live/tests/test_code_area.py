@@ -4,9 +4,10 @@ from random import Random
 
 import pytest
 from textual import events
-from textual.app import ComposeResult
+from textual.app import App, ComposeResult
 from textual.widgets.text_area import Selection
 
+from tracker_live.ui.app import TERMINAL_THEME
 from tracker_live.ui.code_area import (
     ERROR_STYLE,
     FLASH_ERROR_STYLE,
@@ -15,23 +16,28 @@ from tracker_live.ui.code_area import (
     MARKER_GAP,
     SELECTION_STYLE,
     CodeArea,
-    CodeAreaApp,
 )
 
 TEXT = 'd1 $ s "kick*4"\nabc'
 
 
-class Host(CodeAreaApp):
+class Host(App):
+    """In the terminal's own colours, as the editor."""
+
+    ENABLE_COMMAND_PALETTE = False
+
     def __init__(self, text: str = TEXT) -> None:
-        super().__init__()
+        super().__init__(ansi_color=True)
+        self.register_theme(TERMINAL_THEME)
+        self.theme = TERMINAL_THEME.name
         self.text = text
         self.received: list[str] = []
 
     def compose(self) -> ComposeResult:
         yield CodeArea(self.text)
 
-    def on_code_area_command(self, message: CodeArea.Command) -> None:
-        self.received.append(message.name)
+    def action_command(self, name: str) -> None:
+        self.received.append(name)
 
 
 def cells(area: CodeArea, row: int):
@@ -229,14 +235,11 @@ async def test_drawing_a_line_takes_no_longer_in_a_long_text():
         ("ctrl+e", "eval"),
         ("ctrl+a", "eval_all"),
         ("ctrl+t", "mute"),
-        ("ctrl+k", "hush"),
         ("ctrl+p", "browse"),
         ("ctrl+f", "find"),
         ("ctrl+o", "save"),
         ("ctrl+r", "open"),
         ("ctrl+g", "help"),
-        ("ctrl+x", "exit"),
-        ("ctrl+q", "exit"),
     ],
 )
 async def test_keys_send_commands_and_leave_text_alone(key, name):

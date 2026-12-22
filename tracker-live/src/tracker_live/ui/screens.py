@@ -3,13 +3,8 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable
-from contextlib import suppress
-from functools import partial
-from itertools import takewhile
-from typing import TYPE_CHECKING, ClassVar
-from weakref import WeakSet
+from typing import TYPE_CHECKING
 
 from rich.cells import cell_len, set_cell_size
 from rich.style import Style
@@ -23,19 +18,12 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 from textual.widgets.input import Selection
 
-from tracker_live.faults import guarded
+from tracker_live.faults import Guarded
 from tracker_live.ui.bindings import run_bindings
-from tracker_live.ui.code_area import Place
 from tracker_live.ui.slot_line import SIGNS_EXPLAINED
 
 if TYPE_CHECKING:
     from tracker_live.ui.app import TrackerLiveApp
-
-PATIENCE = 0.5  # seconds that closing waits for the keys before it
-
-CANCELS = ("escape", "ctrl+c", "ctrl+x", "ctrl+q")  # close whatever is over the editor
-
-PASTE_TOO_LATE = "Not pasted: the clipboard came too late"
 
 KEY_STYLE = Style(bold=True, underline=True)
 
@@ -56,38 +44,15 @@ HELP = [
 ]
 
 
-class Over(ModalScreen[str | None]):
+class Over(Guarded, ModalScreen[str | None]):
     """Over the editor. Closes on Escape and ^C, and on ^X and ^Q, which the app hands on."""
 
-    CLOSES_ON: ClassVar[tuple[str, ...]] = ("enter",)  # besides `CANCELS`
     app: TrackerLiveApp
 
     BINDINGS = [Binding("escape,ctrl+c", "cancel", show=False, priority=True)]
 
-    def can_close_on(self, key: str) -> bool:
-        """Whether the keys behind this one may be for something else."""
-        return key in CANCELS or key in self.CLOSES_ON
-
-    def on_screen_resume(self) -> None:
-        self.call_later(guarded()(self.app.keys.ready), self)  # when it has the focus
-
-    async def action_cancel(self) -> None:
-        with guarded():
-            await self.keys_done()
-        with guarded():
-            self.cancel()
-
-    async def keys_done(self) -> None:
-        """Returns when the keys before this one have had their effect."""
-        line = self.focused
-        # What a key causes goes from the widget up to the screen, as messages.
-        way = [line, *takewhile(lambda n: n is not self, line.ancestors_with_self)] if line else []
-        with suppress(TimeoutError):
-            async with asyncio.timeout(PATIENCE):
-                for widget in [*way, self]:
-                    done = asyncio.Event()
-                    if widget.call_later(done.set):
-                        await done.wait()
+    def action_cancel(self) -> None:
+        self.cancel()
 
     def cancel(self) -> None:
         self.close(None)
@@ -110,7 +75,7 @@ class Bottom(Over):
     """
 
 
-class PromptLine(Input):
+class PromptLine(Guarded, Input):
     """Pastes the first line of the system's clipboard. Every key has its effect before the next one."""
 
     DEFAULT_CSS = """
@@ -119,16 +84,9 @@ class PromptLine(Input):
     PromptLine > .input--selection { background: ansi_default; color: ansi_default; text-style: reverse; }
     """
 
-    def __init__(self, value: str = "", **kwargs) -> None:
-        self._places: WeakSet[Place] = WeakSet()  # they follow the edits
-        self._value_followed = value  # after the last edit that they know of
-        super().__init__(value, **kwargs)
-
-    @guarded()
     def watch_selection(self, selection: Selection) -> None:
         self.set_class(not selection.is_empty, "-selecting")
 
-    @guarded()
     def on_resize(self) -> None:
         self._show_cursor()
 
@@ -143,61 +101,16 @@ class PromptLine(Input):
     def _on_paste(self, event: events.Paste) -> None:
         event.stop()
         event.prevent_default()
-        with guarded(asked=True):
-            self.paste(event.text)
+        self.paste(event.text)
 
     def action_paste(self) -> None:
-        with guarded(asked=True):
-            start, end = sorted(self.selection)
-            place = Place((0, start), (0, end), self.selection)
-            self._forget_places_if_lost()
-            self._places.add(place)
-            self.app.paste_from_clipboard(partial(self._paste_at, place))
+        """The system's clipboard: the line goes where the cursor is when it comes."""
+        self.app.paste_from_clipboard(self.paste)
 
     def paste(self, text: str) -> None:
         """Put the first line in place of the selection."""
         if line := _first_line(text):
             self.replace(line, *sorted(self.selection))
-            self._show_cursor()
-
-    # As `CodeArea.paste_at`, but what can't be followed is refused.
-
-    def _forget_places_if_lost(self) -> None:
-        """Every edit of Input's goes through `replace`. If one didn't, nobody knows where the places are."""
-        if self.value != self._value_followed:
-            self._places = WeakSet()
-            self._value_followed = self.value
-
-    def replace(self, text: str, start: int, end: int) -> None:
-        self._forget_places_if_lost()
-        start, end = sorted((max(0, start), min(len(self.value), end)))
-        super().replace(text, start, end)
-        self._value_followed = self.value
-        for place in self._places:
-            place.follow((0, start), (0, end), (0, start + len(text)))
-
-    def _paste_at(self, place: Place, text: str) -> None:
-        """`paste` as it would have been at the moment of `place`. Nothing typed or selected since is replaced."""
-        self._forget_places_if_lost()
-        (_, start), (_, end) = place.start, place.end
-        first, last = sorted(self.selection)
-        same = place.untouched and self.selection == place.selection
-        selected_since = not same and max(first, start) < min(last, end)
-        if not self.is_attached or place not in self._places or selected_since:
-            self.app.show(PASTE_TOO_LATE, error=True)
-        elif same:
-            self.paste(text)
-        elif line := _first_line(text):
-            by = len(line) - (end - start)
-            empty = self.selection.is_empty
-
-            def moved(at: int) -> int:
-                """Behind the text if it was right at the place, unless it is the end of a selection."""
-                return at + by if at >= end and (empty or at > start or at == first) else min(at, start)
-
-            selection = Selection(*map(moved, self.selection))
-            self.replace(line, start, end)
-            self.selection = selection
             self._show_cursor()
 
 
@@ -218,7 +131,6 @@ class PromptScreen(Bottom):
             yield Static(f"{self._label} ", markup=False)
             yield PromptLine(self._initial, select_on_focus=False, compact=True)
 
-    @guarded()
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
         self.entered(event.value)
@@ -246,7 +158,6 @@ class FindScreen(PromptScreen):
             yield self._line
             yield self._note
 
-    @guarded()
     def on_input_changed(self, event: Input.Changed) -> None:
         event.stop()
         self._look(event.value)  # each in turn: more may have been typed since
@@ -265,8 +176,7 @@ class FindScreen(PromptScreen):
         self._note.update(f" {note}" if note else "")
 
     def cancel(self) -> None:
-        with guarded():
-            self._look(self._line.value)  # the last key may not have been searched for yet
+        self._look(self._line.value)  # the last key may not have been searched for yet
         self.close(self._line.value)
 
 
@@ -281,7 +191,6 @@ class HelpScreen(Over):
     }
     """
     BINDINGS = [Binding("ctrl+g", "cancel", show=False, priority=True)]
-    CLOSES_ON = ("ctrl+g",)
 
     def compose(self) -> ComposeResult:
         yield Static("Keys (^E is Ctrl and E)", markup=False)
@@ -303,9 +212,6 @@ class ChoiceScreen(Bottom):
         with Horizontal(classes="line"):
             yield Static(self._text(self.app.size.width - 2))
 
-    def can_close_on(self, key: str) -> bool:
-        return True
-
     def on_mount(self) -> None:
         self.call_after_refresh(self._is_seen)
 
@@ -325,7 +231,6 @@ class ChoiceScreen(Bottom):
         text.stylize(KEY_STYLE, place, place + 1)
         return text
 
-    @guarded()
     def on_key(self, event: events.Key) -> None:
         event.stop()
         key = (event.character or "").lower()

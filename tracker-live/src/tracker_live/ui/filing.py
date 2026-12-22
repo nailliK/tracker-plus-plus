@@ -140,7 +140,6 @@ class Filing:
         self._leaving_waits = False  # for a save or a hush, and not for an answer
         self._leave_begins = False  # it waits for what was asked for before
         self._cannot_ask = False
-        self._work: object = None  # what has the turn
         self._no_recovery_told = False
         opened = None
         if path is not None:
@@ -241,16 +240,10 @@ class Filing:
     def in_turn(self, work: Callable[[], Coroutine[None, None, object]]) -> None:
         """Run this when nothing else asks or works on a file."""
         self._tell_of_writing()
-        this = object()
-        self._app.keys.belongs_to(this)
 
         async def run() -> None:
-            try:
-                async with self._turn:
-                    self._work = this
-                    await work()
-            finally:
-                self._app.keys.done(this)
+            async with self._turn:
+                await work()
 
         self._app.spawn(run())
 
@@ -336,7 +329,6 @@ class Filing:
         doc.recovery.begin()
         doc.broke_promise = False
         doc.writing = True
-        self._app.keys.done(self._work)  # it can take long, and what is typed now is not in the file
         try:
             data = await in_thread(write, name="save")
         except (Conflict, NotSaved) as e:
@@ -493,14 +485,13 @@ class Filing:
             self._cannot_ask = True  # the next ^X just leaves, and the recovery file stays
             raise
         finally:
-            self._app.keys.done(None)
             if self._leave_number == number:
                 self._leaving = None
                 self._leave_begins = False
 
     async def _leave(self) -> None:
         if self._question:  # ^X came right behind the key that opened it, and is for it
-            await self._question.action_cancel()
+            self._question.cancel()
             return
         self._leaving_waits = self._leave_begins = True
         if self._writing:
@@ -514,8 +505,7 @@ class Filing:
             if await self._may_leave():
                 doc, refused = self.doc, self._app.document_text if self.unsaved else None
                 doc.keeper.stop()
-                with guarded():
-                    at_most(PATIENCE, guarded()(partial(doc.close, refused)))
+                at_most(PATIENCE, guarded()(partial(doc.close, refused)))
                 self._app.exit()
         finally:
             if has_turn:

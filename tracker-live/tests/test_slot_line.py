@@ -16,7 +16,6 @@ from test_session import err, fake, ok, put, session, slot_event  # noqa: F401
 
 from tracker_live.document import fnv1a, split_blocks
 from tracker_live.link import RequestTimeout
-from tracker_live.ui import slot_line as module
 from tracker_live.ui.slot_line import STATES, UNKNOWN, SlotLine, slot_line
 
 SIGNS = {"playing": "▶", "queued": "…", "edited": "●", "muted": "■", "error": "!", None: "·"}
@@ -314,11 +313,11 @@ async def test_the_cable_and_a_restart(desk):
         await says(d, playing=[1, 2], error=[3])
         place = slots(d).region, d.area.region
         await d.kill()
-        await until(lambda: "Looking for" in d.app.header_text)
+        await until(lambda: "Looking for" in d.header)
         await until(lambda: drawn(d) == f" {UNKNOWN}")
         assert (slots(d).region, d.area.region) == place
         await d.start()
-        await until(lambda: "● tracker-sim" in d.app.header_text)
+        await until(lambda: "● tracker-sim" in d.header)
         await says(d, error=[3])  # restarted: nothing plays, and the mark in the code is still there
         assert (slots(d).region, d.area.region) == place
 
@@ -338,7 +337,7 @@ async def test_a_tracker_that_is_silent_after_hello(desk):
         d.app.link._on_state = freeze
         d.app.link._connection.lose("pulled out")
         await until(lambda: drawn(d) == f" {UNKNOWN}")
-        await until(lambda: "● tracker-sim" in d.app.header_text)
+        await until(lambda: "● tracker-sim" in d.header)
         d.app.link._on_state = on_state
         await asyncio.sleep(2.4)
         os.kill(pid, signal.SIGCONT)
@@ -527,47 +526,3 @@ async def test_its_colours(desk):
         looks = [cell(d, x, y) for x in range(1, 12)]
         green, red, none = (((), (colour, "default")) for colour in (2, 1, "default"))
         assert looks == [green, green, none, green, green, none, red, red, none, none, none]
-
-
-@pytest.mark.faults("injected")
-async def test_a_fault_in_the_markers_leaves_the_slots_unknown(desk, monkeypatch):
-    def boom(*args, **kw):
-        raise RuntimeError("injected")
-
-    async with desk(text='d1 $ s "bd_01*8"', quick=True) as d:
-        await d.press("ctrl+e")
-        await says(d, playing=[1])
-        monkeypatch.setattr(d.app.session, "markers", boom)
-        await d.press("enter", *"abc")
-        await until(lambda: drawn(d) == f" {UNKNOWN}")
-        assert d.area.text.endswith("\nabc")
-        monkeypatch.undo()
-        await d.press("ctrl+k")
-        await says(d)
-
-
-@pytest.mark.faults("injected")
-@pytest.mark.parametrize("where", ["states", "show", "render"])
-async def test_a_fault_in_it_stops_nothing(desk, monkeypatch, where):
-    def boom(*args, **kw):
-        raise RuntimeError("injected")
-
-    async with desk(text='d1 $ s "bd_01*8"', quick=True) as d:
-        holder, name = {
-            "states": (d.app.session, "slot_states"),
-            "show": (slots(d), "show"),
-            "render": (module, "slot_line"),
-        }[where]
-        monkeypatch.setattr(holder, name, boom)
-        await d.press("ctrl+e")
-        await until(lambda: d.marker(0) == "▶ playing")
-        await d.press("enter", "enter", *"abc")
-        assert d.area.text.endswith("\n\nabc")
-        await until(lambda: not states_of(drawn(d)) or where == "show")
-        await d.press("ctrl+k")
-        await until(lambda: d.marker(0) == "")
-        assert d.app.is_running
-        monkeypatch.undo()
-        d.area.move_cursor((0, 0))
-        await d.press("ctrl+e")
-        await says(d, playing=[1])

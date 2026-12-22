@@ -53,10 +53,10 @@ async def test_a_new_document_asks_for_a_name(tmp_path, monkeypatch):
         await d.says("Saved set1.tidal")
         assert (tmp_path / "set1.tidal").read_text() == GOOD + "\n"
         assert d.app.path == tmp_path / "set1.tidal" and d.area.text == GOOD
-        assert " set1.tidal  " in d.app.header_text
+        assert " set1.tidal  " in d.header
         await d.press("x", "ctrl+o")
         await until(lambda: (tmp_path / "set1.tidal").read_text() == GOOD + "x\n")
-        await until(lambda: "*" not in d.app.header_text)
+        await until(lambda: "*" not in d.header)
         assert len(d.app.screen_stack) == 1
 
 
@@ -71,7 +71,7 @@ async def test_a_prompt_is_cancelled(tmp_path, key):
         await closed(d)
         await d.press("d")
         assert d.area.text == "abcd" and d.app.path is None and d.app.is_running
-        assert "untitled.tidal *" in d.app.header_text
+        assert "untitled.tidal *" in d.header
 
 
 async def test_names_count_from_the_folder_of_the_open_file(tmp_path, monkeypatch):
@@ -85,7 +85,7 @@ async def test_names_count_from_the_folder_of_the_open_file(tmp_path, monkeypatc
             path.chmod(0o444)
             d.app.filing.doc.path = path
             await d.press("ctrl+o")
-            await until(lambda: "a.tidal was not saved: Permission denied" in d.app.status_text)
+            await until(lambda: "a.tidal was not saved: Permission denied" in d.message)
             await d.press("ctrl+o")
             await d.asked("Save as: a.tidal")
             await d.press("ctrl+u", *typed, "enter")
@@ -101,7 +101,7 @@ async def test_a_missing_folder_is_reported(tmp_path, monkeypatch):
         await d.press("ctrl+o")
         await d.asked("Save as:")
         await d.press(*"no/a.tidal", "enter")
-        await until(lambda: "there is no folder" in d.app.status_text)
+        await until(lambda: "there is no folder" in d.message)
         assert not (tmp_path / "no").exists() and d.app.path is None and d.area.text == "abc"
         await d.press("ctrl+o")
         await d.asked("Save as: no/a.tidal")
@@ -140,7 +140,7 @@ async def test_a_file_that_changed_on_disk(tmp_path):
         await d.asked("a.tidal has changed on disk. Overwrite it? Yes / No / Cancel")
         await d.press("n")
         await closed(d)
-        assert path.read_text() == "theirs" and "*" in d.app.header_text
+        assert path.read_text() == "theirs" and "*" in d.header
         await d.press("ctrl+o")
         await d.asked("Save as: a.tidal")
         await d.press("enter")
@@ -157,7 +157,7 @@ async def test_line_ends_and_the_byte_order_mark_stay(tmp_path):
     path = tmp_path / "a.tidal"
     path.write_bytes(b"\xef\xbb\xbfone\r\ntwo\x0c\r\n")
     async with alone(tmp_path, path) as d:
-        assert "*" not in d.app.header_text and d.app.status_text == ""
+        assert "*" not in d.header and d.message == ""
         assert d.area.document.line_count == 3 and "two" in d.row(1)
         await d.press("x", "enter", "ctrl+o")
         await d.says("Saved a.tidal")
@@ -168,7 +168,7 @@ async def test_mixed_line_ends_are_mentioned(tmp_path):
     path = tmp_path / "a.tidal"
     path.write_bytes(b"one\r\ntwo\r\nthree\n")
     async with alone(tmp_path, path) as d:
-        assert d.app.status_text == "a.tidal has mixed line endings; saving makes them all CRLF"
+        assert d.message == "a.tidal has mixed line endings; saving makes them all CRLF"
         await d.press("ctrl+o")
         await d.says("Saved a.tidal")
         assert path.read_bytes() == b"one\r\ntwo\r\nthree\r\n"
@@ -180,7 +180,7 @@ async def test_characters_that_are_no_line_breaks_to_the_engine_stay(tmp_path):
     path.write_bytes(text.encode())
     async with alone(tmp_path, path) as d:
         assert d.area.text == text and d.area.document.line_count == 1
-        assert "*" not in d.app.header_text
+        assert "*" not in d.header
         assert "\x1b" not in d.row(0) and "# n 1" in d.row(0)
         await d.press("enter", "ctrl+z", "a", "ctrl+z")
         assert d.area.text == text
@@ -198,7 +198,7 @@ async def test_a_full_disk(tmp_path, monkeypatch):
             m.setattr(files, "flush", full)
             await d.press("ctrl+o")
             await d.says("a.tidal was not saved: No space left on device")
-        assert path.read_text() == "old" and d.area.text == "new" and "*" in d.app.header_text
+        assert path.read_text() == "old" and d.area.text == "new" and "*" in d.header
         await d.press("ctrl+o")
         await d.asked("Save as: a.tidal")
         await d.press("enter")
@@ -231,7 +231,7 @@ async def test_typing_goes_on_while_a_file_is_written(tmp_path, monkeypatch):
         assert d.area.text == "newx"
         gate.set()
         await d.says("Saved a.tidal")
-        assert path.read_text() == "new\n" and "a.tidal *" in d.app.header_text
+        assert path.read_text() == "new\n" and "a.tidal *" in d.header
 
 
 # ---- opening -----------------------------------------------------------------------------------
@@ -246,7 +246,7 @@ async def test_open_another_file(desk, tmp_path):
         await d.press("ctrl+r")
         await d.asked("Open:")
         await d.press(*"b.tidal", "enter")
-        await until(lambda: "b.tidal " in d.app.header_text and "*" not in d.app.header_text)
+        await until(lambda: "b.tidal " in d.header and "*" not in d.header)
         assert d.area.text == "-- b\n\n" + GOOD and d.area.cursor_location == (0, 0)
         await until(lambda: d.marker(2) == "▶ playing")
         await d.goes_on(1)
@@ -260,7 +260,7 @@ async def test_a_name_that_does_not_exist_is_a_new_file(tmp_path):
         await d.press("ctrl+r")
         await d.asked("Open:")
         await d.press(*"new.tidal", "enter")
-        await until(lambda: "new.tidal *" in d.app.header_text)
+        await until(lambda: "new.tidal *" in d.header)
         assert d.area.text == "" and not (tmp_path / "new.tidal").exists()
         await d.press("b", "ctrl+o")
         await d.says("Saved new.tidal")
@@ -308,7 +308,7 @@ async def test_what_cannot_be_opened_leaves_the_document(tmp_path):
         await d.press("ctrl+r")
         await d.asked("Open:")
         await d.press(*"latin.tidal", "enter")
-        await until(lambda: "latin.tidal was not opened" in d.app.status_text and "UTF-8" in d.app.status_text)
+        await until(lambda: "latin.tidal was not opened" in d.message and "UTF-8" in d.message)
         assert d.area.text == "a" and d.app.path == tmp_path / "a.tidal"
 
 
@@ -323,7 +323,7 @@ async def test_text_typed_while_a_file_is_read_is_not_lost(tmp_path, monkeypatch
         await d.press(*"b.tidal", "enter", "x")
         await until(lambda: d.area.text == "xa")  # it waits only a moment for the file
         gate.set()
-        await until(lambda: "b.tidal was not opened" in d.app.status_text)
+        await until(lambda: "b.tidal was not opened" in d.message)
         assert d.area.text == "xa"
 
 
@@ -340,9 +340,9 @@ async def test_recovered_text_is_unsaved_text_on_top_of_the_files(tmp_path, lost
         await d.press("y")
         await until(lambda: d.area.text == "new\ntext")
         await d.says("Recovered; ^Z brings the file's text back")
-        assert "set1.tidal *" in d.app.header_text and path.read_text() == "old"
+        assert "set1.tidal *" in d.header and path.read_text() == "old"
         await d.press("ctrl+z")
-        assert d.area.text == "old" and "*" not in d.app.header_text
+        assert d.area.text == "old" and "*" not in d.header
         await d.press("ctrl+y", "ctrl+o")
         await d.says("Saved set1.tidal")
         assert path.read_text() == "new\ntext\n"
@@ -404,7 +404,7 @@ async def test_text_without_a_name_is_told_of_when_a_file_is_opened(tmp_path, lo
         assert d.bottom == OTHERS
     async with alone(tmp_path) as d:
         await d.asked("Recover unsaved text of untitled.tidal")
-        assert d.app.status_text == ""
+        assert d.message == ""
         await d.press("y")
         await d.says("Recovered; ^Z takes it out again")
         assert d.area.text == "new"
@@ -416,7 +416,7 @@ async def test_there_is_nothing_to_tell_without_such_a_text(tmp_path, lost, text
         lost(None, text)
     async with alone(tmp_path, tmp_path / "set1.tidal") as d:
         await d.pilot.pause()
-        assert d.app.status_text == ""
+        assert d.message == ""
 
 
 async def test_the_text_of_an_untitled_document_that_is_open_elsewhere_is_not_lost(tmp_path):
@@ -424,7 +424,7 @@ async def test_the_text_of_an_untitled_document_that_is_open_elsewhere_is_not_lo
         await until(a.recovery_files)
         async with alone(tmp_path, tmp_path / "set1.tidal") as d:
             await d.pilot.pause()
-            assert d.app.status_text == ""
+            assert d.message == ""
 
 
 async def test_why_a_file_was_not_opened_is_not_covered(tmp_path, lost):
@@ -515,7 +515,7 @@ async def test_a_recovery_file_that_cannot_be_written(tmp_path):
     async with alone(tmp_path) as d:
         said = d.messages()
         await d.press("a")
-        await until(lambda: "recovery file" in d.app.status_text)
+        await until(lambda: "recovery file" in d.message)
         d.app._show("")
         await d.press("b")
         await d.pilot.pause(1.2)  # the next try
@@ -571,7 +571,7 @@ async def test_unsaved_is_what_saving_would_change(tmp_path, content, saved, the
         before = path.read_bytes()
         d.write(then)
         await d.pilot.pause()
-        assert ("*" in d.app.header_text) == asks
+        assert ("*" in d.header) == asks
         await d.press("ctrl+x")
         if asks:
             await d.asked("Save changes?")
@@ -693,7 +693,7 @@ async def test_a_tracker_that_does_not_answer_the_hush(desk, tmp_path):
         await d.press("ctrl+x")
         await d.asked("Stop the music?")
         await d.press("y")
-        await until(lambda: "did not answer" in d.app.status_text)
+        await until(lambda: "did not answer" in d.message)
         assert d.app.is_running
         gate.set()
 
@@ -755,25 +755,10 @@ async def test_leaving_works_even_if_it_cannot_ask(tmp_path, monkeypatch, what):
         if what == "plays":
             await d.asked("Save changes?")
             await d.press("n")
-        else:
-            await until(lambda: "Something went wrong" in d.app.status_text)
-            await d.press("ctrl+x")
+        await until(lambda: "Something went wrong" in d.message)
+        await d.press("ctrl+x")
         await ended(d)
-    assert bool(d.recovery_files()) == (what != "plays")  # nobody said that it may go
-
-
-@pytest.mark.faults("injected")
-@pytest.mark.parametrize("what", ["_next_picture", "_session_changed"])
-async def test_after_a_hush_the_lights_go_out_whatever_fails(desk, monkeypatch, what):
-    async with desk(text=GOOD, quick=True) as d:
-        await playing(d)
-        await until(lambda: d.lit(0) == "bd_01")
-        monkeypatch.setattr(d.app, "text_changed", boom)
-        await d.press("ctrl+k")
-        if what == "_next_picture":
-            await until(lambda: d.lit(0) == "" and d.app._lit_timer is None)
-        else:
-            await until(lambda: d.marker(0) == "")
+    assert d.recovery_files()  # nobody could say that it may go
 
 
 # ---- long names --------------------------------------------------------------------------------
@@ -788,7 +773,7 @@ async def test_a_long_name_is_shown_from_its_end(tmp_path, monkeypatch):
         await d.asked("Save as:")
         d.app.post_message(events.Paste(name))
         await d.press("enter")
-        await until(lambda: "was not saved" in d.app.status_text)
+        await until(lambda: "was not saved" in d.message)
         await d.press("ctrl+o")
         await d.asked("Save as:")
         for width in (80, 60, 100):

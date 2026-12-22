@@ -143,7 +143,7 @@ async def test_what_is_not_supported_is_refused(desk):
             d.write(code)
             d.app._show("")
             await d.press("ctrl+e")
-            await until(lambda: d.marker(0) == "error" and d.app.status_text)
+            await until(lambda: d.marker(0) == "error" and d.message)
 
 
 async def test_effects_on_a_synth(desk):

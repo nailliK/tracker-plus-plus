@@ -9,7 +9,6 @@ from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 from itertools import accumulate
-from weakref import WeakSet
 
 from rich.cells import cell_len
 from rich.segment import Segment
@@ -17,21 +16,22 @@ from rich.style import Style
 from rich.text import Text
 from textual import events
 from textual.actions import SkipAction
-from textual.app import App
 from textual.binding import Binding
-from textual.document._document import Document, EditResult, Location
-from textual.document._edit import Edit
-from textual.document._document_navigator import DocumentNavigator
-from textual.document._wrapped_document import WrappedDocument
 from textual.geometry import Size
-from textual.message import Message
 from textual.strip import Strip
-from textual.theme import Theme
 from textual.timer import Timer
 from textual.widgets import TextArea
-from textual.widgets.text_area import Selection, TextAreaTheme
+from textual.widgets.text_area import (
+    Document,
+    DocumentNavigator,
+    Edit,
+    EditResult,
+    Location,
+    TextAreaTheme,
+    WrappedDocument,
+)
 
-from tracker_live.faults import guarded
+from tracker_live.faults import Guarded
 from tracker_live.ui.bindings import run_bindings
 
 # Only the terminal's own colours: the default ones and the 16 with names. Nobody here knows what they look like,
@@ -66,38 +66,11 @@ _SIGNS = {c: 0x2400 + c for c in range(0x20) if c != ord("\t")}
 _SIGNS |= {c: "·" for c in (*range(0x80, 0xA0), 0x2028, 0x2029)} | {0x7F: 0x2421}
 
 
-@dataclass(eq=False)
-class Place:
-    """What was selected at some moment, wherever later edits have moved it."""
-
-    start: Location
-    end: Location
-    selection: Selection
-    untouched: bool = True  # nothing was edited since
-
-    def follow(self, start: Location, end: Location, new_end: Location) -> None:
-        """The text from `start` to `end` was replaced by one that ends at `new_end`."""
-        self.untouched = False
-        if start >= self.end:
-            return  # behind it. What is typed at the end of it too.
-        if end <= self.start:
-            self.start, self.end = (_moved(place, end, new_end) for place in (self.start, self.end))
-        else:  # in it or over it: nothing of what is there now was selected
-            self.start = self.end = min(start, self.start)
-
-
-def _moved(place: Location, old: Location, new: Location) -> Location:
-    """Where a place is after the text that ended at `old`, at or before it, ends at `new`."""
-    (row, column), (old_row, old_column), (new_row, new_column) = place, old, new
-    return row + new_row - old_row, column + new_column - old_column if row == old_row else column
-
-
 class LineDocument(Document):
     """Only \\n ends a line, as for the engine. Textual's own turns form feeds, U+2028 and others into line ends."""
 
     def __init__(self, text: str) -> None:
         super().__init__("")
-        self.places: WeakSet[Place] = WeakSet()  # they follow the edits
         self._lines = text.split("\n")
 
     def get_size(self, tab_width: int) -> Size:
@@ -119,10 +92,7 @@ class LineDocument(Document):
         end_column = len(new[-1])
         new[-1] += after
         lines[top_row : bottom_row + 1] = new
-        new_end = top_row + len(new) - 1, end_column
-        for place in self.places:
-            place.follow((top_row, top_column), (bottom_row, bottom_column), new_end)
-        return EditResult(new_end, replaced)
+        return EditResult((top_row + len(new) - 1, end_column), replaced)
 
 
 @dataclass(eq=False)
@@ -140,7 +110,7 @@ class Replacement(Edit):
 
     def do(self, text_area: TextArea, record_selection: bool = True) -> EditResult:
         result = super().do(text_area, record_selection)
-        self.stands = True  # only now: after a fault it may not be in the text
+        self.stands = True
         return result
 
     def undo(self, text_area: TextArea) -> EditResult:
@@ -148,31 +118,21 @@ class Replacement(Edit):
         return super().undo(text_area)
 
 
-class CodeArea(TextArea):
+class CodeArea(Guarded, TextArea):
     """A TextArea whose words can be lit up, flagged as errors or flashed."""
 
     BINDINGS = [
         Binding("ctrl+e", "command('eval')", "Eval", priority=True),
         Binding("ctrl+a", "command('eval_all')", "Eval all", priority=True),
         Binding("ctrl+t", "command('mute')", "Mute", priority=True),
-        Binding("ctrl+k", "command('hush')", "Hush", priority=True),
         Binding("ctrl+p", "command('browse')", "Browse", priority=True),
         Binding("ctrl+f", "command('find')", "Find", priority=True),
         Binding("ctrl+o", "command('save')", "Save", priority=True),
         Binding("ctrl+r", "command('open')", "Open", priority=True),
         Binding("ctrl+g", "command('help')", "Help", priority=True),
-        Binding("ctrl+x", "command('exit')", "Exit", priority=True),
-        Binding("ctrl+q", "command('exit')", "Exit", priority=True),
         # Cut is TextArea's own: the selection, or the whole line.
         Binding("ctrl+u", "cut", "Cut"),
     ]
-
-    class Command(Message):
-        """A key command the owner of the editor should carry out."""
-
-        def __init__(self, name: str) -> None:
-            super().__init__()
-            self.name = name
 
     def __init__(self, text: str = "", **kwargs) -> None:
         super().__init__(
@@ -200,9 +160,9 @@ class CodeArea(TextArea):
     async def _on_key(self, event: events.Key) -> None:
         await run_bindings(self, event)  # then Textual calls TextArea's, which types characters
 
-    @guarded(asked=True)
     def action_command(self, name: str) -> None:
-        self.post_message(self.Command(name))
+        """The app's `command`, in this widget's turn: after the keys before this one have had their effect."""
+        self.call_later(self.app.run_action, f"command({name!r})")
 
     # -- undo -------------------------------------------------------------
     # Textual (8.2.8) has two faults here, and either one ends the app:
@@ -219,56 +179,17 @@ class CodeArea(TextArea):
         return self.clamp_visitable((min(row, self.wrapped_document.height - 1), column))
 
     def undo(self) -> None:
-        self._go_through_history(super().undo)
+        super().undo()
+        self._rebuild_rows()
 
     def redo(self) -> None:
-        self._go_through_history(super().redo)
-
-    def _go_through_history(self, step: Callable[[], None]) -> None:
-        whole = False
-        with guarded(asked=True):
-            step()
-            whole = True
-            self._rebuild_rows()
-        if not whole:
-            self._mend(None)
+        super().redo()
+        self._rebuild_rows()
 
     def _rebuild_rows(self) -> None:
         self.wrapped_document.wrap(self.wrap_width, self.indent_width)
         self.scroll_cursor_visible()
         self.refresh()
-
-    # -- after a fault ----------------------------------------------------
-
-    def edit(self, edit: Edit) -> EditResult:
-        """Every edit but undo and redo goes through here. Never raises: what was cut must reach the clipboard,
-        for example. After a fault the result says what was done of the edit.
-        """
-        with guarded(asked=True):
-            return super().edit(edit)
-        self._mend(edit._updated_selection)
-        return edit._edit_result or EditResult(self.cursor_location, "")
-
-    def _mend(self, selection: Selection | None) -> None:
-        """An edit ended in the middle. The text is the only thing to go by: all the rest must follow it.
-
-        The history goes: its steps may not fit the text. `selection`: where it was to be, if known.
-        """
-        with guarded():
-            self.history.clear()
-        with guarded():
-            self._build_highlight_map()
-        with guarded():  # drawing would raise if there were more or fewer rows than lines
-            self.wrapped_document.wrap(self.wrap_width, self.indent_width)
-            self._line_cache.clear()
-        with guarded():
-            self.selection = selection or self.selection  # this puts it into the text
-        with guarded():
-            self._refresh_size()
-            self.scroll_cursor_visible()
-            self.refresh()
-        with guarded():  # for the recovery file, the blocks and the header
-            self.post_message(self.Changed(self))
 
     # -- the document -----------------------------------------------------
 
@@ -306,12 +227,10 @@ class CodeArea(TextArea):
     def _on_paste(self, event: events.Paste) -> None:
         event.stop()
         event.prevent_default()  # TextArea has a handler too
-        with guarded(asked=True):
-            self.paste(event.text)
+        self.paste(event.text)
 
     def action_paste(self) -> None:
-        with guarded(asked=True):
-            self.paste(self.app.clipboard)
+        self.paste(self.app.clipboard)
 
     def paste(self, text: str) -> None:
         """Put the text in place of the selection, as one step for undo."""
@@ -324,24 +243,6 @@ class CodeArea(TextArea):
             result = self.replace(text, start, end, maintain_selection_offset=False)
             self.history.checkpoint()
             self.move_cursor(result.end_location)
-
-    def selected_place(self) -> Place:
-        """For `paste_at`, until another document is loaded."""
-        place = Place(*sorted(self.selection), self.selection)
-        self.document.places.add(place)
-        return place
-
-    def paste_at(self, text: str, place: Place) -> None:
-        """`paste` as it would have been at the moment of `place`. What was typed since is never replaced."""
-        if place.untouched and self.selection == place.selection:
-            self.paste(text)
-            return
-        cursor = self.location_to_offset(self.cursor_location)
-        end, length = self.location_to_offset(place.end), len(self.text)
-        self._paste_over(text, place.start, place.end)
-        if cursor >= end:
-            cursor += len(self.text) - length
-        self.move_cursor(self.offset_to_location(min(cursor, len(self.text))))
 
     # -- offsets ----------------------------------------------------------
 
@@ -410,7 +311,6 @@ class CodeArea(TextArea):
         if self._flashes:
             self._restyle()
 
-    @guarded()
     def _end_flash(self, flash: _Flash) -> None:
         self._flashes.remove(flash)
         self._restyle()
@@ -428,8 +328,7 @@ class CodeArea(TextArea):
 
     def get_line(self, line_index: int) -> Text:
         line = Text(self.document.get_line(line_index).translate(_SIGNS), end="", no_wrap=True)
-        with guarded():
-            self._stylize(line, line_index)
+        self._stylize(line, line_index)
         return line
 
     def _stylize(self, line: Text, line_index: int) -> None:
@@ -447,12 +346,9 @@ class CodeArea(TextArea):
     # -- markers ----------------------------------------------------------
 
     def render_line(self, y: int) -> Strip:
-        with guarded():
-            self._choose_cursor_style(y)
+        self._choose_cursor_style(y)
         strip = super().render_line(y)
-        with guarded():
-            return self._with_marker(strip, y)
-        return strip
+        return self._with_marker(strip, y)
 
     def _choose_cursor_style(self, y: int) -> None:
         # At the edge of a selection, only another look shows where the cursor is.
@@ -496,52 +392,3 @@ class CodeArea(TextArea):
             return strip
         left = strip.crop(0, width - marker_width)
         return Strip([*left, Segment(text, Style(color=colour, bgcolor="default"))], width)
-
-
-TERMINAL_THEME = Theme(
-    "terminal",
-    ansi=True,
-    primary="ansi_default",
-    error="ansi_red",
-    foreground="ansi_default",
-    background="ansi_default",
-    variables={
-        "ansi-background": "ansi_default",
-        "ansi-foreground": "ansi_default",
-        "scrollbar": "ansi_default",
-        "scrollbar-hover": "ansi_cyan",
-        "scrollbar-active": "ansi_cyan",
-        "scrollbar-background": "ansi_default",
-        "scrollbar-background-hover": "ansi_default",
-        "scrollbar-background-active": "ansi_default",
-        "input-cursor-text-style": "reverse",
-    },
-)
-
-
-class CodeAreaApp(App):
-    """Base App for hosting a CodeArea, in the terminal's own colours.
-
-    An App's priority bindings are checked before any widget's, so Textual's
-    ctrl+q (quit) and ctrl+p (command palette) would never reach CodeArea.
-    This hands both keys to the focused CodeArea instead.
-    """
-
-    ENABLE_COMMAND_PALETTE = False
-    BINDINGS = [Binding("ctrl+q", "code_area_command('exit')", show=False, priority=True)]
-    # Textual would dim the screen behind a question, and draw text selected with the mouse as black on cyan.
-    DEFAULT_CSS = """
-    Screen:ansi.-screen-suspended { text-style: none; }
-    Screen > .screen--selection { background: ansi_default; color: ansi_default; text-style: reverse; }
-    """
-
-    def __init__(self) -> None:
-        super().__init__(ansi_color=True)  # already here, as NO_COLOR is set up by it
-        self.register_theme(TERMINAL_THEME)
-        self.theme = TERMINAL_THEME.name
-
-    @guarded(asked=True)
-    def action_code_area_command(self, name: str) -> None:
-        focused = self.focused
-        if isinstance(focused, CodeArea):
-            focused.action_command(name)

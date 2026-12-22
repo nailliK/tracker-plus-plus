@@ -14,7 +14,6 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Input, Static
 
 from tracker_live.complete import Candidate, Context, candidates, on_synth_line
-from tracker_live.faults import guarded
 from tracker_live.session import Library
 from tracker_live.ui.popup import CompletingArea, Lists, Names, lists_of, same_lists
 from tracker_live.ui.screens import Over, PromptLine
@@ -32,16 +31,15 @@ class _Filter(PromptLine):
         Binding("down", "screen.move(1)"),
         Binding("pageup", "screen.page(-1)"),
         Binding("pagedown", "screen.page(1)"),
-        Binding("ctrl+e", "screen.command('eval')"),
-        Binding("ctrl+a", "screen.command('eval_all')"),
-        Binding("ctrl+t", "screen.command('mute')"),
+        Binding("ctrl+e", "app.command('eval')"),
+        Binding("ctrl+a", "app.command('eval_all')"),
+        Binding("ctrl+t", "app.command('mute')"),
         Binding("ctrl+f", "screen.leave_for('find')"),
         Binding("ctrl+o", "screen.leave_for('save')"),
         Binding("ctrl+r", "screen.leave_for('open')"),
         Binding("ctrl+g", "screen.leave_for('help')"),
     ]
 
-    @guarded()
     def watch_value(self, value: str) -> None:
         if self.is_attached:
             self.screen.look(value)
@@ -69,7 +67,6 @@ class BrowserScreen(Over):
     """
     BINDINGS = [Binding("ctrl+p", "cancel", show=False, priority=True)]
     VERTICAL_BREAKPOINTS = [(0, "-low"), (LEAST_HEIGHT, "-high")]  # where the line of slots is
-    CLOSES_ON = ("enter", "ctrl+p", "ctrl+f", "ctrl+o", "ctrl+r", "ctrl+g")
 
     def __init__(self, library: Library, only_patches: bool = False) -> None:
         super().__init__()
@@ -91,8 +88,7 @@ class BrowserScreen(Over):
             yield self._names
 
     def on_mount(self) -> None:
-        with guarded():
-            self._fill()
+        self._fill()
 
     def _fill(self) -> None:
         self._show(self._names.fill)
@@ -128,7 +124,6 @@ class BrowserScreen(Over):
             self._typed = typed
             self._fill()
 
-    @guarded()
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
         self.look(event.value)
@@ -142,14 +137,10 @@ class BrowserScreen(Over):
     def action_page(self, by: int) -> None:
         self._names.move(by * max(1, self._names.size.height - 1), around=False)
 
-    def action_command(self, name: str) -> None:
-        """Runs in the text below."""
-        self.app.run_command(name)
-
     def action_leave_for(self, name: str) -> None:
         """Asks something itself, so this must be closed."""
         self.close(None)
-        self.app.run_command(name)
+        self.app.action_command(name)
 
 
 class Browsing:

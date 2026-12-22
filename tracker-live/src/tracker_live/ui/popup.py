@@ -18,14 +18,11 @@ from rich.style import Style
 from rich.text import Text
 from textual import events
 from textual.app import RenderResult
-from textual.document._document import EditResult, Location
-from textual.document._edit import Edit
 from textual.geometry import Offset, Region
 from textual.widget import Widget
-from textual.widgets.text_area import Selection
+from textual.widgets.text_area import Edit, EditResult, Location, Selection
 
 from tracker_live.complete import Candidate, Context, candidates, context_at, name_end
-from tracker_live.faults import guarded
 from tracker_live.session import Library
 from tracker_live.ui.code_area import CodeArea
 
@@ -92,11 +89,6 @@ class Names(Widget, can_focus=False):
             self.refresh()
 
     def render(self) -> RenderResult:
-        with guarded():
-            return self._lines()
-        return ""
-
-    def _lines(self) -> Text:
         width, height = self.size
         if width < 3:
             return Text()
@@ -169,10 +161,9 @@ class CompletingArea(CodeArea):
 
     async def _on_key(self, event: events.Key) -> None:
         # Textual calls TextArea's afterwards, which types the character.
-        with guarded(asked=True):
-            if self._takes(event.key):
-                event.stop()
-                event.prevent_default()
+        if self._takes(event.key):
+            event.stop()
+            event.prevent_default()
 
     def _takes(self, key: str) -> bool:
         if self._word:
@@ -262,28 +253,24 @@ class CompletingArea(CodeArea):
         self.popup.lost = False
         if self._word:
             self._word = None
-            with guarded():
-                self.popup.hide()
+            self.popup.hide()
 
     # ---- the word ------------------------------------------------------------------------------
 
     def _follow(self, opens: bool) -> None:
         """The text or the cursor is another one. `opens`: something was typed."""
-        done = False
-        with guarded():
-            word = self._word_at_cursor()
-            row, column = self.cursor_location
-            start = row, column - len(word.prefix) if word else column
-            if word is None or start != self._escaped:
-                self._escaped = None
-            goes_on = self._word is not None and start == self._start
-            if word and self._escaped is None and (opens or goes_on):
-                if not goes_on:
-                    self.close_popup()
-                self._start = start
-                self._offer(word)
-                done = True
-        if not done:
+        word = self._word_at_cursor()
+        row, column = self.cursor_location
+        start = row, column - len(word.prefix) if word else column
+        if word is None or start != self._escaped:
+            self._escaped = None
+        goes_on = self._word is not None and start == self._start
+        if word and self._escaped is None and (opens or goes_on):
+            if not goes_on:
+                self.close_popup()
+            self._start = start
+            self._offer(word)
+        else:
             self.close_popup()
 
     def _word_at_cursor(self) -> Context | None:
@@ -349,7 +336,6 @@ class CompletingArea(CodeArea):
         if not self.popup.put(self.content_region, cursor, cursor.x - cell_len(self._word.prefix)):
             self.close_popup()
 
-    @guarded()
     def _view_moved(self) -> None:
         if not self._word:
             return

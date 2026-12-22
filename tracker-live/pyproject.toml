@@ -5,7 +5,7 @@ description = "Nano-style terminal editor for live coding Tidal patterns on a Po
 requires-python = ">=3.13,<3.14"
 license = "GPL-3.0-or-later"
 dependencies = [
-    "textual>=8.2.8,<9",
+    "textual==8.2.8",  # the editor uses some of its private parts
     "pyserial>=3.5,<4",
 ]
 

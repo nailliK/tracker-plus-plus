@@ -9,7 +9,7 @@ import time
 from contextlib import suppress
 
 import pytest
-from desk import Desk, alone, until
+from desk import Desk, alone, header, until
 from textual import events
 
 from tracker_live.document import fnv1a, split_blocks
@@ -37,7 +37,7 @@ async def test_type_a_block_and_evaluate_it(desk):
         await until(lambda: d.marker(0) == "… queued")
         await until(lambda: d.marker(0) == "▶ playing")
         await until(lambda: len(d.notes(1)) >= 4)
-        assert "0.5" in d.app.header_text and "cps" in d.app.header_text
+        assert "0.5" in d.header and "cps" in d.header
 
 
 async def test_a_mistake_is_shown_and_the_old_version_plays_on(desk):
@@ -47,7 +47,7 @@ async def test_a_mistake_is_shown_and_the_old_version_plays_on(desk):
         await d.press(*" # fats 3")
         await until(lambda: d.marker(0) == "● edited")
         await d.press("ctrl+e")
-        await until(lambda: "fats" in d.app.status_text)
+        await until(lambda: "fats" in d.message)
         assert d.area.cursor_location == (0, BAD.index("fats"))
         assert d.marker(0) == "error"
         await until(lambda: d.errors(0) == "ats")  # the cursor is on the f; the whole block flashes first
@@ -81,7 +81,7 @@ async def test_text_changed_in_flight_above_the_block(desk):
         d.area.insert("-- one\n-- two\n", (0, 0))
         d.area.move_cursor((2, 3))
         gate.set()
-        await until(lambda: "fats" in d.app.status_text)
+        await until(lambda: "fats" in d.message)
         assert d.marker(4) == "error"
         await until(lambda: d.errors(4) == "fats")  # once the flash is over
         assert d.area.cursor_location == (2, 3)
@@ -95,7 +95,7 @@ async def test_the_cursor_goes_to_the_error_if_it_is_still_in_the_block(desk, co
         d.area.insert("\n\n", (0, 0))
         d.area.move_cursor((3, column))
         gate.set()
-        await until(lambda: "fats" in d.app.status_text)
+        await until(lambda: "fats" in d.message)
         assert d.area.cursor_location == (3, BAD.index("fats"))
 
 
@@ -104,7 +104,7 @@ async def test_the_cursor_stays_when_writing_goes_on_below_the_block(desk):
         gate = d.hold_replies()
         await d.press("ctrl+e", "enter", "enter")
         gate.set()
-        await until(lambda: "fats" in d.app.status_text)
+        await until(lambda: "fats" in d.message)
         assert d.area.cursor_location == (2, 0)
         await until(lambda: d.errors(0) == "fats")
 
@@ -116,7 +116,7 @@ async def test_the_cursor_stays_where_something_was_written_on_the_blank_line(de
         await d.press("ctrl+e", *typed)
         d.area.move_cursor((2, 0))
         gate.set()
-        await until(lambda: "fats" in d.app.status_text)
+        await until(lambda: "fats" in d.message)
         assert d.marker(0) == "error" and d.area.cursor_location == (2, 0)
 
 
@@ -125,7 +125,7 @@ async def test_a_block_edited_in_flight_gets_the_message_only(desk):
         gate = d.hold_replies()
         await d.press("ctrl+e", "0")
         gate.set()
-        await until(lambda: "fats" in d.app.status_text)
+        await until(lambda: "fats" in d.message)
         assert d.errors(0) == "" and d.marker(0) == ""
         assert d.area.cursor_location == (0, len(BAD) + 1)
 
@@ -147,7 +147,7 @@ async def test_mashing_ends_with_the_last_text(desk, delay):
             await d.press("ctrl+e")
         body = split_blocks(d.area.text)[1].body
         assert body == 'd1 $ s "hh_closed*10"'
-        await until(lambda: d.marker(2) == "▶ playing" and d.app.status_text == "d1 ok")
+        await until(lambda: d.marker(2) == "▶ playing" and d.message == "d1 ok")
         slot = d.app.session.slots[1]
         assert (slot.hash, slot.next) == (fnv1a(body), 0)
         await d.goes_on(1, 12)
@@ -163,16 +163,16 @@ async def test_on_a_blank_line_the_block_above_counts(desk):
 async def test_on_a_blank_line_the_cursor_still_goes_to_the_error(desk):
     async with desk(text=BAD + "\n\n\n", cursor=(2, 0)) as d:
         await d.press("ctrl+e")
-        await until(lambda: "fats" in d.app.status_text)
+        await until(lambda: "fats" in d.message)
         assert d.area.cursor_location == (0, BAD.index("fats"))
 
 
 async def test_nothing_to_evaluate(desk):
     async with desk() as d:
         await d.press("ctrl+e")
-        assert d.app.status_text == "Nothing to evaluate here"
+        assert d.message == "Nothing to evaluate here"
         await d.press("ctrl+t")
-        assert d.app.status_text == "Nothing to mute here"
+        assert d.message == "Nothing to mute here"
 
 
 async def test_errors_of_several_blocks_stay_until_each_is_dealt_with(desk):
@@ -182,7 +182,7 @@ async def test_errors_of_several_blocks_stay_until_each_is_dealt_with(desk):
             d.app._show("")
             d.area.move_cursor((row, 0))
             await d.press("ctrl+e")
-            await until(lambda: d.app.status_text)
+            await until(lambda: d.message)
         assert [d.marker(y) for y in (0, 2, 4)] == ["error"] * 3
         await until(lambda: d.errors(0) == "fats" and d.errors(2) == "nope")
         d.area.insert("x", (4, 12))
@@ -204,7 +204,7 @@ async def test_an_error_while_playing_is_marked_and_the_cursor_stays(desk):
         d.area.move_cursor((0, 0))
         await d.press("ctrl+e")
         d.area.move_cursor((2, 3))
-        await until(lambda: d.app.status_text.startswith("d1: no chord is named"))
+        await until(lambda: d.message.startswith("d1: no chord is named"))
         await until(lambda: d.marker(0) == "error")
         await until(lambda: d.errors(0) == "c'mni7")
         assert d.area.cursor_location == (2, 3)
@@ -217,11 +217,11 @@ async def test_an_error_while_playing_is_marked_and_the_cursor_stays(desk):
 async def test_a_mistake_in_a_chord_is_marked_at_its_modifier(desk):
     async with desk(text="""d1 $ n "0 c'maj'4'x e" # s "syn1\"""", cursor=(0, 0)) as d:
         await d.press("ctrl+e")
-        await until(lambda: "'x' is not a chord modifier" in d.app.status_text)
+        await until(lambda: "'x' is not a chord modifier" in d.message)
         assert d.area.cursor_location == (0, 18)
         d.write("""d1 $ n "0 c'mni7'4 e" # s "syn1\"""", (0, 0))
         await d.press("ctrl+e")
-        await until(lambda: "no chord is named" in d.app.status_text)
+        await until(lambda: "no chord is named" in d.message)
         assert d.area.cursor_location == (0, 12)
 
 
@@ -241,9 +241,9 @@ async def test_a_synth_without_a_patch(desk):
         await d.press("ctrl+e")
         await d.says(missing)
         await d.app.link.request("synth", 4, 6, body=b"fat/glass_pad")  # not with a key, which has an answer itself
-        await until(lambda: d.app.status_text == "")
+        await until(lambda: d.message == "")
         await d.goes_on(1)
-        assert d.app.status_text == ""
+        assert d.message == ""
 
 
 async def test_too_few_voices(desk):
@@ -251,7 +251,7 @@ async def test_too_few_voices(desk):
         d.control("voices 1 4")
         await until(lambda: d.app.session.library.synths[0]["voices"] == "4")
         await d.press("ctrl+a")
-        await until(lambda: "synth 1 ran out of voices (4), so older notes were cut off" in d.app.status_text)
+        await until(lambda: "synth 1 ran out of voices (4), so older notes were cut off" in d.message)
 
 
 async def test_a_warning_shows_until_the_next_outcome(desk):
@@ -278,7 +278,7 @@ async def test_repeating_warnings_leave_an_error_alone(desk):
 
         def note(message):
             show(message)
-            said.append(d.app.status_text)
+            said.append(d.message)
 
         async def repeated():
             """Both warnings come four times more: three seconds at least, as each comes once a second at most."""
@@ -291,25 +291,25 @@ async def test_repeating_warnings_leave_an_error_alone(desk):
         for row in (2, 4):
             d.area.move_cursor((row, 0))
             await d.press("ctrl+e")
-        await until(lambda: one in d.app.status_text and two in d.app.status_text)
-        together = d.app.status_text
+        await until(lambda: one in d.message and two in d.message)
+        together = d.message
         assert together in (f"{one} · {two}", f"{two} · {one}")
         await repeated()
-        assert d.app.status_text == together and len(said) <= 2
+        assert d.message == together and len(said) <= 2
         said.clear()
 
         d.area.move_cursor((6, 0))
         await d.press("ctrl+e")
-        await until(lambda: "fats" in d.app.status_text)
-        error = d.app.status_text
+        await until(lambda: "fats" in d.message)
+        error = d.message
         await repeated()
-        assert d.app.status_text == error and d.marker(6) == "error"
+        assert d.message == error and d.marker(6) == "error"
 
         d.area.move_cursor((2, 0))
         await d.press("ctrl+e")  # the same text again
         await d.says(one)
         await repeated()
-        assert d.app.status_text == one and said == [one]
+        assert d.message == one and said == [one]
 
 
 async def test_a_warning_held_back_by_an_error_comes_when_it_is_edited_away(desk):
@@ -323,12 +323,12 @@ async def test_a_warning_held_back_by_an_error_comes_when_it_is_edited_away(desk
         d.area.move_cursor((0, 0))
         await d.press("ctrl+e")
         gate.set()
-        await until(lambda: d.marker(0) == "error" and "fats" in d.app.status_text)
+        await until(lambda: d.marker(0) == "error" and "fats" in d.message)
         d.app._notices.on_event = pass_on
         heard.clear()
         await until(lambda: warning in heard)
         await d.pilot.pause()
-        assert "fats" in d.app.status_text
+        assert "fats" in d.message
         d.area.insert("0", (0, len(BAD)))
         await d.says(warning)
 
@@ -343,11 +343,11 @@ async def test_an_error_while_playing_holds_warnings_back_too(desk):
         warn = Message("event", None, "warn", {"code": "load", "msg": "too much at once"})
         d.app._on_event(warn)
         await d.pilot.pause()
-        assert d.app.status_text.startswith("d1: no chord is named")
+        assert d.message.startswith("d1: no chord is named")
         await d.press("ctrl+k")  # clears the error
         await d.says("hush ok")
         await until(lambda: d.marker(2) == "")
-        assert d.app.status_text == "hush ok"  # newer than the warning
+        assert d.message == "hush ok"  # newer than the warning
         d.app._on_event(warn)
         await d.says("too much at once")
 
@@ -361,12 +361,12 @@ async def test_warnings_that_come_together_share_the_line(tmp_path):
         d.app._on_event(warning(1, "no nope"))
         d.app._on_event(warning(2, "no zilch"))
         await d.pilot.pause()
-        assert d.app.status_text == "no nope · no zilch"
+        assert d.message == "no nope · no zilch"
         d.app._on_event(warning(3, "x" * 100))
         await d.pilot.pause()
-        assert d.app.status_text == "no nope · no zilch · " + "x" * 56 + "…"  # 78 columns
+        assert d.message == "no nope · no zilch · " + "x" * 56 + "…"  # 78 columns
         line = "".join(s.text for s in d.app.screen._compositor.render_strips(d.app.size)[22])
-        assert line.strip() == d.app.status_text
+        assert line.strip() == d.message
 
 
 @pytest.mark.xdist_group("time")
@@ -414,7 +414,7 @@ async def test_a_frozen_device_is_reported_although_newer_text_waits(desk):
         gate = d.hold_replies()
         await d.press("ctrl+e", "space", "x", "ctrl+e")
         gate.set()
-        await until(lambda: "did not answer" in d.app.status_text)
+        await until(lambda: "did not answer" in d.message)
         assert d.marker(0) == ""
 
 
@@ -423,7 +423,7 @@ async def test_a_frozen_tracker_is_reported_as_soon_as_the_design_says(desk):
         os.kill(d.sim._process.pid, signal.SIGSTOP)
         try:
             await d.press("ctrl+e")
-            await until(lambda: "did not answer" in d.app.status_text, 3)  # 2 s for the reply, and nothing more
+            await until(lambda: "did not answer" in d.message, 3)  # 2 s for the reply, and nothing more
         finally:
             os.kill(d.sim._process.pid, signal.SIGCONT)
 
@@ -437,12 +437,12 @@ async def test_mute_and_unmute(desk):
         await until(lambda: d.marker(0) == "▶ playing")
         await d.press("ctrl+t")
         await until(lambda: d.marker(0) == "muted")
-        assert d.app.status_text == "d1 muted"
+        assert d.message == "d1 muted"
         await d.press("ctrl+t")
         await until(lambda: d.marker(0) == "▶ playing")
-        assert d.app.status_text == "d1 unmuted"
+        assert d.message == "d1 unmuted"
         await d.press("ctrl+t", "ctrl+t", "ctrl+t")
-        await until(lambda: d.marker(0) == "muted" and d.app.status_text == "d1 muted")
+        await until(lambda: d.marker(0) == "muted" and d.message == "d1 muted")
 
 
 @pytest.mark.xdist_group("time")
@@ -507,7 +507,7 @@ async def test_a_hush_block_drops_what_waits_too(desk):
 
 async def test_without_a_tracker(tmp_path):
     async with alone(tmp_path) as d:
-        assert "○ Looking for a Tracker…" in d.app.header_text
+        assert "○ Looking for a Tracker…" in d.header
         await d.press(*GOOD)
         assert d.area.text == GOOD
         for key in ("ctrl+e", "ctrl+a", "ctrl+t", "ctrl+k"):
@@ -533,7 +533,7 @@ async def test_another_protocol_version(tmp_path):
         async with app.run_test() as pilot:
             d = Desk(app, pilot)
             d.write(GOOD)
-            await until(lambda: "○ Tracker speaks protocol 4, this editor speaks 3" in app.header_text)
+            await until(lambda: "○ Tracker speaks protocol 4, this editor speaks 3" in header(app))
             await d.press("ctrl+e")
             await d.says("Not connected to a Tracker")
     finally:
@@ -547,12 +547,12 @@ async def test_losing_the_tracker_and_getting_it_back(desk):
         await until(lambda: d.marker(0) == "▶ playing")
         sent = d.count_requests()
         await d.kill()
-        await until(lambda: "○ Looking for a Tracker…" in d.app.header_text)
+        await until(lambda: "○ Looking for a Tracker…" in d.header)
         await until(lambda: d.marker(0) == "")
-        assert "cps" not in d.app.header_text
+        assert "cps" not in d.header
         await d.press("space")
         await d.start()
-        await until(lambda: "● tracker-sim" in d.app.header_text and "cps" in d.app.header_text)
+        await until(lambda: "● tracker-sim" in d.header and "cps" in d.header)
         assert d.area.text == GOOD + " "
         assert d.marker(0) == "" and "eval" not in [s[0] for s in sent]
 
@@ -562,7 +562,7 @@ BACK = "Connected again, and nothing plays: ^A evaluates everything again"
 
 async def restart(d):
     await d.kill()
-    await until(lambda: "Looking for" in d.app.header_text)
+    await until(lambda: "Looking for" in d.header)
     await d.start()
 
 
@@ -579,7 +579,7 @@ async def test_after_a_restart_of_the_tracker_the_way_back_is_told(desk):
         lost = d.app.link._connection
         lost.lose("pulled out")
         said = d.messages()
-        await until(lambda: d.app.link._connection not in (None, lost) and "● tracker-sim" in d.app.header_text)
+        await until(lambda: d.app.link._connection not in (None, lost) and "● tracker-sim" in d.header)
         await until(lambda: d.marker(0) == "▶ playing")
         assert said == []  # it plays on
 
@@ -594,7 +594,7 @@ async def test_the_way_back_is_told_only_if_there_is_one(desk, why):
             d.write("-- nothing")
         said = d.messages()
         await d.kill()
-        await until(lambda: "Looking for" in d.app.header_text)
+        await until(lambda: "Looking for" in d.header)
         if why == "evaluated already":
             on_state = d.app.link._on_state
 
@@ -605,7 +605,7 @@ async def test_the_way_back_is_told_only_if_there_is_one(desk, why):
 
             d.app.link._on_state = at_once
         await d.start()
-        await until(lambda: "● tracker-sim" in d.app.header_text and d.app.session._status_known)
+        await until(lambda: "● tracker-sim" in d.header and d.app.session._status_known)
         await d.settled()
         await d.pilot.pause()
         assert BACK not in said
@@ -615,9 +615,9 @@ async def test_a_port_that_is_in_use_is_told(desk, tmp_path):
     async with desk() as first:
         async with alone(tmp_path / "second") as d:
             d.app.link._find_port = lambda: first.sim.port
-            await until(lambda: "○ The Tracker's port is in use" in d.app.header_text)
+            await until(lambda: "○ The Tracker's port is in use" in d.header)
             await first.app.link.stop()
-            await until(lambda: "● tracker-sim" in d.app.header_text)
+            await until(lambda: "● tracker-sim" in d.header)
 
 
 async def test_the_tracker_plays_on_after_exit(built, tmp_path):
@@ -627,7 +627,7 @@ async def test_the_tracker_plays_on_after_exit(built, tmp_path):
         app = TrackerLiveApp(None, lambda: sim.port, tmp_path)
         async with app.run_test() as pilot:
             d = Desk(app, pilot, sim, notes)
-            await until(lambda: "●" in app.header_text)
+            await until(lambda: "●" in header(app))
             d.write(GOOD)
             await d.press("ctrl+e")
             await until(lambda: d.notes(1))
@@ -663,11 +663,11 @@ async def test_a_file_is_opened_and_the_star_says_unsaved(tmp_path):
     path.write_bytes(b'd1 $ s "a"\r\n\r\nd2 $ s "\xc3\xa9"\r\n')
     async with alone(tmp_path, path) as d:
         assert d.area.text == 'd1 $ s "a"\n\nd2 $ s "é"\n'
-        assert "set1.tidal" in d.app.header_text and "*" not in d.app.header_text
+        assert "set1.tidal" in d.header and "*" not in d.header
         await d.press("x")
-        assert "set1.tidal *" in d.app.header_text
+        assert "set1.tidal *" in d.header
         await d.press("backspace")
-        assert "*" not in d.app.header_text
+        assert "*" not in d.header
 
 
 async def test_a_file_with_absurd_numbers_is_opened(desk, tmp_path):
@@ -677,7 +677,7 @@ async def test_a_file_with_absurd_numbers_is_opened(desk, tmp_path):
         await d.press("ctrl+e")
         await d.goes_on(1)
         await d.press("ctrl+a")
-        await until(lambda: "1 more problem" in d.app.status_text)
+        await until(lambda: "1 more problem" in d.message)
         await d.press("ctrl+k")
         await d.says("hush ok")
         await until(lambda: not d.app.session.plays())
@@ -687,11 +687,11 @@ async def test_a_file_with_absurd_numbers_is_opened(desk, tmp_path):
 
 async def test_a_new_file_is_empty_and_unsaved(tmp_path):
     async with alone(tmp_path, tmp_path / "new.tidal") as d:
-        assert d.area.text == "" and "new.tidal *" in d.app.header_text
+        assert d.area.text == "" and "new.tidal *" in d.header
         assert d.app.path == tmp_path / "new.tidal"
         assert not (tmp_path / "new.tidal").exists()
     async with alone(tmp_path) as d:
-        assert "untitled.tidal *" in d.app.header_text
+        assert "untitled.tidal *" in d.header
 
 
 async def test_a_file_that_cannot_be_read_is_not_opened(tmp_path):
@@ -699,9 +699,9 @@ async def test_a_file_that_cannot_be_read_is_not_opened(tmp_path):
     (tmp_path / "folder").mkdir()
     for name, reason in (("latin.tidal", "UTF-8"), ("folder", "it is a folder")):
         async with alone(tmp_path, tmp_path / name) as d:
-            assert name in d.app.status_text and reason in d.app.status_text
+            assert name in d.message and reason in d.message
             assert d.area.text == "" and d.app.path is None  # so that saving can't overwrite it
-            assert "untitled.tidal" in d.app.header_text
+            assert "untitled.tidal" in d.header
     assert (tmp_path / "latin.tidal").read_bytes() == b'd1 $ s "\xe9"'
 
 

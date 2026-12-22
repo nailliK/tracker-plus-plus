@@ -34,7 +34,7 @@ from random import Random
 from statistics import median
 
 import conftest  # first: from here on the home folder and the clipboard are not the user's
-from desk import Desk, as_in_the_program, until
+from desk import Desk, as_in_the_program, header, message, until
 from textual import events
 
 from tracker_live import link
@@ -252,7 +252,6 @@ class Soak:
 
     async def calm(self):
         await self.d.pilot.pause()
-        await until(lambda: not self.app.keys.holding)
         await self.d.pilot.pause()
 
     def cursor_to(self, offset):
@@ -731,13 +730,13 @@ async def soak(minutes, seed, folder):
         app = TrackerLiveApp(folder / "a.tidal", find_port, folder / "state")
         async with app.run_test(size=(80, 24)) as pilot:
             d = Desk(app, pilot, sim, notes)
-            await until(lambda: "● tracker-sim" in app.header_text and app.session.library.functions)
+            await until(lambda: "● tracker-sim" in header(app) and app.session.library.functions)
             this = Soak(d, sim, cable, NoteLog(notes), folder, ledger, Random(seed), minutes * 60)
             try:
                 await this.run()
             except (Exception, asyncio.CancelledError):
                 print(f"\nFAULT after {this.elapsed:.0f} s, seed {seed}\nlast actions: {', '.join(this.last)}")
-                print(f"message line: {app.status_text!r}\ntext:\n{this.text}\n")
+                print(f"message line: {message(app)!r}\ntext:\n{this.text}\n")
                 traceback.print_exc()
                 return 1
             finally:

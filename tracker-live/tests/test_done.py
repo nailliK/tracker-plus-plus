@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 from statistics import median
 
 import pytest
-from desk import Desk, until
+from desk import Desk, header, until
 from test_cli import terminal  # noqa: F401
 
 from tracker_live.ui.app import TrackerLiveApp
@@ -79,7 +79,7 @@ async def test_2_a_mistake_puts_the_cursor_on_it(desk, tmp_path):
         await d.goes_on(1)
         await d.press("enter", *"  # spede 2", "enter", *"  # room 0.2", "ctrl+e")
         await until(lambda: d.marker(2) == "error")
-        assert "spede" in d.app.status_text and d.area.cursor_location == (4, 4)
+        assert "spede" in d.message and d.area.cursor_location == (4, 4)
         await d.goes_on(1, 12)
         assert d.app.session.slots[1].state == "playing" and set(gaps(logged(tmp_path / "notes", 1))) <= {124, 125, 126}
 
@@ -92,7 +92,7 @@ async def test_3_a_mistyped_chord_never_silences(desk, tmp_path):
         d.write('d1 $ n "c\'mni7" # s "syn1"')
         await d.press("ctrl+e")
         await until(lambda: d.marker(0) == "error")
-        assert "mni7" in d.app.status_text
+        assert "mni7" in d.message
         await d.goes_on(1, 16)
         later = "0*8 " * 12 + "c'mni7"
         d.write(f'd1 $ n "<{later}>" # s "syn1"')
@@ -175,7 +175,7 @@ async def test_6_killing_and_restarting_the_simulator(built, tmp_path):
     async with app.run_test() as pilot:
         async with by_itself(program, port, tmp_path / "before") as first:
             d = Desk(app, pilot, notes_file=tmp_path / "before")
-            await until(lambda: "● tracker-sim" in app.header_text and app.session.library.functions)
+            await until(lambda: "● tracker-sim" in header(app) and app.session.library.functions)
             await d.press("ctrl+a")
             await d.says("All: 2 patterns, 1 synth loaded")
             await d.goes_on(1)
@@ -183,7 +183,7 @@ async def test_6_killing_and_restarting_the_simulator(built, tmp_path):
             await d.press("x")
             os.kill(first.pid, signal.SIGKILL)
             killed = time.monotonic()
-            await until(lambda: "○ Looking for a Tracker…" in app.header_text)
+            await until(lambda: "○ Looking for a Tracker…" in header(app))
             gone = time.monotonic() - killed
         assert "Slots: unknown" in "\n".join(d.screen())
         await d.press("backspace")
@@ -195,7 +195,7 @@ async def test_6_killing_and_restarting_the_simulator(built, tmp_path):
         async with by_itself(program, port, tmp_path / "after"):
             started = time.monotonic()
             d._notes_file = tmp_path / "after"
-            await until(lambda: "● tracker-sim" in app.header_text and " 16·" in d.screen()[-3])
+            await until(lambda: "● tracker-sim" in header(app) and " 16·" in d.screen()[-3])
             back = time.monotonic() - started
             assert " 1· 2· 3· 4·" in d.screen()[-3]
             await asyncio.sleep(1.5)  # nothing comes by itself

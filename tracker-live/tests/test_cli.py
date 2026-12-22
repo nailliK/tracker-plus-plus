@@ -229,16 +229,6 @@ def test_a_signal_while_the_simulator_starts_leaves_nothing(terminal, tmp_path, 
 
 
 BUG = "def bug(*a): raise RuntimeError('a bug')\n"
-F5 = b"\x1b[15~"  # bound to nothing, so that Textual hands it on up to the app
-
-
-def test_an_exception_in_textual_leaves_the_terminal_clean(built, terminal):
-    built("tracker-sim")
-    t = terminal("--sim", code=BUG + "from textual.app import App\nApp._on_key = bug\n" + MAIN)
-    t.wait_for("tracker-sim")
-    t.type(F5)
-    assert t.ended() == 1 and t.is_clean()
-    assert b"a bug" in t.output
 
 
 @pytest.mark.faults("a bug")
@@ -316,14 +306,6 @@ def test_a_signal_keeps_the_last_change(terminal, tmp_path, sig):
     assert path.read_text() == "old"
 
 
-def test_a_crash_of_textual_keeps_the_last_change(terminal, tmp_path):
-    t = terminal("--port", "/dev/ptmx", code=BUG + "from textual.app import App\nApp._on_key = bug\n" + MAIN)
-    t.wait_for("untitled.tidal")
-    t.type(b"abc" + F5)
-    assert t.ended() == 1 and t.is_clean()
-    assert texts_kept(tmp_path) == ["abc"]
-
-
 def test_a_crash_in_textuals_input_thread_is_no_success(terminal, tmp_path):
     code = BUG + "from textual._xterm_parser import XTermParser\nold = XTermParser.feed\n"
     code += "XTermParser.feed = lambda self, data: bug() if '#' in data else old(self, data)\n"
@@ -332,7 +314,7 @@ def test_a_crash_in_textuals_input_thread_is_no_success(terminal, tmp_path):
     t.type(b"abc")
     wait_until(lambda: texts_kept(tmp_path) == ["abc"])
     t.type(b"#")
-    assert t.ended() == 1
+    assert t.ended() == 1 and t.is_clean()
     assert texts_kept(tmp_path) == ["abc"]
 
 

@@ -29,6 +29,16 @@ async def until(check, seconds=LIMIT):
     return value
 
 
+def header(app):
+    """The header as it is drawn."""
+    return _text(app.screen_stack[0]._compositor.render_strips(app.size)[0]).rstrip()
+
+
+def message(app):
+    """The whole text of the message line, which the screen may cut off."""
+    return str(app.screen_stack[0].query_one("#message").content)
+
+
 def as_in_the_program():
     """Tasks start at once, up to the first thing they wait for. Textual sets this in `run`, but not in `run_test`."""
     asyncio.get_running_loop().set_task_factory(asyncio.eager_task_factory)
@@ -65,6 +75,14 @@ class Desk:
 
     def _under(self, y):
         return _text(self.app.screen_stack[0]._compositor.render_strips(self.app.size)[y])
+
+    @property
+    def header(self):
+        return header(self.app)
+
+    @property
+    def message(self):
+        return message(self.app)
 
     @property
     def bottom(self):
@@ -115,7 +133,7 @@ class Desk:
 
         def note(*args, **kw):
             show(*args, **kw)
-            said.append(self.app.status_text)
+            said.append(self.message)
 
         self.app._show = note
         return said
@@ -125,7 +143,7 @@ class Desk:
         self.sim._process.stdin.write(f"{line}\n".encode())
 
     async def says(self, text):
-        await until(lambda: self.app.status_text == text)
+        await until(lambda: self.message == text)
 
     async def goes_on(self, slot, more=3):
         """The slot plays more notes from now on."""
@@ -211,7 +229,7 @@ async def at_the_simulator(
         async with app.run_test(size=size) as pilot:
             d = Desk(app, pilot, sim, notes)
             if connected:
-                await until(lambda: "● tracker-sim" in app.header_text and app.session.library.functions)
+                await until(lambda: "● tracker-sim" in header(app) and app.session.library.functions)
             if text is not None:
                 d.write(text, cursor)
             yield d
