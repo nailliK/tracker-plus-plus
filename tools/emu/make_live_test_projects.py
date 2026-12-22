@@ -9,10 +9,9 @@ source's with a name that a pattern can give, the shortest first; the synths pas
 1, 2 or 3 in turn, in mods.bin's record and as Workspace patch files). The synths and the voice total are my-settings.h's
 (my_settings.py):
 
-- "LV1 one pattern": 16 tracks; 4 samples: 1 a one-shot, 2 a sliced one, 3 a loop, 4 a one-shot; synths 1 to 3 at 4
-  voices, 4 and up at 0.
-- "LV2 sixteen patterns": 16 tracks; 8 samples (LV1's four, then the next shortest); the voice total shared by synths 1
-  to 4, the rest at 0.
+- "LV1 one pattern": 16 tracks; 4 samples: 1 a one-shot, 2 a sliced one, 3 a loop, 4 a one-shot; the voice total
+  shared by synths 1 to 3 (CE's), 4 and up at 0.
+- "LV2 sixteen patterns": 16 tracks; 8 samples (LV1's four, then the next shortest); synths as LV1.
 - "LV3 synth chords at the total": 16 tracks; LV1's samples; every synth on, sharing the voice total (what `hello`
   reports as voicetotal).
 - "LV4 8 tracks": LV1 with the project's track mode at 8 tracks.
@@ -56,10 +55,10 @@ def shared(synths: int) -> tuple[int, ...]:
 
 
 PROJECTS = {  # name: (each synth's voices, track mode, samples)
-    LV1: ((4, 4, 4) + (0,) * (SYNTHS - 3), TRACKS_16, 4),
-    LV2: (shared(4), TRACKS_16, 8),
+    LV1: (shared(3), TRACKS_16, 4),
+    LV2: (shared(3), TRACKS_16, 8),
     LV3: (shared(SYNTHS), TRACKS_16, 4),
-    LV4: ((4, 4, 4) + (0,) * (SYNTHS - 3), TRACKS_8, 4),
+    LV4: (shared(3), TRACKS_8, 4),
 }
 CHORDS = {1: "c", 2: "c'five", 3: "c'maj", 4: "c'maj7"}  # LV3's chord for a synth's voices
 

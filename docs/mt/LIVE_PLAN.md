@@ -9,21 +9,20 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
 
 * Flash: 167,592 B for the engine and the stack code (memory.log, free 15,004,060 B before Task 6,
   14,836,468 B after), now that `live::update()` calls it.
-* SDRAM, all taken from `SAMPLE_MEMORY_SIZE` (54,067,200 B, was 55,377,920 B before Live mode):
-  `MT_LIVE_SDRAM_KIB` = 1,280 KiB (modsBuild.h), in two parts, each rounded up to 64 KB:
-  * the block, `mods::live::memory::block` (liveMemory.h), `MT_LIVE_BLOCK_KIB` = 1,088 KiB
-    (1,114,112 B). Layout `[guard 4,096 B][stack 32,768 B][Parts]`. `sizeof(Parts)` on ARM is
-    1,020,520 B (`Runtime` 1,004,424 B, `Server` 16,008 B, the report 88 B); on a 64-bit Mac `Runtime`
-    is 1,005,392 B. 1,020,520 + 36,864 = 1,057,384 B, rounded up to 64 KB = 1,088 KiB. The engine is
-    made there by placement new on the first `construct()` (main loop), never by a static constructor.
-  * the engine's own buffers, 173,176 B (192 KiB): the event arena 61,440 B, the control pool
-    65,536 B, the parameter stack 8,192 B, the checker 35,960 B and the function table 2,048 B. They
-    were static arrays in DTCM; core/makefile places them in SDRAM's `.noinit` with the engine's
-    `TC_ENGINE_ARENA_ATTR`, `TC_CHECKER_ATTR` and `TC_FNINFO_ATTR` (raw storage the engine writes
-    before reading; tracker-live's `docs/firmware-notes.md` lists every `TC_*_ATTR`). In DTCM they
-    overflowed it by 168,568 B.
-  The user's limit is 2 MB (`static_assert` in liveMemory.cpp). With the switch Off none of it is
-  written (test_live.py).
+* SDRAM, all taken from `SAMPLE_MEMORY_SIZE`: my-settings.h's `MY_LIVE_MEMORY_KIB`, 1,280 KiB as
+  Tracker+ comes. In it:
+  * the block, `mods::live::memory::block` (liveMemory.h), exactly `[guard 4,096 B][stack 32,768 B][Parts]`.
+    `sizeof(Parts)` on ARM is 1,020,520 B (`Runtime` 1,004,424 B, `Server` 16,008 B, the report 88 B); on
+    a 64-bit Mac `Runtime` is 1,005,392 B. The engine is made there by placement new on the first
+    `construct()` (main loop), never by a static constructor.
+  * the engine's own buffers, 173,176 B: the event arena 61,440 B, the control pool 65,536 B, the
+    parameter stack 8,192 B, the checker 35,960 B and the function table 2,048 B. core/makefile places
+    them in SDRAM's `.noinit` with the engine's `TC_ENGINE_ARENA_ATTR`, `TC_CHECKER_ATTR` and
+    `TC_FNINFO_ATTR` (raw storage the engine writes before reading; tracker-live's
+    `docs/firmware-notes.md` lists every `TC_*_ATTR`). In DTCM they overflowed it by 168,568 B.
+  A `static_assert` in liveMemory.cpp stops a build whose block doesn't fit in `MY_LIVE_MEMORY_KIB`;
+  test_live.py's memory section checks the block and the buffers together. With the switch Off none of
+  it is written.
 * DTCM: 96 B more (memory.log: 4,832 B free before Task 6, 4,736 B after; floor 4,096 B). The
   engine's small state (its pointers, counters, the function table's init flag) and the mod's own:
   the per-pattern
@@ -279,7 +278,7 @@ are the baseline's; a later task or the user decides on them.
 | `sizeof(Parts)` on ARM | | 1,020,520 B | `Runtime` 1,004,424, `Server` 16,008, report 88 |
 | the same, engine with follow mode and protocol 2 (tracker-live f8f3144) | | 1,020,640 B | fits the same block; start-up line on the rig: `live: selftest ok parts=1020640 stack=21912 events=114 sdram=1280K` |
 | the same, with Live on and off (Task 16) | | 1,024,280 B | `Host` and two times added; fits the same block |
-| `MT_LIVE_SDRAM_KIB` | | 1,280 KiB | block 1,088 KiB + engine buffers 192 KiB |
+| `MY_LIVE_MEMORY_KIB` (my-settings.h) | | 1,280 KiB | the block and the engine's buffers |
 | sample memory (`SAMPLE_MEMORY_SIZE`) | 55,377,920 B | 54,067,200 B | -1,310,720 B (1,280 KiB, under the user's 2 MB) |
 | engine stack, PSP high-water | | pattern 0: 9,472 B; pattern 1: 21,864 B of 32,768 | 11 KB short of the guard |
 | main stack high-water (boot rig) | 8,124 B | 8,124 B | 0 (ceiling 12,288 B) |

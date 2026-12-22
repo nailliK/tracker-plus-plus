@@ -6,12 +6,12 @@ Sections, each on its own boots (--only runs some; without it, all; each prints 
 memory (Task 5): the engine's memory is one raw block in SDRAM, taken from sample memory.
   - mods::live::memory::block is in SDRAM, in the .noinit region (EXTERNAL_RAM), not in a data or bss
     section, and nothing before main touches SDRAM (the boot rig's power-on mode stops a run that does).
-  - sizeof(Parts) + the 4 KB guard + the 32 KB stack fit in the block, and the block is at most 2 MB.
+  - The block is sizeof(Parts) + the 4 KB guard + the 32 KB stack.
   - The engine's own buffers (arena, control pool, parameter stack, checker, function table) are in SDRAM's
     .noinit too.
-  - SAMPLE_MEMORY_SIZE is the baseline's minus the block and those buffers (rounded up to 64 KB), at most
-    2 MB. The baseline is the mods build's formula without Live mode, ((60 * 1024 - 64 - 96 - 32 - 1024) *
-    1024) - 6 MiB, which is what the build without MT_HAS_LIVE has (core/source/mtStructs.h).
+  - SAMPLE_MEMORY_SIZE is the baseline's minus my-settings.h's MY_LIVE_MEMORY_KIB, and the block and those
+    buffers fit in it. The baseline is the mods build's formula without Live mode, ((60 * 1024 - 64 - 96 - 32 -
+    MY_MODS_MEMORY_KIB) * 1024) - 6 MiB, which is what the build without MT_HAS_LIVE has (core/source/mtStructs.h).
   - Live mode Off in Mods/mods.cfg: after boot and 300 blocks not one byte of the block was written, and
     its switch (what mods::liveOn() reads, an inline read) is Off. With it On, it reads On.
 
@@ -54,7 +54,10 @@ notes: which player plays which instrument and note, in the engine's block; Stop
 synths: a chord, its note-offs, a synth on a sample track, one pitch from two patterns, controls a synth doesn't take.
 mute: a muted sample track, a synth track muted while its note sounds (note-off in the next block), CE's synths' mute.
 finished: a one-shot's end is reported once, by its own id; a loop's never.
-instrument_replaced, track_mode_lowered, synth_off: no note to an empty instrument, a hidden track, a synth without voices.
+instrument_replaced: through CE's own code while Live plays, a .wav and a .pti into instrument 1 (the Sample Loader's
+  importSamplesToProject), a synth patch loaded (Synth::loadPatch) and the instrument deleted: Live plays the new sound by
+  its new name and nothing to an empty slot, and the editor is told.
+track_mode_lowered, synth_off: no note to a hidden track, a synth without voices.
 lit: the events of `lit on`: slot, hash, the range of the sound's name in the body, a step for each note.
 carried_nudge, carried_arp, carried_roll: the song after Live off, note for note as without Live, with one under way when Live came on;
   the same with the audio interrupt fired inside setLive.
@@ -114,7 +117,7 @@ from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_A
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from boot_rig import STACK_CEILING, BootRig  # noqa: E402
 from machine import STACK_TOP  # noqa: E402
-from my_settings import SYNTHS, TOTAL_VOICES  # noqa: E402
+from my_settings import LIVE_MEMORY_KIB, MODS_MEMORY_KIB, SYNTHS, TOTAL_VOICES  # noqa: E402
 from test_templates import InstrumentLists  # noqa: E402
 
 TOOLCHAIN = Path(__file__).resolve().parents[2] / "toolchain" / "gcc-arm-none-eabi-10.3-2021.10" / "bin"
@@ -143,7 +146,7 @@ def mods_cfg(live_on: bool) -> bytes:
 
 def baseline_sample_memory_size() -> int:
     """The formula without Live mode (mtStructs.h's mods build)."""
-    return ((60 * 1024 - 64 - 96 - 32 - 1024) * 1024) - PSYN_RAM_POOL_SIZE
+    return ((60 * 1024 - 64 - 96 - 32 - MODS_MEMORY_KIB) * 1024) - PSYN_RAM_POOL_SIZE
 
 
 def boot(axf: Path, live_on: bool, blocks: int = BLOCKS):
@@ -192,17 +195,13 @@ def memory(axf: Path) -> None:
     parts, block, sample = gdb_int(axf, "sizeof(mods::live::Parts)"), sym.size, m.sym("externalRamSampleMemory").size
     kib = block // 1024
     print(f"sizeof(Parts) {parts} B, block {block} B = {kib} KiB, needs {parts + GUARD + STACK} B")
-    check(parts + GUARD + STACK <= block, "guard + stack + Parts fit in the block")
-    check(block <= 2 * 1024 * 1024, f"the block is at most 2 MB ({block})")
-    check(block % (64 * 1024) == 0, "the block is a whole number of 64 KB")
-    check(parts + GUARD + STACK + 64 * 1024 > block, "the block is no more than 64 KB over what it needs")
+    check(parts + GUARD + STACK == block, "the block is guard + stack + Parts")
 
     # the engine's own buffers (core/makefile's TC_ENGINE_ARENA_ATTR, TC_CHECKER_ATTR, TC_FNINFO_ATTR): SDRAM's .noinit
     engine = [y for n, y in m.elf.symbols.items()
               if (n.startswith("_ZN2tc") or n.startswith("_ZZN2tc")) and y.size and SDRAM[0] <= y.addr < SDRAM[1]]
     buffers = sum(y.size for y in engine)
-    rounded = -(-buffers // (64 * 1024)) * 64 * 1024
-    print(f"engine buffers in SDRAM: {buffers} B ({', '.join(sorted(y.name for y in engine))}), {rounded // 1024} KiB")
+    print(f"engine buffers in SDRAM: {buffers} B ({', '.join(sorted(y.name for y in engine))})")
     check(len(engine) == 5, f"the arena, control pool, parameter stack, checker and function table are in SDRAM "
           f"({len(engine)})")
     for y in engine:
@@ -211,9 +210,9 @@ def memory(axf: Path) -> None:
     dtcm = [n for n, y in m.elf.symbols.items() if n in ("_ZN2tcL9gArenaRawE", "_ZN2tcL8gCtlPoolE") and y.addr < SDRAM[0]]
     check(not dtcm, f"none of them in DTCM ({dtcm})")
     taken = baseline_sample_memory_size() - sample
-    check(taken == block + rounded, f"SAMPLE_MEMORY_SIZE is the baseline's {baseline_sample_memory_size()} minus the "
-          f"block and the engine's buffers rounded up to 64 KB ({sample}: {taken // 1024} KiB taken)")
-    check(taken <= 2 * 1024 * 1024, f"Live mode takes at most 2 MB of sample memory ({taken})")
+    check(taken == LIVE_MEMORY_KIB * 1024, f"SAMPLE_MEMORY_SIZE is the baseline's {baseline_sample_memory_size()} minus "
+          f"my-settings.h's MY_LIVE_MEMORY_KIB ({sample}: {taken // 1024} KiB taken)")
+    check(block + buffers <= taken, f"the block and the engine's buffers fit in it ({block + buffers} of {taken})")
 
     live = m.r8(m.addr("_ZN4mods8defaultsE") + LIVE)
     check(live == 0, "Live mode Off in mods.cfg: its switch reads Off")
@@ -1925,18 +1924,84 @@ def finished(axf: Path, project: Path) -> None:
 
 
 def instrument_replaced(axf: Path, project: Path) -> None:
+    """The Tracker's own screens change the project while Live plays, through CE's own code: Live follows."""
     q, p = lv1_rig(axf, project)
     m = q.m
+    fm = m.addr("newFileManager")
+    busy = fm + gdb_int(q, "&((cFileManager*)0)->currentOperation")
+
+    def until_idle(what: str) -> None:
+        passes = 0
+        while m.r8(busy) or passes == 0:
+            q.step()
+            passes += 1
+            if passes > 4000:
+                break
+        check(passes <= 4000, f"{what}: CE's file manager is done ({passes} passes)")
+
+    def text(value: str) -> int:
+        at = m.alloc(len(value) + 1)
+        m.write(at, value.encode() + b"\0")
+        return at
+
     check(q.set_live(True), "Live on")
-    evaluate(q, 'd1 $ s "hi_hat_3*8"')
+    evaluate(q, 'd1 $ s "hi_hat_3*8"', 'd2 $ note "0 7" # s "syn1"')
     fresh_play(q, p, 172)
-    check(len(p.on) >= 8, f"it plays ({len(p.on)})")
+    check(len(p.on) >= 8 and p.synth_on, f"it plays ({len(p.on)}, {len(p.synth_on)})")
+
+    # a sample, then a .pti, into instrument 1, as the Sample Loader does
+    import io
+    import wave
+    tone = io.BytesIO()
+    with wave.open(tone, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(44100)
+        w.writeframes(b"".join(struct.pack("<h", 8000 if (i // 50) % 2 else -8000) for i in range(4410)))
+    q.r.sd.dirs.add("Samples")
+    q.r.sd.files["Samples/square.wav"] = tone.getvalue()
+    q.r.sd.files["Samples/kick.pti"] = (project / "instruments" / "6 bass drum 1.pti").read_bytes()
+    for name in ("square.wav", "kick.pti"):
+        q.received()
+        listed = set(re.findall(r"[\w']+", q.ask("list instruments")))
+        names = m.alloc(4)
+        m.write(names, struct.pack("<I", text(name)))
+        started = m.call(m.addr("_ZN12cFileManager22importSamplesToProjectEPKcPKPctthttbN20FileManagerOperation14"
+                                "SampleLoadModeE"), fm, text("/Samples"), names, 0, 0, 0, 0, 0xFFFF, 0, 0,
+                         max_insns=100_000_000) & 0xFF      # the Sample Loader's: one file into slot 1, all of it, RAM
+        until_idle(f"{name} loaded into instrument 1")
+        q.step(3)
+        check(any(ln.startswith("@! library") for ln in q.received()), f"{name}: the editor is told")
+        q.step(172)                                         # the cycle Live had asked for before the change
+        p.clear()
+        q.step(172)
+        check(started and not p.on, f"{name} loaded into instrument 1: hi_hat_3 is gone, no note ({started}, {len(p.on)})")
+        new = sorted(w for w in set(re.findall(r"[\w']+", q.ask("list instruments"))) - listed if not w.isdigit())
+        check(len(new) == 1, f"{name}: the editor's list has its name ({new})")
+        word = new[0] if new else "?"
+        evaluate(q, f'd1 $ s "{word}*8"')
+        p.clear()
+        q.step(172 * 2)
+        check(len(p.on) >= 8, f"and Live plays {word}, by its new name ({len(p.on)})")
+
+    # a synth's patch, as the Instrument screen's Load does
     q.received()
-    m.write(m.addr("mtProject"), b"\x00")                    # strInstrument::isActive of the first: the slot is empty now
+    patches = sorted(n for n in q.r.sd.files if n.lower().endswith(".patch") and "Workspace" not in n)
+    check(bool(patches), f"the card has a patch to load ({patches[:1]})")
+    m.call(m.addr("_ZN5Synth9loadPatchEiPKc"), q.r.synth, 0, text(patches[0].rsplit("/", 1)[-1].rsplit(".", 1)[0]),
+           max_insns=400_000_000)
+    p.clear()
+    q.step(172 * 2)
+    check(len(p.synth_on) >= 2, f"Synth 1's patch changed: Live plays it ({len(p.synth_on)})")
+
+    # instrument 1 deleted, as the Instrument list's Delete does (it plays the .pti's sound now)
+    q.received()
+    started = m.call(m.addr("_ZN12cFileManager17deleteInstrumentsEhh"), fm, 0, 0, max_insns=100_000_000) & 0xFF
+    until_idle("instrument 1 deleted")
     at = q.block
     q.step(172 * 3)
     late = [n for n in p.on if n[0] > at]
-    check(not late, f"instrument 1 is gone: no note to its empty slot ({late[:3]})")
+    check(started and not late, f"instrument 1 is gone: no note to its empty slot ({started}, {late[:3]})")
     said = q.received()
     check(any("code=name" in ln for ln in said), f"the editor is told ({[ln for ln in said if 'warn' in ln][:2]})")
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
@@ -1965,12 +2030,17 @@ def track_mode_lowered(axf: Path, project: Path) -> None:
 def synth_off(axf: Path, project: Path) -> None:
     q, p = lv1_rig(axf, project)
     check(q.set_live(True), "Live on")
+    m, last = q.m, SYNTHS - 1
+    at = (m.addr("mtProject") + 19712 + 64 * last if last < 3     # strMtValues' parts in the project file, 64 B each
+          else m.addr("_ZN18SynthPartsSettings5extraE") + 64 * (last - 3))
+    m.write(at + 4, struct.pack("<i", 0))                         # SynthPartSettings::voiceCount: the last synth Off
     q.received()
-    print(q.ask("eval", 'd1 $ s "syn4"'))
+    print(q.ask("eval", f'd1 $ s "syn{SYNTHS}"'))
     fresh_play(q, p, 172 * 2)
     said = q.received()
     print([ln for ln in said if "warn" in ln])
-    check(not p.synth_on and any("code=nopatch" in ln for ln in said), f"synth 4 has no voices: no note, warn nopatch ({p.synth_on[:2]})")
+    check(not p.synth_on and any("code=nopatch" in ln for ln in said),
+          f"synth {SYNTHS} has no voices: no note, warn nopatch ({p.synth_on[:2]})")
     print(q.ask("eval", f'd1 $ s "syn{SYNTHS + 1}"'))
     fresh_play(q, p, 172 * 2)
     check(not p.synth_on and not p.on, f"there is no synth {SYNTHS + 1}: no note ({p.synth_on[:2]})")
