@@ -1420,7 +1420,7 @@ void testSynthNames() {
     // the number of slots is the host's
     gHost.synths.resize(6);
     gHost.synths[5] = "late";
-    LEXPECT(target(0, "s \"syn6\"") == "s5" && target(0, "s \"syn7\"") == "-", "six synth slots, as the Tracker+ has");
+    LEXPECT(target(0, "s \"syn6\"") == "s5" && target(0, "s \"syn7\"") == "-", "as many synth slots as the host has");
 }
 
 void testPatchToken() {
