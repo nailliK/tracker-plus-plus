@@ -41,7 +41,7 @@ int* gFailP;
 
 constexpr int64_t kFsNum = 750000, kFsDen = 17;  // MK66 44117.647 Hz
 
-Program gEdit, gLive;
+fake::Prog gEdit, gLive;
 Event gBuf[1024], gRefBuf[4096];
 Entry gStorage[Scheduler::kStorageEntries];
 Scheduler gS;

@@ -70,12 +70,21 @@ These decisions bind the firmware:
 
 ## Memory
 
-- A `Runtime` takes about 1 MB, which is too much for the fast memory of the device. `tick()` works in two of its members in
-  every audio block, the scheduler and the voice pool, together 12 KB. These should be in fast memory. The comment at `Runtime`
-  in `engine/live/runtime.h` says more.
+- **The engine's pools fill what `MY_LIVE_MEMORY_KIB` leaves them.** `tl::Pools<kBytes>` (`engine/live/pools.h`) holds the
+  nodes of the two programs, their source ranges, the checker's terms and the query's events, controls and parameter
+  values, in upstream's proportions, and makes as many as fit in `kBytes`. The firmware gives it what its block has left:
+  `MY_LIVE_MEMORY_KIB * 1024` less its guard and stack (`kGuardBytes`, `kStackBytes`, `core/mods/live/liveMemory.h`) and
+  less the rest of `Parts` (Runtime, Server, Host, ...), and hands `pools.storage()` to `Runtime::init`. Raw bytes: nothing
+  constructs it. The simulator and the tests use `tl::SimPools`, which keeps no stack or host there, so their pools are a
+  little larger than the device's.
+- Outside the pools the engine has fixed globals of its own: the checker without its terms (`TC_CHECKER_ATTR`) and the
+  function table (`TC_FNINFO_ATTR`, 2 KB).
+- The memory figures for the screen: `tc::engineEventCapacity()` and `tc::engineCtlCapacity()` give the pools' sizes.
+- `tick()` works in two members of a `Runtime` in every audio block, the scheduler and the voice pool, together 12 KB.
+  These should be in fast memory; the rest of it (hundreds of KB) can't be. The comment at `Runtime` in
+  `engine/live/runtime.h` says more.
 - The scheduler itself takes about 7 KB and the mapper 5 KB, more than upstream, where the interrupt reads them from internal
   memory.
-- The table with the source ranges takes 8 bytes for each node, so 64 KB for the 8192 nodes of a program.
 - ~~`snprintf` with `%g` may call `malloc` in newlib.~~ Done: `tc::formatG` (`engine/core/numfmt.cpp`) formats
   numbers with integers only, and `engine/core` and `engine/live` have no float format left.
 - **newlib-nano's printf has no `long long`** (`%lld` prints `ld`), no `%z`, `%j`, `%t`, `%L`, and no float conversions.

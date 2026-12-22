@@ -16,6 +16,7 @@
 #include <sstream>
 
 #include "check.h"
+#include "fakes.h"
 #include "engine.h"
 #include "golden.h"
 #include "library.h"
@@ -26,8 +27,8 @@
 using namespace tc;
 
 static int gFail = 0, gPass = 0;
-static Program gProg;
-static Program gProg2;
+static fake::Prog gProg;
+static fake::Prog gProg2;
 
 #define EXPECT(cond, ...)                          \
     do {                                           \
@@ -366,7 +367,7 @@ static void testFiles() {
     EXPECT(checkProgram(gProg, ce), "file type check: %s", ce.msg);
     {  // line breaks: kept by the parser, written by file(), not by statements
         const char* b = "d1 $ every 4 (fast 2)\n    $ s \"bd*2\"\n    # gain 1 # pan sine\n\nd2 $ fast 2\n    (s \"hh\")\n";
-        Program bp;
+        static fake::Prog bp;
         Error be;
         EXPECT(parseFile(bp, b, (int)strlen(b), be), "breaks parse: %s", be.msg);
         char bo[512];
@@ -546,7 +547,7 @@ static void testTypesPool() {
 
 // clear() leaves the old nodes in the pool past its high-water mark: a
 // smaller program parsed after a bigger one must not see them (parentOf
-// scans the pool), and the pool must still fill to kMaxNodes - 1.
+// scans the pool), and the pool must still fill to gProg.nodeCapacity() - 1.
 static void testClearReuse() {
     Error e;
     const char* big =
@@ -576,17 +577,17 @@ static void testClearReuse() {
     const uint16_t fresh = gProg.alloc(Kind::Num);
     EXPECT(fresh == kid && gProg.parentOf(fresh) == 0, "fresh node %u has stale parent %u", fresh,
            gProg.parentOf(fresh));
-    // fill, free, refill: the pool still has kMaxNodes - 1 nodes after a clear
+    // fill, free, refill: the pool still has gProg.nodeCapacity() - 1 nodes after a clear
     gProg.clear();
     int n = 0;
     while (gProg.alloc(Kind::Num)) n++;
-    EXPECT(n == kMaxNodes - 1, "pool holds %d nodes, want %d", n, kMaxNodes - 1);
+    EXPECT(n == gProg.nodeCapacity() - 1, "pool holds %d nodes, want %d", n, gProg.nodeCapacity() - 1);
     gProg.clear();
     n = 0;
     uint16_t a = gProg.alloc(Kind::Num), b = gProg.alloc(Kind::Num);
     gProg.freeTree(a);
     while (gProg.alloc(Kind::Num)) n++;
-    EXPECT(n == kMaxNodes - 2 && b, "after a free: %d more nodes, want %d", n, kMaxNodes - 2);
+    EXPECT(n == gProg.nodeCapacity() - 2 && b, "after a free: %d more nodes, want %d", n, gProg.nodeCapacity() - 2);
     gProg.clear();
 }
 
@@ -594,7 +595,7 @@ static void testNodePool() {
     gProg.clear();
     int n = 0;
     while (gProg.alloc(Kind::Num)) n++;
-    EXPECT(n == kMaxNodes - 1, "pool holds %d nodes (got %d)", kMaxNodes - 1, n);
+    EXPECT(n == gProg.nodeCapacity() - 1, "pool holds %d nodes (got %d)", gProg.nodeCapacity() - 1, n);
 }
 
 // ---- engine vs golden events ----------------------------------------------------
@@ -664,7 +665,7 @@ static std::string engineDiff(const golden::Case& c, const golden::Case& x, cons
 }
 
 // ---- property checks for random cases (golden/random.txt) ------------------------
-static Program gProg3;
+static fake::Prog gProg3;
 static Event gRef[4096];
 
 static bool sameTimes(const Event& a, const Event& b) {
@@ -849,7 +850,7 @@ static void testGolden() {
         }
     }
     printf("engine: %d/%d golden cases match, arena high water %d/%d events (%zu B each)", engineOk, engineTotal,
-           engineHighWater(), kEventArena, (size_t)engineEventBytes());
+           engineHighWater(), engineEventCapacity(), sizeof(Ev));
     if (!newlyPassing.empty()) {
         printf(" (%zu not yet in golden/engine_pass.txt:", newlyPassing.size());
         for (auto& s : newlyPassing) printf(" %s", s.c_str());
@@ -903,7 +904,7 @@ static std::string srcString(const char* code, int cycles = 1) {
 // qtrigger / trigger: the pattern's cycle 0 where the block took effect
 // (setQueryTrigger, the scheduler's switch cycle); 0 = as written
 static void testTrigger() {
-    static Program p;
+    static fake::Prog p;
     const char* text = "d1 $ qtrigger $ n \"<0 1 2>\"\n\nd2 $ trigger $ n \"<0 1 2>\"\n";
     Error pe, ce, qe;
     EXPECT(parseFile(p, text, (int)strlen(text), pe) && checkProgram(p, ce), "trigger: parse %s %s", pe.msg, ce.msg);
@@ -1061,7 +1062,7 @@ static void testCheckpoint() {
     // undo stack: edits each packed after commit, rolled back newest first
     {
         std::vector<std::vector<uint8_t>> steps;
-        static Program mid;
+        static fake::Prog mid;
         for (int k = 0; k < 12; k++) {
             const uint16_t roots[2] = {gProg.block[k % 2], gProg.cpsExpr};
             EXPECT(gProg.beginCheckpoint(gCp, roots, 2), "undo stack: begin %d", k);
@@ -1101,6 +1102,7 @@ static void testCheckpoint() {
 }
 
 int main() {
+    fake::useEngineMemory();
     testNodePool();
     testClearReuse();
     testCheckpoint();

@@ -97,7 +97,7 @@ void* runJob(void* p) {
     host.synths.assign(1, tl::SynthState{});
     rec = fake::Recorder();
     seq = fake::Sequencer();
-    gRuntime.init(&host, &rec, &rec, 4, fake::hooks());
+    gRuntime.init(&host, &rec, &rec, 4, fake::hooks(), fake::pools().storage());
     const tl::EvalResult r = gRuntime.eval(j.text, (int)strlen(j.text));  // parse, check
     if (!r.ok) {
         printf("eval of %s: %s %s\n", j.text, r.code ? r.code : "-", r.msg);
@@ -127,7 +127,7 @@ bool fitsInThreadStack(const char* text, size_t bytes) {
 }
 
 bool parsesAndChecks(const char* text) {
-    static tc::Program prog;
+    static fake::Prog prog;
     tc::Error err;
     prog.clear();
     const bool ok = tc::parseFile(prog, text, (int)strlen(text), err) && tc::checkProgram(prog, err);
@@ -225,7 +225,8 @@ void testRenderedNumbers() {
         {"s \"x\" # speed 0.05", "s \"x\" # speed 0.05"},
     };
     for (auto& c : cases) {
-        tc::Program p;
+        static fake::Prog p;
+        p.clear();
         tc::Error e;
         const uint16_t r = tc::parseExpr(p, c.in, (int)strlen(c.in), e);
         char out[256] = "";

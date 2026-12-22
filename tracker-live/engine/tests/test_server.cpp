@@ -57,7 +57,7 @@ void start(const tl::DeviceInfo& info = tl::DeviceInfo{"Test \"Tracker\"", 6, 0}
     gHost.bpm = 120;  // setcps changes it
     gSink = fake::Recorder();
     gSeq = fake::Sequencer();
-    gR.init(&gHost, &gSink, &gS, info.tracks, fake::hooks());
+    gR.init(&gHost, &gSink, &gS, info.tracks, fake::hooks(), fake::pools().storage());
     gS.init(&gR, &gHost, info);
     gAhead = gNow = 0;
     gSeq.tick(gR);  // playing: what is evaluated now starts with the next cycle

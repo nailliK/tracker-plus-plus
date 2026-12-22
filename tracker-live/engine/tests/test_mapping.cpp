@@ -73,7 +73,7 @@ struct FakeHost : TrackerHost {
     const char* synthName(int slot) const override { return slot == 1 || slot == 5 ? "lead" : nullptr; }
 } gHost;
 
-Program gProg;
+fake::Prog gProg;
 Event gEv[256];
 TrackerMapper gMap;
 
@@ -338,7 +338,7 @@ void testSynth() {
 // The scheduler carries the 48-byte entries through unchanged.
 Entry gStorage[Scheduler::kStorageEntries];
 Event gBuf[256];
-Program gLive;
+fake::Prog gLive;
 Scheduler gS;
 
 void testThroughScheduler() {

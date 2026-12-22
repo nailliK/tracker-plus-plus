@@ -92,25 +92,46 @@ struct Event {
 
 // ---- engine ------------------------------------------------------------------
 // Events alive during one query (all intermediate results included) live
-// in an arena of kEventArena slim internal events (engineEventBytes(), ~52
-// B; their control maps sit in a pool of kCtlPool entries, 8 B each).
-// `make bench` peaks at 384 events for a one-cycle query of its heaviest
-// pattern (97 for quarter-cycle windows); a query that needs more fails
-// with "too many events", and the scheduler should retry with a smaller
-// window. TC_ENGINE_ARENA_ATTR places the arena and pools, e.g. in SDRAM
-// (__NOINIT(EXTERNAL_RAM)); they are always written before being read.
-#ifndef TC_ENGINE_ARENA
-#define TC_ENGINE_ARENA 1024
+// in an arena of slim internal events (Ev); their control maps sit in a pool
+// of Ctl entries, and withParam's values in a stack of ParamVal. A query that
+// needs more fails with "too many events", and the scheduler should retry with
+// a smaller window. The host gives the memory (engineUseMemory); it is always
+// written before being read, so it may be raw storage that nothing constructs
+// (e.g. SDRAM on the device, before main has set it up).
+
+// Internal event: control maps live out of line in the pool (copy on write,
+// bump-allocated, reset per query), so moving and copying events is cheap.
+struct Ev {
+    Arc whole;  // valid if hasWhole
+    Arc part;
+    bool hasWhole = true;
+    bool isMap = false;
+    uint8_t nctl = 0;    // isMap: entries at ctlAt in the pool
+#if TC_EVENT_SRC
+    uint8_t nsrc = 0;    // source atoms
 #endif
-#ifndef TC_ENGINE_CTL_POOL
-#define TC_ENGINE_CTL_POOL 8192
+    uint16_t ctlAt = 0;
+#if TC_EVENT_SRC
+    uint16_t src[kMaxSrc];
 #endif
-#ifndef TC_ENGINE_ARENA_ATTR
-#define TC_ENGINE_ARENA_ATTR
-#endif
-constexpr int kEventArena = TC_ENGINE_ARENA;
-constexpr int kCtlPool = TC_ENGINE_CTL_POOL;
-constexpr int kParamStack = 256;  // parameter values of nested patterned arguments
+    Val v;               // !isMap
+};
+// withParam's values, moved out of the arena so results land in place
+struct ParamVal {
+    Val v;
+    Arc part;
+    bool isMap;
+};
+// Bytes of memory for `events` arena events, `ctls` control entries and `params` parameter values, each part
+// 8-byte aligned from an 8-byte aligned start.
+constexpr int engineMemoryBytes(int events, int ctls, int params) {
+    return (events * (int)sizeof(Ev) + 7) / 8 * 8 + (ctls * (int)sizeof(Ctl) + 7) / 8 * 8 + params * (int)sizeof(ParamVal);
+}
+// Queries use this memory (8-byte aligned, engineMemoryBytes(events, ctls, params) bytes) from now on. Until it is
+// given every query fails.
+void engineUseMemory(void* storage, int events, int ctls, int params);
+int engineEventCapacity();  // of the memory given
+int engineCtlCapacity();
 constexpr int kMaxEvalDepth = 64;
 
 // Query expression `expr` of a checked program over `arc`. Returns the
@@ -129,20 +150,10 @@ void setQueryDeadline(uint32_t (*clockUs)(), uint32_t deadlineUs);
 int formatVal(const Program& p, const Val& v, char* buf, int cap);
 int formatCtl(const Program& p, const Ctl& c, char* buf, int cap);
 
-// Highest arena use since the last reset (to size kEventArena). Returned
-// events (Event, 212 B) are self-contained copies.
+// Highest arena use since the last reset. Returned events (Event) are
+// self-contained copies.
 int engineHighWater();
 void engineResetStats();
-// Query into `storage` (bytes) instead of the built-in arena; nullptr
-// switches back. For measuring memory placement (bench).
-void engineUseArena(void* storage, int bytes);
-void* engineDefaultArena();
-int engineEventBytes();    // size of one internal (arena) event
-// Run queries in one caller-provided block (e.g. internal RAM) holding
-// `events` arena events, `ctls` control entries and `params` parameter
-// values; engineMemoryBytes() gives its size. nullptr switches back.
-int engineMemoryBytes(int events, int ctls, int params);
-void engineUseMemory(void* storage, int events, int ctls, int params);
 int engineCtlHighWater();  // control pool use since engineResetStats()
 // Lowest stack address reached by the evaluator since engineResetMinStack()
 // (only tracked with -DTC_TRACK_STACK; else UINTPTR_MAX).

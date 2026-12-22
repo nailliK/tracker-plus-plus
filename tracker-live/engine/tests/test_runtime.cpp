@@ -68,7 +68,7 @@ void startHost(int tracks = 8) {  // keeps what the host has
     gSeq = fake::Sequencer();
     gSeq.bpm = gHost.bpm;
     gRec = fake::Recorder(&gR, &gSeq);
-    gR.init(&gHost, &gRec, &gRec, tracks, fake::hooks());
+    gR.init(&gHost, &gRec, &gRec, tracks, fake::hooks(), fake::pools().storage());
 }
 void start(int tracks = 8) {
     resetHost();
@@ -359,7 +359,7 @@ void testEndlessQuery() {
     gRec = fake::Recorder(&gR, &gSeq);
     tc::SchedulerHooks hooks = fake::hooks();
     hooks.clockUs = clockUs;
-    gR.init(&gHost, &gRec, &gRec, 8, hooks);
+    gR.init(&gHost, &gRec, &gRec, 8, hooks, fake::pools().storage());
     good("d1 $ s \"kick*4\"");
     runTo(2500);
     const std::string endless = "d1 $ n \"[~ ~]*1000000000\" # s \"kick\"";

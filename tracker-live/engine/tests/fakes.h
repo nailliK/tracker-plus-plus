@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "check.h"
+#include "pools.h"
 #include "runtime.h"
 
 namespace fake {
@@ -22,6 +24,30 @@ inline int gUnlocked = 0;  // stop() from the main loop without the lock: the in
 inline void lock() { gBadLock += gLocked++ != 0 || gInTick; }
 inline void unlock() { gBadLock += --gLocked != 0; }
 inline tc::SchedulerHooks hooks() { return tc::SchedulerHooks{lock, unlock}; }
+
+// The engine's pools, the simulator's size, for every test.
+inline tl::SimPools& pools() {
+    static tl::SimPools p;
+    return p;
+}
+// Queries and checks outside a Runtime (Runtime::init() does the same): from main(), before the tests.
+inline void useEngineMemory() {
+    const tl::PoolStorage s = pools().storage();
+    tc::checkUseMemory(s.terms, s.nodes);
+    tc::engineUseMemory(s.engine, s.events, s.ctls, s.params);
+}
+// A program with its own nodes, as many as the simulator's programs have.
+struct Prog : tc::Program {
+    Prog() { setNodes(storage, tl::SimPools::kNodes); }
+    Prog& operator=(const tc::Program& o) {
+        tc::Program::operator=(o);
+        return *this;
+    }
+    Prog& operator=(const Prog& o) { return *this = static_cast<const tc::Program&>(o); }
+
+private:
+    tc::Node storage[tl::SimPools::kNodes];
+};
 
 inline tc::InstrumentInfo sample(const char* file) { return tc::InstrumentInfo{true, tc::InstrKind::OneShot, 0, file}; }
 

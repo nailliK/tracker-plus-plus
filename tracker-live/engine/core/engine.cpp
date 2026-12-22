@@ -522,24 +522,6 @@ static Pat pWrap(Pat::K k, const Pat* x) {
 // ---- evaluator ---------------------------------------------------------------------
 // Raw storage, so nothing runs at static-init time (the firmware may place
 // it in NOLOAD SDRAM); events are constructed in push().
-// Internal event: control maps live out of line in gCtl (copy on write,
-// bump-allocated, reset per query), so moving and copying events is cheap
-// (~52 B instead of the 212 B public Event).
-struct Ev {
-    Arc whole;  // valid if hasWhole
-    Arc part;
-    bool hasWhole = true;
-    bool isMap = false;
-    uint8_t nctl = 0;    // isMap: entries at gCtl[ctlAt]
-#if TC_EVENT_SRC
-    uint8_t nsrc = 0;    // source atoms (engine.h)
-#endif
-    uint16_t ctlAt = 0;
-#if TC_EVENT_SRC
-    uint16_t src[kMaxSrc];
-#endif
-    Val v;               // !isMap
-};
 #if TC_EVENT_SRC
 static inline void addSrc(Ev& o, uint16_t id) {
     for (int k = 0; k < o.nsrc; k++)
@@ -561,26 +543,15 @@ static inline void joinSrc(Ev& o, const Ev& l, const Ev& r) {
 #define TC_JOIN_SRC(o, l, r) ((void)0)
 #define TC_TAG_SRC(from, id) ((void)0)
 #endif
-TC_ENGINE_ARENA_ATTR static unsigned char gArenaRaw[sizeof(Ev) * kEventArena] __attribute__((aligned(8)));
-static Ev* gArena = reinterpret_cast<Ev*>(gArenaRaw);
-TC_ENGINE_ARENA_ATTR static Ctl gCtlPool[kCtlPool];
-static Ctl* gCtl = gCtlPool;
-static int gCtlCap = kCtlPool;
+// The arena and pools: engineUseMemory()
+static Ev* gArena = nullptr;
+static Ctl* gCtl = nullptr;
+static int gCtlCap = 0;
 static int gCtlTop = 0, gCtlHighWater = 0;
-// withParam's values, moved out of the arena so results land in place
-struct ParamVal {
-    Val v;
-    Arc part;
-    bool isMap;
-};
-// raw storage: with TC_ENGINE_ARENA_ATTR in SDRAM (NOLOAD) there must be
-// no static constructor (it would run before SDRAM is set up); entries
-// are assigned before they are read
-TC_ENGINE_ARENA_ATTR static unsigned char gParamsRaw[sizeof(ParamVal) * kParamStack] __attribute__((aligned(8)));
-static ParamVal* gParams = reinterpret_cast<ParamVal*>(gParamsRaw);
-static int gParamCap = kParamStack;
+static ParamVal* gParams = nullptr;
+static int gParamCap = 0;
 static int gParamTop = 0;
-static int gArenaCap = kEventArena;
+static int gArenaCap = 0;
 static int gHighWater = 0;
 // setQueryDeadline()
 static uint32_t (*gClockUs)() = nullptr;
@@ -639,33 +610,20 @@ void engineResetStats() {
     gCtlHighWater = 0;
 }
 void engineResetMinStack() { gMinSp = UINTPTR_MAX; }
-void* engineDefaultArena() { return gArenaRaw; }
-void engineUseArena(void* storage, int bytes) {
-    gArena = storage ? reinterpret_cast<Ev*>(storage) : reinterpret_cast<Ev*>(gArenaRaw);
-    gArenaCap = storage ? bytes / (int)sizeof(Ev) : kEventArena;
-}
-int engineMemoryBytes(int events, int ctls, int params) {
-    return events * (int)sizeof(Ev) + ctls * (int)sizeof(Ctl) + params * (int)sizeof(ParamVal) + 16;
-}
 void engineUseMemory(void* storage, int events, int ctls, int params) {
-    if (!storage) {
-        engineUseArena(nullptr, 0);
-        gCtl = gCtlPool;
-        gCtlCap = kCtlPool;
-        gParams = reinterpret_cast<ParamVal*>(gParamsRaw);
-        gParamCap = kParamStack;
-        return;
-    }
-    uintptr_t p = ((uintptr_t)storage + 7) & ~(uintptr_t)7;
-    engineUseArena((void*)p, events * (int)sizeof(Ev));
-    p += events * sizeof(Ev);
+    uint8_t* p = static_cast<uint8_t*>(storage);
+    const bool given = p != nullptr;
+    gArena = reinterpret_cast<Ev*>(p);
+    gArenaCap = given ? events : 0;
+    if (given) p += engineMemoryBytes(events, 0, 0);
     gCtl = reinterpret_cast<Ctl*>(p);
-    gCtlCap = ctls;
-    p += ctls * sizeof(Ctl);
+    gCtlCap = given ? ctls : 0;
+    if (given) p += engineMemoryBytes(0, ctls, 0);
     gParams = reinterpret_cast<ParamVal*>(p);
-    gParamCap = params;
+    gParamCap = given ? params : 0;
 }
-int engineEventBytes() { return (int)sizeof(Ev); }
+int engineEventCapacity() { return gArenaCap; }
+int engineCtlCapacity() { return gCtlCap; }
 int engineCtlHighWater() { return gCtlHighWater; }
 
 enum class ArpMode : uint8_t;

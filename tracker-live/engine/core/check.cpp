@@ -96,7 +96,7 @@ struct Checker {
     Program& p;
     Error& err;
     TypePool pool;
-    uint16_t termOf[kMaxNodes];
+    uint16_t* termOf;  // a term per node: checkUseMemory()
     uint16_t visited[kMaxBlockNodes * 2];
     int nvisited = 0;
     MiniRec minis[256];
@@ -104,7 +104,7 @@ struct Checker {
     int holes = 0;
     char msg[96];
 
-    Checker(Program& prog, Error& e) : p(prog), err(e) { pool.clear(); }
+    Checker(Program& prog, Error& e, uint16_t* terms) : p(prog), err(e), termOf(terms) { pool.clear(); }
 
     uint16_t fail(uint16_t node, const char* m) {
         if (!err.failed) {
@@ -468,7 +468,7 @@ struct Checker {
     }
 };
 
-// TC_CHECKER_ATTR places the checker (~35 KB), e.g. in SDRAM on the device
+// TC_CHECKER_ATTR places the checker (its table of terms is the host's), e.g. in SDRAM on the device
 // (core/tidal/tidal_config.h): it runs on evaluate / edits only, never in
 // the audio path. Raw storage + placement-new, so no static constructor.
 #ifndef TC_CHECKER_ATTR
@@ -476,21 +476,35 @@ struct Checker {
 #endif
 Checker* gChecker = nullptr;
 TC_CHECKER_ATTR alignas(Checker) unsigned char gCheckerStorage[sizeof(Checker)];
+uint16_t* gTermOf = nullptr;
+int gTerms = 0;
 
-Checker& freshChecker(Program& p, Error& e) {
+// Null if the program has more nodes than the table of terms: then `e` says so.
+Checker* freshChecker(Program& p, Error& e) {
+    if (p.nodeEnd() > gTerms) {
+        e.set(-1, "the program has more nodes than the checker has room for");
+        return nullptr;
+    }
     // Fixed storage, no heap: the checker is large (type pool + per-node map).
-    gChecker = new (gCheckerStorage) Checker(p, e);
-    return *gChecker;
+    gChecker = new (gCheckerStorage) Checker(p, e, gTermOf);
+    return gChecker;
 }
 
 }  // namespace
+
+void checkUseMemory(uint16_t* terms, int count) {
+    gTermOf = terms;
+    gTerms = terms ? count : 0;
+}
 
 bool checkBlock(Program& p, int slot, Error& err, int* holes) { return checkBlockNode(p, p.block[slot], err, holes); }
 
 bool checkBlockNode(Program& p, uint16_t b, Error& err, int* holes) {
     if (holes) *holes = 0;
     if (!b || !p.at(b).first) return true;
-    Checker& c = freshChecker(p, err);
+    Checker* made = freshChecker(p, err);
+    if (!made) return false;
+    Checker& c = *made;
     uint16_t e = p.at(b).first;
     uint16_t t = c.infer(e);
     if (!err.failed &&
@@ -504,7 +518,9 @@ bool checkBlockNode(Program& p, uint16_t b, Error& err, int* holes) {
 
 bool checkCps(Program& p, Error& err) {
     if (!p.cpsExpr) return true;
-    Checker& c = freshChecker(p, err);
+    Checker* made = freshChecker(p, err);
+    if (!made) return false;
+    Checker& c = *made;
     uint16_t t = c.infer(p.cpsExpr);
     if (!err.failed &&
         !c.unifyAt(p.cpsExpr, t, c.pool.pat(c.pool.base(Base::Double)), "setcps needs a number"))

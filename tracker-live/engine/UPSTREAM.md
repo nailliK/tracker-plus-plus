@@ -42,10 +42,17 @@ ones, although their headers are unchanged. Every change to a vendored file is l
   still 16 bytes, has the duration in blocks, slot and step count in one byte, a `version`, and no
   `offset`. `evaluate` takes an optional `version`, kept per slot for the playing and the pending
   pattern and put in `Entry::pad[0]` when the entry is queued.
-- `core/tree.h`, `core/tree.cpp`: `kMaxNodes` is 8192 (was 4096). Added `Program::reclaimStrings`
+- The pools are the host's: `core/tree.h`, `core/tree.cpp`: a `Program`'s nodes are caller storage (`setNodes`,
+  `nodeCapacity`; `kMaxNodes` is 65535, the most 16-bit ids give; upstream had a pool of 4096 in the object), and
+  `operator=` copies into the program's own pool. `core/check.h`, `core/check.cpp`: the checker's table of terms is
+  caller storage (`checkUseMemory`); a program with more nodes fails the check. `core/engine.h`, `core/engine.cpp`: the
+  arena, the control pool and the parameter stack are only those of `engineUseMemory` (upstream: built-in ones of 1024,
+  8192 and 256, `TC_ENGINE_ARENA`, `TC_ENGINE_CTL_POOL`, `engineUseArena`); `Ev` and `ParamVal` moved into the header,
+  and `engineMemoryBytes` is `constexpr`; added `engineEventCapacity` and `engineCtlCapacity`. `live/pools.h` sizes them
+  from the memory given, in upstream's proportions. The tests' programs are `fake::Prog` (`tests/fakes.h`).
+- `core/tree.h`, `core/tree.cpp`: added `Program::reclaimStrings`
   (and the private `markStrings`); `intern` reuses the ids it blanked, except under an open checkpoint.
   `copyTree` from another program drops a note's spelling (it copied the other program's string id).
-- `core/check.cpp`: only the comment on the checker's size, which follows `kMaxNodes`.
 - `core/scheduler.h`, `core/scheduler.cpp`: a slot keeps the pattern that played before (`fallback`) and
   goes back to it when the current one fails. `fail` takes the whole `Error`, with its node, and `update`
   goes on with the slot in the same call, as Tidal's stream goes back to the pattern before (`Stream.hs`,
@@ -126,7 +133,7 @@ ones, although their headers are unchanged. Every change to a vendored file is l
   `core` and `live` for formats newlib-nano can't do (`ll`, `z`, `j`, `t`, `L`, `%f %e %g %a`) and checks rendered
   numbers beyond 32 bits and negatives.
 - `core/engine.cpp` `fnInfo()`: the 256-entry table (2 KB of `.data`, as `key` starts at -1) is raw storage with
-  `TC_FNINFO_ATTR` (default empty), set on first use, like `TC_ENGINE_ARENA_ATTR`. Upstream has `static FnInfo table[256]`.
+  `TC_FNINFO_ATTR` (default empty), set on first use. Upstream has `static FnInfo table[256]`.
 - The Tracker+'s rules: `core/mapping.h`, `core/mapping.cpp`: `trackerCheck` refuses `size`, `delaytime` and `delayfeedback`
   (`isGlobalFx`), and `voices`; a synth note has no controls but its velocity. `core/scheduler.h`, `core/scheduler.cpp`:
   `stop(slot)` ends one slot now (`clearSlot`, shared with `hush`), and `Mapper::commit` returns how many entries it kept,

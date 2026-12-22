@@ -9,7 +9,7 @@
 namespace tc {
 
 // ---- Limits (spec 6.2) ---------------------------------------------------
-constexpr int kMaxNodes = 8192;       // per program, index 0 = null
+constexpr int kMaxNodes = 65535;      // per program, as node ids are 16 bits (0 = null); setNodes() gives its pool
 constexpr int kMaxBlockNodes = 512;
 constexpr int kMaxDepth = 32;
 constexpr int kMaxChildren = 64;
@@ -154,7 +154,15 @@ struct CheckpointData {
 class Program {
 public:
     Program() { clear(); }
+    // Copies what `o` holds into this program's own pool, which must have room for o.nodeEnd() nodes. The
+    // ranges table and the pool stay this program's.
+    Program& operator=(const Program& o);
+    Program(const Program&) = delete;
     void clear();
+    // The node pool: caller storage of `count` nodes (at most kMaxNodes). Clears the program. Without one every
+    // alloc() fails.
+    void setNodes(Node* storage, int count);
+    int nodeCapacity() const { return cap_; }
 
     // node pool
     uint16_t alloc(Kind k);           // 0 if the pool is full
@@ -180,7 +188,7 @@ public:
     // A copy from another program loses how its note names were spelled ("ef" reads "ds").
     uint16_t copyTree(const Program& src, uint16_t idx);
 
-    // Source ranges (optional; caller storage, kMaxNodes entries; nullptr = off, the default).
+    // Source ranges (optional; caller storage, nodeCapacity() entries; nullptr = off, the default).
     // Nodes the program already has start out unknown. The table stays set through clear().
     // A copy of the Program shares the table: give the copy its own with setRanges (or
     // nullptr) before it changes. Block nodes have no range. rollback()
@@ -233,8 +241,9 @@ public:
 private:
     // Nodes [1, hwm_) have been handed out since clear() (live or on the
     // free list); nodes from hwm_ on are never read, so clear() needn't
-    // touch the 128 KB pool (device: uncached SDRAM, tick v5 parse ~12 ms).
-    Node nodes_[kMaxNodes];
+    // touch the pool (device: uncached SDRAM, tick v5 parse ~12 ms).
+    Node* nodes_ = nullptr;
+    int cap_ = 0;
     uint16_t freeHead_;
     uint16_t hwm_;
     int live_;

@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "pools.h"
 #include "project.h"
 #include "pty.h"
 #include "runtime.h"
@@ -173,7 +174,7 @@ public:
         host_.init(project, (uint32_t)options.loadMs, options.failLoad);
         tracks_ = project.tracks;
         player_.init(&host_, notesFd);
-        runtime_.init(&host_, &player_, &server_, project.tracks, tc::SchedulerHooks{nullptr, nullptr, clockUs});
+        runtime_.init(&host_, &player_, &server_, project.tracks, tc::SchedulerHooks{nullptr, nullptr, clockUs}, pools_.storage());
         server_.init(&runtime_, &host_, DeviceInfo{"tracker-sim", project.tracks, ProjectHost::kVoiceTotal});
         sequencer_.play(0);  // as if Play had been pressed
         turned_ = true;
@@ -450,6 +451,7 @@ private:
     Player player_;
     Runtime runtime_;
     Server server_;
+    SimPools pools_;
     VirtualPort port_;
     bool present_ = false;
     std::deque<Chunk> input_;  // came in, not taken by the server yet
@@ -542,7 +544,7 @@ int run(int argc, char** argv) {
     for (int s : {SIGINT, SIGTERM, SIGHUP}) sigaction(s, &stop, nullptr);
     signal(SIGPIPE, SIG_IGN);
 
-    const auto simulator = std::make_unique<Simulator>(options, project, notesFd);  // 1 MB
+    const auto simulator = std::make_unique<Simulator>(options, project, notesFd);  // MY_LIVE_MEMORY_KIB and more
     bool ok = simulator->plugIn(error);
     if (ok) ok = simulator->run(error);
     simulator->unplug();

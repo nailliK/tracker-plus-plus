@@ -43,7 +43,7 @@ void Program::clear() {
     // O(1) in the pool: nodes past hwm_ are handed out fresh (alloc zeroes
     // them), freed ones go on the free list; strings past nstrings_ are
     // never read
-    nodes_[0] = Node{};
+    if (nodes_) nodes_[0] = Node{};
     freeHead_ = 0;
     hwm_ = 1;
     live_ = 0;
@@ -60,7 +60,7 @@ uint16_t Program::alloc(Kind k) {
     if (freeHead_) {
         idx = freeHead_;
         freeHead_ = nodes_[idx].next;
-    } else if (hwm_ < kMaxNodes) {
+    } else if (hwm_ < cap_) {
         idx = hwm_++;
     } else {
         return 0;
@@ -74,6 +74,31 @@ uint16_t Program::alloc(Kind k) {
     if (ranges_) ranges_[idx] = SrcRange{-1, -1};
     live_++;
     return idx;
+}
+
+void Program::setNodes(Node* storage, int count) {
+    nodes_ = storage;
+    cap_ = storage ? (count < kMaxNodes ? count : kMaxNodes) : 0;
+    clear();
+}
+
+Program& Program::operator=(const Program& o) {
+    if (this == &o) return *this;
+    const int n = o.hwm_ <= cap_ ? o.hwm_ : cap_;
+    if (n > 0) memcpy(nodes_, o.nodes_, sizeof(Node) * (size_t)n);
+    for (int i = 0; i < kSlots; i++) block[i] = o.block[i];
+    cpsExpr = o.cpsExpr;
+    freeHead_ = o.freeHead_;
+    hwm_ = (uint16_t)n;
+    live_ = o.live_;
+    memcpy(strings_, o.strings_, sizeof strings_);
+    nstrings_ = o.nstrings_;
+    memcpy(blocks_, o.blocks_, sizeof blocks_);
+    memcpy(blockComment_, o.blockComment_, sizeof blockComment_);
+    nblocks_ = o.nblocks_;
+    cp_ = o.cp_;
+    ranges_ = o.ranges_;
+    return *this;
 }
 
 void Program::setRanges(SrcRange* table) {

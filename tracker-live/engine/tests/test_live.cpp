@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "check.h"
+#include "fakes.h"
 #include "golden.h"
 #include "library.h"
 #include "mapping.h"
@@ -36,7 +37,7 @@ int *gPassP, *gFailP;
         }                                           \
     } while (0)
 
-Program gEdit, gLive;
+fake::Prog gEdit, gLive;
 SrcRange gRanges[kMaxNodes], gLiveRanges[kMaxNodes];
 
 // ---- ranges -------------------------------------------------------------------
@@ -221,7 +222,7 @@ void testRangeTable() {
     const std::string t = "d1 $ s \"pad\"";
     Error e;
     auto unknown = [](SrcRange r) { return r.start == -1 && r.end == -1; };
-    static Program plain;
+    static fake::Prog plain;
     LEXPECT(parseFile(plain, t.c_str(), (int)t.size(), e) && unknown(plain.range(plain.at(plain.block[0]).first)),
             "no table: the range is unknown");
     if (!parse(t)) return;
@@ -229,7 +230,7 @@ void testRangeTable() {
     LEXPECT(unknown(gEdit.range(0)), "node 0 has no range");
 
     // copyTree carries ranges only between two programs with tables
-    static Program dst;
+    static fake::Prog dst;
     uint16_t c = dst.copyTree(gEdit, root);
     LEXPECT(c && unknown(dst.range(c)), "copy into a program without a table");
     dst.clear();
@@ -705,7 +706,7 @@ void testReplacedBeforeSwitch() {
 // ---- strings ------------------------------------------------------------------------
 
 void testReclaimStrings() {
-    static Program p;
+    static fake::Prog p;
     p.clear();
     Error e;
     auto expr = [&](const char* t) { return parseExpr(p, t, (int)strlen(t), e); };
@@ -730,7 +731,7 @@ void testReclaimStrings() {
 
     // rollback stays exact: nothing is reclaimed or reused under an open checkpoint
     static Checkpoint cp;
-    static Program saved;
+    static fake::Prog saved;
     saved = p;
     p.beginCheckpoint(cp, &block, 1);
     LEXPECT(p.reclaimStrings(nullptr, 0) == 0, "reclaimed under a checkpoint");
@@ -741,7 +742,7 @@ void testReclaimStrings() {
     LEXPECT(p.intern("new", 3) == gone && !strcmp(p.str(gone), "new") && p.stringCount() == total, "a blank is reused");
 
     // a copy in another program never holds the source's ids
-    static Program q;
+    static fake::Prog q;
     q.clear();
     const uint16_t c = q.copyTree(p, p.at(block).first);
     LEXPECT(c && q.stringCount() == 1 && q.reclaimStrings(&c, 1) == 0, "%d strings in the copy", q.stringCount());
@@ -1294,7 +1295,7 @@ void testChordNodes() {
 void testLargePool() {
     gEdit.setRanges(gRanges);
     gEdit.clear();
-    while (gEdit.nodeEnd() < kMaxNodes - 100) gEdit.alloc(Kind::Num);
+    while (gEdit.nodeEnd() < gEdit.nodeCapacity() - 100) gEdit.alloc(Kind::Num);
     Error e;
     const std::string t = "n \"0 <3 c'mni7>\" # s \"a\"";
     const uint16_t block = gEdit.alloc(Kind::Block);

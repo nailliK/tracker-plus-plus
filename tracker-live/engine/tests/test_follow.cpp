@@ -47,7 +47,7 @@ void start(double bpm = 120) {
     gSeq = fake::Sequencer();
     gSeq.playing = false;
     gSeq.bpm = bpm;
-    gR.init(&gHost, &gRec, &gRec, 16, fake::hooks());
+    gR.init(&gHost, &gRec, &gRec, 16, fake::hooks(), fake::pools().storage());
     gR.tick(gSeq.transport());  // stopped, but the tempo is known
 }
 void block(bool mainLoop = true) {

@@ -18,6 +18,10 @@ constexpr uint8_t kTyTuple = 11;    // (a, b)
 inline uint8_t tyPat(Base b) { return (uint8_t)(kTyPatBase + (int)b); }
 const char* tyName(uint8_t code);
 
+// The checker's table of terms, one per node: caller storage of `count` entries. A program with more nodes
+// than that fails every check. Without it every check fails.
+void checkUseMemory(uint16_t* terms, int count);
+
 // Check one block (slot) or the setcps expression. On success every node
 // in it has a type code and mini atoms are refined (MWord -> MNote etc.).
 // Holes are allowed; `holes` returns how many were found.

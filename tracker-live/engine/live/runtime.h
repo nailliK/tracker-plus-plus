@@ -103,18 +103,29 @@ public:
     virtual void lit(int slot, uint32_t hash, tc::SrcRange r, uint32_t atMs, uint32_t durMs) = 0;
 };
 
-// Up to 1 MB (the assert below): too big for a device's fast memory. Most of it is read on the main
-// loop only, but tick() works in sched_ and pool_ in every audio block; the entries and lit steps it
-// reads once per note may be in slow memory, and so may the whole object, at a cost in tick().
+// The engine's pools (pools.h): caller storage that Runtime::init() hands out.
+struct PoolStorage {
+    void* engine;              // tc::engineMemoryBytes(events, ctls, params), 8-byte aligned
+    tc::Node *live, *edit;     // `nodes` each
+    tc::SrcRange* ranges;      // `nodes`
+    uint16_t* terms;           // `nodes`: the checker's
+    int nodes, events, ctls, params;
+};
+
+// Too big for a device's fast memory. Most of it is read on the main loop only, but tick() works in
+// sched_ and pool_ in every audio block; the entries and lit steps it reads once per note may be in
+// slow memory, and so may the whole object, at a cost in tick().
 class Runtime {
 public:
     static constexpr int kMaxBody = 4096;        // bytes eval() accepts
     static constexpr float kMinBpm = 40, kMaxBpm = 800;  // `setcps`: CE's Sequencer::MIN_TEMPO and MAX_TEMPO
     static constexpr uint32_t kPlayOutMs = 125;
 
-    // `hooks` keep the interrupt out (device: disable / enable IRQs; they are never nested).
+    // `hooks` keep the interrupt out (device: disable / enable IRQs; they are never nested), and give the
+    // host's clock. The pools are the engine's from now on (one Runtime at a time).
     // tick() may run once this has returned. Synths the host has loaded already are used as they are.
-    void init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int tracks, tc::SchedulerHooks hooks);
+    void init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int tracks, tc::SchedulerHooks hooks,
+              const PoolStorage& pools);
 
     // Exactly one statement. A rejected one changes nothing.
     EvalResult eval(const char* text, int len);
@@ -274,12 +285,10 @@ private:
     Warning warn_[kWarnings];
 
     tc::Program live_, edit_;
-    tc::SrcRange editRanges_[tc::kMaxNodes];
     tc::Event queryBuf_[kQueryEvents];
     tc::Entry entries_[tc::Scheduler::kStorageEntries];
     uint16_t litSrc_[tc::Scheduler::kLitSrcWords];
     tc::LitRecord litRing_[tc::kLitRing];
 };
-static_assert(sizeof(Runtime) <= 1024 * 1024, "the size in the comment above");
 
 }  // namespace tl

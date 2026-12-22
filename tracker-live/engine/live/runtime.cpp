@@ -54,7 +54,8 @@ __attribute__((format(printf, 2, 3))) LoadResult refuse(const char* code, const 
 
 // ---- set up ----------------------------------------------------------------------------
 
-void Runtime::init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int tracks, tc::SchedulerHooks hooks) {
+void Runtime::init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int tracks, tc::SchedulerHooks hooks,
+                   const PoolStorage& pools) {
     host_ = host;
     events_ = events;
     hooks_ = hooks;
@@ -64,9 +65,11 @@ void Runtime::init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int t
     lastSerial_ = 0;
     names_.r = mapper_.r = this;
     mapper_.version = 0;
-    live_.clear();
-    edit_.clear();
-    edit_.setRanges(editRanges_);
+    live_.setNodes(pools.live, pools.nodes);
+    edit_.setNodes(pools.edit, pools.nodes);
+    edit_.setRanges(pools.ranges);
+    tc::checkUseMemory(pools.terms, pools.nodes);
+    tc::engineUseMemory(pools.engine, pools.events, pools.ctls, pools.params);
 
     mapper_.init(&names_, (float)kSampleRate);
     sched_.init(&live_, queryBuf_, kQueryEvents, &mapper_, entries_, hooks);
