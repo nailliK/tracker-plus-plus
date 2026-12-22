@@ -1817,14 +1817,14 @@ def ducks_page(mods):
     check(ducks() == (1 << 2) | (1 << 8) and now[1] == "2 tracks", f"Synth 1 too: 2 tracks ({ducks():#x}, {now})")
     p.encoder(20)
     p.press("eq")
-    check(ducks() == (1 << 2) | (1 << 8) | (1 << 10), f"the cursor stops on Synth 3 ({ducks():#x})")
+    check(ducks() == (1 << 2) | (1 << 8) | (1 << 13), f"the cursor stops on Synth 6, the last ({ducks():#x})")
     p.take_log()
     p.press("delete")
     now = said(p.take_log())
     check(ducks() == 0 and now[1] == "Master", f"Delete: back to the master {now}")
     p.press("up")
     p.press("eq")
-    check(ducks() == 1 << 9, f"Up then its button: Synth 2 ({ducks():#x})")
+    check(ducks() == 1 << 12, f"Up then its button: Synth 5 ({ducks():#x})")
     p.press("left")
     check(p.place(frame) == 3, "Left: the Sidechain list")
     p.press("right")
@@ -1834,8 +1834,8 @@ def ducks_page(mods):
     p.press("limiter")
     log = p.take_log()
     now = said(log)
-    check(now == ("Ducks", "Synth 2") and said(log, label3)[0] == "Sidechain",
-          f"opened again: Sidechain in 3, the Ducks list in 4, Synth 2 marked {now}")
+    check(now == ("Ducks", "Synth 5") and said(log, label3)[0] == "Sidechain",
+          f"opened again: Sidechain in 3, the Ducks list in 4, Synth 5 marked {now}")
     check(not p.r.failures, "no asserts")
 
     # Stock: Shift + column 4 is CE's

@@ -348,4 +348,4 @@ What did not run, and the risk:
   steps 8 and 9, with the Profiler. 19 notes at once cost 17.9 % of a block with CE's note-ons in the emulator, more than
   the song's 16 notes at once; the Profiler decides whether that matters.
 * An external MIDI clock, pads and a MIDI keyboard on the unit, an export, USB Storage Mode with the editor connected,
-  and a power-on with 12 synths loaded: the ladder's steps 1 to 6; the rigs cover each in instructions only.
+  and a power-on with 6 synths loaded: the ladder's steps 1 to 6; the rigs cover each in instructions only.

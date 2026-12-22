@@ -737,7 +737,7 @@ def switch(axf: Path, project: Path) -> None:
     check(q.state() == OFF and not q.silent(), "after a power-on with the switch On: Live is off, the song isn't silent")
     hello = q.ask("hello 2")
     print("hello:", hello)
-    check(" live=off" in hello and " voicetotal=32" in hello and " synths=12" in hello,
+    check(" live=off" in hello and " voicetotal=16" in hello and " synths=6" in hello,
           "hello is answered with Live off")
     check("code=off" in q.ask("eval", "d1 $ s \"bd\""), "eval with Live off: err code=off")
 
@@ -795,7 +795,7 @@ def switch(axf: Path, project: Path) -> None:
     q.step(2)
     check(kinds == {"instrumentsChanged": 1, "synthsChanged": 1}, f"a sample's new name: told once ({kinds})")
     events = q.received()
-    check(any(ln.startswith("@! tracks tracks=") and ln.endswith("voicetotal=32") for ln in events), "the event tracks")
+    check(any(ln.startswith("@! tracks tracks=") and ln.endswith("voicetotal=16") for ln in events), "the event tracks")
     check(events.count("@! library") == 1, f"the event library: the editor asks for the names again ({events})")
     check("punky_drum" in q.ask("list instruments"), "and the list has it")
     m.write(at + named, b"Funky")
@@ -2122,9 +2122,9 @@ def synth_off(axf: Path, project: Path) -> None:
     said = q.received()
     print([ln for ln in said if "warn" in ln])
     check(not p.synth_on and any("code=nopatch" in ln for ln in said), f"synth 4 has no voices: no note, warn nopatch ({p.synth_on[:2]})")
-    print(q.ask("eval", 'd1 $ s "syn13"'))
+    print(q.ask("eval", 'd1 $ s "syn7"'))
     fresh_play(q, p, 172 * 2)
-    check(not p.synth_on and not p.on, f"there is no synth 13: no note ({p.synth_on[:2]})")
+    check(not p.synth_on and not p.on, f"there is no synth 7: no note ({p.synth_on[:2]})")
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
 
 

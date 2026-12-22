@@ -273,8 +273,8 @@ dropped). Figures from the emulator are in [LIVE_PLAN.md](LIVE_PLAN.md), "Cost".
 |---|---|---|---|---|
 | `LV1 one pattern` | 16 | 4 | 1 to 3 at 4 voices | Live mode itself, at its lightest |
 | `LV4 8 tracks` | 8 | 4 | 1 to 3 at 4 voices | A project of 8 tracks: d9 is refused |
-| `LV2 sixteen patterns` | 16 | 8 | 1 to 4 at 8 voices (32) | Every track playing; 16 notes starting at once on the bar line |
-| `LV3 synth chords at the total` | 16 | 4 | all 12, 3 voices each for 1 to 8, 2 for 9 to 12 (32) | All 32 voices of the Tracker+ held at once |
+| `LV2 sixteen patterns` | 16 | 8 | 1 to 4 at 4 voices (16) | Every track playing; 16 notes starting at once on the bar line |
+| `LV3 synth chords at the total` | 16 | 4 | all 6, 3 voices each for 1 to 4, 2 for 5 and 6 (16) | All 16 voices of the Tracker+ held at once |
 
 **Firmware.** Two files, made from the same code:
 - `build/device/live/TrackerPlus_MT_live.ptf`, the normal firmware: every step below. The editor needs it: the
@@ -300,9 +300,9 @@ saw and the figures, and send them.
 0. **Diagnostic firmware, no editor.** Flash `TrackerPlus_MT_live_diag.ptf`. Config → Mods → Live mode: On. Switch off
    and on. Open `LV2 sixteen patterns`, play its song for a minute, Stop. Write down Config's free heap, max stack
    and `max`. Stop if: no boot, a hang, or the next start shows a lockup in `/mfx_log.txt`.
-1. **Start-up with 12 synths.** Flash `TrackerPlus_MT_live.ptf`. Config → Mods → Live mode stays On (the switch is
+1. **Start-up with 6 synths.** Flash `TrackerPlus_MT_live.ptf`. Config → Mods → Live mode stays On (the switch is
    kept on the card). Open `LV3 synth chords at the total`, so that it is the project the Tracker opens at start, and
-   switch off and on. At start Live mode checks itself once, with this project's 12 synths loaded; until now only the
+   switch off and on. At start Live mode checks itself once, with this project's 6 synths loaded; until now only the
    emulator has run that. Look: it starts to the Pattern screen with LV3 open, and the editor connects (it shows
    the Tracker, with Live Off). Then read Config's free heap, max stack and audio CPU (`max` after Play in
    Config, the song playing for 10 seconds): the first reading of them with Live mode in the firmware. Stop if: a
@@ -341,7 +341,7 @@ saw and the figures, and send them.
    Then `^A` again and let the 16 patterns play for 5 minutes, the longest step: afterwards read Config's free heap,
    max stack and audio CPU again (`max` after Play in Config), and compare them with step 1's.
 9. **LV3, synth chords at the total.** Open `LV3 synth chords at the total`, Play, Live On, open `LV3.tidal`, `^A`.
-   All 12 synths hold a chord, 32 voices at once, the Tracker+'s most. Look: Config's `max` with all voices sounding
+   All 6 synths hold a chord, 16 voices at once, the Tracker+'s most. Look: Config's `max` with all voices sounding
    (the CPU reading CLAUDE.md asks for), Load, free heap, max stack. Listen: every chord whole, none cut short.
    If the synths cut out for a moment, that is the Tracker's own protection when the synths take too long (it
    silences them for about 0.1 s): write down `max` and which engines the project has, and stop. Stop if: a hang, or

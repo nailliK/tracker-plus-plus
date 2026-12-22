@@ -2,8 +2,9 @@
 
 A custom firmware for the Polyend Tracker+. It's based on
 [MT+](https://github.com/FatRodzianko/Modular-Trackular-Plus), which is based on
-[Polyend's Community Edition](https://github.com/polyend/tracker-ce) (CE), and adds 12 synth slots,
-a higher voice total and various other hand-picked improvements from other sources.
+[Polyend's Community Edition](https://github.com/polyend/tracker-ce) (CE). It has 6 synth slots in
+place of CE's 3 and 16 synth voices in place of CE's 8, and adds various other hand-picked improvements
+from other sources.
 
 Its mods, such as Arp Fill, [Acid Fill](docs/mods/acidfill.md) and
 [Live mode](docs/mods/live.md) (patterns typed on a computer, played by the Tracker), are described in

@@ -5,15 +5,15 @@
     python tools/emu/make_live_test_projects.py "<project>" "<out folder>"
 
 From a project (read only), writes into "<out folder>" (each project's patterns are the source's; samples are copies of the
-source's with a name that a pattern can give, the shortest first; synths 4 to 12 get the patch and engine of synth 1, 2 or
+source's with a name that a pattern can give, the shortest first; synths 4 to 6 get the patch and engine of synth 1, 2 or
 3 in turn, in mods.bin's record and as Workspace patch files):
 
 - "LV1 one pattern": 16 tracks; 4 samples: 1 a one-shot, 2 a sliced one, 3 a loop, 4 a one-shot; synths 1 to 3 at 4
   voices, 4 and up at 0.
-- "LV2 sixteen patterns": 16 tracks; 8 samples (LV1's four, then the next shortest); synths 1 to 4 at 8 voices (32,
+- "LV2 sixteen patterns": 16 tracks; 8 samples (LV1's four, then the next shortest); synths 1 to 4 at 4 voices (16,
   the Tracker+'s total), the rest at 0.
-- "LV3 synth chords at the total": 16 tracks; LV1's samples; all 12 synths on, 3 voices each for 1 to 8 and 2 for 9 to
-  12: 32, the total (my-settings.h's MY_TOTAL_VOICES, what `hello` reports as voicetotal).
+- "LV3 synth chords at the total": 16 tracks; LV1's samples; all 6 synths on, 3 voices each for 1 to 4 and 2 for 5 and
+  6: 16, the total (my-settings.h's MY_TOTAL_VOICES, what `hello` reports as voicetotal).
 - "LV4 8 tracks": LV1 with the project's track mode at 8 tracks.
 
 and "<out folder>/patterns/LV1.tidal" to "LV4.tidal": what the person evaluates in the editor at each rung, with the
@@ -31,9 +31,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_masterfx_test_project as mfx  # noqa: E402
 from make_masterfx_test_project import ce  # noqa: E402
 
-SYNTHS = 12
-TOTAL_VOICES = 32                               # my-settings.h's MY_TOTAL_VOICES: hello's voicetotal
-MORESYNTHS_RECORD, MORESYNTHS_VERSION = 239, 2  # core/mods/moresynths.h: synths 4 to 12, 64 B each
+SYNTHS = 6                                      # MT_SYNTH_PARTS
+TOTAL_VOICES = 16                               # my-settings.h's MY_TOTAL_VOICES: hello's voicetotal
+MORESYNTHS_RECORD, MORESYNTHS_VERSION = 239, 2  # core/mods/moresynths.h: synths 4 to 6, 64 B each
 MAX_TRACKS_MODE = 0x80D                         # strMtValues::maxTracksMode: (mode + 1) * 4 tracks
 TRACKS_16, TRACKS_8 = 3, 1
 TRACKS_VERSION = 18                             # PROJECT_FILE_VERSION since maxTracksMode (recoveryProjectVersion17)
@@ -45,12 +45,13 @@ LV1 = "LV1 one pattern"
 LV2 = "LV2 sixteen patterns"
 LV3 = "LV3 synth chords at the total"
 LV4 = "LV4 8 tracks"
-PROJECTS = {  # name: (voices of synths 1 to 12, track mode, samples)
-    LV1: ((4, 4, 4) + (0,) * 9, TRACKS_16, 4),
-    LV2: ((8, 8, 8, 8) + (0,) * 8, TRACKS_16, 8),
-    LV3: ((3,) * 8 + (2,) * 4, TRACKS_16, 4),
-    LV4: ((4, 4, 4) + (0,) * 9, TRACKS_8, 4),
+PROJECTS = {  # name: (voices of synths 1 to 6, track mode, samples)
+    LV1: ((4, 4, 4) + (0,) * 3, TRACKS_16, 4),
+    LV2: ((4, 4, 4, 4) + (0,) * 2, TRACKS_16, 8),
+    LV3: ((3,) * 4 + (2,) * 2, TRACKS_16, 4),
+    LV4: ((4, 4, 4) + (0,) * 3, TRACKS_8, 4),
 }
+assert all(len(PROJECTS[n][0]) == SYNTHS for n in PROJECTS)
 assert sum(PROJECTS[LV3][0]) == sum(PROJECTS[LV2][0]) == TOTAL_VOICES
 
 
@@ -150,7 +151,7 @@ d1 $ s "{s[0]} {s[3]} {s[0]} {s[3]}"
         for i in range(8):
             lines.append(f'd{i + 1} $ s "{beats[i].format(s[i])}"')
             lines.append("")
-        chords = ('"c\'maj e\'min"', '"0 7 12 7"', '"c\'min7"', '"0 3 5 7 10 12 10 7"')
+        chords = ('"c\'maj e\'min"', '"0 7 12 7"', '"c\'min"', '"0 3 5 7 10 12 10 7"')  # each synth's notes within its 4 voices
         for i in range(8):
             synth = i % 4 + 1
             n = chords[i % 4] if i < 4 else '"<0 5>*4"'
@@ -158,12 +159,12 @@ d1 $ s "{s[0]} {s[3]} {s[0]} {s[3]}"
             lines.append("")
         return "\n".join(lines)
     if name == LV3:
-        lines = ["-- LV3 synth chords at the total: 12 synths hold chords that use all 32 voices at once.",
+        lines = ["-- LV3 synth chords at the total: 6 synths hold chords that use all 16 voices at once.",
                  "-- Press Play, then Ctrl+A. Listen for: one long chord a bar from every synth, none cut short,",
                  "-- no dropout when they all change on the bar line. The Profiler's audio CPU is read here,",
-                 "-- with all 32 voices sounding.", ""]
-        for slot in range(12):
-            chord = "c'maj" if slot < 8 else "c'five"
+                 "-- with all 16 voices sounding.", ""]
+        for slot in range(SYNTHS):
+            chord = "c'maj" if PROJECTS[LV3][0][slot] == 3 else "c'five"
             lines.append(f'd{slot + 1} $ n "{chord}" # s "syn{slot + 1}"')   # tracks 1 to 8 take synths too
             lines.append("")
         return "\n".join(lines)

@@ -88,10 +88,10 @@ if [ -d "$ROOT/test-project" ]; then
     if ! make -C "$ROOT" psyn TOOLCHAIN="$ROOT/toolchain/gcc-arm-none-eabi-10.3-2021.10/bin/arm-none-eabi-" >> "$TESTLOG" 2>&1 < /dev/null; then
         echo "FAIL  building the synths that the tests use"; undo
     fi
-    t "12 synths" tools/emu/test_moresynths.py "$AXF" "$ROOT/test-project"
+    t "6 synths" tools/emu/test_moresynths.py "$AXF" "$ROOT/test-project"
     t "weighted random slices" tools/emu/test_wr2.py "$AXF" "$ROOT/test-project"
 else
-    echo "skip  12 synths, weighted random slices (no test-project folder: see the README)"
+    echo "skip  6 synths, weighted random slices (no test-project folder: see the README)"
 fi
 
 echo; echo "UPDATED. To go back to before: git reset --keep $(git rev-parse --short "$START")"
