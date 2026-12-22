@@ -18,32 +18,29 @@ Tracker+, which is being worked on at the same time. It has 6 synths (12 until 2
 synths and on the total of voices, which all synths share, and these limits are changing. So no number from this file, or
 from any older note, may be used to plan for them.
 
-- ~~The protocol has no way yet to report a total of voices that all synths share.~~ Done: `voicetotal`, version 2.
-- `VoicePool` (`engine/live/voices.h`) has room for 16 synths and 16 sample tracks, with at most 8 voices for a synth.
+- `hello` reports the total as `voicetotal` and the most a synth can have as `voices` (`LiveHost::voicesPerSynth`).
+- `VoicePool` (`engine/live/voices.h`) has room for 16 synths and 8 sample tracks, with at most 8 voices for a synth.
   Synths above 16 are ignored. Its place numbers must stay below 256, as a note's tag holds one in a byte.
-- `VoicePool::setSynthBudget` limits the notes that sound at once over all synths. It is the place where a shared total can
-  be enforced today. The editor only learns of it by `warn code=load`.
-- The simulator's limit of 24 notes at once is a placeholder and not a prediction.
+- The engine keeps each synth to its own voices and doesn't enforce the total: the project does, as its synths' voices
+  can't add up to more.
 
 ## The protocol
 
 - **Versions.** The protocol has one version number, and both sides compare it for equality. So every addition means that
   editor and firmware change together. That is fine while both are built together. Before others use it, think of optional
   fields that an older side can ignore.
-- **Numbers have bounds** (section 2.1). The editor refuses a device whose `hello` has impossible limits or lacks one. The
-  bounds are 256 slots and 256 voices, far above what is planned.
+- **Numbers.** The editor takes the numbers in `hello` as they come.
 - **The times were never tried on hardware:** 2 seconds for a reply, 200 ms of silence that end the discarding of input and
   250 ms that the host waits, and 20 `lit` events a second.
 - **Two Trackers:** if one with another protocol version is plugged in, it can hide a good one, as the editor takes the
   first by name.
 
-- **Version 2** is for the Tracker+. The host of the engine tells the server what changes on the device:
+- **The host of the engine** tells the server what changes on the device:
   `Server::tracksChanged`, `transportChanged`, `liveChanged` and `bye`, all from the main loop. `midRequest` and `midLine` are for
   sharing the port with the developer console. `LiveHost::liveOn` false makes the server answer `off`. `hello` answered by
   `off`, when the mod is off in Config, is not the server's: the port does that.
-- **What the editor does with version 2** (`src/tracker_live/tracker.py`, `link.py`):
-  - It takes a `voicetotal` above 0 as the sign that `dN` plays on track N, and shows the slots above `tracks` as
-    unavailable. So the Tracker+ must never say 0.
+- **What the editor does** (`src/tracker_live/tracker.py`, `link.py`):
+  - It shows the slots above `tracks` as unavailable, as `dN` plays on track N.
   - After `err code=off` to `hello` it keeps the port open and sends `hello` again every 2 s. After `live=off` it sends
     nothing by itself and waits for `@! live on=1`; then it asks for `lit on`, the lists and `status`. So that event must not
     be lost. If the mod is switched off in Config while an editor is connected, `@! live on=0` should be sent too, and
@@ -103,10 +100,10 @@ These decisions bind the firmware:
 
 ## Processor time
 
-- **Notes must be dropped before the device silences all synths.** Tracker CE gives the synths about 2.1 ms of each audio block
-  of 2.9 ms, and silences all of them for about 93 ms when they take longer. The design promises that music never stops
-  because of load. How many notes the Tracker+ can play is unknown and depends on the engines. Older custom engines may
-  take time even when they are silent.
+- **The device silences all synths when they take too long.** Tracker CE gives the synths about 2.1 ms of each audio block
+  of 2.9 ms, and silences all of them for about 93 ms when they take longer; the firmware then sends `warn code=overload`.
+  The engine drops no notes for load: each synth has the voices the project gives it. How many notes the Tracker+ can
+  play is unknown and depends on the engines. Older custom engines may take time even when they are silent.
 - **The trial before `ok`** asks the new pattern for its notes at least 64 times, in one call from the main loop. The notes that
   play are prepared 250 ms ahead. If a trial takes longer than that, they come late. It has to be measured.
 - **A query ends after 50,000 steps** (`kMaxEvalSteps`), so that no pattern can hang the device. How long these take there is not
@@ -118,7 +115,7 @@ These decisions bind the firmware:
 
 ## Following the Tracker's clock
 
-With `kTrackerPlusProfile` the host calls `Runtime::tick(Transport)` in every audio block, also while stopped.
+The host calls `Runtime::tick(Transport)` in every audio block, also while stopped.
 
 - `ticks` counts from the first bar line after Play and is negative before it. The engine runs evenly at `bpm` and takes the
   host's position over at bar lines only, so swing doesn't move live notes. With swing that position is up to about 4 ticks (1 ms
@@ -126,7 +123,7 @@ With `kTrackerPlusProfile` the host calls `Runtime::tick(Transport)` in every au
 - While stopped the first 250 ms from cycle 0 are queued already, so that Play starts on time.
 - Stop, a jump of more than a bar, or a first call in the middle of a song empties the queues. Nothing plays then until the
   main loop has run `update()`; what is more than 20 ms late by that time is left out.
-- `NoteStart::e` has its block, offset and length in samples, as without follow mode, and is only good during `start()`.
+- `NoteStart::e` has its block, offset and length in samples, and is only good during `start()`.
 
 ## Building and running the engine
 
@@ -136,16 +133,14 @@ With `kTrackerPlusProfile` the host calls `Runtime::tick(Transport)` in every au
   main loop, and never from the interrupt. The hooks that keep the interrupt out are never nested. Whether this holds on ARM,
   with a real interrupt, has not been tried.
 - Every started note ends with exactly one `stop` or one `finished`. The firmware must call `Runtime::finished` for a sample
-  that has played out by itself. Otherwise its track looks busy for ever, and the warnings about tracks are wrong.
+  that has played out by itself. Otherwise the engine stops it later, with an id the host has finished already.
 - A host must not call `Runtime::loadDone` from inside `startLoad`.
 
 ## Samples and synths
 
-- **Sample tracks.** There are 8 today, and up to 16 patterns may want one. Whether the firmware can have more is open. The
-  editor uses the number in `hello`.
-- **At most 4 samples start in one audio block,** as upstream, to protect its time. 16 hits at once are spread over 4 blocks,
-  about 12 ms. With 16 patterns of three samples each, up to 48 can be due at once. That takes 12 blocks, and a sample that
-  is more than about 7 blocks (20 ms) late is dropped. The limits may need another choice.
+- **Sample tracks.** Tracks 1 to 8 play samples, as in CE, one at a time each.
+- **At most 4 samples start in one audio block,** as upstream, to protect its time. 8 hits at once are spread over 2 blocks,
+  about 6 ms. A sample that is more than about 7 blocks (20 ms) late is dropped.
 - Synth notes can start late behind samples that wait, but are never dropped for that reason. A synth note that is shorter than
   this delay ends one block late.
 - `list synths` reads a synth's state while a patch may be loading into it, when it can be anything. The contract between
