@@ -129,9 +129,10 @@
 #define MT_HAS_ARPFILL 0
 #endif
 
+// Acid Fill uses Arp Fill's helpers (arpfill.h), so it goes off with it
 #ifndef MT_HAS_ACIDFILL
-#define MT_HAS_ACIDFILL MT_MODS
-#elif !MT_MODS
+#define MT_HAS_ACIDFILL MT_HAS_ARPFILL
+#elif !MT_HAS_ARPFILL
 #undef MT_HAS_ACIDFILL
 #define MT_HAS_ACIDFILL 0
 #endif
