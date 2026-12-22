@@ -245,8 +245,8 @@ def _lone_dot(s: str, i: int) -> bool:
     return s[i] == "." and (i == 0 or s[i - 1] in " \t")
 
 
-def candidates(ctx: Context, lib: Library, limit: int | None = 50) -> list[Candidate]:
-    """What fits the prefix: first those that begin with it. At most `limit`; None: all."""
+def candidates(ctx: Context, lib: Library) -> list[Candidate]:
+    """What fits the prefix: first those that begin with it."""
     if ctx.kind == "sound":
         found = [(i["name"], "instrument") for i in lib.instruments if "name" in i]
         synths = [s for s in lib.synths if "name" in s]
@@ -282,7 +282,7 @@ def candidates(ctx: Context, lib: Library, limit: int | None = 50) -> list[Candi
             front.append((text, detail))
         elif at > 0:
             back.append((text, detail))
-    return [Candidate(*names) for names in (front + back)[:limit]]
+    return [Candidate(*names) for names in front + back]
 
 
 def _synth_detail(s: dict) -> str:

@@ -229,8 +229,6 @@ def test_chords():
     assert text[name_end(text, offset, "chord") :] == "'4 e\""
 
 
-def test_limit():
+def test_every_name_that_fits():
     lib = Library(instruments=[{"name": f"s{i}"} for i in range(100)])
-    assert len(candidates(Context("sound", "s", 0), lib)) == 50
-    assert len(candidates(Context("sound", "s", 0), lib, limit=3)) == 3
-    assert len(candidates(Context("sound", "s", 0), lib, limit=None)) == 100
+    assert len(candidates(Context("sound", "s", 0), lib)) == 100
