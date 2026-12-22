@@ -500,14 +500,14 @@ void defaultOwnKnob(uint8_t slot, uint8_t knob)
 namespace
 {
 
-const char* const kDuckNames[kDuckItems] = {
+const char* const kDuckNames[] = {
     "Master", "Track 1", "Track 2", "Track 3", "Track 4", "Track 5", "Track 6",
     "Track 7", "Track 8", "Synth 1", "Synth 2", "Synth 3",
 #if MT_HAS_MORESYNTHS
     "Synth 4", "Synth 5", "Synth 6",
 #endif
 };
-static_assert(sizeof(kDuckNames) / sizeof(kDuckNames[0]) == kDuckItems && kDuckSynths == 6, "a name for each synth");
+static_assert(sizeof(kDuckNames) / sizeof(kDuckNames[0]) == kDuckItems, "a name for each synth");
 
 MT_SDRAM(char) ducksLine[16]; // main loop; written before use
 

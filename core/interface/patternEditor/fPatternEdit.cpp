@@ -831,7 +831,7 @@ void cPatternEditor::refreshPattern()
                 if (seqStep.instrument >= SYNTH_INSTRUMENTS_START_IDX)
                 {
                     row.instr[0] = 'S';
-#if MT_HAS_MORESYNTHS // MT: S1 to S12
+#if MT_HAS_MORESYNTHS // MT: S1 to S6, and S7 to S12 from old projects
                     const int mtSynth = seqStep.instrument - SYNTH_INSTRUMENTS_START_IDX + 1;
                     row.instr[1] = mtSynth < 10 ? '0' + mtSynth : '0' + mtSynth / 10;
                     row.instr[2] = mtSynth < 10 ? 0 : '0' + mtSynth % 10;
