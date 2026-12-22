@@ -33,8 +33,8 @@ inline tl::SimPools& pools() {
 // Queries and checks outside a Runtime (Runtime::init() does the same): from main(), before the tests.
 inline void useEngineMemory() {
     const tl::PoolStorage s = pools().storage();
-    tc::checkUseMemory(s.terms, s.nodes);
-    tc::engineUseMemory(s.engine, s.events, s.ctls, s.params);
+    tc::checkUseMemory(s.checker, s.terms, s.nodes);
+    tc::engineUseMemory(s.engine, s.events, s.ctls, s.params, s.fnInfo);
 }
 // A program with its own nodes, as many as the simulator's programs have.
 struct Prog : tc::Program {

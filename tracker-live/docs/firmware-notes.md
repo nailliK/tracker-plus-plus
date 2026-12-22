@@ -71,14 +71,12 @@ These decisions bind the firmware:
 ## Memory
 
 - **The engine's pools fill what `MY_LIVE_MEMORY_KIB` leaves them.** `tl::Pools<kBytes>` (`engine/live/pools.h`) holds the
-  nodes of the two programs, their source ranges, the checker's terms and the query's events, controls and parameter
+  checker and the function table, then the nodes of the two programs, their source ranges, the checker's terms and the query's events, controls and parameter
   values, in upstream's proportions, and makes as many as fit in `kBytes`. The firmware gives it what its block has left:
   `MY_LIVE_MEMORY_KIB * 1024` less its guard and stack (`kGuardBytes`, `kStackBytes`, `core/mods/live/liveMemory.h`) and
   less the rest of `Parts` (Runtime, Server, Host, ...), and hands `pools.storage()` to `Runtime::init`. Raw bytes: nothing
   constructs it. The simulator and the tests use `tl::SimPools`, which keeps no stack or host there, so their pools are a
   little larger than the device's.
-- Outside the pools the engine has fixed globals of its own: the checker without its terms (`TC_CHECKER_ATTR`) and the
-  function table (`TC_FNINFO_ATTR`, 2 KB).
 - The memory figures for the screen: `tc::engineEventCapacity()` and `tc::engineCtlCapacity()` give the pools' sizes.
 - `tick()` works in two members of a `Runtime` in every audio block, the scheduler (7.3 KB, measured on the host) and the
   voice pool (0.8 KB with three synths of 8 voices, 24 bytes a place more: 19.6 KB with 99).
@@ -91,19 +89,11 @@ These decisions bind the firmware:
 - **newlib-nano's printf has no `long long`** (`%lld` prints `ld`), no `%z`, `%j`, `%t`, `%L`, and no float conversions.
   `engine/core` and `engine/live` use only `%s %c %d %u %x %ld` with their plain flags/widths; `render.cpp` writes its
   digits itself (`Renderer::putDigits`). A test (`scanBadFormat` in `tests/test_numfmt.cpp`) fails if one returns.
-- **Writable static storage.** Everything bigger than 256 bytes that the engine writes is behind a `TC_*_ATTR` macro (default
-  empty; the firmware defines each, e.g. as `__NOINIT(EXTERNAL_RAM)`, so it lands in SDRAM, not DTCM). Constants are `const`
-  and sit in flash. What the firmware must know:
-
-  | Macro | Storage | Size | Needs |
-  |---|---|---|---|
-  | `TC_ENGINE_ARENA_ATTR` | `gArenaRaw`, `gCtlPool`, `gParamsRaw` (`core/engine.cpp`) | 60 KB, 64 KB, 8 KB | write-before-read: not zeroed, no static constructor |
-  | `TC_CHECKER_ATTR` | `gCheckerStorage` (`core/check.cpp`) | 35 KB | write-before-read: placement-new on every check |
-  | `TC_FNINFO_ATTR` | `table` of `fnInfo` (`core/engine.cpp`) | 2 KB | write-before-read: every entry is set on first use |
-
-  Only small flags and counters (`init` in `fnInfo`, `gArenaTop`-style indexes, all under 256 bytes) need zeroed `.bss`.
-  The `fnInfo` table could not be a compile-time `const` table: it is indexed by library id and built by matching names
-  against `lib(id)` in another file.
+- **No writable static storage of any size.** The engine's memory is all in its pools (`engine/live/pools.h`): the
+  arena, the control pool and the parameter stack (`engineUseMemory`), the checker (`tc::kCheckerBytes`, about 35 KB) and
+  its terms (`checkUseMemory`), and the function table (`tc::kFnInfoBytes`, 2 KB, which `engineUseMemory` fills). All
+  of it is written before it is read, so it may be raw storage that nothing constructs. Constants are `const` and sit
+  in flash.
 - On a Mac the deepest stack seen was 21 KB, for a chord with eight patterned modifiers in six groups inside `arp`. `tl::kSelfTestPatterns[1]` (`engine/live/selftest.h`) is
   such a pattern, with wrappers, which used 22.7 KB; the firmware checks it at start-up. There was
   no compiler for the device to measure with.

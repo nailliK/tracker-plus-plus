@@ -66,8 +66,8 @@ void Runtime::init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int t
     live_.setNodes(pools.live, pools.nodes);
     edit_.setNodes(pools.edit, pools.nodes);
     edit_.setRanges(pools.ranges);
-    tc::checkUseMemory(pools.terms, pools.nodes);
-    tc::engineUseMemory(pools.engine, pools.events, pools.ctls, pools.params);
+    tc::checkUseMemory(pools.checker, pools.terms, pools.nodes);
+    tc::engineUseMemory(pools.engine, pools.events, pools.ctls, pools.params, pools.fnInfo);
 
     mapper_.init(&names_, (float)kSampleRate);
     sched_.init(&live_, queryBuf_, kQueryEvents, &mapper_, entries_, hooks);

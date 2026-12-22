@@ -109,6 +109,8 @@ struct PoolStorage {
     tc::Node *live, *edit;     // `nodes` each
     tc::SrcRange* ranges;      // `nodes`
     uint16_t* terms;           // `nodes`: the checker's
+    void* checker;             // tc::kCheckerBytes, 8-byte aligned
+    void* fnInfo;              // tc::kFnInfoBytes, 8-byte aligned: the function table
     int nodes, events, ctls, params;
 };
 

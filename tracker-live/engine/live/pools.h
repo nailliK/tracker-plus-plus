@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The engine's pools, made to fill the memory the host gives them: the nodes of the two programs, their source
-// ranges and the checker's terms, the query's events, their controls and parameter values. Upstream's sizes (Tracker
-// Cycles: 4096 nodes, 1024 events, 8192 controls, 256 parameter values) set their proportions: per unit 16 nodes, 4
-// events, 32 controls and 1 parameter value. Node ids are 16 bits, so there are never more than tc::kMaxNodes nodes;
-// what is left over then stays unused.
+// The engine's pools, made to fill the memory the host gives them: the checker and the function table, then the
+// nodes of the two programs, their source ranges and the checker's terms, the query's events, their controls and
+// parameter values. Upstream's sizes (Tracker Cycles: 4096 nodes, 1024 events, 8192 controls, 256 parameter values)
+// set their proportions: per unit 16 nodes, 4 events, 32 controls and 1 parameter value. Node ids are 16 bits, so
+// there are never more than tc::kMaxNodes nodes; what is left over then stays unused.
 //
 // Raw bytes, so nothing constructs it: it may sit where nothing may run before main (SDRAM on the device). Hand
 // storage() to Runtime::init().
@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "check.h"
 #include "engine.h"
 #include "mysettings.h"
 #include "runtime.h"
@@ -25,8 +26,10 @@ struct Pools {
     static constexpr size_t kNodeBytes = 2 * sizeof(tc::Node) + sizeof(tc::SrcRange) + sizeof(uint16_t);  // live, edit, range, term
     static constexpr size_t kEngineUnitBytes = (size_t)tc::engineMemoryBytes(kUnitEvents, kUnitCtls, kUnitParams);
     static constexpr size_t kUnitBytes = kUnitNodes * kNodeBytes + kEngineUnitBytes;
-    static constexpr size_t kUnits = kBytes / kUnitBytes < tc::kMaxNodes / kUnitNodes ? kBytes / kUnitBytes
-                                                                                      : tc::kMaxNodes / kUnitNodes;
+    static constexpr size_t kFixedBytes = tc::kCheckerBytes + tc::kFnInfoBytes;  // the checker and the function table
+    static_assert(kBytes > kFixedBytes, "my-settings.h: MY_LIVE_MEMORY_KIB leaves the engine no room for its checker");
+    static constexpr size_t kUnitsRoom = (kBytes - kFixedBytes) / kUnitBytes;
+    static constexpr size_t kUnits = kUnitsRoom < tc::kMaxNodes / kUnitNodes ? kUnitsRoom : tc::kMaxNodes / kUnitNodes;
     static_assert(kUnits >= 1, "my-settings.h: MY_LIVE_MEMORY_KIB leaves the engine no room for patterns");
 
     static constexpr int kNodes = (int)(kUnits * kUnitNodes), kEvents = (int)(kUnits * kUnitEvents),
@@ -36,6 +39,10 @@ struct Pools {
     PoolStorage storage() {
         uint8_t* p = bytes;
         PoolStorage s;
+        s.checker = p;
+        p += tc::kCheckerBytes;
+        s.fnInfo = p;
+        p += tc::kFnInfoBytes;
         s.engine = p;
         p += kEngineBytes;
         s.live = reinterpret_cast<tc::Node*>(p);
@@ -52,10 +59,11 @@ struct Pools {
         return s;
     }
 
-    static_assert(kEngineBytes % alignof(tc::Node) == 0 && alignof(tc::Node) >= alignof(tc::SrcRange) &&
+    static_assert(tc::kCheckerBytes % 8 == 0 && tc::kFnInfoBytes % 8 == 0 && kEngineBytes % alignof(tc::Node) == 0 &&
+                      alignof(tc::Node) >= alignof(tc::SrcRange) &&
                       alignof(tc::SrcRange) >= alignof(uint16_t),
                   "each part starts aligned");
-    alignas(8) uint8_t bytes[kEngineBytes + kNodes * kNodeBytes];
+    alignas(8) uint8_t bytes[kFixedBytes + kEngineBytes + kNodes * kNodeBytes];
 };
 
 // The simulator's and the tests': MY_LIVE_MEMORY_KIB less the Runtime and the Server, as nothing else of theirs is in

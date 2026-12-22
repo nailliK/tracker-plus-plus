@@ -900,6 +900,32 @@ void testInitAgain() {
             "init starts over");
 }
 
+// The checker and the function table are the caller's memory, as the pools are: in these buffers, and in no
+// other, a Runtime checks and plays.
+void testCallerStorage() {
+    alignas(8) static uint8_t checker[tc::kCheckerBytes], fnInfo[tc::kFnInfoBytes];
+    tl::PoolStorage s = fake::pools().storage();
+    s.checker = checker;
+    s.fnInfo = fnInfo;
+    memset(checker, 0xA5, sizeof checker);
+    memset(fnInfo, 0xA5, sizeof fnInfo);
+    resetHost();
+    gSeq = fake::Sequencer();
+    gSeq.bpm = gHost.bpm;
+    gRec = fake::Recorder(&gR, &gSeq);
+    gR.init(&gHost, &gRec, &gRec, 8, fake::hooks(), s);
+    REXPECT(eval("d1 $ s \"kick*4\" # gain 0.9").ok && !eval("d1 $ s 1").ok, "checks");
+    run(2000);
+    REXPECT(gRec.count(false) >= 4, "%d notes", gRec.count(false));
+    uint8_t untouched[sizeof checker];
+    memset(untouched, 0xA5, sizeof untouched);
+    REXPECT(memcmp(checker, untouched, sizeof checker) && memcmp(fnInfo, untouched, sizeof fnInfo), "used");
+    s.checker = nullptr;
+    gR.init(&gHost, &gRec, &gRec, 8, fake::hooks(), s);
+    REXPECT(!eval("d1 $ s \"kick\"").ok, "no checker: nothing passes the check");
+    fake::useEngineMemory();
+}
+
 }  // namespace
 
 void testRuntime(int& pass, int& fail) {
@@ -933,6 +959,7 @@ void testRuntime(int& pass, int& fail) {
     testLit();
     testManyEvaluations();
     testInitAgain();
+    testCallerStorage();
     REXPECT(fake::gFromTick == 0 && fake::gUnlocked == 0, "events from tick(), or the pool used without the lock");
     REXPECT(fake::gBadLock == 0 && fake::gLocked == 0, "locks nested, left or taken in tick(): %d", fake::gBadLock);
     printf("runtime: %s (%zu bytes)\n", fail == f0 ? "ok" : "FAILED", sizeof(tl::Runtime));

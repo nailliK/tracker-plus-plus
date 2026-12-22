@@ -222,121 +222,105 @@ enum class Fn : uint8_t {
 };
 enum class Side : uint8_t { Left, Both, Right };
 
-struct FnInfo {
-    Fn fn = Fn::None;
-    NumOp nop = NumOp::Add;
-    Side side = Side::Left;
-    int8_t key = -1;  // Control: output key
-    float prob = 0;  // Sometimes: fixed probability
-};
+// The function table, one entry per library id, in the host's memory (engineUseMemory), which builds it there
+// from the library: written before it is read, so it may be raw storage.
+static FnInfo* gFnInfo = nullptr;
+static const FnInfo& fnInfo(int id) { return gFnInfo[id]; }
 
-// TC_FNINFO_ATTR places the function table (256 * sizeof(FnInfo) = 2 KB, built on first use from the library),
-// e.g. in SDRAM (__NOINIT(EXTERNAL_RAM)) on the device. Default: empty. It is always written before being read:
-// raw storage, so no static constructor and no .data image; fnInfo() sets every entry on first use. Only the
-// flag below needs zeroed memory (plain .bss).
-#ifndef TC_FNINFO_ATTR
-#define TC_FNINFO_ATTR
-#endif
-static const FnInfo& fnInfo(int id) {
-    TC_FNINFO_ATTR static unsigned char tableRaw[256 * sizeof(FnInfo)] __attribute__((aligned(8)));
-    FnInfo* const table = reinterpret_cast<FnInfo*>(tableRaw);
-    static bool init = false;
-    if (!init) {
-        for (int i = 0; i < 256; i++) new (&table[i]) FnInfo();
-        static const struct { const char* n; Fn f; } names[] = {
-            {"silence", Fn::Silence},   {"fast", Fn::Fast},           {"slow", Fn::Slow},
-            {"hurry", Fn::Hurry},       {"rev", Fn::Rev},             {"palindrome", Fn::Palindrome},
-            {"brak", Fn::Brak},         {"iter", Fn::Iter},           {"ply", Fn::Ply},
-            {"linger", Fn::Linger},     {"segment", Fn::Segment},     {"stack", Fn::Stack},
-            {"cat", Fn::Cat},           {"fastcat", Fn::Fastcat},     {"slowcat", Fn::Slowcat},
-            {"overlay", Fn::Overlay},   {"every", Fn::Every},         {"whenmod", Fn::Whenmod},
-            {"range", Fn::Range},       {"struct", Fn::Struct},       {"mask", Fn::Mask},
-            {"euclid", Fn::Euclid},     {"euclidInv", Fn::EuclidInv}, {"euclidFull", Fn::EuclidFull},
-            {"degradeBy", Fn::DegradeBy}, {"sometimesBy", Fn::SometimesBy}, {"sometimes", Fn::Sometimes},
-            {"often", Fn::Sometimes},   {"rarely", Fn::Sometimes},    {"almostNever", Fn::Sometimes},
-            {"almostAlways", Fn::Sometimes}, {"someCyclesBy", Fn::SomeCyclesBy}, {"rand", Fn::Rand},
-            {"irand", Fn::Irand},      {"sine", Fn::Sine},           {"cosine", Fn::Cosine},
-            {"saw", Fn::Saw},           {"tri", Fn::Tri},             {"square", Fn::Square},
-            {"superimpose", Fn::Superimpose}, {"off", Fn::Off},       {"jux", Fn::Jux},
-            {"stut", Fn::Stut},         {"echo", Fn::Echo},           {"chunk", Fn::Chunk},
-            {"chop", Fn::Chop},         {"striate", Fn::Striate},     {"loopAt", Fn::LoopAt},
-            {"splice", Fn::Splice},     {"slice", Fn::Slice},     {"scale", Fn::Scale},         {"arp", Fn::Arp},
-            {"#", Fn::OpUnionR},        {"|>", Fn::OpUnionR},         {"|<", Fn::OpUnionL},
-            {">|", Fn::OpUnionR},       {"<|", Fn::OpUnionL},
-            {"every'", Fn::EveryP},     {"inside", Fn::Inside},       {"outside", Fn::Outside},
-            {"trunc", Fn::Trunc},       {"discretise", Fn::Segment},  {"fastGap", Fn::FastGap},
-            {"wedge", Fn::Wedge},       {"chunk'", Fn::ChunkR},       {"run", Fn::Run},
-            {"scan", Fn::Scan},         {"inv", Fn::Inv},             {"sew", Fn::Sew},
-            {"stitch", Fn::Stitch},     {"while", Fn::While},         {"euclidOff", Fn::EuclidOff},
-            {"eoff", Fn::EuclidOff},    {"press", Fn::Press},         {"pressBy", Fn::PressBy},
-            {"swingBy", Fn::SwingBy},   {"swing", Fn::Swing},         {"rot", Fn::Rot},
-            {"bite", Fn::Bite},         {"squeeze", Fn::Squeeze},     {"select", Fn::Select},
-            {"pickF", Fn::PickF},       {"selectF", Fn::SelectF},     {"layer", Fn::Layer},
-            {"juxBy", Fn::JuxBy},       {"echoWith", Fn::EchoWith},   {"stutWith", Fn::EchoWith},
-            {"plyWith", Fn::PlyWith},   {"rolled", Fn::Rolled},       {"rolledBy", Fn::RolledBy},
-            {"toScale", Fn::ToScale},   {"toScale'", Fn::ToScaleP},
-            {"degrade", Fn::Degrade},   {"unDegradeBy", Fn::UnDegradeBy}, {"sometimesBy'", Fn::SometimesByP},
-            {"someCycles", Fn::SomeCycles}, {"somecycles", Fn::SomeCycles}, {"shuffle", Fn::Shuffle},
-            {"scramble", Fn::Scramble}, {"perlin", Fn::Perlin},       {"randcat", Fn::Randcat},
-            {"choose", Fn::Choose},     {"chooseBy", Fn::ChooseBy},   {"cycleChoose", Fn::CycleChoose},
-            {"within", Fn::Within},     {"within'", Fn::WithinP},     {"zoom", Fn::Zoom},
-            {"compress", Fn::Compress}, {"wchoose", Fn::WChoose},     {"wrandcat", Fn::WRandcat},
-            {"|>|", Fn::OpUnionR},      {"|<|", Fn::OpUnionL},
-            {"stutter", Fn::Stutter},   {"ghost", Fn::Ghost},         {"ghost'", Fn::GhostP},
-            {"iter'", Fn::IterR},       {"rangex", Fn::Rangex},       {"quantise", Fn::Quantise},
-            {"isaw", Fn::Isaw},         {"envL", Fn::EnvL},           {"envLR", Fn::EnvLR},
-            {"envEq", Fn::EnvEq},       {"envEqR", Fn::EnvEqR},       {"brand", Fn::Brand},
-            {"brandBy", Fn::BrandBy},   {"append", Fn::Append},       {"slowAppend", Fn::Append},
-            {"fastAppend", Fn::FastAppend}, {"repeatCycles", Fn::RepeatCycles}, {"foldEvery", Fn::FoldEvery},
-            {"fix", Fn::Fix},           {"unfix", Fn::Unfix},         {"contrast", Fn::Contrast},
-            {"randslice", Fn::Randslice}, {"chew", Fn::Chew},         {"qtrigger", Fn::QTrigger},
-            {"trigger", Fn::Trigger},
-            {"<~", Fn::ShiftL},         {"~>", Fn::ShiftR},
-        };
-        for (int id = 0; id < libCount() && id < 256; id++) {
-            const LibEntry& e = lib(id);
-            FnInfo& fi = table[id];
-            for (auto& n : names)
-                if (!strcmp(n.n, e.name)) fi.fn = n.f;
-            static const struct { const char* n; float p; } odds[] = {
-                {"sometimes", 0.5f}, {"often", 0.75f}, {"rarely", 0.25f}, {"almostNever", 0.1f}, {"almostAlways", 0.9f}};
-            for (auto& o : odds)
-                if (!strcmp(o.n, e.name)) fi.prob = o.p;
-            if (e.cat == Cat::Control) {
-                fi.fn = Fn::Control;
-                fi.key = (int8_t)controlKey(controlFor(e.name));
-            }
-            // numeric operators: |op, |op|, op|, and Haskell + - * /
-            const char* n = e.name;
-            size_t len = strlen(n);
-            // the bars say where the structure comes from: |op left, op| right,
-            // |op| and bare Haskell + - * / both; # keeps the left (as |>)
-            const bool lb = n[0] == '|', rb = len > 1 && n[len - 1] == '|';
-            Side side = Side::Both;
-            if (lb && !rb) side = Side::Left;
-            if (!lb && rb) side = Side::Right;
-            if (e.assoc != Assoc::None && (fi.fn == Fn::OpUnionR || fi.fn == Fn::OpUnionL) && (lb || rb))
+static void buildFnInfo(FnInfo* table) {
+    constexpr int kIds = (int)(kFnInfoBytes / sizeof(FnInfo));
+    for (int i = 0; i < kIds; i++) new (&table[i]) FnInfo{Fn::None, NumOp::Add, Side::Left, -1, 0};
+    static const struct { const char* n; Fn f; } names[] = {
+        {"silence", Fn::Silence},   {"fast", Fn::Fast},           {"slow", Fn::Slow},
+        {"hurry", Fn::Hurry},       {"rev", Fn::Rev},             {"palindrome", Fn::Palindrome},
+        {"brak", Fn::Brak},         {"iter", Fn::Iter},           {"ply", Fn::Ply},
+        {"linger", Fn::Linger},     {"segment", Fn::Segment},     {"stack", Fn::Stack},
+        {"cat", Fn::Cat},           {"fastcat", Fn::Fastcat},     {"slowcat", Fn::Slowcat},
+        {"overlay", Fn::Overlay},   {"every", Fn::Every},         {"whenmod", Fn::Whenmod},
+        {"range", Fn::Range},       {"struct", Fn::Struct},       {"mask", Fn::Mask},
+        {"euclid", Fn::Euclid},     {"euclidInv", Fn::EuclidInv}, {"euclidFull", Fn::EuclidFull},
+        {"degradeBy", Fn::DegradeBy}, {"sometimesBy", Fn::SometimesBy}, {"sometimes", Fn::Sometimes},
+        {"often", Fn::Sometimes},   {"rarely", Fn::Sometimes},    {"almostNever", Fn::Sometimes},
+        {"almostAlways", Fn::Sometimes}, {"someCyclesBy", Fn::SomeCyclesBy}, {"rand", Fn::Rand},
+        {"irand", Fn::Irand},      {"sine", Fn::Sine},           {"cosine", Fn::Cosine},
+        {"saw", Fn::Saw},           {"tri", Fn::Tri},             {"square", Fn::Square},
+        {"superimpose", Fn::Superimpose}, {"off", Fn::Off},       {"jux", Fn::Jux},
+        {"stut", Fn::Stut},         {"echo", Fn::Echo},           {"chunk", Fn::Chunk},
+        {"chop", Fn::Chop},         {"striate", Fn::Striate},     {"loopAt", Fn::LoopAt},
+        {"splice", Fn::Splice},     {"slice", Fn::Slice},     {"scale", Fn::Scale},         {"arp", Fn::Arp},
+        {"#", Fn::OpUnionR},        {"|>", Fn::OpUnionR},         {"|<", Fn::OpUnionL},
+        {">|", Fn::OpUnionR},       {"<|", Fn::OpUnionL},
+        {"every'", Fn::EveryP},     {"inside", Fn::Inside},       {"outside", Fn::Outside},
+        {"trunc", Fn::Trunc},       {"discretise", Fn::Segment},  {"fastGap", Fn::FastGap},
+        {"wedge", Fn::Wedge},       {"chunk'", Fn::ChunkR},       {"run", Fn::Run},
+        {"scan", Fn::Scan},         {"inv", Fn::Inv},             {"sew", Fn::Sew},
+        {"stitch", Fn::Stitch},     {"while", Fn::While},         {"euclidOff", Fn::EuclidOff},
+        {"eoff", Fn::EuclidOff},    {"press", Fn::Press},         {"pressBy", Fn::PressBy},
+        {"swingBy", Fn::SwingBy},   {"swing", Fn::Swing},         {"rot", Fn::Rot},
+        {"bite", Fn::Bite},         {"squeeze", Fn::Squeeze},     {"select", Fn::Select},
+        {"pickF", Fn::PickF},       {"selectF", Fn::SelectF},     {"layer", Fn::Layer},
+        {"juxBy", Fn::JuxBy},       {"echoWith", Fn::EchoWith},   {"stutWith", Fn::EchoWith},
+        {"plyWith", Fn::PlyWith},   {"rolled", Fn::Rolled},       {"rolledBy", Fn::RolledBy},
+        {"toScale", Fn::ToScale},   {"toScale'", Fn::ToScaleP},
+        {"degrade", Fn::Degrade},   {"unDegradeBy", Fn::UnDegradeBy}, {"sometimesBy'", Fn::SometimesByP},
+        {"someCycles", Fn::SomeCycles}, {"somecycles", Fn::SomeCycles}, {"shuffle", Fn::Shuffle},
+        {"scramble", Fn::Scramble}, {"perlin", Fn::Perlin},       {"randcat", Fn::Randcat},
+        {"choose", Fn::Choose},     {"chooseBy", Fn::ChooseBy},   {"cycleChoose", Fn::CycleChoose},
+        {"within", Fn::Within},     {"within'", Fn::WithinP},     {"zoom", Fn::Zoom},
+        {"compress", Fn::Compress}, {"wchoose", Fn::WChoose},     {"wrandcat", Fn::WRandcat},
+        {"|>|", Fn::OpUnionR},      {"|<|", Fn::OpUnionL},
+        {"stutter", Fn::Stutter},   {"ghost", Fn::Ghost},         {"ghost'", Fn::GhostP},
+        {"iter'", Fn::IterR},       {"rangex", Fn::Rangex},       {"quantise", Fn::Quantise},
+        {"isaw", Fn::Isaw},         {"envL", Fn::EnvL},           {"envLR", Fn::EnvLR},
+        {"envEq", Fn::EnvEq},       {"envEqR", Fn::EnvEqR},       {"brand", Fn::Brand},
+        {"brandBy", Fn::BrandBy},   {"append", Fn::Append},       {"slowAppend", Fn::Append},
+        {"fastAppend", Fn::FastAppend}, {"repeatCycles", Fn::RepeatCycles}, {"foldEvery", Fn::FoldEvery},
+        {"fix", Fn::Fix},           {"unfix", Fn::Unfix},         {"contrast", Fn::Contrast},
+        {"randslice", Fn::Randslice}, {"chew", Fn::Chew},         {"qtrigger", Fn::QTrigger},
+        {"trigger", Fn::Trigger},
+        {"<~", Fn::ShiftL},         {"~>", Fn::ShiftR},
+    };
+    for (int id = 0; id < libCount() && id < kIds; id++) {
+        const LibEntry& e = lib(id);
+        FnInfo& fi = table[id];
+        for (auto& n : names)
+            if (!strcmp(n.n, e.name)) fi.fn = n.f;
+        static const struct { const char* n; float p; } odds[] = {
+            {"sometimes", 0.5f}, {"often", 0.75f}, {"rarely", 0.25f}, {"almostNever", 0.1f}, {"almostAlways", 0.9f}};
+        for (auto& o : odds)
+            if (!strcmp(o.n, e.name)) fi.prob = o.p;
+        if (e.cat == Cat::Control) {
+            fi.fn = Fn::Control;
+            fi.key = (int8_t)controlKey(controlFor(e.name));
+        }
+        // numeric operators: |op, |op|, op|, and Haskell + - * /
+        const char* n = e.name;
+        size_t len = strlen(n);
+        // the bars say where the structure comes from: |op left, op| right,
+        // |op| and bare Haskell + - * / both; # keeps the left (as |>)
+        const bool lb = n[0] == '|', rb = len > 1 && n[len - 1] == '|';
+        Side side = Side::Both;
+        if (lb && !rb) side = Side::Left;
+        if (!lb && rb) side = Side::Right;
+        if (e.assoc != Assoc::None && (fi.fn == Fn::OpUnionR || fi.fn == Fn::OpUnionL) && (lb || rb))
+            fi.side = side;
+        if (e.assoc != Assoc::None && fi.fn == Fn::None) {
+            const char* core = n;
+            size_t cl = len;
+            if (lb) core++, cl--;
+            if (rb) cl--;
+            if (cl == 1 && strchr("+-*/%", core[0])) {
+                fi.fn = Fn::OpNum;
                 fi.side = side;
-            if (e.assoc != Assoc::None && fi.fn == Fn::None) {
-                const char* core = n;
-                size_t cl = len;
-                if (lb) core++, cl--;
-                if (rb) cl--;
-                if (cl == 1 && strchr("+-*/%", core[0])) {
-                    fi.fn = Fn::OpNum;
-                    fi.side = side;
-                    fi.nop = core[0] == '+' ? NumOp::Add : core[0] == '-' ? NumOp::Sub
-                           : core[0] == '*' ? NumOp::Mul : core[0] == '/' ? NumOp::Div : NumOp::Mod;
-                } else if (cl == 2 && core[0] == '*' && core[1] == '*') {
-                    fi.fn = Fn::OpNum;
-                    fi.side = side;
-                    fi.nop = NumOp::Pow;
-                }
+                fi.nop = core[0] == '+' ? NumOp::Add : core[0] == '-' ? NumOp::Sub
+                       : core[0] == '*' ? NumOp::Mul : core[0] == '/' ? NumOp::Div : NumOp::Mod;
+            } else if (cl == 2 && core[0] == '*' && core[1] == '*') {
+                fi.fn = Fn::OpNum;
+                fi.side = side;
+                fi.nop = NumOp::Pow;
             }
         }
-        init = true;
     }
-    return table[id];
 }
 
 // ---- tables: chords and scales ---------------------------------------------------------
@@ -612,9 +596,11 @@ void engineResetStats() {
     gCtlHighWater = 0;
 }
 void engineResetMinStack() { gMinSp = UINTPTR_MAX; }
-void engineUseMemory(void* storage, int events, int ctls, int params) {
+void engineUseMemory(void* storage, int events, int ctls, int params, void* fnInfo) {
     uint8_t* p = static_cast<uint8_t*>(storage);
-    const bool given = p != nullptr;
+    const bool given = p != nullptr && fnInfo != nullptr;
+    gFnInfo = given ? static_cast<FnInfo*>(fnInfo) : nullptr;
+    if (given) buildFnInfo(gFnInfo);
     gArena = reinterpret_cast<Ev*>(p);
     gArenaCap = given ? events : 0;
     if (given) p += engineMemoryBytes(events, 0, 0);
@@ -3625,6 +3611,10 @@ void Eval::qChew(const Pat& x, int64_t n, const Pat& idx, Arc a) {
 }
 
 int queryPattern(const Program& p, uint16_t expr, Arc arc, Event* out, int cap, Error& err) {
+    if (!gFnInfo) {
+        err.set(-1, "too many events in one query");  // no memory: as the arena of none says
+        return -1;
+    }
     qOverflowFlag() = false;
     gCtlTop = 0;
     gParamTop = 0;

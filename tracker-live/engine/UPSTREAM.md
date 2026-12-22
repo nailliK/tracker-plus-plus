@@ -45,8 +45,9 @@ ones, although their headers are unchanged. Every change to a vendored file is l
   entry had spare, keeps the event's whole: a note that plays out is lit for it, as Tidal's `delta`.
 - The pools are the host's: `core/tree.h`, `core/tree.cpp`: a `Program`'s nodes are caller storage (`setNodes`,
   `nodeCapacity`; `kMaxNodes` is 65535, the most 16-bit ids give; upstream had a pool of 4096 in the object), and
-  `operator=` copies into the program's own pool. `core/check.h`, `core/check.cpp`: the checker's table of terms is
-  caller storage (`checkUseMemory`); a program with more nodes fails the check. `core/engine.h`, `core/engine.cpp`: the
+  `operator=` copies into the program's own pool. `core/check.h`, `core/check.cpp`: the checker (its state is
+  `CheckerState`, sized by `kCheckerBytes`) and its table of terms are caller storage (`checkUseMemory`); a program with
+  more nodes fails the check. `core/engine.h`, `core/engine.cpp`: the
   arena, the control pool and the parameter stack are only those of `engineUseMemory` (upstream: built-in ones of 1024,
   8192 and 256, `TC_ENGINE_ARENA`, `TC_ENGINE_CTL_POOL`, `engineUseArena`); `Ev` and `ParamVal` moved into the header,
   and `engineMemoryBytes` is `constexpr`; added `engineEventCapacity` and `engineCtlCapacity`. `live/pools.h` sizes them
@@ -133,8 +134,8 @@ ones, although their headers are unchanged. Every change to a vendored file is l
   digits with `Renderer::putDigits` (`core/render.h`), no snprintf. `tests/test_numfmt.cpp`: `scanBadFormat` scans
   `core` and `live` for formats newlib-nano can't do (`ll`, `z`, `j`, `t`, `L`, `%f %e %g %a`) and checks rendered
   numbers beyond 32 bits and negatives.
-- `core/engine.cpp` `fnInfo()`: the 256-entry table (2 KB of `.data`, as `key` starts at -1) is raw storage with
-  `TC_FNINFO_ATTR` (default empty), set on first use. Upstream has `static FnInfo table[256]`.
+- `core/engine.cpp` `fnInfo()`: the 256-entry table is caller storage (`kFnInfoBytes`), which `engineUseMemory` fills;
+  `FnInfo` moved into `core/engine.h`. Upstream has `static FnInfo table[256]`.
 - The Tracker+'s rules: `core/mapping.h`, `core/mapping.cpp`: `trackerCheck` refuses `size`, `delaytime` and `delayfeedback`
   (`isGlobalFx`), and `voices`; a synth note has no controls but its velocity. `core/scheduler.h`, `core/scheduler.cpp`:
   `stop(slot)` ends one slot now (`clearSlot`, shared with `hush`), and `Mapper::commit` returns how many entries it kept,

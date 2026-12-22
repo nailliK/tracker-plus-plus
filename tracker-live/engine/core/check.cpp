@@ -87,24 +87,8 @@ bool parseNoteName(const char* s, int len, int& v) {
 
 namespace {
 
-struct MiniRec {
-    uint16_t node;
-    uint16_t elem;
-};
-
-struct Checker {
-    Program& p;
-    Error& err;
-    TypePool pool;
-    uint16_t* termOf;  // a term per node: checkUseMemory()
-    uint16_t visited[kMaxBlockNodes * 2];
-    int nvisited = 0;
-    MiniRec minis[256];
-    int nminis = 0;
-    int holes = 0;
-    char msg[96];
-
-    Checker(Program& prog, Error& e, uint16_t* terms) : p(prog), err(e), termOf(terms) { pool.clear(); }
+struct Checker : CheckerState {
+    Checker(Program& prog, Error& e, uint16_t* terms) : CheckerState(prog, e, terms) { pool.clear(); }
 
     uint16_t fail(uint16_t node, const char* m) {
         if (!err.failed) {
@@ -468,33 +452,29 @@ struct Checker {
     }
 };
 
-// TC_CHECKER_ATTR places the checker (its table of terms is the host's), e.g. in SDRAM on the device
-// (core/tidal/tidal_config.h): it runs on evaluate / edits only, never in
-// the audio path. Raw storage + placement-new, so no static constructor.
-#ifndef TC_CHECKER_ATTR
-#define TC_CHECKER_ATTR
-#endif
-Checker* gChecker = nullptr;
-TC_CHECKER_ATTR alignas(Checker) unsigned char gCheckerStorage[sizeof(Checker)];
+static_assert(sizeof(Checker) <= kCheckerBytes && alignof(Checker) <= 8, "the caller's storage holds the checker");
+
+// The host's memory (checkUseMemory): it runs on evaluate / edits only, never in the audio path. Placement-new, so
+// no static constructor.
+void* gCheckerStorage = nullptr;
 uint16_t* gTermOf = nullptr;
 int gTerms = 0;
 
-// Null if the program has more nodes than the table of terms: then `e` says so.
+// Null if the program has more nodes than the table of terms, or there is no memory: then `e` says so.
 Checker* freshChecker(Program& p, Error& e) {
-    if (p.nodeEnd() > gTerms) {
+    if (!gCheckerStorage || p.nodeEnd() > gTerms) {
         e.set(-1, "the program has more nodes than the checker has room for");
         return nullptr;
     }
-    // Fixed storage, no heap: the checker is large (type pool + per-node map).
-    gChecker = new (gCheckerStorage) Checker(p, e, gTermOf);
-    return gChecker;
+    return new (gCheckerStorage) Checker(p, e, gTermOf);
 }
 
 }  // namespace
 
-void checkUseMemory(uint16_t* terms, int count) {
+void checkUseMemory(void* checker, uint16_t* terms, int count) {
+    gCheckerStorage = checker;
     gTermOf = terms;
-    gTerms = terms ? count : 0;
+    gTerms = checker && terms ? count : 0;
 }
 
 bool checkBlock(Program& p, int slot, Error& err, int* holes) { return checkBlockNode(p, p.block[slot], err, holes); }

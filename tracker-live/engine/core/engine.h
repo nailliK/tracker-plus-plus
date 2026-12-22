@@ -8,6 +8,7 @@
 // against golden/expected.txt (captured from real Tidal 1.10.3); no Tidal
 // source is translated (CLAUDE.md "Licensing").
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 #include "qtime.h"
@@ -127,9 +128,22 @@ struct ParamVal {
 constexpr int engineMemoryBytes(int events, int ctls, int params) {
     return (events * (int)sizeof(Ev) + 7) / 8 * 8 + (ctls * (int)sizeof(Ctl) + 7) / 8 * 8 + params * (int)sizeof(ParamVal);
 }
-// Queries use this memory (8-byte aligned, engineMemoryBytes(events, ctls, params) bytes) from now on. Until it is
-// given every query fails.
-void engineUseMemory(void* storage, int events, int ctls, int params);
+// An entry of the function table: what a library id does when a pattern calls it.
+enum class Fn : uint8_t;
+enum class NumOp : uint8_t;
+enum class Side : uint8_t;
+struct FnInfo {
+    Fn fn;
+    NumOp nop;
+    Side side;
+    int8_t key;  // Control: output key
+    float prob;  // Sometimes: fixed probability
+};
+// Bytes of the function table's memory, one entry per library id: engineUseMemory()'s `fnInfo`.
+constexpr size_t kFnInfoBytes = 256 * sizeof(FnInfo);
+// Queries use this memory from now on: `storage` (8-byte aligned, engineMemoryBytes(events, ctls, params) bytes)
+// and `fnInfo` (8-byte aligned, kFnInfoBytes), which this fills. Until both are given every query fails.
+void engineUseMemory(void* storage, int events, int ctls, int params, void* fnInfo);
 int engineEventCapacity();  // of the memory given
 int engineCtlCapacity();
 constexpr int kMaxEvalDepth = 64;
