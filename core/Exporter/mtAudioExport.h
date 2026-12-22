@@ -19,7 +19,7 @@ enum enExportType
 };
 
 #include "modsBuild.h" // MT:
-#if MT_HAS_MORESYNTHS // MT: twelve synth stems in the same scratch memory
+#if MT_HAS_MORESYNTHS // MT: more synth stems in the same scratch memory (64 since the twelve-synth build)
 const uint8_t numOfAudioBlocksInPacket = 64;
 #else
 const uint8_t numOfAudioBlocksInPacket = 70; // ile blokow w buforze na 1 stem
@@ -71,12 +71,6 @@ class mtAudioExport
         stem_synth_4,
         stem_synth_5,
         stem_synth_6,
-        stem_synth_7,
-        stem_synth_8,
-        stem_synth_9,
-        stem_synth_10,
-        stem_synth_11,
-        stem_synth_12,
 #endif
 #endif
 
@@ -87,6 +81,9 @@ class mtAudioExport
 
         stem_totalCount,
     };
+#if MT_HAS_MORESYNTHS // MT: a stem for each synth part
+    static_assert(stem_synth_6 - stem_synth_1 + 1 == MT_SYNTH_PARTS, "a stem for each synth part");
+#endif
 
   private:
     FileSystem* fileSystem = nullptr;

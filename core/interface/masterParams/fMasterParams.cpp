@@ -1497,14 +1497,9 @@ void cMasterParams::switchToMixerDelayReverb()
     if (synthPage != 0)
     {
         ip->clearButtonsRange(interfaceButton0, interfaceButton7);
+        static_assert(kSynthParts - cMasterParams::kSynthsOnFirstPage == 2, "page 4: Synths 5 and 6");
         ip->setButtonObj(interfaceButton0, functSelectMoreSynth<0>);
-        ip->setButtonObj(interfaceButton1, functSelectMoreSynth<1>);
-        ip->setButtonObj(interfaceButton2, functSelectMoreSynth<2>);
-        ip->setButtonObj(interfaceButton3, functSelectMoreSynth<3>);
-        ip->setButtonObj(interfaceButton4, functSelectMoreSynth<4>);
-        ip->setButtonObj(interfaceButton5, functSelectMoreSynth<5>);
-        ip->setButtonObj(interfaceButton6, functSelectMoreSynth<6>);
-        ip->setButtonObj(interfaceButton7, functSelectMoreSynth<7>);
+        ip->setButtonObj(interfaceButton1, functSelectMoreSynth<1>); // the other buttons do nothing there
     }
 #endif
     ip->setButtonObj(interfaceButtonShift, functSoloMuteDelayReverb);
@@ -2420,7 +2415,7 @@ static void functSelectSynth4(uint8_t state)
     }
 }
 
-// Page 4's columns, Synths 5 to 12
+// Page 4's columns, Synths 5 and 6
 template<int column>
 static void functSelectMoreSynth(uint8_t state)
 {

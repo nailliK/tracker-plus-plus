@@ -83,7 +83,7 @@ ifeq ($(findstring MT_LOCKUP_RECORDER,$(CUSTOM_DEFINES)),)
 DEFINES += -DENABLE_DEV_CONSOLE
 endif
 ifeq ($(findstring MT_HAS_MORESYNTHS=0,$(CUSTOM_DEFINES)),)
-# Twelve synth parts: 8 KB more, for 32 more audio blocks (their descriptions are off the heap: coldHeap.h)
+# More synth parts than CE (six): 8 KB more, for 32 more audio blocks, raised for twelve (their descriptions are off the heap: coldHeap.h)
 MT_LDFLAGS := -Xlinker --defsym=_MtHeapTrim=0x2480
 else
 MT_LDFLAGS := -Xlinker --defsym=_MtHeapTrim=0x400

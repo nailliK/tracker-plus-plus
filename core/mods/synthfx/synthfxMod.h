@@ -81,6 +81,7 @@ constexpr uint16_t kRecordSize = static_cast<uint16_t>(kRecordSizeV2 + kFilePart
 constexpr uint8_t kRecordVersionV4 = 4;
 constexpr size_t kMorePartBytes = kSlots * kSlotBytes;
 constexpr uint16_t kRecordSizeV4 = static_cast<uint16_t>(kRecordSize + (kParts - kFileParts) * kMorePartBytes); // the most
+// this build writes. A longer one, from the twelve-synth build, is read up to this build's last part.
 // Version 2: version 3 without the placements (every slot Post).
 constexpr uint8_t kRecordVersionV2 = 2;
 // Version 1 (the built-in effects): for each part the ten settings' steps, in synthFx.h's order.

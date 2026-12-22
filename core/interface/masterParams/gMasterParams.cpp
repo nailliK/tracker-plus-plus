@@ -27,7 +27,7 @@ static const uint16_t framesPlaces[8][4] = {
     { (800 / 8) * 7 + 1, 31, 800 / 8 - 3, 391 },
 };
 
-#if MT_HAS_MORESYNTHS // MT: a page more, for Synths 5 to 12
+#if MT_HAS_MORESYNTHS // MT: a page more, for Synths 5 and 6
 #define MT_MIXER_PAGES "4"
 #else
 #define MT_MIXER_PAGES "3"
@@ -2316,7 +2316,7 @@ void cMasterParams::showMixerDelayReverbScreen()
     lightUpPadBoard();
 }
 
-#if MT_HAS_MORESYNTHS // MT: the Global Mixer's page 4, Synths 5 to 12, each as page 3's synths
+#if MT_HAS_MORESYNTHS // MT: the Global Mixer's page 4, Synths 5 and 6, each as page 3's synths
 void cMasterParams::showMoreSynthsScreen()
 {
     display.setControlHide(delayPingpongEnableList);
@@ -2368,10 +2368,32 @@ void cMasterParams::showMoreSynthsScreen()
 
     resizeBarControl(displayMode::mixerDelayReverb);
 
+    // the columns past the last synth: empty, under a cover, as CE's page 3 has its last column
+    const int used = synthsShown();
+    for (int column = used; column < 8; column++)
+    {
+        display.setControlHide(trackNameLabel[column]);
+        display.refreshControl(trackNameLabel[column]);
+        display.setControlHide(trackVolumeBar[column]);
+        display.refreshControl(trackVolumeBar[column]);
+        display.setControlHide(barControl[8 + column]);
+        display.refreshControl(barControl[8 + column]);
+        mixerLabel[column][0] = 0;
+        display.setControlText(label[column], "");
+        display.setControlText2(label[column], mixerLabel[column]);
+        display.refreshControl(label[column]);
+    }
     for (hControl cover : blankSpaceCover)
     {
         display.setControlHide(cover);
         display.refreshControl(cover);
+    }
+    if (used < 8)
+    {
+        display.setControlPosition(blankSpaceCover[0], (800 / 8) * used + 2, -1);
+        display.setControlSize(blankSpaceCover[0], (800 / 8) * (8 - used) - 4, -1);
+        display.setControlShow(blankSpaceCover[0]);
+        display.refreshControl(blankSpaceCover[0]);
     }
     display.synchronizeRefresh();
     lightUpPadBoard();

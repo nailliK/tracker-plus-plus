@@ -159,7 +159,7 @@
 #define MT_LIVE_BLOCK_KIB 1088
 #define MT_LIVE_SDRAM_KIB (MT_LIVE_BLOCK_KIB + 192)
 
-// Twelve synth parts in place of CE's three (moresynths.h). Not a switch: the count is fixed in the build.
+// Six synth parts in place of CE's three (moresynths.h). Not a switch: the count is fixed in the build.
 #ifndef MT_HAS_MORESYNTHS
 #define MT_HAS_MORESYNTHS MT_MODS
 #elif !MT_MODS
@@ -167,7 +167,7 @@
 #define MT_HAS_MORESYNTHS 0
 #endif
 #if MT_HAS_MORESYNTHS
-#define MT_SYNTH_PARTS 12
+#define MT_SYNTH_PARTS 6
 #else
 #define MT_SYNTH_PARTS 3
 #endif

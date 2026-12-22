@@ -59,7 +59,7 @@ struct SlotSetting
 };
 
 // What the dynamics slot ducks, or for a bus plugin the tracks it works on: bit d is destination
-// d (0 to 7 the sample tracks, 8 to 10 the synth parts); 0 is the master, as CE.
+// d (0 to 7 the sample tracks, 8 to 13 the six synth parts); 0 is the master, as CE.
 constexpr uint8_t kDuckTracks = 8;
 constexpr uint8_t kDuckSynths = MT_SYNTH_PARTS;
 constexpr uint32_t kDuckAll = (1u << (kDuckTracks + kDuckSynths)) - 1u;

@@ -174,7 +174,8 @@ MT_SDRAM(char*) CeFileIo::listEntries[CeFileIo::kListMax];
 
 constexpr size_t kConfigBufferSize = 512;
 // Color Song's record is the largest, up to 5,124, then Variable Track Length's, up to 4,335.
-constexpr size_t kProjectBufferSize = 12800; // MT_SYNTH_PARTS: Synth FX's 2,310 and moresynths' 576 too
+// 12,800: room for the twelve-synth build's records too (Synth FX's 2,310 and moresynths' 576), whose projects still open.
+constexpr size_t kProjectBufferSize = 12800;
 
 MT_SDRAM(uint8_t) configBuffer[kConfigBufferSize];
 MT_SDRAM(uint8_t) projectBuffer[kProjectBufferSize];

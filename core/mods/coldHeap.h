@@ -2,7 +2,8 @@
 //
 // A second heap, in SDRAM, for what a synth patch describes itself with: the names, ranges and editor
 // layout of its parameters (Patch::Metadata), some 6 KB for each part. CE keeps them on the main heap,
-// which has room for about seven parts' and not for twelve (MT_SYNTH_PARTS). The values the voices
+// which had room for about seven parts' and not for the twelve this build once had. The six of
+// MT_SYNTH_PARTS might fit it, with little to spare; they stay here. The values the voices
 // play from stay on the main heap, in fast memory.
 //
 // PatchImpl::updateMetadata opens a Scope; operator new (cpp_config.cpp) takes from here while one is

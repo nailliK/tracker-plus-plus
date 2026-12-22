@@ -178,7 +178,7 @@ void audioEngine::init(Platform* platform, [[maybe_unused]] Synth* synth)
     usbAudio = platform->getUsbAudio();
 
 #ifdef PLATFORM_IMX
-#if MT_HAS_MORESYNTHS // MT: a busy song and twelve synths took 79 of CE's 80
+#if MT_HAS_MORESYNTHS // MT: a busy song and twelve synths took 79 of CE's 80; kept for six
     AudioMemory(112);
 #else
     AudioMemory(80);

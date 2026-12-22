@@ -233,9 +233,11 @@ void stored(const Store& store, Slot (&out)[kParts][kSlots])
         fromV2(data, out, kFileParts);
     }
     else if (kParts > kFileParts && version == kRecordVersionV4 && length > kRecordSize &&
-             length <= kRecordSizeV4 && (length - kRecordSize) % kMorePartBytes == 0)
+             (length - kRecordSize) % kMorePartBytes == 0)
     {
-        fromV2(data, out, kFileParts + static_cast<int>((length - kRecordSize) / kMorePartBytes));
+        // a build with more parts wrote some past this one's (the twelve-synth build's 7 to 12): dropped
+        const int held = kFileParts + static_cast<int>((length - kRecordSize) / kMorePartBytes);
+        fromV2(data, out, held < kParts ? held : kParts);
     }
     else if (version == kRecordVersionV1 && length == kRecordSizeV1)
     {

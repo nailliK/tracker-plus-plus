@@ -344,7 +344,7 @@ static void ensureEditorLayouts(Patch::Metadata& metadata)
 
 void PatchImpl::updateMetadata()
 {
-#if MT_COLD_HEAP // MT: the description goes in SDRAM: the heap hasn't room for twelve parts'
+#if MT_COLD_HEAP // MT: the description goes in SDRAM (coldHeap.h): the main heap is kept for the voices
     const mods::coldheap::Scope inSdram;
 #endif
     auto macros = std::move(metadata.macros);

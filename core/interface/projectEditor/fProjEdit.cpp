@@ -510,6 +510,13 @@ uint8_t cProjectEditor::loadProjectValues()
         mtProject.values.saturationType = SaturationType::kHardClip;
     }
 
+#if MT_HAS_MORESYNTHS // MT: a sidechain from a synth this build hasn't (the twelve-synth build's 7 to 12): Disable
+    if (mtProject.values.limiterSidechain > LIMITER_SIDECHAIN_MAX)
+    {
+        mtProject.values.limiterSidechain = LIMITER_SIDECHAIN_DEFAULT;
+    }
+#endif
+
     engine.setDelayFeedback(mtProject.values.delayFeedback);
     engine.setDelayTime(mtProject.values.delayTime);
     engine.setDelayParams(mtProject.values.delayParams);

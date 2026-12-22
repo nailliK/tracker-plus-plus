@@ -20,29 +20,30 @@ namespace moresynths
 static_assert(kSynthPartsInFile == kFirstPart && kSynthParts == MT_SYNTH_PARTS);
 constexpr int kParts = kSynthParts - kFirstPart;
 constexpr uint16_t kSize = kParts * sizeof(SynthPartSettings);
+static_assert(sizeof(SynthPartSettings) == kPartBytes);
 static_assert(sizeof(SynthPartsSettings::extra) == kSize && sizeof(kStart) / sizeof(kStart[0]) == kSynthParts);
-static_assert(MT_COLD_HEAP == 1, "twelve parts don't fit the main heap");
+static_assert(MT_COLD_HEAP == 1, "the descriptions go to the cold heap (coldHeap.h)");
 
 int load(const Store& store, bool neverSaved)
 {
     uint8_t version = 0;
     uint16_t length = 0;
     const uint8_t* data = store.find(kRecord, &version, &length);
-    int found = 0;
-    if (data != nullptr && version == kRecordVersion && length == kSize)
-    {
-        found = kParts;
-    }
-    else if (data != nullptr && version == kRecordVersionOne && length == sizeof(SynthPartSettings))
-    {
-        found = 1;
-    }
+    // the twelve-synth build's record has nine parts: Synths 4 to 6 kept, 7 to 12 dropped
+    const int found = data != nullptr ? partsInRecord(version, length, kParts) : 0;
 
-    // A three-synth firmware may have given the first parts more voices since the record was written
+    // The total is MY_TOTAL_VOICES, from Synth 1 on: the twelve-synth build's total was 32, so its first
+    // parts may have more than this build's 16 between them. A three-synth firmware may also have given
+    // them more voices since the record was written.
     int voices = 0;
     for (int part = 0; part < kFirstPart; part++)
     {
-        voices += mtProject.values.synthPart[part].voiceCount;
+        SynthPartSettings& first = mtProject.values.synthPart[part];
+        if (first.voiceCount >= 0 && first.voiceCount <= kSynthMaxPartVoices) // else CE's check inits the part
+        {
+            first.voiceCount = voicesLeft(first.voiceCount, voices, kSynthMaxVoices, kSynthMaxPartVoices);
+            voices += first.voiceCount;
+        }
     }
     for (int i = 0; i < kParts; i++)
     {
