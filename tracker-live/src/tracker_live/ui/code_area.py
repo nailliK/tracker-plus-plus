@@ -54,9 +54,6 @@ CURSOR_STYLES = [
 BRACKET_STYLE = Style.parse("underline")
 FLASH_SECONDS = 0.2
 
-# TextArea's own limit, 50, is used up by 50 new lines.
-UNDO_STEPS = 10_000
-
 # Gap kept between the code and a row marker.
 MARKER_GAP = 2
 
@@ -139,7 +136,6 @@ class CodeArea(Guarded, TextArea):
             text,
             soft_wrap=False,
             show_line_numbers=False,
-            max_checkpoints=UNDO_STEPS,
             **kwargs,
         )
         # The cursor-line style covers the whole row and is applied after

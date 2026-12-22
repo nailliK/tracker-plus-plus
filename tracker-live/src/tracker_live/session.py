@@ -18,7 +18,6 @@ from typing import Any, Literal
 
 from tracker_live.background import at_once
 from tracker_live.document import Block, byte_to_char, fnv1a, last_patterns, parse_synth
-from tracker_live.lighting import LEAST_MS
 from tracker_live.link import LinkDown, LiveOff, Reply, RequestTimeout, RequestTooLong
 from tracker_live.protocol import MAX_CLOCK, MAX_ID, Message, hello_numbers, number, tempo
 from tracker_live.tracker import Tracker
@@ -838,7 +837,7 @@ class Session:
     def lit_spans(self, m: Message, blocks: list[Block]) -> list[tuple[int, int, int]]:
         """(start, end, ms to stay lit) in the document, for steps of slots that sound.
 
-        Steps that are over are left out, but not those that could be too short to be seen: they have 0 ms.
+        Steps that are over are left out.
         """
         if (now := number(m.fields.get("now"), 0, MAX_CLOCK)) is None:
             return []
@@ -852,7 +851,7 @@ class Session:
             if step.slot not in mine:
                 continue
             left = ((step.at + step.dur - now + 0x80000000) & 0xFFFFFFFF) - 0x80000000
-            if left <= 0 and left + LEAST_MS - step.dur <= 0:
+            if left <= 0:
                 continue
             version = (step.slot, step.hash)
             if version not in found:
@@ -861,7 +860,7 @@ class Session:
                 continue
             a, z = byte_to_char(b.body, step.start), byte_to_char(b.body, step.end)
             if z > a:
-                spans.append((b.start + a, b.start + z, max(left, 0)))
+                spans.append((b.start + a, b.start + z, left))
         return spans
 
     def _block_of(self, slot: int, h: int, mine: list[Block]) -> Block | None:

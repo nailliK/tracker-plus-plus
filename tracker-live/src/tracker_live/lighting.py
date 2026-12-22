@@ -9,8 +9,6 @@ from dataclasses import dataclass
 
 from tracker_live.document import Block
 
-LEAST_MS = 80  # a shorter step could pass between two pictures
-
 type _Place = tuple[int, int, int]  # index of the block, start and end within it
 
 
@@ -49,10 +47,8 @@ class Lighting:
         self._lights = {place: light for place, light in self._lights.items() if sounds(place[0])}
 
     def spans(self, blocks: list[Block], now: float) -> list[tuple[int, int]]:
-        """What to draw now. Each place is drawn for `LEAST_MS` from when it was first asked for here."""
+        """What to draw now. Each place is drawn at least once, however short its step."""
+        self._lights = {place: light for place, light in self._lights.items() if light.until > now or not light.shown}
         for light in self._lights.values():
-            if not light.shown:
-                light.shown = True
-                light.until = max(light.until, now + LEAST_MS / 1000)
-        self._lights = {place: light for place, light in self._lights.items() if light.until > now}
+            light.shown = True
         return [(blocks[i].start + a, blocks[i].start + z) for i, a, z in self._lights]

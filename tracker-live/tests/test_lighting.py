@@ -26,11 +26,10 @@ def test_a_step_stays_lit_for_its_duration():
     assert not lighting
 
 
-def test_a_short_step_is_seen_for_80_ms_whenever_it_is_first_drawn():
+def test_a_short_step_is_drawn_once_whenever_it_is_first_drawn():
     lighting = lit((*BD, 0))
     assert lighting.spans(BLOCKS, 10.03) == [BD]
-    assert lighting.spans(BLOCKS, 10.10) == [BD]
-    assert lighting.spans(BLOCKS, 10.12) == []
+    assert lighting.spans(BLOCKS, 10.04) == []
 
 
 def test_a_step_that_sounds_again_stays_lit():
@@ -39,8 +38,8 @@ def test_a_step_that_sounds_again_stays_lit():
     lighting.add([(*BD, 10)], BLOCKS, 10.1)
     assert lighting.spans(BLOCKS, 10.45) == [BD]  # the longer one counts
     lighting.add([(*BD, 10)], BLOCKS, 10.49)
-    assert lighting.spans(BLOCKS, 10.5) == lighting.spans(BLOCKS, 10.57) == [BD]
-    assert lighting.spans(BLOCKS, 10.6) == []
+    assert lighting.spans(BLOCKS, 10.495) == [BD]
+    assert lighting.spans(BLOCKS, 10.51) == []
 
 
 def test_a_moved_block_takes_its_lights_along_and_an_edited_one_loses_them():

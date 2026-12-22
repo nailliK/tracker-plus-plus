@@ -19,6 +19,7 @@ from rich.cells import cell_len
 
 from tracker_live import files
 from tracker_live.files import Conflict, NotOpened, NotSaved, Opened
+from tracker_live.link import REPLY_TIMEOUT
 from tracker_live.recovery import Claim, Keeper, Recovery
 from tracker_live.ui.cells import cut
 from tracker_live.ui.screens import ChoiceScreen, Over, PromptScreen
@@ -32,7 +33,6 @@ UNTITLED = "untitled.tidal"
 KEPT = f"Unsaved text of {UNTITLED} is kept: start without a file name to get it"
 YES_NO = [("y", "Yes"), ("n", "No")]
 YES_NO_CANCEL = [*YES_NO, ("c", "Cancel")]
-LEAVE_WAIT = 2.0  # seconds that leaving waits for what has the turn, and for the hush: the protocol's reply limit
 
 
 class _Document:
@@ -259,10 +259,8 @@ class Filing:
             day = "" if when.date() == datetime.now().date() else f"{when:%Y-%m-%d} "
             start, newer = "Recover unsaved text of ", " (the file is newer)" if file_is_newer else ""
             end = f" from {day}{when:%H:%M}{newer}?"
-            room = self._app.size.width - 2 - cell_len(end + " Yes / No")  # 2: the margins
-            if room - len(start) < 10:
-                start = "Recover text of "
-            question = start + cut(claim.path.name if claim.path else UNTITLED, max(8, room - len(start))) + end
+            room = self._app.size.width - 2 - cell_len(start + end + " Yes / No")  # 2: the line's padding
+            question = start + cut(claim.path.name if claim.path else UNTITLED, room) + end
             answer = await self.ask(ChoiceScreen(question, YES_NO))
             if answer == "y":
                 doc = self.doc
@@ -285,7 +283,7 @@ class Filing:
     # ---- leaving -------------------------------------------------------------------------------
 
     def leave(self) -> None:
-        """Leave, after the questions there are. Waits at most LEAVE_WAIT for a save or the Tracker."""
+        """Leave, after the questions there are. Waits at most REPLY_TIMEOUT, the protocol's reply limit, for a save or the Tracker."""
         if self._cannot_ask:
             self._app.leave_at_once(0)
         elif self._leaving is None or self._leaving.is_finished:
@@ -301,7 +299,7 @@ class Filing:
     async def _leave(self) -> None:
         has_turn = False
         with suppress(TimeoutError):
-            has_turn = await asyncio.wait_for(self._turn.acquire(), LEAVE_WAIT)
+            has_turn = await asyncio.wait_for(self._turn.acquire(), REPLY_TIMEOUT)
         try:
             if await self._may_leave():
                 self._close()
@@ -322,7 +320,7 @@ class Filing:
                     return False
             if self._app.music_plays():
                 answer = await self.ask(ChoiceScreen("Stop the music?", YES_NO_CANCEL))
-                if answer == "y" and not await self._app.stop_the_music(LEAVE_WAIT):
+                if answer == "y" and not await self._app.stop_the_music(REPLY_TIMEOUT):
                     return False
                 if answer not in ("y", "n"):
                     return False

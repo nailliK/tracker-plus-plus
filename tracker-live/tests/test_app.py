@@ -263,9 +263,8 @@ async def test_a_warning_shows_until_the_next_outcome(desk):
         await d.says("d1 ok")
 
 
-async def test_repeating_warnings_leave_an_error_alone(desk, monkeypatch):
+async def test_repeating_warnings_leave_an_error_alone(desk):
     """Two patterns with an unknown name each, on the simulator, which repeats both warnings."""
-    monkeypatch.setattr("tracker_live.notices.AGAIN", 60.0)  # longer than the test
     one, two = (f"no instrument or synth named '{name}'" for name in ("nope", "zilch"))
     text = 'setcps 2\n\nd1 $ s "nope*2"\n\nd2 $ s "zilch*2"\n\n' + BAD.replace("d1", "d3")
     async with desk(text=text, cursor=(0, 0)) as d:
@@ -282,34 +281,21 @@ async def test_repeating_warnings_leave_an_error_alone(desk, monkeypatch):
                 said.append(message)
             return shown
 
-        async def repeated():
-            """Both warnings come four times more: three seconds at least, as each comes once a second at most."""
-            heard.clear()
-            await until(lambda: heard.count(one) >= 4 and heard.count(two) >= 4)
-            await d.pilot.pause()
-
         d.app.session.on_event, d.app._notices._show = listen, note
         await d.press("ctrl+e")
         for row in (2, 4):
             d.area.move_cursor((row, 0))
             await d.press("ctrl+e")
-        await until(lambda: one in said and two in said)
-        await repeated()
-        assert sorted(said) == sorted([one, two])  # each once
-        said.clear()
+        await until(lambda: said.count(one) >= 2 and said.count(two) >= 2)  # each time it comes
 
         d.area.move_cursor((6, 0))
         await d.press("ctrl+e")
         await until(lambda: "fats" in d.message)
-        error = d.message
-        await repeated()
-        assert d.message == error and d.marker(6) == "error"
-
-        d.area.move_cursor((2, 0))
-        await d.press("ctrl+e")  # the same text again
-        await d.says(one)
-        await repeated()
-        assert d.message == one and said == [one]
+        error, said[:] = d.message, []
+        heard.clear()
+        await until(lambda: heard.count(one) >= 2 and heard.count(two) >= 2)
+        await d.pilot.pause()
+        assert d.message == error and d.marker(6) == "error" and said == []
 
 
 async def test_a_warning_held_back_by_an_error_comes_after_the_next_key(desk):

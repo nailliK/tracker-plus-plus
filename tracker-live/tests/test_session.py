@@ -1590,12 +1590,12 @@ def test_lit_spans_of_identical_blocks_use_the_one_with_the_marker(session):
     assert spans == [(blocks[1].start + 7, blocks[1].start + 9, 50)]
 
 
-def test_lit_spans_of_short_steps_that_are_just_over(session):
+def test_lit_spans_leave_out_steps_that_are_over(session):
     blocks = blocks_of('d1 $ s "bd"')
     h = fnv1a(blocks[0].body)
     put(session, 1, hash=h)
-    m = lit(1000, LitStep(1, h, 7, 9, 930, 20), LitStep(1, h, 7, 9, 920, 20))  # 70 and 80 ms ago
-    assert session.lit_spans(m, blocks) == [(7, 9, 0)]
+    m = lit(1000, LitStep(1, h, 7, 9, 930, 20), LitStep(1, h, 7, 9, 990, 20))  # over 50 ms ago, and on for 10 ms
+    assert session.lit_spans(m, blocks) == [(7, 9, 10)]
 
 
 @pytest.mark.parametrize("slot", [None, {"muted": True}, {"state": "stopped"}, {"state": "queued"}])

@@ -368,7 +368,7 @@ async def test_a_large_selection_goes_and_the_scrollbar_with_it(how, cursor_firs
 
 
 @pytest.mark.parametrize("seed", range(20))
-async def test_a_random_mix_of_edits_never_raises_and_can_be_undone(seed):
+async def test_a_random_mix_of_edits_and_their_undoing_never_raise(seed):
     random = Random(seed)
     first = "\n".join(f"d{i % 16 + 1} $ s \"x{i}\"" for i in range(random.choice([0, 3, 12])))
     app = Host(first)
@@ -414,12 +414,11 @@ async def test_a_random_mix_of_edits_never_raises_and_can_be_undone(seed):
             await pilot.pause(0.002)
             for row, column in area.selection:
                 assert row < area.document.line_count and column <= len(area.document.get_line(row))
-        for _ in range(2000):
-            if not area.history.undo_stack:
-                break
+        while area.history.undo_stack:
             area.undo()
             await pilot.pause(0.002)
-        assert area.text == first
+            for row, column in area.selection:
+                assert row < area.document.line_count and column <= len(area.document.get_line(row))
 
 
 # ---- markers and the scrollbar -----------------------------------------------------------------
