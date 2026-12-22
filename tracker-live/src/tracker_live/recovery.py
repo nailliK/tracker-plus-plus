@@ -26,9 +26,9 @@ from pathlib import Path
 
 from tracker_live import files
 
-DELAY = 0.3  # seconds from a change until it is written
-INTERVAL = 1.0  # seconds between two writes, at least
-RETRY = 5.0  # seconds until the next try if writing fails
+# When the recovery file is written, as Vim writes its swap file, with Vim's defaults:
+UPDATETIME = 4.0  # 'updatetime': seconds without a change
+UPDATECOUNT = 200  # 'updatecount': or this many changes
 
 type Wanted = tuple[Path | None, str]
 
@@ -192,8 +192,9 @@ def _contents(file: Path) -> tuple[Path | None, float, str, Path]:
 class Keeper:
     """Keeps a document's recovery file up to date, in the background, on the event loop.
 
-    `wanted` gives the document's path and text, or None if nothing is unsaved. `changed` must be called
-    when that may have changed. `failed` is told once why nothing can be written.
+    `wanted` gives the document's path and text, or None if nothing is unsaved: then the file goes at once.
+    `changed` must be called when that may have changed. `failed` is told once why nothing can be written;
+    the next change tries again.
     """
 
     def __init__(self, recovery: Recovery, wanted: Callable[[], Wanted | None], failed: Callable[[str], object]) -> None:
@@ -202,11 +203,12 @@ class Keeper:
         self._failed = failed
         self._has_failed = False
         self._task: asyncio.Task[None] | None = None
-        self._again = False
-        self._last = -INTERVAL  # when the last write began
+        self._changes = 0  # since the last write
+        self._change = asyncio.Event()
 
     def changed(self) -> None:
-        self._again = True
+        self._changes += 1
+        self._change.set()
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._run())
 
@@ -224,12 +226,13 @@ class Keeper:
         self.close(self._wanted())
 
     async def _run(self) -> None:
-        clock = asyncio.get_running_loop().time
-        while self._again:
-            if self._wanted() is not None:
-                await asyncio.sleep(max(DELAY, self._last + INTERVAL - clock()))
-            self._again = False
-            self._last = clock()
+        while self._changes:
+            if self._changes < UPDATECOUNT and self._wanted() is not None:
+                self._change.clear()
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(self._change.wait(), UPDATETIME)
+                    continue
+            self._changes = 0
             try:
                 wanted = self._wanted()
                 if wanted is None:
@@ -240,5 +243,4 @@ class Keeper:
                 if not self._has_failed:
                     self._has_failed = True
                     self._failed(e.strerror or str(e))
-                self._again = True
-                await asyncio.sleep(RETRY)
+                return

@@ -10,8 +10,6 @@ import asyncio
 import os
 import subprocess
 
-TIMEOUT = 5.0  # seconds
-
 
 class Clipboard:
     """One thing after the other, in the order of the calls."""
@@ -39,7 +37,6 @@ def _run(program: str, text: str = "") -> str | None:
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             env=env,
-            timeout=TIMEOUT,
             check=True,
         )
     except (OSError, subprocess.SubprocessError):

@@ -33,7 +33,8 @@ def end(r):
 
 
 def files_in(tmp_path):
-    return sorted(p.name for p in (tmp_path / "state" / "recovery").iterdir())
+    folder = tmp_path / "state" / "recovery"
+    return sorted(p.name for p in folder.iterdir()) if folder.exists() else []
 
 
 def test_the_text_of_an_editor_that_ended_is_found(tmp_path, editor):
@@ -179,47 +180,60 @@ def in_virtual_time(work):
         loop.close()
 
 
-def test_the_keeper_writes_soon_and_not_too_often(tmp_path, editor, monkeypatch):
+def keeping(tmp_path, editor, monkeypatch, work):
+    """Run work(clock, text, r, keeper, times) in virtual time, with the times that r was written at."""
+
     async def at_once(function, *args):
         return function(*args)
 
-    async def work(clock):
-        text, r = Text(), editor()
-        times, write = [], r.write
+    async def run(clock):
+        text, r, times = Text(), editor(), []
+        write = r.write
         r.write = lambda *args: (times.append(clock()), write(*args))
-        keeper = Keeper(r, text, pytest.fail)
-        begin = clock()
-        for n in range(250):
-            text.now = str(n)
-            keeper.changed()
-            await asyncio.sleep(0.01)
-        await asyncio.sleep(1)
-        assert r.written == (None, "249")
-        assert times[0] - begin < 1 and len(times) >= 3
-        assert all(b - a > 0.99 for a, b in zip(times, times[1:]))
-        text.now = None
-        keeper.changed()
-        await asyncio.sleep(1)
-        assert files_in(tmp_path) == []
+        said = []
+        keeper = Keeper(r, text, said.append)
+        await work(clock, text, r, keeper, times, said)
         keeper.close(None)
 
     monkeypatch.setattr(recovery.asyncio, "to_thread", at_once)
-    in_virtual_time(work)
+    in_virtual_time(run)
 
 
-async def test_the_keeper_says_once_that_it_cannot_write_and_goes_on_trying(tmp_path, editor, monkeypatch):
-    text, r, said = Text(), editor(), []
-    monkeypatch.setattr(recovery, "RETRY", 0.01)
-    (tmp_path / "state").write_text("not a folder")
-    keeper = Keeper(r, text, said.append)
-    text.now = "one"
-    keeper.changed()
-    await until(lambda: said)
-    await asyncio.sleep(0.1)
-    assert len(said) == 1
-    (tmp_path / "state").unlink()
-    await until(lambda: r.written == (None, "one"))
-    keeper.close(None)
+def test_the_keeper_writes_as_vim_writes_its_swap_file(tmp_path, editor, monkeypatch):
+    async def work(clock, text, r, keeper, times, said):
+        begin = clock()
+        for n in range(250):  # a change every 0.01 s
+            text.now = str(n)
+            keeper.changed()
+            await asyncio.sleep(0.01)
+        assert len(times) == 1 and r.written == (None, "199")  # after `updatecount` changes
+        await asyncio.sleep(recovery.UPDATETIME - 0.1)
+        assert len(times) == 1
+        await asyncio.sleep(0.2)
+        assert r.written == (None, "249") and times[1] - begin == pytest.approx(2.5 + recovery.UPDATETIME, abs=0.05)
+        text.now = None
+        keeper.changed()
+        await asyncio.sleep(0)
+        assert files_in(tmp_path) == []  # at once
+
+    keeping(tmp_path, editor, monkeypatch, work)
+
+
+def test_the_keeper_says_once_that_it_cannot_write_and_tries_again_at_the_next_change(tmp_path, editor, monkeypatch):
+    async def work(clock, text, r, keeper, times, said):
+        (tmp_path / "state").write_text("not a folder")
+        for word in ("one", "two"):
+            text.now = word
+            keeper.changed()
+            await asyncio.sleep(recovery.UPDATETIME + 1)
+        assert len(said) == 1 and len(times) == 2
+        (tmp_path / "state").unlink()
+        text.now = "three"
+        keeper.changed()
+        await asyncio.sleep(recovery.UPDATETIME + 1)
+        assert r.written == (None, "three") and len(said) == 1
+
+    keeping(tmp_path, editor, monkeypatch, work)
 
 
 @pytest.mark.parametrize("unsaved", [True, False])
@@ -228,7 +242,6 @@ async def test_the_end(tmp_path, editor, unsaved):
     keeper = Keeper(r, text, pytest.fail)
     text.now = "one"
     keeper.changed()
-    await until(lambda: r.written)
     text.now = "two" if unsaved else None
     keeper.keep()
     text.now = "three"
