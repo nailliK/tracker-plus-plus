@@ -67,6 +67,7 @@ int64_t nowUs() {
     using namespace std::chrono;
     return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
 }
+uint32_t clockUs() { return (uint32_t)nowUs(); }
 
 // ---- the note log ------------------------------------------------------------------------------
 
@@ -172,7 +173,7 @@ public:
         host_.init(project, (uint32_t)options.loadMs, options.failLoad);
         tracks_ = project.tracks;
         player_.init(&host_, notesFd);
-        runtime_.init(&host_, &player_, &server_, project.tracks, tc::SchedulerHooks{nullptr, nullptr});
+        runtime_.init(&host_, &player_, &server_, project.tracks, tc::SchedulerHooks{nullptr, nullptr, clockUs});
         server_.init(&runtime_, &host_, DeviceInfo{"tracker-sim", project.tracks, ProjectHost::kVoiceTotal});
         sequencer_.play(0);  // as if Play had been pressed
         turned_ = true;

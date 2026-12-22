@@ -347,6 +347,33 @@ void testFailsAtOnce() {
     REXPECT(kicks == 8, "%d notes of the old version in two cycles", kicks);
 }
 
+uint32_t gClockUs = 0;
+uint32_t clockUs() { return gClockUs++; }  // a microsecond for every look at the clock
+
+// A pattern that would work for hours without a note ends when its notes are due, with the error in its status; the
+// one before it plays on.
+void testEndlessQuery() {
+    resetHost();
+    gSeq = fake::Sequencer();
+    gSeq.bpm = gHost.bpm;
+    gRec = fake::Recorder(&gR, &gSeq);
+    tc::SchedulerHooks hooks = fake::hooks();
+    hooks.clockUs = clockUs;
+    gR.init(&gHost, &gRec, &gRec, 8, hooks);
+    good("d1 $ s \"kick*4\"");
+    runTo(2500);
+    const std::string endless = "d1 $ n \"[~ ~]*1000000000\" # s \"kick\"";
+    good(endless);
+    const uint32_t before = gClockUs;
+    runTo(5000);
+    const tl::SlotStatus s = gR.status(0);
+    REXPECT(s.state == tl::SlotStatus::Playing && s.hash == fnv("d1 $ s \"kick*4\"") && strstr(s.err, "too much work") &&
+                s.errHash == fnv(endless),
+            "err \"%s\"", s.err);
+    REXPECT(gClockUs - before < 2 * tc::kLookaheadUs, "%u us of queries: no shorter window after time ran out",
+            (unsigned)(gClockUs - before));
+}
+
 void testFailureWithoutFallback() {
     for (int how = 0; how < 2; how++) {  // silence, hush
         startOneHz();
@@ -896,6 +923,7 @@ void testRuntime(int& pass, int& fail) {
     testSilenceMuteHush();
     testLateFailure();
     testFailsAtOnce();
+    testEndlessQuery();
     testFailureWithoutFallback();
     testLoadChecks();
     testLoadWhilePlaying();

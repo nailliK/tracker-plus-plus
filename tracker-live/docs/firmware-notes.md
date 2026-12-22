@@ -104,9 +104,9 @@ These decisions bind the firmware:
   of 2.9 ms, and silences all of them for about 93 ms when they take longer; the firmware then sends `warn code=overload`.
   The engine drops no notes for load: each synth has the voices the project gives it. How many notes the Tracker+ can
   play is unknown and depends on the engines. Older custom engines may take time even when they are silent.
-- **A query ends after 50,000 steps** (`kMaxEvalSteps`), so that no pattern can hang the device. How long these take there is not
-  known. The scheduler can try up to seven windows for a pattern, each half as long as the one before, so the worst case is
-  seven times as long. After this error it should not try a shorter window.
+- **A query ends 250 ms after it started** (the lookahead, by `SchedulerHooks::clockUs`, the host's clock), so that no
+  pattern can hang the device: its notes would be late by then anyway, so the scheduler tries no shorter window after it. Without
+  the clock in the hooks a query has no end.
 - `Runtime::update(clockUs, budgetUs)` starts no new query after `budgetUs`; one query more can still run over it. Without a
   clock it has no limit.
 - `lit` can be turned off and may be dropped under load, if the device can't keep up.

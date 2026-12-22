@@ -25,6 +25,10 @@
 namespace tc {
 
 constexpr int kBlockSamples = 128;
+// Upstream's (Tracker Cycles): notes are queued this far ahead, and a sample later than kLateS is left out.
+constexpr float kLookaheadS = 0.25f, kLateS = 0.02f;
+// A query has until its notes are due: the lookahead, from when it starts.
+constexpr uint32_t kLookaheadUs = (uint32_t)(kLookaheadS * 1000000);
 constexpr int kRingSize = 128;           // entries per slot (power of two)
 constexpr int kMaxMods = 10;
 constexpr int kMaxPendingOffs = 16;      // synth notes per slot (chords)
@@ -157,6 +161,9 @@ struct SlotVersions {
 struct SchedulerHooks {
     void (*lock)();
     void (*unlock)();
+    // The host's clock in microseconds (wrapping): a query ends kLookaheadUs after it started (setQueryDeadline).
+    // nullptr: it has no end.
+    uint32_t (*clockUs)() = nullptr;
 };
 
 class Scheduler {

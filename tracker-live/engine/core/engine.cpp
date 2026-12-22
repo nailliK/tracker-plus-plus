@@ -582,6 +582,9 @@ static int gParamCap = kParamStack;
 static int gParamTop = 0;
 static int gArenaCap = kEventArena;
 static int gHighWater = 0;
+// setQueryDeadline()
+static uint32_t (*gClockUs)() = nullptr;
+static uint32_t gDeadlineUs = 0;
 // Lowest stack address seen in the recursive evaluator (TC_TRACK_STACK).
 static uintptr_t gMinSp = UINTPTR_MAX;
 #ifdef TC_TRACK_STACK
@@ -678,7 +681,6 @@ private:
     const Program& P;
     Error& err;
     int depth = 0;
-    int steps = 0;
 
     bool bad() const { return err.failed; }
     void fail(const char* msg, uint16_t node = 0) {
@@ -687,8 +689,8 @@ private:
             err.node = node;
         }
     }
-    bool step() {  // false if it is one too many, or there is an error
-        if (++steps > kMaxEvalSteps) fail("the pattern takes too much work");
+    bool step() {  // false if the deadline has passed, or there is an error
+        if (gClockUs && (int32_t)(gClockUs() - gDeadlineUs) > 0) fail("the pattern takes too much work");
         return !bad();
     }
     Ev* push() {
@@ -3315,6 +3317,10 @@ void Eval::callLib(int id, const Pat* args, int nargs, const Pat* extra, uint16_
 
 static Q gTrigger{0, 1};
 void setQueryTrigger(Q cycle) { gTrigger = cycle; }
+void setQueryDeadline(uint32_t (*clockUs)(), uint32_t deadlineUs) {
+    gClockUs = clockUs;
+    gDeadlineUs = deadlineUs;
+}
 
 // ---- batch 3 (2026-11-12): stutter, ghost, fix, chew ... ---------------------------
 // Semantics from Tidal's documentation, checked against GHCi (golden/cases.txt,

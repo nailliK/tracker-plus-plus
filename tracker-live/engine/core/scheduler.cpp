@@ -9,9 +9,6 @@ namespace tc {
 
 namespace {
 
-constexpr float kLookaheadS = 0.25f;  // notes are queued this far ahead
-constexpr float kLateS = 0.02f;       // a sample later than this is left out
-
 inline int64_t floorDiv(int64_t a, int64_t b) {  // b > 0
     int64_t q = a / b;
     return (a % b != 0 && a < 0) ? q - 1 : q;
@@ -441,7 +438,9 @@ void Scheduler::fail(int i, const Error& err) {
 // Query into buf_, with the cycle `expr` took effect at.
 int Scheduler::query(const Program& p, uint16_t expr, Q trig, Arc arc, Error& err) {
     setQueryTrigger(trig);
+    if (hooks_.clockUs) setQueryDeadline(hooks_.clockUs, hooks_.clockUs() + kLookaheadUs);
     const int n = queryPattern(p, expr, arc, buf_, bufCap_, err);
+    setQueryDeadline(nullptr, 0);
     setQueryTrigger(Q{0, 1});
     return n;
 }
@@ -466,8 +465,11 @@ bool Scheduler::queryWindow(int i, Q s, Q e) {
         Error err;
         stats_.queries++;
         mapper_->begin(i, sl.version);
+        const uint32_t started = hooks_.clockUs ? hooks_.clockUs() : 0;
         int n = query(*live_, sl.expr, sl.trig, Arc{s, e}, err);
         bool tooMany = n < 0;
+        // out of time: a shorter window would get its time again, and its notes would only be later
+        const bool late = n < 0 && hooks_.clockUs && hooks_.clockUs() - started >= kLookaheadUs;
         int cnt = 0;
         const Anchor& a = anchorFor(s);
         float spc = (float)a.num / (float)a.den;
@@ -514,7 +516,7 @@ bool Scheduler::queryWindow(int i, Q s, Q e) {
         }
         if (tooMany || (uint32_t)cnt > r.space()) {
             if (tooMany || cnt > kRingSize / 2) {
-                if (halveWindow(s, e)) {
+                if (!late && halveWindow(s, e)) {
                     stats_.splits++;
                     continue;
                 }

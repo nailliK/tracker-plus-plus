@@ -1220,7 +1220,11 @@ void testRangesAndOctaves() {
     expectNotesOf(cases);
 }
 
-// Patterns that make no events, but would take hours, end with silence or an error.
+uint32_t gWorkClock = 0;
+uint32_t workClockUs() { return gWorkClock++; }  // a microsecond for every look at the clock
+
+// Patterns that make no events, but would take hours, end with silence or an error: by the time their notes
+// would be needed (the lookahead), on the host's clock.
 void testWorkWithoutEvents() {
     const std::string twenty = "'[i,i,i,i,i,i,i,i,i,i,i,i,i,i,i,i,i,i,i,i]";
     std::string seven;
@@ -1239,9 +1243,11 @@ void testWorkWithoutEvents() {
         {"chew \"1000000000\" \"0\" $ s \"a\"", tooMuch},
     };
     for (const auto& c : codes) {
+        setQueryDeadline(workClockUs, gWorkClock + tc::kLookaheadUs);
         const std::string got = notesOf(c[0]);
         LEXPECT(got == c[1], "%.60s: [%s], want [%s]", c[0].c_str(), got.c_str(), c[1].c_str());
     }
+    setQueryDeadline(nullptr, 0);
 }
 
 // What the parser makes of them, with its text, and that a sounding note names the whole chord.

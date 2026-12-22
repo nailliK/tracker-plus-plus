@@ -138,7 +138,9 @@ EvalResult Runtime::evalCps(tc::SrcRange statement) {
     tc::SrcRange pos = edit_.range(edit_.cpsExpr);
     if (pos.start < 0) pos = statement;
     tc::Error err;
+    if (hooks_.clockUs) tc::setQueryDeadline(hooks_.clockUs, hooks_.clockUs() + tc::kLookaheadUs);
     const int n = tc::queryPattern(edit_, edit_.cpsExpr, tc::Arc{tc::Q{0, 1}, tc::Q{1, 1}}, queryBuf_, kQueryEvents, err);
+    tc::setQueryDeadline(nullptr, 0);
     if (n < 0) return rejectNode(code::kPlay, err, pos);
     if (n == 0 || queryBuf_[0].v.t != tc::VT::Num) return reject(code::kCheck, pos, "setcps needs a number");
     const tc::Val& v = queryBuf_[0].v;

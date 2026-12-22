@@ -112,9 +112,6 @@ constexpr int kEventArena = TC_ENGINE_ARENA;
 constexpr int kCtlPool = TC_ENGINE_CTL_POOL;
 constexpr int kParamStack = 256;  // parameter values of nested patterned arguments
 constexpr int kMaxEvalDepth = 64;
-// Patterns asked for events in one query, and cycles and pieces looked through for one, each time counted. Work that
-// makes no events has no other end, as it fills no arena. The golden data and the tests need 1546 at most.
-constexpr int kMaxEvalSteps = 50000;
 
 // Query expression `expr` of a checked program over `arc`. Returns the
 // number of events written to `out` (at most `cap`), or -1 with `err` set
@@ -123,6 +120,10 @@ int queryPattern(const Program& p, uint16_t expr, Arc arc, Event* out, int cap, 
 // qtrigger / trigger: the cycle at which the queried block took effect (the
 // scheduler sets it per slot before querying; 0 elsewhere)
 void setQueryTrigger(Q cycle);
+// From now on a query fails ("the pattern takes too much work") once clockUs() (microseconds, wrapping) is past
+// deadlineUs: it looks at the clock each time it asks a pattern for events, or looks through a cycle or a piece for
+// one. Work that makes no events has no other end, as it fills no arena. nullptr: no end (the default).
+void setQueryDeadline(uint32_t (*clockUs)(), uint32_t deadlineUs);
 
 // Render a value for tests / debugging ("bd", "3.5", "t").
 int formatVal(const Program& p, const Val& v, char* buf, int cap);

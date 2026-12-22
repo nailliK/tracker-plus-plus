@@ -108,9 +108,10 @@ ones, although their headers are unchanged. Every change to a vendored file is l
   - `core/engine.cpp`: `ArpMode`, `kArpModes`, `arpLength`, `arpNote`; `qArp` gets the mode's node, for errors (`noSuchMode`).
   - `core/parse.cpp`: `&` between two letters is part of a word (`up&down`).
   - `core/tree.h`: `kMaxMsg`, the size of an error's text (96 as before).
-- A query has an end: `core/engine.h` has `kMaxEvalSteps`, and `core/engine.cpp` counts (`step`) what `query`, `forCycles`
-  and `qPly` do. `"[~ ~]*1000000000"` or a chord with many patterned modifiers and no notes never ended, as no events
-  filled the arena.
+- A query has an end: `core/engine.h` has `setQueryDeadline`, and `core/engine.cpp` looks at the host's clock (`step`) in
+  what `query`, `forCycles` and `qPly` do. `"[~ ~]*1000000000"` or a chord with many patterned modifiers and no notes
+  never ended, as no events filled the arena. `core/scheduler.h`: `SchedulerHooks::clockUs`; a query of the scheduler
+  has until its notes are due, the lookahead (`kLookaheadUs`).
 - `core/check.cpp`: a range between anything but two numbers or notes is refused (`0 .. ~`, `0 .. <3 5>`: the engine
   divided by zero). An octave too large for an int is no longer read as another one (`c4294967301` was `c5`).
 - `tests/test_core.cpp`: calls `testLive`, `testVoices`, `testRuntime` and `testServer`.
@@ -141,7 +142,7 @@ ones, although their headers are unchanged. Every change to a vendored file is l
   upstream's MIDI notes have 127.
 - Shared with `live`: `core/mapping.h`, `core/mapping.cpp`: `fnv1a` and `nameIs` are public, and so is
   `TrackerMapper::kVersions`. `core/tree.h`: `Error::unknownName`, which `core/parse.cpp` sets for an unknown function or
-  operator. `core/scheduler.cpp`: the lookahead and the late limit are named once (`kLookaheadS`, `kLateS`).
+  operator. `core/scheduler.h`: the lookahead and the late limit are named once (`kLookaheadS`, `kLateS`), with upstream's values.
 - `tests/test_core.cpp`: `testNodeSize` is `testNodePool`, without the size check that `core/tree.h` asserts.
   `tests/test_scheduler.cpp`, `tests/test_mapping.cpp`: the voice recorder is `fake::RecVoice` (`tests/fakes.h`).
   `testTrackerCheck` checks that the MIDI controls are refused as unmapped, and `voices` and `size` with their reasons.
