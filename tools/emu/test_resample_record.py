@@ -164,7 +164,9 @@ class Rec(Shift):
         return max(max(map(abs, self.jacks[n][0])) for n in range(start + 10, start + 30)) > LEVEL // 4
 
     def set_monitor(self, on):
-        level, self.level = self.level, LEVEL
+        level, self.level = self.level, 0
+        self.blocks(snd.RINGING)        # a ringing note would pass for the tone
+        self.level = LEVEL
         for _ in range(4):
             if self.monitor_heard() == on:
                 break

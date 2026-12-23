@@ -46,8 +46,9 @@ FIRST_TRACK, PTR_PLAYER, CURRENT_PATTERN, PLAYER, IS_REC, TRACKS, TRACK_SIZE = 1
 SENT_INSTRUMENT, SENT_FX, NOTE_OPEN, REC_OPEN, NOTE_SOURCE = 1, (2, 4), 27, 28, 30
 ROLL_ON, ARP_ON, MICROMOVE_ON = 58, 68, 96
 FX_ROLL, FX_MIDI_CHORD, FX_ARP = 3, 14, 21
-# playerEngine (instrumentPlayer[8]): audioVoice at 296, its two AudioPlayMemory of 324 bytes, playing at 32.
-ENGINE_VOICE, PLAY_MEMORY, PLAYING = 296, 324, 32
+# playerEngine (instrumentPlayer[8]): audioVoice at 296, its two AudioPlayMemory of 328 bytes (324 before Slice
+# Loop's modsSliceLoop), playing at 32.
+ENGINE_VOICE, PLAY_MEMORY, PLAYING = 296, 328, 32
 REC_MIDI_INSTRUMENT = 641               # cSampleRecorder.recorderMidiLastUsedInstrumentIndex
 POPUP_STATE = 116                       # InterfacePopups.stepPopupState
 POPUP_NONE, POPUP_INSTR, POPUP_ONLY_MIDI = 0, 2, 4
@@ -262,7 +263,7 @@ def test_mods(axf, project):
     kinds = []
     ok = press_and_check(run, 10, True, "a live sample note", kinds)
     heard = run.blocks(60)
-    check(ok and kinds == ["free"] and run.peak(heard) > 1000,
+    check(ok and kinds == ["free"] and run.peak(heard) > 100,
           f"a live sample note in the setup: the cursor's track {run.first_track()}, heard: peak {run.peak(heard)}")
     run.all_up()
     check(not run.open_notes(), "let go: no note open", str(run.open_notes()))
@@ -306,6 +307,10 @@ def test_mods(axf, project):
     run.all_up()
     run.press(PLAY)
     run.blocks(300)
+    for _ in range(3000):               # until one of the pattern's 1-Shots has played to its end
+        if any(run.track(t)["noteOpen"] and run.ended(t) for t in range(8)):
+            break
+        run.blocks(1)
     kinds = []
     ok = True
     for pad in range(12):

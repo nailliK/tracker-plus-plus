@@ -93,8 +93,10 @@ def step_size(pattern: bytes) -> int:
 
 
 def track_lengths(pattern: bytes) -> list[int]:
+    """Of the tracks the file has: a 1.2.0 pattern can have 8 (0x1828)."""
     size = step_size(pattern)
-    return [pattern[PATTERN_HEADER + t * (1 + STEPS * size)] for t in range(TRACKS)]
+    tracks = min(TRACKS, (len(pattern) - PATTERN_HEADER) // (1 + STEPS * size))
+    return [pattern[PATTERN_HEADER + t * (1 + STEPS * size)] for t in range(tracks)]
 
 
 def steps_empty(pattern: bytes) -> bool:
@@ -222,7 +224,8 @@ def main() -> int:
     src1 = own_before.get("patterns/pattern_01.mtp", b"")
     check(len(p1) == 0x4030, f"T1: pattern 1 is a whole pattern file in CE's format ({len(p1)} bytes)")
     check(len(p1) == 0x4030 and steps_empty(p1), "T1: every step of pattern 1 is empty")
-    check(len(p1) == 0x4030 and len(src1) > PATTERN_HEADER and track_lengths(p1) == track_lengths(src1),
+    kept = track_lengths(src1)
+    check(len(p1) == 0x4030 and len(kept) in (8, TRACKS) and track_lengths(p1)[:len(kept)] == kept,
           f"T1: pattern 1's track lengths kept ({track_lengths(p1) if p1 else None})")
     src_instruments = sorted(k for k in own_before if k.startswith("instruments/") and k.endswith(".pti"))
     t1_instruments = sorted(k for k in t1 if k.startswith("instruments/") and k.endswith(".pti"))

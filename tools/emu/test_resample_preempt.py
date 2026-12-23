@@ -39,7 +39,7 @@ from unicorn import UC_HOOK_CODE, UcError  # noqa: E402
 from unicorn.arm_const import (UC_ARM_REG_BASEPRI, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_PRIMASK,  # noqa: E402
                                UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP)
 
-GAPS = (2000, 40000)                    # instructions between interrupts
+GAPS = (2000, 25000)                    # instructions between interrupts
 POOL_USED, POOL_MAX = "_ZN11AudioStream11memory_usedE", "_ZN11AudioStream15memory_used_maxE"
 TAP_MISSING = "_ZN4mods8resample10tapMissingE"
 ENGINE_OPEN = "_ZN4mods8resample10engineOpenE"

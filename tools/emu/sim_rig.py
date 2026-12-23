@@ -449,8 +449,15 @@ class Sim(BootRig):
             "getFileSystem": self._card(),
             "getCrcCalculator": self._object("Crc", {"calculate32bitCrc": idle("as PlayRig: 0")}),
             "getSystemInfo": m.alloc(4096, 8),                    # a plain struct, no vtable
-            "getUsb": self._object("Usb", {n: idle("no USB host") for n in (
-                "init", "reset", "update", "setClassState", "getClassState", "isAttached")}),
+            "getUsb": self._object("Usb", {**{n: idle("no USB host") for n in (
+                "init", "reset", "update", "setClassState", "getClassState", "isAttached")},
+                # CE 2d9595a: the USB speed and the audio channels. UsbImpl only stores them for a host to
+                # find; the getters answer what composite.c starts with, high speed and 28 channels, and
+                # nothing in core asks. Older images have no such slots.
+                **{n: idle("no USB host", v) for n, v in (
+                    ("setForceFullSpeed", 0), ("getForceFullSpeed", 0),
+                    ("setAudioOutChannels", 0), ("getAudioOutChannels", 28))
+                   if any(s.method == n for s in slots(self.m.elf, CLASSES["Usb"]))}}),
         }
         platform = {name: Model(lambda mm, a=obj: a, pure=True) for name, obj in objects.items()}
         platform.update({

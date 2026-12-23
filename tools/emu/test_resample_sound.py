@@ -38,12 +38,17 @@ BLOCKS = 600
 SIDECHAIN_TRACK_1 = 1                   # mtProject.values.limiterSidechain: 0 off, then the sources
 LOOP_EVERY = 8
 MIX_CC = {71 + i: 50 + 6 * i for i in range(11)}    # tracks 1-8, delay, reverb, dry: none at 86 %
+# The delay and reverb returns at 0: CE's reverb runs from boot, so the same Play a few blocks later
+# isn't the same bit for bit, in plain CE too
+MIX_CC[79] = MIX_CC[80] = 0
+RINGING = 1500                          # blocks in which the last notes' releases have died away
 # strMtProject: 48 strInstrument of 372 bytes, two counts, strSong (255 + 1), then strMtValues at 4 bytes.
 # Playing the song (Shift+Play) moves song.playlistPos and values.actualPattern, and every press marks
-# values.projectNotSavedFlag: the visit's own changes, which the gates have nothing to do with.
+# values.projectNotSavedFlag: the visit's own changes, which the gates have nothing to do with. CE's Pattern
+# screen refreshes values.lastUsedNote as it is entered (refreshLastUsedInstrument).
 SONG = 48 * 372 + 2
 VALUES = (SONG + 256 + 3) & ~3
-PLAYED = {SONG + 255, VALUES + 4, VALUES + 48}      # playlistPos, actualPattern, projectNotSavedFlag
+PLAYED = {SONG + 255, VALUES, VALUES + 4, VALUES + 48}  # playlistPos, lastUsedNote, actualPattern, projectNotSavedFlag
 failures = 0
 
 
@@ -402,6 +407,7 @@ def test(mods_axf, ref_axf, project):
     run.stop_take()
     run.back_to_setup()
     check(run.engine_open() == 0, "back on the setup: still shut, the samples are overwritten")
+    run.blocks(RINGING)
     run.press(PLAY)
     silent = run.blocks(200)
     check(run.peak(silent) == 0, f"Play is silent for the rest of the visit: peak {run.peak(silent)}")
@@ -414,6 +420,7 @@ def test(mods_axf, ref_axf, project):
     run.press(KEY[1])
     run.blocks(LOOP_EVERY)
     check(run.trk_audio() == 0 and run.engine_open() == 0, "Trk Audio Off: shut")
+    run.blocks(RINGING)
     run.press(PLAY)
     silent = run.blocks(200)
     run.press(PLAY)

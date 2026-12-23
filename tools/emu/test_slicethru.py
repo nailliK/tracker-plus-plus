@@ -36,7 +36,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from boot_rig import BootRig  # noqa: E402
-from make_masterfx_test_project import store_records  # noqa: E402
+from make_masterfx_test_project import PROJECT_V16_SIZE, project_v16_to_v17, store_records  # noqa: E402
+from test_templates import mt_name  # noqa: E402
 
 SLICETHRU = 10                          # Mod::slicethru
 SWITCHES = "_ZN4mods8switchesE"
@@ -580,7 +581,26 @@ def test_import(mods_axf, source):
     print("-- import --")
     side = source / "slicethru.bin"
     if not side.exists():
-        check(False, "the project has a slicethru.bin from 1.2.0")
+        # The project without one: a copy with the file as 1.2.0 wrote it (slicethru.cpp's parseSideFile),
+        # Thru and Loop on every Beat Slice instrument
+        with tempfile.TemporaryDirectory() as folder:
+            # From an older project.mt the firmware drops the stored folder, and the Workspace then names none
+            mt = (source / "project.mt").read_bytes()
+            if len(mt) == PROJECT_V16_SIZE:
+                mt = project_v16_to_v17(mt)
+            copy = Path(folder) / mt_name(mt)       # the folder is the name the project stores
+            shutil.copytree(source, copy)
+            (copy / "project.mt").write_bytes(mt)
+            beat = sum(1 << int(f.name.split(" ")[0]) - 1 for f in (source / "instruments").glob("*.pti")
+                       if f.read_bytes()[PTI_HEADER + PLAY_MODE] == PLAY_MODE_BEAT_SLICE)
+            check(beat, "the project has a Beat Slice instrument")
+            masks = struct.pack("<QQ", beat, beat)
+            fnv = 2166136261
+            for b in masks:
+                fnv = ((fnv ^ b) * 16777619) & 0xFFFFFFFF
+            (copy / side.name).write_bytes(b"BTS2" + masks + struct.pack("<I", fnv))
+            if beat:
+                test_import(mods_axf, copy)
         return
     raw = side.read_bytes()
     thru = struct.unpack_from("<II", raw, 4)

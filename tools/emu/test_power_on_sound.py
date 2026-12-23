@@ -109,6 +109,10 @@ def part_macros(r, stored):
 
 
 def play(r, notes):
+    # the delay and reverb returns (CC 79, 80) at 0: CE's reverb runs from boot, and the two runs reach
+    # Play a different time after it, so with the reverb they differ in plain CE too
+    for cc in (79, 80):
+        r.m.call(r.m.addr("_Z19changeMixerOnMidiCChh"), cc, 0, max_insns=10_000_000)
     r.press(PLAY)
     r.loop()
     r.interrupt()

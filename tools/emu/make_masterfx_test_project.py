@@ -239,10 +239,10 @@ def masterfx_file(reverb: int, delay: int) -> bytes:
 
 # project.mt stores a part's engine by its place in Synth::synthTypes: since CE's 95333a0 every engine
 # on the card by code name, case ignored (sortSynthTypesAlphabetically, core/synth/Synth.cpp). This is
-# the release card's list (make psyn: CE's seven, OXIDE, ours); a card with other .psyn files moves the
-# places. Opening a project takes a part's engine from its Workspace patch instead when it has one;
+# the release card's list (make psyn: CE's eight with PHZ, CHIP, OXIDE, ours); a card with other .psyn files
+# moves the places, as PHZ did in CE 1.1.0. Opening a project takes a part's engine from its Workspace patch instead when it has one;
 # these projects remove it.
-ENGINES = ("ACD", "CHIP", "DCO6", "DIRT", "FAT", "OXIDE", "PERC", "PHASE", "VAP", "WAVE", "WTFM")
+ENGINES = ("ACD", "CHIP", "DCO6", "DIRT", "FAT", "OXIDE", "PERC", "PHASE", "PHZ", "VAP", "WAVE", "WTFM")
 # Voices a part allows where it's below 8: the patch's own limit, read on the rig through
 # Synth::getMaxVoiceCount. The UI never saves more, but project.mt is written here byte for byte, and CE
 # clamps a stored count on open only when the part's engine changes: a count above the limit runs above
@@ -260,6 +260,7 @@ INIT_MACROS = {engine: bytes(values) for engine, values in {
     "OXIDE": (0, 63, 0, 0, 0, 63),
     "PERC": (0, 0, 0, 0, 0, 0),
     "PHASE": (63, 63, 63, 63, 63, 63),
+    "PHZ": (0, 0, 0, 0, 0, 0),
     "VAP": (0, 0, 0, 0, 0, 0),
     "WAVE": (63, 63, 63, 63, 63, 63),
     "WTFM": (0, 0, 0, 0, 0, 0),
