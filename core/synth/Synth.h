@@ -100,7 +100,11 @@ class Synth
 
     void triggerTestNote(int part, int note, bool noteOn);
 
+#if MT_MODS // MT: each part's voices as the synth takes them, back into the settings
+    void updateToSettings(strMtValues& settings, bool resetAllVoices = false);
+#else
     void updateToSettings(const strMtValues& settings, bool resetAllVoices = false);
+#endif
 
     void initSynthPartSettings(int part, SynthPartSettings& settings);
     void initSynthPartMacrosValues(int part, SynthPartSettings& settings);

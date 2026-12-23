@@ -137,6 +137,40 @@ def song(axf, project, blocks=700):
     return left, right, r.notes, loaded, r.failures
 
 
+def update_to_settings(m):
+    """Synth::updateToSettings: mods builds hand it the settings to write each part's voices back into."""
+    return m.addr(next(n for n in ("_ZN5Synth16updateToSettingsER11strMtValuesb",
+                                   "_ZN5Synth16updateToSettingsERK11strMtValuesb") if n in m.elf.symbols))
+
+
+def part_settings(m, part):
+    return m.addr("mtProject") + VALUES_PARTS + SIZE * part if part < 3 else m.addr(SETTINGS) + SIZE * (part - 3)
+
+
+def voices_in_reach(axf):
+    """A saved project whose Synth 3 CE's check finds out of range, while Synths 1 and 2 have every voice: Synth 3
+    starts afresh with my-settings.h's voices, within what the parts before it leave, as a new engine's voices are
+    (Synth::setInstrumentType), and each part within its patch's maxVoices (Synth::getMaxVoiceCount)."""
+    r = start(axf)
+    m = r.m
+    first = min(my_settings.VOICES_PER_SYNTH, my_settings.TOTAL_VOICES)
+    m.write(part_settings(m, 0) + 4, struct.pack("<i", first))
+    m.write(part_settings(m, 1) + 4, struct.pack("<i", my_settings.TOTAL_VOICES - first))
+    m.write(part_settings(m, 2) + 4, struct.pack("<i", 99))
+    for part in range(3, PARTS):
+        m.write(part_settings(m, part) + 4, struct.pack("<i", 0))
+    fm = m.addr("newFileManager")
+    m.call(m.addr("_ZN12cFileManager23setProjectStructChangedEv"), fm)
+    m.call(m.addr("_ZN12cFileManager18flushWorkspaceSaveEv"), fm, max_insns=900_000_000)
+    again = start(axf, r.sd.files, r.sd.dirs)
+    voices = [struct.unpack("<i", again.m.read(part_settings(again.m, p) + 4, 4))[0] for p in range(PARTS)]
+    reach = [again.m.call(again.m.addr("_ZN5Synth16getMaxVoiceCountEi"), again.synth, p) for p in range(PARTS)]
+    check(not again.failures and sum(voices) <= my_settings.TOTAL_VOICES and
+          all(v <= most for v, most in zip(voices, reach)),
+          f"Synth 3 out of range with Synths 1 and 2 at {my_settings.TOTAL_VOICES} voices: the voices stay within "
+          f"MY_TOTAL_VOICES and each patch's", f"{voices}, at most {reach}, {again.failures[:1]}")
+
+
 def every_engine(axf):
     """Each engine on the card in a part of its own, saved, and a restart. The engines' Tracker and Wave
     IDs overlap (PHZ's Tracker ID is DIRT's Wave ID), so a patch can look like another engine's."""
@@ -145,7 +179,7 @@ def every_engine(axf):
     for part in range(PARTS):
         at = m.addr("mtProject") + VALUES_PARTS + SIZE * part if part < 3 else m.addr(SETTINGS) + SIZE * (part - 3)
         m.write(at + 4, struct.pack("<ii", 1, part % CARD_ENGINES))
-    m.call(m.addr("_ZN5Synth16updateToSettingsERK11strMtValuesb"), r.synth, m.addr("mtProject") + VALUES, 1,
+    m.call(update_to_settings(m), r.synth, m.addr("mtProject") + VALUES, 1,
            max_insns=900_000_000)
     for part in range(PARTS):
         m.call(m.addr("_ZN5Synth20savePatchToWorkspaceEi"), r.synth, part, max_insns=400_000_000)
@@ -346,6 +380,7 @@ def main():
         check(settings(again) == want and "Off" not in engine(again, 3), "after a restart: its settings as saved",
               f"{settings(again)}")
 
+    voices_in_reach(axf)
     every_engine(axf)
 
     if PARTS > 3:

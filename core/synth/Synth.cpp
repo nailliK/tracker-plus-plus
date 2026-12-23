@@ -1861,7 +1861,11 @@ std::string Synth::describePatchFile(int part, const std::string& fullSdPath)
     return desc;
 }
 
+#if MT_MODS // MT:
+void Synth::updateToSettings(strMtValues& settings, bool resetAllVoices)
+#else
 void Synth::updateToSettings(const strMtValues& settings, bool resetAllVoices)
+#endif
 {
     if (resetAllVoices)
     {
@@ -1879,6 +1883,11 @@ void Synth::updateToSettings(const strMtValues& settings, bool resetAllVoices)
           0,
           std::max<int>(0, static_cast<int>(synthTypes.size()) - 1));
         setInstrumentType(part, synthTypes.at(clampedType));
+#if MT_MODS // MT: within what the parts before it leave of MY_TOTAL_VOICES and the patch's maxVoices, as
+            // setInstrumentType and a patch load keep a part's voices
+        settings.synthPart[part].voiceCount =
+          std::min<int>(settings.synthPart[part].voiceCount, getMaxVoiceCount(part));
+#endif
         setVoiceCount(part, settings.synthPart[part].voiceCount);
         parts[part].patchName = settings.synthPart[part].patchName;
     }

@@ -582,7 +582,9 @@ class PlayRig(SoundRig):
 
         m.call(m.addr("_ZN12cFileManager24loadPatternFromWorkspaceEh"), self.fm, 1, max_insns=50_000_000)
         m.call(m.addr("_ZN9Sequencer20switchRamPatternsNowEv"), self.seq, max_insns=50_000_000)
-        m.call(m.addr("_ZN5Synth16updateToSettingsERK11strMtValuesb"), self.synth, self.values, 1,
+        update = next(n for n in ("_ZN5Synth16updateToSettingsER11strMtValuesb",   # mods builds
+                                  "_ZN5Synth16updateToSettingsERK11strMtValuesb") if n in m.elf.symbols)
+        m.call(m.addr(update), self.synth, self.values, 1,
                max_insns=400_000_000)
         no_name = m.alloc(32, 8)                    # std::optional<std::string>, empty
         m.write(no_name, bytes(32))
