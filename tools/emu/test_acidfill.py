@@ -1,7 +1,7 @@
 # Modular-Trackular mods. SPDX-License-Identifier: MIT
 """Acid Fill on the Pattern screen (docs/mt/ACIDFILL_DESIGN.md, "Using it" and "How it becomes Tracker steps"), in
 the boot rig: the device test's project (make_arpfill_test_projects.py, 0x40 steps, a C4 on Synth 1 at track 1's
-step 0x00) with Arp Fill and Acid Fill on, opened with the buttons a user presses.
+step 0x00) with Acid Fill on and Arp Fill off, opened with the buttons a user presses.
 
 What the region holds is checked against tools/docs/acidfill_model.py (generate + steps, the same results as
 acidfill.cpp), from the settings the firmware holds (acidfill::current()), which the labels must show:
@@ -34,7 +34,7 @@ import test_tracklen as tl  # noqa: E402
 from machine import MT_VALUES  # noqa: E402
 from test_arpfill_screen import BUTTON, LABELS, PATTERN, REC, SONG, labels  # noqa: E402
 
-ARPFILL, ACIDFILL, MOD_COUNT = 18, 20, 21
+ACIDFILL, MOD_COUNT = 20, 21
 TYPES = ("RANDOM", "xANDOM", "RxNDOM", "RAxDOM", "RANxOM", "RANDxM", "RANDOx", "AANDxO", "ACNxOM", "ACxEOM",
          "AxEEOM", "xACEOM", "AxCEEM", "AAxIEM", "AACxxx", "xACIDx")
 FX_VOLUME, FX_GLIDE, FX_GATE = 18, 19, 20
@@ -212,7 +212,7 @@ def shown(a: Acid) -> dict:
 def run(axf: Path, source: Path) -> None:
     name = "AC1 Acid"
     with tempfile.TemporaryDirectory() as tmp:
-        folder = projects.make(source, Path(tmp), name, 0x40, [(0, 1, switches(ARPFILL, ACIDFILL))])
+        folder = projects.make(source, Path(tmp), name, 0x40, [(0, 1, switches(ACIDFILL))])
         a = Acid(axf, folder, name)
     m, u = a.m, a.u
     check(a.ok, "the project opens on the Pattern screen")

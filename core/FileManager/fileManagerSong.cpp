@@ -231,18 +231,14 @@ void cFileManager::updateActualPatternBitmask()
 {
     assert(mtProject.values.actualPattern > 0);
 
-#if MT_HAS_ACIDFILL // MT: the pattern without Arp Fill's and Acid Fill's previews
-    if (updatePatternBitmask(mtProject.values.actualPattern,
-                             static_cast<Sequencer::strPattern*>(
-                               mods::acidfill::patternToSave(
-                                 mods::arpfill::patternToSave(sequencer.getPatternToSaveToFile())))))
-#elif MT_HAS_ARPFILL // MT: the pattern without Arp Fill's preview
-    if (updatePatternBitmask(mtProject.values.actualPattern,
-                             static_cast<Sequencer::strPattern*>(
-                               mods::arpfill::patternToSave(sequencer.getPatternToSaveToFile()))))
-#else
-    if (updatePatternBitmask(mtProject.values.actualPattern, sequencer.getPatternToSaveToFile()))
+    Sequencer::strPattern* pattern = sequencer.getPatternToSaveToFile(); // MT:
+#if MT_HAS_ARPFILL // MT: without Arp Fill's preview
+    pattern = static_cast<Sequencer::strPattern*>(mods::arpfill::patternToSave(pattern));
 #endif
+#if MT_HAS_ACIDFILL // MT: without Acid Fill's preview
+    pattern = static_cast<Sequencer::strPattern*>(mods::acidfill::patternToSave(pattern));
+#endif
+    if (updatePatternBitmask(mtProject.values.actualPattern, pattern))
     {
         setProjectStructChanged();
     }

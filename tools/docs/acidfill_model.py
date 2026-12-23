@@ -16,7 +16,7 @@ they don't change any step's odds. Everything else is integer maths, so the C++ 
 model exactly. The only float in the device (the gate table's exponent)
 is a fixed table here.
 
-RNG: xorshift32 and seedStart are Arp Fill's (arpfill_model.py, core/mods/arpfill.cpp). Each table draws from its own stream
+RNG: xorshift32, started from the mixed seed (`seed_start`). Each table draws from its own stream
 (see `streams`), so changing Type, Note Variations or Density with the same seed keeps the other
 tables: the same Generate seen through other settings, as on the device, where Density only picks
 another of the 16 rows it already built.
@@ -25,13 +25,31 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from arpfill_model import SCALE_DEF, XorShift, seed_start
-
 # ---- RNG ------------------------------------------------------------------------------------------------
 
 
-class Xorshift32(XorShift):
-    """Arp Fill's xorshift32, with Max's `random n`"""
+def seed_start(seed: int) -> int:
+    """The seeds are mixed, as raw small ones start with long runs of one pick"""
+    if seed <= 1:
+        return 1
+    x = (seed * 0x9E3779B1) & 0xFFFFFFFF
+    x ^= x >> 16
+    return x or 1
+
+
+class Xorshift32:
+    """xorshift32, as the firmware's nextRandom"""
+
+    def __init__(self, seed: int):
+        self.x = seed & 0xFFFFFFFF or 1
+
+    def next(self) -> int:
+        x = self.x
+        x ^= (x << 13) & 0xFFFFFFFF
+        x ^= x >> 17
+        x ^= (x << 5) & 0xFFFFFFFF
+        self.x = x
+        return x
 
     def below(self, n: int) -> int:
         """Max's `random n`"""
@@ -252,7 +270,16 @@ def generate(seed: int, type_: int, density: int, variations_: int, length: int,
 
 # ---- to Tracker steps -----------------------------------------------------------------------------------
 
-# SCALE_DEF (arpfill_model.py) is core/source/scales.h's scaleDef: bit n = n semitones above the root
+# core/source/scales.h, scaleDef: bit n = n semitones above the root
+SCALE_DEF = [
+    0b111111111111, 0b010110101101, 0b101010110101, 0b011010101101, 0b101011010101, 0b010111010101,
+    0b010101101011, 0b010110101011, 0b010110110011, 0b011010110101, 0b101010101101, 0b100110101101,
+    0b101110110101, 0b011010111101, 0b111010110101, 0b010011101001, 0b001010011101, 0b010010101001,
+    0b001010010101, 0b100111001101, 0b011011001101, 0b101011010011, 0b010110101011, 0b010101010101,
+    0b101101101101, 0b010101011011, 0b000110001101, 0b010010100011, 0b001010100101, 0b010001100011,
+    0b101101101101, 0b001010001101, 0b011011010101, 0b100110110011, 0b010110110001, 0b100111001101,
+    0b101010101011, 0b100110101011, 0b110101010011,
+]
 
 # Note value 0 is the root in TimeSting's register: MIDIOUT adds 36 (MIDI C2 in scientific pitch). The
 # Tracker sends its note number as the MIDI note and names 0 "C0" (mtStructs.h mtNotes), so this is the
@@ -294,7 +321,7 @@ def note_for(value: int, octave_: int, root: int, mask: int, pitch: int) -> int:
 def gate_fx_for(g: int) -> int:
     """TimeSting plays a note (g + 5) / 127 of a step (MIDIOUT: `+ 5` -> `scale 0 127 0 62.5` x 2, with
     62.5 ms set to half a step by `p TIME`). CE's Gate Length FX v ends a note v * 47 / 100 micro-steps
-    after it starts: the smallest v that reaches the length, rounded to micro-steps (as arpfill's gateFxFor).
+    after it starts: the smallest v that reaches the length, rounded to micro-steps.
     30 -> 28, 70 -> 60, 100 -> 86."""
     want = min(half_up_div((g + 5) * MICRO, 127), MICRO - 1)
     v = 0

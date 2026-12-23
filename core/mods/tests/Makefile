@@ -78,9 +78,10 @@ $(BUILD)/test_arpfill: $(COMMON) test_arpfill.cpp arpfill_vectors.inc $(wildcard
 	@mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -o $@ $(filter %.cpp,$^)
 
-$(BUILD)/test_acidfill: $(COMMON) test_acidfill.cpp acidfill_vectors.inc $(wildcard ../*.h)
+# Without Arp Fill: neither mod may need the other
+$(BUILD)/test_acidfill: ../modsStore.cpp ../acidfill.cpp test_acidfill.cpp acidfill_vectors.inc $(wildcard ../*.h)
 	@mkdir -p $(BUILD)
-	$(CXX) $(CXXFLAGS) -o $@ $(filter %.cpp,$^)
+	$(CXX) $(CXXFLAGS) -DMT_HAS_ARPFILL=0 -o $@ $(filter %.cpp,$^)
 
 $(BUILD)/test_slicethru: $(COMMON) test_slicethru.cpp $(wildcard ../*.h)
 	@mkdir -p $(BUILD)

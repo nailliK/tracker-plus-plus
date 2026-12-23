@@ -184,8 +184,12 @@ constexpr size_t kProjectRecordSizes[] = {
     sizeof(masterfx::Settings),
     synthfx::kRecordSizeV4,
     pnemqol::kRecordSize,
+#if MT_HAS_ARPFILL
     arpfill::kRecordSize,
+#endif
+#if MT_HAS_ACIDFILL
     acidfill::kRecordSize,
+#endif
     colorsong::kMaxRecordSize,
     tracklen::kMaxRecordSize,
     slicethru::kRecordSize,

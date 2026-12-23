@@ -12,7 +12,6 @@
 #include <cstring>
 #include <new>
 
-#include "arpfill.h"
 #include "modsSdram.h"
 
 namespace mods
@@ -57,6 +56,18 @@ uint32_t below(uint32_t& x, uint32_t n)
     return nextRandom(x) % n;
 }
 
+// Where a seed's streams start. The seeds are mixed, as raw small ones start with long runs of one pick.
+uint32_t seedStart(uint16_t seed)
+{
+    if (seed <= 1)
+    {
+        return 1;
+    }
+    uint32_t x = seed * 0x9E3779B1u;
+    x ^= x >> 16;
+    return x ? x : 1;
+}
+
 // round(a / b), halves up
 uint32_t halfUpDiv(uint32_t a, uint32_t b)
 {
@@ -80,7 +91,7 @@ void generate(const Settings& s, Tables& out, uint8_t* carryOut, uint8_t& carryO
     const uint8_t density = s.density;
 
     uint32_t rnd[streamCount];
-    const uint32_t base = arpfill::seedStart(s.seed);
+    const uint32_t base = seedStart(s.seed);
     for (uint8_t k = 0; k < streamCount; k++)
     {
         const uint32_t x = base + k * 0x9E3779B1u;
@@ -262,10 +273,21 @@ int noteFor(int value, int octave, int root, const uint8_t* notes, int n, int pi
     return note < 0 ? 0 : (note > kNoteMax ? kNoteMax : note);
 }
 
-// TimeSting plays a note (g + 5) / 127 of a step
-uint8_t gateFxFor(int g)
+// TimeSting plays a note (g + 5) / 127 of a step. CE's Gate Length FX v ends a note v * 47 / 100 micro-steps after
+// it starts: the smallest v that reaches the length.
+int gateFxFor(int g)
 {
-    return arpfill::gateFxFor(static_cast<uint8_t>(halfUpDiv((g + 5) * kMicro, 127)));
+    int want = static_cast<int>(halfUpDiv((g + 5) * kMicro, 127));
+    if (want > kMicro - 1)
+    {
+        want = kMicro - 1;
+    }
+    int v = 0;
+    while (v * 47 / 100 < want)
+    {
+        v++;
+    }
+    return v;
 }
 
 } // namespace

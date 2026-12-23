@@ -270,18 +270,14 @@ bool cFileManager::saveWorkspacePatternNow(uint8_t index)
     {
         changesFlags.pattern[index] = 0;
         snprintf(patternToSave, PATCH_SIZE, cWorkspacePatternFileFormat, index);
-#if MT_HAS_ACIDFILL // MT: the pattern without Arp Fill's and Acid Fill's previews
-        status = writePatternFile(patternToSave,
-                                  static_cast<Sequencer::strPattern*>(
-                                    mods::acidfill::patternToSave(
-                                      mods::arpfill::patternToSave(sequencer.getPatternToSaveToFile()))));
-#elif MT_HAS_ARPFILL // MT: the pattern without Arp Fill's preview
-        status = writePatternFile(patternToSave,
-                                  static_cast<Sequencer::strPattern*>(
-                                    mods::arpfill::patternToSave(sequencer.getPatternToSaveToFile())));
-#else
-        status = writePatternFile(patternToSave, sequencer.getPatternToSaveToFile());
+        Sequencer::strPattern* pattern = sequencer.getPatternToSaveToFile(); // MT:
+#if MT_HAS_ARPFILL // MT: without Arp Fill's preview
+        pattern = static_cast<Sequencer::strPattern*>(mods::arpfill::patternToSave(pattern));
 #endif
+#if MT_HAS_ACIDFILL // MT: without Acid Fill's preview
+        pattern = static_cast<Sequencer::strPattern*>(mods::acidfill::patternToSave(pattern));
+#endif
+        status = writePatternFile(patternToSave, pattern);
         sequencer.saveToFileDone();
 
         mtProject.values.projectNotSavedFlag |= 1;

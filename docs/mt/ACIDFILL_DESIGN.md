@@ -43,8 +43,9 @@ or a MIDI 303 clone).
 
 ## Approaches considered
 
-1. **Its own mod and button (chosen).** Separate from Arp Fill, reusing its building blocks (region
-   selection, writing steps, undo, preview, Cancel). MT+ merges stay clean.
+1. **Its own mod and button (chosen).** Separate from Arp Fill, working the same way (region
+   selection, writing steps, undo, preview, Cancel) with its own code: neither mod uses the other's, and
+   either builds and runs without the other. MT+ merges stay clean.
 2. An Acid mode inside Arp Fill. Rejected: Arp Fill's chord/order controls don't fit, and it changes
    MT+'s own mod, so every MT+ update risks clashing.
 3. A computer-side tool that writes patterns to the card. Rejected: it means leaving the Tracker.

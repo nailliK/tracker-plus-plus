@@ -5,7 +5,6 @@
 // Tracker steps, plus named cases built from hand-made tables. Build and run with `make -C core/mods/tests`.
 
 #include "acidfill.h"
-#include "arpfill.h"
 #include "modsStore.h"
 #include "../../source/scales.h"
 
@@ -344,48 +343,6 @@ void testEdges()
     }
 }
 
-// Acid Fill's own seedStart and gateFxFor before it took Arp Fill's (arpfill.h): the same for every input
-uint32_t ownSeedStart(uint16_t seed)
-{
-    if (seed <= 1)
-    {
-        return 1;
-    }
-    uint32_t x = seed * 0x9E3779B1u;
-    x ^= x >> 16;
-    return x ? x : 1;
-}
-
-int ownGateFx(int want)
-{
-    if (want > 47)
-    {
-        want = 47;
-    }
-    int v = 0;
-    while (v * 47 / 100 < want)
-    {
-        v++;
-    }
-    return v;
-}
-
-void testArpFillHelpers()
-{
-    bool same = true;
-    for (uint32_t seed = 0; seed <= 0xFFFF; seed++)
-    {
-        same = same && mods::arpfill::seedStart(static_cast<uint16_t>(seed)) == ownSeedStart(static_cast<uint16_t>(seed));
-    }
-    check(same, "Arp Fill's seedStart: every seed as Acid Fill's own");
-    same = true;
-    for (int want = 0; want <= 255; want++)
-    {
-        same = same && mods::arpfill::gateFxFor(static_cast<uint8_t>(want)) == ownGateFx(want);
-    }
-    check(same, "Arp Fill's gateFxFor: every length as Acid Fill's own");
-}
-
 void testRecord()
 {
     using mods::Store;
@@ -480,7 +437,6 @@ int main()
 {
     testVectors();
     testEdges();
-    testArpFillHelpers();
     testNamed();
     testRecord();
     printf("%d checks, %d failed\n", checks, failures);
