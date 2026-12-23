@@ -18,36 +18,34 @@
 <text class="lbl" x="14" y="235.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Info</text>
 <rect x="201" y="29" width="397" height="394" fill="#0A0A0A"/>
 <rect x="201" y="413" width="397" height="12" fill="url(#shadow)"/>
-<text class="lbl" x="214" y="46.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Copy to New</text>
-<text class="val" x="581" y="46.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">On</text>
-<text class="lbl" x="214" y="73.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Global Swing</text>
-<text class="val" x="581" y="73.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">Off</text>
-<text class="lbl" x="214" y="100.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Humanize</text>
-<text class="val" x="581" y="100.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">On</text>
-<text class="lbl" x="214" y="127.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Legato</text>
+<text class="lbl" x="214" y="46.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Mods in build</text>
+<text class="val" x="581" y="46.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">19</text>
+<text class="lbl" x="214" y="73.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Acid Fill</text>
+<text class="lbl" x="214" y="100.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Arp Fill</text>
+<text class="lbl" x="214" y="127.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Color Song</text>
 <text class="val" x="581" y="127.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">Off</text>
-<text class="lbl" x="214" y="154.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Master FX</text>
+<text class="lbl" x="214" y="154.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Copy to New</text>
 <text class="val" x="581" y="154.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">On</text>
-<text class="lbl" x="214" y="181.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">PNEM QoL</text>
-<text class="lbl" x="214" y="208.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Resample</text>
-<text class="val" x="581" y="208.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">Off</text>
-<text class="lbl" x="214" y="235.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Slice Loop</text>
+<text class="lbl" x="214" y="181.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Global Swing</text>
+<text class="val" x="581" y="181.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">Off</text>
+<text class="lbl" x="214" y="208.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Humanize</text>
+<text class="val" x="581" y="208.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">On</text>
+<text class="lbl" x="214" y="235.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Legato</text>
 <text class="val" x="581" y="235.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">Off</text>
-<text class="lbl" x="214" y="262.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Weighted Random</text>
-<text class="val" x="581" y="262.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">Off</text>
-<text class="lbl" x="214" y="289.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Song Loop</text>
-<text class="val" x="581" y="289.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">Off</text>
-<text class="lbl" x="214" y="316.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Synth FX</text>
-<text class="val" x="581" y="316.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">On</text>
-<text class="lbl" x="214" y="343.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Synths</text>
-<text class="val" x="581" y="343.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">On</text>
-<text class="lbl" x="214" y="370.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Live mode</text>
-<text class="val" x="581" y="370.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">On</text>
-<text class="lbl" x="214" y="397.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Templates</text>
-<text class="val" x="581" y="397.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">On</text>
-<rect x="204" y="357" width="384" height="27" fill="none" stroke="#FFFFFF" stroke-width="1"/>
+<text class="lbl" x="214" y="262.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Live mode</text>
+<text class="val" x="581" y="262.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">On</text>
+<text class="lbl" x="214" y="289.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Master FX</text>
+<text class="val" x="581" y="289.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">On</text>
+<text class="lbl" x="214" y="316.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">PNEM QoL</text>
+<text class="lbl" x="214" y="343.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Resample</text>
+<text class="val" x="581" y="343.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">Off</text>
+<text class="lbl" x="214" y="370.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Slice Loop</text>
+<text class="val" x="581" y="370.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">Off</text>
+<text class="lbl" x="214" y="397.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="start" dominant-baseline="central" xml:space="preserve">Song Loop</text>
+<text class="val" x="581" y="397.5" font-size="14" font-weight="300" fill="#FFFFFF" text-anchor="end" dominant-baseline="central" xml:space="preserve">Off</text>
+<rect x="204" y="249" width="384" height="27" fill="none" stroke="#FFFFFF" stroke-width="1"/>
 <rect x="592" y="37" width="3" height="376" fill="#000000"/>
-<rect x="592.5" y="130" width="2" height="266" fill="#575757"/>
+<rect x="592.5" y="84" width="2" height="266" fill="#575757"/>
 <rect x="201" y="31" width="397" height="391" fill="none" stroke="#CD1818" stroke-width="1.5"/>
 <rect x="1" y="425" width="797" height="54" fill="#0A0A0A"/>
 <line x1="200.5" y1="438.5" x2="200.5" y2="479" stroke="#777777" stroke-width="1"/>
@@ -60,5 +58,5 @@
 <polygon points="243,454 257,454 250,446" fill="#777777"/>
 <polygon points="543,446 557,446 550,454" fill="#777777"/>
 <text class="lbl" x="750" y="451" font-size="14" font-weight="400" fill="#777777" text-anchor="middle" dominant-baseline="central" xml:space="preserve">Enter</text>
-<rect x="203" y="356" width="386" height="29" rx="3" fill="none" stroke="#2F9BFF" stroke-width="2.5" stroke-dasharray="7 4"/>
+<rect x="203" y="248" width="386" height="29" rx="3" fill="none" stroke="#2F9BFF" stroke-width="2.5" stroke-dasharray="7 4"/>
 </svg>

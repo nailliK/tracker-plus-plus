@@ -65,7 +65,7 @@ class CopyRig:
 
     def __init__(self, axf: Path):
         self.r = r = Rig(axf)
-        self.p = p = Projects(r)
+        self.p = p = Projects(r, clock=False)
         self.s = SongPaste(r, p)
         self.m = m = r.m
         self.sd = p.sd
@@ -326,6 +326,9 @@ def test_config(mt: Path) -> None:
     # the names the screen lists (childsNames): a group's own name isn't at an item's offset
     order = group_names(m, mods)[1:]
     check(order == sorted(order), "Config -> Mods stays A-Z", str(order))
+    order = group_names(m, m.addr("menuProjectMods"))
+    check(order[-1] == "Defaults" and order[:-1] == sorted(order[:-1]),
+          "Project Settings -> Mods stays A-Z, then Defaults", str(order))
 
 
 # ---- 3, 4: the copy and the search ----------------------------------------------------------

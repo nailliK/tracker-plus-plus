@@ -85,6 +85,14 @@ cMenuItem melMaxTracks(menuProject, "Max tracks", maxTracksDesc, menuTypeItemLis
 #if MT_MODS // MT: Project Settings -> Mods: one Off/On item per mod for this project, then where the defaults are
 cMenuGroup menuProjectMods(menuProject, "Mods");
 
+#if MT_HAS_ACIDFILL // MT: Project Settings -> Mods -> Acid Fill
+const char projectAcidfillDesc[] = { "Acid Fill for this project: a Pattern screen button that fills the track or "
+                                     "selection with a TimeSting-style acid line, previewed as you set it. " };
+const strItemTypeListTextWithAction projectAcidfillSetup{
+    &mods::switches[static_cast<size_t>(mods::Mod::acidfill)], 2, onOffStateTexts, mods::projectSwitchChanged };
+cMenuItem melProjectAcidfill(menuProjectMods, "Acid Fill", projectAcidfillDesc, menuTypeItemListTextWithAction, &projectAcidfillSetup);
+#endif
+
 #if MT_HAS_ARPFILL
 const char projectArpfillDesc[] = { "Arp Fill for this project: a button on the Pattern screen's third page "
                                     "that fills the track or selection with an arpeggio of a chord "
@@ -92,14 +100,6 @@ const char projectArpfillDesc[] = { "Arp Fill for this project: a button on the 
 const strItemTypeListTextWithAction projectArpfillSetup{
     &mods::switches[static_cast<size_t>(mods::Mod::arpfill)], 2, onOffStateTexts, mods::projectSwitchChanged };
 cMenuItem melProjectArpfill(menuProjectMods, "Arp Fill", projectArpfillDesc, menuTypeItemListTextWithAction, &projectArpfillSetup);
-#endif
-
-#if MT_HAS_ACIDFILL // MT: Project Settings -> Mods -> Acid Fill
-const char projectAcidfillDesc[] = { "Acid Fill for this project: a Pattern screen button that fills the track or "
-                                     "selection with a TimeSting-style acid line, previewed as you set it. " };
-const strItemTypeListTextWithAction projectAcidfillSetup{
-    &mods::switches[static_cast<size_t>(mods::Mod::acidfill)], 2, onOffStateTexts, mods::projectSwitchChanged };
-cMenuItem melProjectAcidfill(menuProjectMods, "Acid Fill", projectAcidfillDesc, menuTypeItemListTextWithAction, &projectAcidfillSetup);
 #endif
 
 #if MT_HAS_COLORSONG
@@ -173,15 +173,6 @@ const strItemTypeListTextWithAction projectSlicethruSetup{
 cMenuItem melProjectSlicethru(menuProjectMods, "Slice Loop", projectSlicethruDesc, menuTypeItemListTextWithAction, &projectSlicethruSetup);
 #endif
 
-#if MT_HAS_WR2
-const char projectWr2Desc[] = { "Weighted Random for this project: a third Sample Playback page for Beat "
-                                "Slice groups. A note on a group's master plays one of its slices, "
-                                "chosen by weight. Off keeps the groups. " };
-const strItemTypeListTextWithAction projectWr2Setup{
-    &mods::switches[static_cast<size_t>(mods::Mod::wr2)], 2, onOffStateTexts, mods::projectSwitchChanged };
-cMenuItem melProjectWr2(menuProjectMods, "Weighted Random", projectWr2Desc, menuTypeItemListTextWithAction, &projectWr2Setup);
-#endif
-
 #if MT_HAS_SONGLOOP
 const char projectSongloopDesc[] = { "Song Loop for this project, by P-N-E-M: on the Song screen with Rec "
                                      "on, Shift + Down selects a block of positions and Play Selection "
@@ -225,6 +216,15 @@ const char projectVisualizerDesc[] = { "Visualizer for this project: while a pat
 const strItemTypeListTextWithAction projectVisualizerSetup{
     &mods::switches[static_cast<size_t>(mods::Mod::visualizer)], 2, onOffStateTexts, mods::projectSwitchChanged };
 cMenuItem melProjectVisualizer(menuProjectMods, "Visualizer", projectVisualizerDesc, menuTypeItemListTextWithAction, &projectVisualizerSetup);
+#endif
+
+#if MT_HAS_WR2
+const char projectWr2Desc[] = { "Weighted Random for this project: a third Sample Playback page for Beat "
+                                "Slice groups. A note on a group's master plays one of its slices, "
+                                "chosen by weight. Off keeps the groups. " };
+const strItemTypeListTextWithAction projectWr2Setup{
+    &mods::switches[static_cast<size_t>(mods::Mod::wr2)], 2, onOffStateTexts, mods::projectSwitchChanged };
+cMenuItem melProjectWr2(menuProjectMods, "Weighted Random", projectWr2Desc, menuTypeItemListTextWithAction, &projectWr2Setup);
 #endif
 
 const strItemTypeLabel projectModsDefaultsSetup{ "Config > Mods" };
@@ -617,6 +617,14 @@ const strItemTypeListTextWithAction modsLegatoSetup{
 cMenuItem melModsLegato(menuMods, "Legato", modsLegatoDesc, menuTypeItemListTextWithAction, &modsLegatoSetup);
 #endif
 
+#if MT_HAS_LIVE // MT: Config -> Mods -> Live mode: the unit's switch
+const char modsLiveDesc[] = { "Live mode for the unit: live coding from a computer over USB. Off, nothing of it "
+                              "runs and its memory is unused. " };
+const strItemTypeListTextWithAction modsLiveSetup{
+    &mods::defaults[static_cast<size_t>(mods::Mod::live)], 2, onOffStateTexts, mods::defaultsChanged };
+cMenuItem melModsLive(menuMods, "Live mode", modsLiveDesc, menuTypeItemListTextWithAction, &modsLiveSetup);
+#endif
+
 #if MT_HAS_MASTERFX
 const char modsMasterfxDesc[] = { "Whether new projects start with Master FX on. Each project has its "
                                   "own switch in Project Settings > Mods. Master FX: other reverbs and "
@@ -683,15 +691,6 @@ const strItemTypeListTextWithAction modsSlicethruSetup{
 cMenuItem melModsSlicethru(menuMods, "Slice Loop", modsSlicethruDesc, menuTypeItemListTextWithAction, &modsSlicethruSetup);
 #endif
 
-#if MT_HAS_WR2
-const char modsWr2Desc[] = { "Whether new projects start with Weighted Random on. Each project has its "
-                             "own switch in Project Settings > Mods. Weighted Random: Beat Slice groups "
-                             "that play one slice at random by weight. " };
-const strItemTypeListTextWithAction modsWr2Setup{
-    &mods::defaults[static_cast<size_t>(mods::Mod::wr2)], 2, onOffStateTexts, mods::defaultsChanged };
-cMenuItem melModsWr2(menuMods, "Weighted Random", modsWr2Desc, menuTypeItemListTextWithAction, &modsWr2Setup);
-#endif
-
 #if MT_HAS_SONGLOOP
 const char modsSongloopDesc[] = { "Whether new projects start with Song Loop on. Each project has its own "
                                   "switch in Project Settings > Mods. Song Loop, by P-N-E-M: repeat a "
@@ -718,14 +717,6 @@ const strItemTypeListTextWithAction modsSynthsSetup{
 cMenuItem melModsSynths(menuMods, "Synths", modsSynthsDesc, menuTypeItemListTextWithAction, &modsSynthsSetup);
 #endif
 
-#if MT_HAS_LIVE // MT: Config -> Mods -> Live mode: the unit's switch
-const char modsLiveDesc[] = { "Live mode for the unit: live coding from a computer over USB. Off, nothing of it "
-                              "runs and its memory is unused. " };
-const strItemTypeListTextWithAction modsLiveSetup{
-    &mods::defaults[static_cast<size_t>(mods::Mod::live)], 2, onOffStateTexts, mods::defaultsChanged };
-cMenuItem melModsLive(menuMods, "Live mode", modsLiveDesc, menuTypeItemListTextWithAction, &modsLiveSetup);
-#endif
-
 #if MT_HAS_TEMPLATES
 const char modsTemplatesDesc[] = { "Templates on the File screen for every project: New from Template and "
                                    "Save as Template. Templates are kept in /Templates on the card. " };
@@ -750,6 +741,15 @@ const char modsVisualizerDesc[] = { "Whether new projects start with Visualizer 
 const strItemTypeListTextWithAction modsVisualizerSetup{
     &mods::defaults[static_cast<size_t>(mods::Mod::visualizer)], 2, onOffStateTexts, mods::defaultsChanged };
 cMenuItem melModsVisualizer(menuMods, "Visualizer", modsVisualizerDesc, menuTypeItemListTextWithAction, &modsVisualizerSetup);
+#endif
+
+#if MT_HAS_WR2
+const char modsWr2Desc[] = { "Whether new projects start with Weighted Random on. Each project has its "
+                             "own switch in Project Settings > Mods. Weighted Random: Beat Slice groups "
+                             "that play one slice at random by weight. " };
+const strItemTypeListTextWithAction modsWr2Setup{
+    &mods::defaults[static_cast<size_t>(mods::Mod::wr2)], 2, onOffStateTexts, mods::defaultsChanged };
+cMenuItem melModsWr2(menuMods, "Weighted Random", modsWr2Desc, menuTypeItemListTextWithAction, &modsWr2Setup);
 #endif
 #endif
 
