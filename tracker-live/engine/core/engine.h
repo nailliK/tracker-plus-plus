@@ -31,7 +31,7 @@ struct Val {
         float fl;        // Num (inexact)
         uint16_t str;    // Str: Program string id, or kEngineStr + i
     };
-    Val() : q{0, 1} {}
+    constexpr Val() : q{0, 1} {}
 };
 inline float num(const Val& v) {
     return v.t != VT::Num ? 0.0f : v.exact ? (float)v.q.n / (float)v.q.d : v.fl;

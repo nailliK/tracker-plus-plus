@@ -2790,7 +2790,7 @@ void Eval::callLib(int id, const Pat* args, int nargs, const Pat* extra, uint16_
         const Pat* p[9];
         const Pat& operator[](int i) const { return *p[i]; }
     } all;
-    static const Pat kNone;  // unused slots read as silence, as before
+    static constexpr Pat kNone{};  // unused slots read as silence: constant, so in flash with no guard
     for (const Pat*& q : all.p) q = &kNone;
     int n = 0;
     for (int i = 0; i < nargs && n < 8; i++) all.p[n++] = &args[i];
