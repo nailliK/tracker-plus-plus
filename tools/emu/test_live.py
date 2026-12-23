@@ -1969,6 +1969,28 @@ def shared(axf: Path, project: Path) -> None:
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
 
 
+def held_before(axf: Path, project: Path) -> None:
+    """A synth pitch the song holds when Live goes on: Live's note of the same pitch ending leaves the song's sounding,
+    as the song alone plays it."""
+    def run(live: bool) -> list[tuple]:
+        q, p = lv1_rig(axf, project)
+        empty_song(q, 32)
+        put(q, 9, 0, 60, instrument=SYNTH_INSTRUMENT)       # the song's 60 on synth 1, from step 1 to its 62 at 29
+        put(q, 9, 28, 62, instrument=SYNTH_INSTRUMENT)
+        fresh_play(q, p, 0)
+        until_step(q, 2.5)
+        if live:
+            check(q.set_live(True), "Live on, the song holding 60 on synth 1")
+            evaluate(q, 'd9 $ n "0 ~ ~ ~" # s "syn1"')       # Live's 60 from the next bar line, steps 17 to 20
+        until_step(q, 27.5)
+        check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+        return [(n, c) for _b, n, c in p.synth_off]
+
+    alone, both = run(False), run(True)
+    check(both.count((60, 1)) == alone.count((60, 1)),
+          f"Live's 60 ending sends no note-off while the song still holds its 60 ({both}, alone {alone})")
+
+
 def mute(axf: Path, project: Path) -> None:
     q, p = lv1_rig(axf, project)
     m = q.m
@@ -3120,7 +3142,7 @@ SECTIONS = ("memory", "stack", "console", "fault", "switch", "silence", "open_wh
             "new_while_on", "update_time", "overflow", "clock", "clock_play", "midi_start", "ext_clock", "ext_slower", "ext_faster", "ext_ramp", "ext_stall",
             "overload", "interrupt_cost", "preempt",
             "export", "export_stopped", "pads", "pads_midi", "notes", "fine_tune", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
-            "shared", "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
+            "shared", "held_before", "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
             "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_reset", "port_failed", "screen",
             "screen_states", "screen_leave", "screen_failed", "screen_full", "projects", "cost16", "downbeat")
 

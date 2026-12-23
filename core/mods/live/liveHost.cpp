@@ -30,6 +30,10 @@ namespace
 
 constexpr int kMaxVolumeStep = 100; // ampLogValues[0..100], rising
 
+// Bits: the pitches the song (or a pad) holds on each synth part, kept with Live off too, so that a pitch it holds
+// when Live goes on is known.
+uint32_t songHeld[kSynthInstrumentsCount][4];
+
 // Tidal's names of the controls that a note may ask for in vain: a looping envelope's.
 struct Name
 {
@@ -106,7 +110,6 @@ void Host::init()
     memset(synthNotes, 0, sizeof(synthNotes));
     memset(controlled, 0, sizeof(controlled));
     memset(songValues, 0, sizeof(songValues));
-    memset(songHeld, 0, sizeof(songHeld));
     sending = false;
     synthNotesOn = 0;
     starting = nullptr;
@@ -288,24 +291,29 @@ SampleTrack* sampleTrack(int track)
 
 bool synthNote(int part, uint8_t note, bool on)
 {
-    if (state() != State::on || part < 0 || part >= kSynthInstrumentsCount || note > 127)
+    Parts* parts = memory::parts();
+    if (part < 0 || part >= kSynthInstrumentsCount || note > 127 || (parts != nullptr && parts->host.isSending()))
     {
         return true;
     }
     disableAudioInterrupt();
-    const bool send = memory::parts()->host.otherSynthNote(part, note, on);
+    uint32_t& word = songHeld[part][note >> 5];
+    const uint32_t bit = 1u << (note & 31);
+    word = on ? word | bit : word & ~bit;
+    const bool send = state() != State::on || parts->host.otherSynthNote(part, note, on);
     enableAudioInterrupt();
     return send;
 }
 
 void synthAllOff(int part)
 {
-    if (state() != State::on || part < 0 || part >= kSynthInstrumentsCount)
+    Parts* parts = memory::parts();
+    if (part < 0 || part >= kSynthInstrumentsCount || (parts != nullptr && parts->host.isSending()))
     {
         return;
     }
     disableAudioInterrupt();
-    memory::parts()->host.otherSynthAllOff(part);
+    memset(songHeld[part], 0, sizeof(songHeld[part]));
     enableAudioInterrupt();
 }
 
@@ -547,31 +555,15 @@ bool Host::liveHolds(int part, uint8_t note) const
 
 bool Host::otherSynthNote(int part, uint8_t note, bool on)
 {
-    if (sending)
-    {
-        return true;
-    }
-    uint32_t& word = songHeld[part][note >> 5];
-    const uint32_t bit = 1u << (note & 31);
     if (on)
     {
-        word |= bit;
         if (controlled[part]) // the song's note: the part's controls are the song's again
         {
             giveBackControls(part);
         }
         return true;
     }
-    word &= ~bit;
     return !liveHolds(part, note);
-}
-
-void Host::otherSynthAllOff(int part)
-{
-    if (!sending)
-    {
-        memset(songHeld[part], 0, sizeof(songHeld[part]));
-    }
 }
 
 void Host::otherSynthParam(int param, int part, int source, const float* value)
@@ -717,7 +709,6 @@ void Host::allNotesOff(bool silence)
             giveBackControls(part);
         }
     }
-    memset(songHeld, 0, sizeof(songHeld)); // not followed while Live is off
     enableAudioInterrupt();
     if (silence)
     {

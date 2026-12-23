@@ -80,7 +80,7 @@ class Host final : public tl::LiveHost, public tl::VoiceSink
     // A note-on or note-off to a synth part that isn't Live's: the song's, a pad's. False: not sent, as a note of
     // Live's holds that pitch, and the part's one note-off for it is the last holder's.
     bool otherSynthNote(int part, uint8_t note, bool on);
-    void otherSynthAllOff(int part); // All Notes Off to the part
+    bool isSending() const { return sending; }
     // CE's setSynthParam or cleanSynthParam (value nullptr) of a part's value, outside Live's own calls.
     void otherSynthParam(int param, int part, int source, const float* value);
     // Main loop: a part whose Live patterns have all stopped (hush, the editor gone) gets the song's controls back.
@@ -141,7 +141,6 @@ class Host final : public tl::LiveHost, public tl::VoiceSink
     };
     bool controlled[kSynthInstrumentsCount]; // Live's note set the part's controls, and no other note came since
     SongValue songValues[kSynthInstrumentsCount][kSynthControls];
-    uint32_t songHeld[kSynthInstrumentsCount][4]; // bits: the pitches the song (or a pad) holds on the part
     bool sending;                                  // Live's own note or control is on its way to a part
     volatile uint8_t sources[tc::kSlots]; // written by the interrupt, a byte a note
     uint32_t ignored[tc::kSlots];        // bits: tc::TMod, since the last warnIgnored()
