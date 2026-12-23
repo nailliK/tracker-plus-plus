@@ -258,7 +258,8 @@ void longPlay()
         c.takeEvents();
         int64_t before = c.block(s.now());
         int backs = 0, wrong = 0;
-        // 2^33 + 10^7 ticks in blocks of about a million, of 89 where the timer runs over as CE's does
+        // 2^33 + 10^7 ticks in blocks of about a million, of 89 where the timer runs over as CE's does, and with it
+        // in its first step again while CE's step is another
         uint64_t total = 1; // the timer, not run over
         while (total < (1ull << 33) + 10000000)
         {
@@ -267,7 +268,9 @@ void longPlay()
             const bool nearOver = total + 3000000 > over + (1ull << 32) || (over && total < over + 3000000);
             total += nearOver ? 89 : 1000003; // a block at 800 BPM where the timer runs over
             s.timer = static_cast<uint32_t>(total);
-            const int64_t t = c.block(s.now());
+            Sequence seq = s.now();
+            seq.pos = static_cast<uint8_t>(s.from + (total - 1) / kStepTicks); // CE's step goes on past the run-over
+            const int64_t t = c.block(seq);
             // where the block (internal) or the pulse (external) began, from the first bar line
             const int64_t want = external ? static_cast<int64_t>(total) - kPulseTicks - 1 : static_cast<int64_t>(was) - 13;
             backs += t < before;

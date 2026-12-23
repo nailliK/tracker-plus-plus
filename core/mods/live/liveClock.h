@@ -79,16 +79,18 @@ class Clock
             return 0;
         }
         pulseTicks = s.external ? kPulseTicks : 0;
-        const uint32_t steps = (s.timer - 1) / kStepTicks; // since Play
         const uint32_t last = static_cast<uint32_t>(timer);
         // CE's timer runs over after 2^32 ticks (258 h at 120 BPM): that is no Play
         const bool wrapped = last >= 0xFFFF0000u && s.timer < 0x10000u;
+        const int64_t now = (timer - last) + (wrapped ? int64_t{ 1 } << 32 : 0) + s.timer;
+        // in the first step since Play: counted on past every run-over, which brings CE's timer back to it
+        const bool firstStep = now - 1 < kStepTicks;
         // Play while playing: the timer went down, or it is still in its first step, but from another one.
-        if (!playing || (s.timer < last && !wrapped) || (steps == 0 && s.pos != from))
+        if (!playing || (s.timer < last && !wrapped) || (firstStep && s.pos != from))
         {
             events |= kPlayed;
             playing = true;
-            from = static_cast<uint8_t>(s.pos - steps);
+            from = static_cast<uint8_t>(s.pos - (s.timer - 1) / kStepTicks);
             bar = firstBarTick(from) + (s.external ? 0 : kStepNoteTicks);
             if (s.external)
             {
@@ -104,7 +106,6 @@ class Clock
         }
         else if (s.timer != last)
         {
-            const int64_t now = (timer - last) + (wrapped ? int64_t{ 1 } << 32 : 0) + s.timer;
             at = s.external ? now - kPulseTicks : timer; // where this pulse, or this block, started
             timer = now;
         }
