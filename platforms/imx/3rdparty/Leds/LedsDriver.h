@@ -25,6 +25,11 @@
 
 #define I2C_MAX_WAITING 10000
 
+// MT: my-settings.h chooses the mods. This folder is built without core/mods/modsBuild.h, which reads it for core
+#if !defined(MT_NO_MODS) && !defined(TRACKER_MINI) && !defined(MT_HAS_VISUALIZER)
+#include "../../../../my-settings.h"
+#define MT_HAS_VISUALIZER MY_MOD_VISUALIZER
+#endif
 // MT: the Visualizer's short flush (core/mods/visualizer.cpp), in Tracker+ mods builds only
 #if !defined(MT_NO_MODS) && !defined(TRACKER_MINI) && (!defined(MT_HAS_VISUALIZER) || MT_HAS_VISUALIZER)
 #define MT_LED_VISUALIZER 1

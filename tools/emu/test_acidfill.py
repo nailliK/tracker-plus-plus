@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs"))
 import acidfill_model as model  # noqa: E402
 import make_arpfill_test_projects as projects  # noqa: E402
+import my_settings  # noqa: E402
 import test_arpfill_screen as screen  # noqa: E402
 import test_tracklen as tl  # noqa: E402
 from machine import MT_VALUES  # noqa: E402
@@ -394,6 +395,9 @@ def main() -> int:
     if len(sys.argv) < 3:
         print(__doc__)
         return 2
+    if not my_settings.MODS["ACID_FILL"]:
+        print("skip: my-settings.h leaves Acid Fill out")
+        return 0
     run(Path(sys.argv[1]), Path(sys.argv[2]))
     print(f"{failures} failures")
     return 1 if failures else 0

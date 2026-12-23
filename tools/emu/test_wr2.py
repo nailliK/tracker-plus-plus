@@ -28,6 +28,7 @@ import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import my_settings  # noqa: E402
 import test_slicethru as sl  # noqa: E402
 from test_slicethru import (BUTTON, DELETE, DOWN, INSTRUMENTS, RAM, Run, Screen, UP, channels,  # noqa: E402
                             joined, last)
@@ -256,6 +257,9 @@ def main():
     ap.add_argument("--only")
     ap.add_argument("--notes", type=int, default=200)
     args = ap.parse_args()
+    if not my_settings.MODS["WEIGHTED_RANDOM"]:
+        print("skip: my-settings.h leaves Weighted Random out")
+        return 0
     temp = Path(tempfile.mkdtemp(prefix="mt_wr2_"))
     try:
         project = make(args.project, temp / "WR test")

@@ -42,3 +42,32 @@
 // KiB of sample memory that Live mode takes, in a build with it. Tracker+: 1280. The engine's own
 // state comes first; the rest is its room for patterns. A build where that doesn't fit stops.
 #define MY_LIVE_MEMORY_KIB 1280
+
+// ---- The mods in the build ---------------------------------------------------------------------------
+
+// 1 = the mod is in the firmware, 0 = it's left out. Polyend's firmware has none of them.
+// A mod left out isn't in the Tracker's menus. A project keeps the settings of a mod that's left out, so they're
+// there again in a build that has it. Leaving out Live mode gives its MY_LIVE_MEMORY_KIB back to samples; the
+// others take none beyond MY_MODS_MEMORY_KIB, which stays as it's set.
+// This is not the same as switching a mod Off on the Tracker (Config > Mods), which leaves it in the firmware.
+// The names are the ones in Config > Mods. Synths is the WAVE, PHASE and DCO6 engines, not
+// the MY_SYNTH_n lines above.
+#define MY_MOD_ACID_FILL        1
+#define MY_MOD_ARP_FILL         1
+#define MY_MOD_COLOR_SONG       1
+#define MY_MOD_COPY_TO_NEW      1
+#define MY_MOD_GLOBAL_SWING     1
+#define MY_MOD_HUMANIZE         1
+#define MY_MOD_LEGATO           1
+#define MY_MOD_LIVE_MODE        1
+#define MY_MOD_MASTER_FX        1
+#define MY_MOD_PNEM_QOL         1
+#define MY_MOD_RESAMPLE         1
+#define MY_MOD_SLICE_LOOP       1
+#define MY_MOD_SONG_LOOP        1
+#define MY_MOD_SYNTH_FX         1
+#define MY_MOD_SYNTHS           1
+#define MY_MOD_TEMPLATES        1
+#define MY_MOD_TRACK_LENGTH     1
+#define MY_MOD_VISUALIZER       1
+#define MY_MOD_WEIGHTED_RANDOM  1

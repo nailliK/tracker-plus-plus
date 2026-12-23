@@ -29,6 +29,11 @@ Polyend's values: three synths, the 4th, 1st and 3rd engines in the Model list a
 them, at one voice each, and 8 voices in all. A saved project
 keeps its own. The build's last lines say
 where the `.ptf` is.
+
+`my-settings.h` also chooses the mods: each has a `MY_MOD_` line, 1 to have it in the firmware and 0 to leave it
+out. As it comes, they're all in. Change a line and run `./build.sh` again. A project keeps the settings of a
+mod that's left out.
+
 To install it, copy it to `/Firmware` on the Tracker's card and flash it from the Tracker.
 
 ## Update

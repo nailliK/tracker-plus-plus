@@ -20,6 +20,7 @@
 #include "masterfx.h"
 #include "masterfx/masterfxPlugins.h"
 #include "modsConfig.h"
+#include "modsLeftOut.h"
 #include "modsProject.h"
 #include "modsRegistry.h"
 #include "modsSwitches.h"
@@ -175,26 +176,70 @@ MT_SDRAM(char*) CeFileIo::listEntries[CeFileIo::kListMax];
 
 constexpr size_t kConfigBufferSize = 512;
 
-// mods.bin with every record this build writes at its largest.
+// mods.bin with every mod's record at its largest, those of mods this build leaves out too (modsLeftOut.h).
 constexpr size_t kProjectRecordSizes[] = {
     kSwitchesMaxSize,
     sizeof(project::Imports),
+#if MT_HAS_HUMANIZE
     humanize::kRecordSize,
+#else
+    leftout::humanize,
+#endif
+#if MT_HAS_SWING
     swing::kRecordSize,
+#else
+    leftout::swing,
+#endif
+#if MT_HAS_MASTERFX
     sizeof(masterfx::Settings),
+#else
+    leftout::masterfx,
+#endif
+#if MT_HAS_SYNTHFX
     synthfx::kRecordSizeV4,
+#else
+    leftout::synthfx,
+#endif
+#if MT_HAS_PNEMQOL
     pnemqol::kRecordSize,
+#else
+    leftout::pnemqol,
+#endif
 #if MT_HAS_ARPFILL
     arpfill::kRecordSize,
+#else
+    leftout::arpfill,
 #endif
 #if MT_HAS_ACIDFILL
     acidfill::kRecordSize,
+#else
+    leftout::acidfill,
 #endif
+#if MT_HAS_COLORSONG
     colorsong::kMaxRecordSize,
+#else
+    leftout::colorsong,
+#endif
+#if MT_HAS_TRACKLEN
     tracklen::kMaxRecordSize,
+#else
+    leftout::tracklen,
+#endif
+#if MT_HAS_SLICETHRU
     slicethru::kRecordSize,
+#else
+    leftout::slicethru,
+#endif
+#if MT_HAS_RESAMPLE
     resample::kRecordSize,
+#else
+    leftout::resample,
+#endif
+#if MT_HAS_WR2
     wr2::kMaxRecordSize,
+#else
+    leftout::wr2,
+#endif
     (kSynthParts - moresynths::kFirstPart) * sizeof(SynthPartSettings),
 };
 constexpr size_t projectBufferSize()

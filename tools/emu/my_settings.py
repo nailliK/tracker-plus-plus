@@ -23,4 +23,6 @@ START = tuple((name if quoted else int(place), int(voices)) for _, quoted, name,
               sorted(re.findall(r'#define\s+MY_SYNTH_(\d+)\s+(?:(")([^"]*)"|(\d+))\s*,\s*(\d+)', _TEXT),
                      key=lambda m: int(m[0])))
 SYNTHS = len(START)
+# {"ACID_FILL": True, ...}: the MY_MOD_ lines, whether each mod is in the build
+MODS = {name: value == "1" for name, value in re.findall(r"#define\s+MY_MOD_(\w+)\s+(\S+)", _TEXT)}
 
