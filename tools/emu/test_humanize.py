@@ -25,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from machine import Machine  # noqa: E402
-from test_step0 import FakeSd, menu_item, menu_item_named  # noqa: E402
+from test_step0 import FakeSd, fake_clock, menu_item, menu_item_named  # noqa: E402
 
 HUMANIZE_ID = 1
 RECORD_ID = HUMANIZE_ID + 1
@@ -223,6 +223,7 @@ def test_config(r: Rig) -> None:
                   f"{name}: list rows 0..99, shown as 1..100")
 
     m.call(m.addr("_GLOBAL__sub_I__ZN4mods4initEP10FileSystem"))
+    fake_clock(m)
     sd = FakeSd(m)
     m.call(m.addr("_ZN4mods4initEP10FileSystem"), sd.obj)
     m.call(m.addr("_ZN4mods17onWorkspaceLoadedEv"))

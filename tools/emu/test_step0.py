@@ -211,6 +211,13 @@ class CardDirs(set):
         return self
 
 
+def fake_clock(m: Machine, ms: int = 1000) -> None:
+    """The unit's clock for a rig that doesn't boot: the platform's timer is made at start-up, and Weighted
+    Random's random seed reads it when a project is loaded. Images without mods have no nowMs."""
+    if "_ZN4mods5nowMsEv" in m.elf.symbols:
+        m.stub_function(m.addr("_ZN4mods5nowMsEv"), lambda mm: ms)
+
+
 class FakeSd:
     """Files and folders, served through stubs placed in a FileSystem vtable. Paths are matched as
     FatFs matches them (card_path), whoever writes them and however they are assigned."""

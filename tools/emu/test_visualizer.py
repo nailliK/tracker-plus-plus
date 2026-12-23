@@ -224,7 +224,7 @@ class Vis:
     def __init__(self, axf: Path, name: str = "Demo", visual: bool = True):
         self.r = r = Rig(axf)
         self.m = m = r.m
-        self.p = Projects(r)
+        self.p = Projects(r, clock=False)
         self.p.set_project("Demo", name)
         self.switches = m.addr("_ZN4mods8switchesE")
         for i in range(32):

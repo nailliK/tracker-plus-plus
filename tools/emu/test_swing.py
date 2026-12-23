@@ -41,7 +41,7 @@ from unicorn.arm_const import UC_ARM_REG_S0
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from machine import Machine  # noqa: E402
-from test_step0 import FakeSd, group_children, menu_item, menu_item_named, store_image  # noqa: E402
+from test_step0 import FakeSd, fake_clock, group_children, menu_item, menu_item_named, store_image  # noqa: E402
 
 SWING_ID = 4
 RECORD_ID = SWING_ID + 1
@@ -433,6 +433,7 @@ def test_live(mt: Path) -> None:
     r = Rig(mt)
     m = r.m
     m.call(m.addr("_GLOBAL__sub_I__ZN4mods4initEP10FileSystem"))
+    fake_clock(m)
     sd = FakeSd(m)
     m.call(m.addr("_ZN4mods4initEP10FileSystem"), sd.obj)
     m.stub_function(m.addr("_ZN12cFileManager23setProjectStructChangedEv"), lambda mm: None)
@@ -522,6 +523,7 @@ def test_config(mt: Path) -> None:
     changes: list[str] = []
     m.stub_function(m.addr("_ZN12cFileManager23setProjectStructChangedEv"), lambda mm: changes.append("changed"))
     m.call(m.addr("_GLOBAL__sub_I__ZN4mods4initEP10FileSystem"))
+    fake_clock(m)
     sd = FakeSd(m)
     m.call(m.addr("_ZN4mods4initEP10FileSystem"), sd.obj)
     m.call(m.addr("_ZN4mods17onWorkspaceLoadedEv"))
@@ -556,11 +558,14 @@ def side_file(on: int, amount: int) -> bytes:
 
 
 class Projects:
-    """CE's project hooks on a fake SD card, in the order CE's file manager calls them."""
+    """CE's project hooks on a fake SD card, in the order CE's file manager calls them. A rig that sets
+    the clock itself passes clock=False."""
 
-    def __init__(self, r: Rig):
+    def __init__(self, r: Rig, clock: bool = True):
         self.m = m = r.m
         m.call(m.addr("_GLOBAL__sub_I__ZN4mods4initEP10FileSystem"))
+        if clock:
+            fake_clock(m)
         self.sd = FakeSd(m)
         m.stub_function(m.addr("_ZN12cFileManager23setProjectStructChangedEv"), lambda mm: None)
         m.call(m.addr("_ZN4mods4initEP10FileSystem"), self.sd.obj)
