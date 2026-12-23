@@ -272,6 +272,15 @@ def jobs_for(args, projects):
                         "--states", "stopped", inputs=[mods, Path(args.project)]))
         jobs.append(Job("arpfill keys playing", e / "test_arpfill_keys.py", mods, args.project, "--states", "playing",
                         "--how", "hold", inputs=[mods, Path(args.project)]))
+        # Acid Fill's page, saves, Undo and Cancel; Weighted Random's voices and page; my-settings.h's synths.
+        # The first two skip when my-settings.h leaves their mod out
+        ours = [mods, Path(args.project), ROOT / "my-settings.h"]
+        jobs.append(Job("acidfill", e / "test_acidfill.py", mods, args.project,
+                        inputs=ours + [ROOT / "tools" / "docs" / "acidfill_model.py"]))
+        for part in ("voices", "screen"):
+            jobs.append(Job(f"weighted random {part}", e / "test_wr2.py", mods, args.project, "--only", part,
+                            inputs=ours))
+        jobs.append(Job("more synths", e / "test_moresynths.py", mods, args.project, inputs=ours + [synths]))
         # Arp Fill's device test projects play the same after a power-on (the Workspace) as after a File
         # open: AF1 Arp once kept the source's synth macros, and every power-on played noise
         # The same for every generator that puts parts on an engine's Init patch without patch files:
