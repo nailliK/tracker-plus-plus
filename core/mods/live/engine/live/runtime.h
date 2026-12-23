@@ -164,6 +164,7 @@ public:
 private:
     static constexpr int kVersions = tc::TrackerMapper::kVersions;  // per slot
     static constexpr int kStarts = kVersions;  // each is a switch to one of the slot's versions
+    // Kept, no source: bounds one query's event buffer. A query with more events halves its window and asks again.
     static constexpr int kQueryEvents = 256;
     // What one pass can queue: the six kinds Mapper::map() says, for each slot, and each synth's voices.
     static constexpr int kWarnings = tc::kSlots * 6 + VoicePool::kMaxSynths;

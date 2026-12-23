@@ -355,7 +355,7 @@ int Runtime::Mapper::commit(int slot, tc::Entry* e, int n) {
     if (kept == 0) return 0;
     // the block of the last onset, at the tempo now: its entry's time is a tick
     Version& v = r->slot_[slot].versions[version];
-    const float ahead = (float)((int32_t)e[kept - 1].block - r->sched_.now()) / r->sched_.unitsPerSecond();
+    const float ahead = (float)(int32_t)(e[kept - 1].block - (uint32_t)r->sched_.now()) / r->sched_.unitsPerSecond();
     const float blocks = ahead * kSampleRate / tc::kBlockSamples;
     const uint32_t last = r->sched_.block() + (blocks > 0 ? (uint32_t)blocks + 1 : 0);
     if ((int32_t)(last - v.lastOnset) > 0) v.lastOnset = last;
