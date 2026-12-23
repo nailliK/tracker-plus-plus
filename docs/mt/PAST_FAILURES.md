@@ -54,6 +54,21 @@ Each of these hid or invented a result, so check a new rig for the same kind of 
 | A test stubbed a CE function by its name only. Arp Fill's early return in `lightUpPadBoard` made GCC split it, and callers now jump straight to the second half, `lightUpPadBoard.part.0` (2026-12-16) | The release tier's "pnemqol" job crashed at address 0 on a firmware that was right: the rig's pad lights have no Leds, which the boot gives them on the unit | `test_pnemqol.py` stubs `<name>.part.0` too. A mod that adds an early return to a CE function can do this to any test that stubs it |
 | `test_arpfill_keys.py` began pressing pads on every page, and expected them to do nothing on Save's name keyboard (2026-12-16) | 12 failures in the release tier on a firmware that was right: CE's keyboard types with the pads (`mtKeyboardManager::onPadChange`), and Arp Fill passes them on as CE's own name screens do | The test reads the name back and checks each pad adds its own character once, tapped, held and with Shift |
 
+## Memory read before it is set
+
+`test_junk_diff.py` compares runs that differ only in the noise RAM holds at power-on. Found on 2026-12-23,
+all of it in the simulator:
+
+- **Ours, fixed.** The pool a synth patch's description lives in (`core/mods/coldHeap.cpp`) kept its power-on
+  noise. CE's `MidiOutVoice::createMetadata` asks for each CC's number before that entry is in the list, so
+  the first time through it reads what the memory held. The pool is now cleared on its first use.
+- **It never reached a CC number.** `PatchImpl` builds the list a second time once the defaults are in, and
+  that one has all 12 right (74, 71, 22, 75, 17, 19, 23 to 28), in our build and in plain CE.
+- **CE's own, left alone.** With seeds 19796 and 1, plain CE's event log differs in 70 lines and ours in 12.
+  In ours only the log differs: the sound, the notes and the card's files are the same. Which read it is
+  wasn't traced. The release test's two seeds agree on both firmwares, so another pair that differs only in
+  `log_hash` isn't by itself a fault in a mod: run plain CE with the same pair first.
+
 ## Calibration
 
 The rig should agree with the unit where both can read. If it stops agreeing, the rig is wrong.

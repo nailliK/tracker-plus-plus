@@ -9,6 +9,8 @@
 #include "modsSdram.h"
 #endif
 
+#include <cstring>
+
 namespace mods
 {
 namespace coldheap
@@ -25,7 +27,7 @@ constexpr uint32_t kTaken = 1;
 constexpr size_t kHeader = 8;
 
 MT_SDRAM_ALIGNED(8, uint8_t) pool[kSize];
-bool ready = false;  // the pool starts as junk
+bool ready = false;  // the pool starts as junk: the first alloc clears it
 size_t rover = 0;    // where the last alloc ended: a block's start
 
 volatile uint32_t& header(size_t at)
@@ -87,6 +89,13 @@ void* alloc(size_t size)
         return nullptr;
     }
     const size_t want = kHeader + ((size + 7) & ~size_t{ 7 });
+    if (!ready)
+    {
+        // At boot, as Synth::init makes the first patches: before any interrupt can ask for memory.
+        // CE's descriptions are read in part before they are written (MidiOutVoice::createMetadata's
+        // first pass), so with junk here the time a boot and an Open take changed with each power-on.
+        std::memset(pool, 0, kSize);
+    }
     [[maybe_unused]] const InterruptsOff off;
     if (!ready)
     {
