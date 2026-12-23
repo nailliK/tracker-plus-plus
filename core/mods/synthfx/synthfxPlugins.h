@@ -55,8 +55,8 @@ constexpr char kMarker[] = "/SynthFX/.starting";
 constexpr size_t kCatalogSize = 64;       // files listed
 constexpr size_t kFileNameSize = 48;      // a file's name with its 0 (longer ones aren't listed)
 constexpr size_t kLoadedSize = 8;         // different plugins loaded at once
-// Sized when WAVE's Placement Pre had 8 a slot, and at least a slot's two for every synth part
-constexpr size_t kInstanceCount = 2 * MT_SYNTH_PARTS > 56 ? 2 * MT_SYNTH_PARTS : 56;
+// FX1 and FX2 of every synth part: a slot frees its old instance before it makes the next (synthfxSlots.cpp)
+constexpr size_t kInstanceCount = 2 * MT_SYNTH_PARTS;
 
 constexpr uint32_t kCodePoolSize = 96u * 1024u;
 constexpr uint32_t kStatePoolSize = 192u * 1024u;

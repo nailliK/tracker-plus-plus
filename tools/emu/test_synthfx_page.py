@@ -133,7 +133,8 @@ class EditorPage(MasterPage):
             r.stub(m.addr("_ZN12cFileManager23setProjectStructChangedEv"), lambda mm: 0)
             start_mods(r, on)
             self.slots = m.addr(SLOTS)
-            self.fx_table = next(s.addr for n, s in r.syms.items() if "synthfx" in n and "instanceTable" in n)
+            table = next(s for n, s in r.syms.items() if "synthfx" in n and "instanceTable" in n)
+            self.fx_table, self.fx_count = table.addr, table.size // INSTANCE_BYTES
             # every plugins::create, by its file: a plugin read from the card and made
             self.created = []
             at = m.addr(CREATE) & ~1
@@ -241,7 +242,7 @@ class EditorPage(MasterPage):
 
     def made(self):
         """Plugin instances made now"""
-        return sum(1 for i in range(56) if self.m.r32(self.fx_table + i * INSTANCE_BYTES + INSTANCE_STATE) != 0)
+        return sum(1 for i in range(self.fx_count) if self.m.r32(self.fx_table + i * INSTANCE_BYTES + INSTANCE_STATE) != 0)
 
     def instance(self, part=0, slot=0):
         v = self.m.call(self.m.addr("_ZN4mods7synthfx12slotInstanceEii"), part, slot)
@@ -561,16 +562,24 @@ def test_page(mods):
     p.open()
     p.press_id(FX_BUTTON)
     p.press_id(FX_BUTTON)
+
+    def forty():
+        for i in range(40):
+            p.press_id(FX_BUTTON)
+            p.turn(1 if i % 3 else -1)
+            p.press("down" if i % 4 else "up")
+            if i % 5 == 0:
+                p.section(i % 4)
+            if i % 3 == 0:
+                p.main_loop()
+
+    # the first round takes CE's editor lists to their largest; malloc may grow the heap for them once, by where the
+    # free blocks happen to lie. A second round of the same must leave it where it is.
+    forty()
     heap0 = p.r.heap_brk
-    for i in range(40):
-        p.press_id(FX_BUTTON)
-        p.turn(1 if i % 3 else -1)
-        p.press("down" if i % 4 else "up")
-        if i % 5 == 0:
-            p.section(i % 4)
-        if i % 3 == 0:
-            p.main_loop()
-    check(p.r.heap_brk == heap0 and not p.r.failures, f"40 toggles, picks and edits: heap held, no asserts {p.r.failures[:1]}")
+    forty()
+    check(p.r.heap_brk == heap0 and not p.r.failures,
+          f"40 toggles, picks and edits, twice: the second leaves the heap as the first did, no asserts {p.r.failures[:1]}")
 
 
 def test_bytes(mods, ref):

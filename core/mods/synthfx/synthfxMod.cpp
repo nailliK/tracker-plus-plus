@@ -40,7 +40,7 @@ namespace
 
 // A slot as the interrupt runs it. The main loop writes the id and widens before phase; the
 // interrupt moves phase on (fadeIn -> on, leaving -> gone). Single core: the main loop never
-// runs while the interrupt does, and each field is one byte.
+// runs while the interrupt does, and each field is one store.
 enum Phase : uint8_t
 {
     kGone,      // nothing runs (the id may still be the last one, for the main loop to free)
@@ -51,7 +51,7 @@ enum Phase : uint8_t
 
 struct Run
 {
-    volatile int8_t id;
+    volatile int16_t id;
     volatile uint8_t phase;
     volatile uint8_t widens;
 
@@ -171,7 +171,7 @@ void publish(int part, int slot, int id, bool widens)
     }
     Run& r = runs[part][slot];
     r.phase = kGone; // first, so the interrupt never sees the new id with the old phase
-    r.id = static_cast<int8_t>(id >= 0 ? id : -1);
+    r.id = static_cast<int16_t>(id >= 0 ? id : -1);
     r.widens = widens ? 1 : 0;
     r.phase = id >= 0 ? kFadeIn : kGone;
 }

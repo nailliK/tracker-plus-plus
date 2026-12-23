@@ -26,7 +26,7 @@ namespace
 {
 
 static_assert(kKnobs == PTSFX_MAX_PARAMS && kFileSize == plugins::kFileNameSize, "the plugins' sizes");
-static_assert(kParts * kSlots <= static_cast<int>(plugins::kInstanceCount), "every slot fits the instances");
+static_assert(kParts * kSlots == static_cast<int>(plugins::kInstanceCount), "an instance for every slot");
 
 constexpr uint32_t kRetireMs = 50; // a part not rendered (no voices) never fades its slot out
 
@@ -35,8 +35,8 @@ bool soon[kParts] = {};
 
 struct Live
 {
-    int8_t id;              // the instance made for this slot, published to the interrupt, or -1
-    int8_t old;             // the one fading out, to be freed, or -1
+    int16_t id;             // the instance made for this slot, published to the interrupt, or -1
+    int16_t old;            // the one fading out, to be freed, or -1
     bool pending;           // the slot's plugin to be made once old is freed
     bool fromProject;
     bool picked;            // the page's pick, made once the encoder rests (remakeWhenStill)
@@ -106,7 +106,7 @@ bool step(int part, int slot)
         }
         want.knobs[k] = plugins::knob(id, k); // on the plugin's steps, as it will be saved
     }
-    l.id = static_cast<int8_t>(id);
+    l.id = static_cast<int16_t>(id);
     publish(part, slot, id, (h->flags & PTSFX_FLAG_WIDENS) != 0);
     return true;
 }
