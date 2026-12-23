@@ -546,12 +546,7 @@ void onWorkspaceLoaded()
     arpfill::cardChanged();
 #endif
 #if MT_MODS
-    for (int part = moresynths::load(projectStore, currentProjectFolder(path) == nullptr); part < kSynthParts; part++)
-    {
-        char patch[24]; // another project's: this one gets an Init patch
-        snprintf(patch, sizeof(patch), "Workspace/%d.patch", part);
-        fileIo.remove(patch);
-    }
+    moresynths::load(projectStore, currentProjectFolder(path) == nullptr);
 #endif
     registry::workspaceLoaded(projectStore);
 }

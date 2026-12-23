@@ -111,6 +111,22 @@ def engine(r, part):
     return r.m.read(r.m.r32(result), r.m.r32(result + 4)).decode()
 
 
+def model(r, engine):
+    """my-settings.h's engine as the Model list names it: a place there (1 = the first; past its end, the first),
+    or a name (one not on the card: the first)."""
+    names = []
+    for i in range(64):  # getInstrumentTypeName clamps a place past the list to the last
+        result = r.m.alloc(32, 8)
+        r.m.call(r.m.addr("_ZN5Synth21getInstrumentTypeNameB5cxx11Ei"), result, r.synth, i)
+        name = r.m.read(r.m.r32(result), r.m.r32(result + 4)).decode()
+        if names and name == names[-1]:
+            break
+        names.append(name)
+    if isinstance(engine, int):
+        return names[engine - 1] if engine <= len(names) else names[0]
+    return engine if engine in names else names[0]
+
+
 def song(axf, project, blocks=700):
     """The project's first pattern from Play, on the rig made for sound."""
     r = PlayRig(axf)
@@ -305,8 +321,10 @@ def main():
               f"{voices} {names}")
     else:
         check(SETTINGS not in r.m.elf.symbols, "three synths: no settings outside the project file")
-    check(len(names) == len(START) and all(name.endswith(f"({want})") == (v > 0) for (want, v), name in zip(START, names)),
-          "its engines: " + ", ".join(f"{want} {v}" for want, v in START), f"{names}")
+    wants = [model(r, want) for want, _ in START]
+    check(len(names) == len(START) and all(name.endswith(f"({want})") == (v > 0)
+                                           for want, (_, v), name in zip(wants, START, names)),
+          "its engines: " + ", ".join(f"{want} {v}" for want, (_, v) in zip(wants, START)), f"{names}")
     quiet = max(max(map(abs, r.interrupt()[0])) for _ in range(20))
     check(quiet < 20, "silent before a note", str(quiet))
     for part in [p for p, (_, v) in enumerate(START) if v > 0]:

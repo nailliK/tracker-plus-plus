@@ -205,11 +205,7 @@ void Synth::init(Platform* platform, std::function<tiny_optional<float>()> getTe
         int partIdx = std::distance(parts.begin(), &part);
         auto& instrument = part.instrument;
 
-#if MT_MODS // MT:
-        part.instrumentTypeId = synthTypes[startType(partIdx)];
-#else
         part.instrumentTypeId = synthTypes[partIdx % synthTypes.size()];
-#endif
         part.patchName = kInitPatchName;
         setPatch(partIdx, patchStore->createPatch(*part.instrumentTypeId), part.patchName);
 
@@ -1889,12 +1885,17 @@ void Synth::updateToSettings(const strMtValues& settings, bool resetAllVoices)
 }
 
 #if MT_MODS // MT:
-// my-settings.h's engine for the part, by the name the Tracker shows; one not on the card: the first.
+// my-settings.h's engine for the part: its place in the Model list, or the first for a name not on the card.
 int Synth::startType(int part) const
 {
+    const auto& start = kStart[part];
+    if (start.engine == nullptr)
+    {
+        return start.place - 1; // past the list: initSynthPartSettings gives the first, as for CE's own
+    }
     for (size_t i = 0; i < synthTypes.size(); i++)
     {
-        if (synth->getInstrumentName(*synthTypes[i]) == kStart[part].engine)
+        if (synth->getInstrumentName(*synthTypes[i]) == start.engine)
         {
             return static_cast<int>(i);
         }

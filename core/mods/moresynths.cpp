@@ -25,7 +25,7 @@ constexpr uint16_t kSize = kParts * sizeof(SynthPartSettings);
 static_assert(sizeof(SynthPartsSettings::extra) == kSize);
 #endif
 
-int load(const Store& store, bool neverSaved)
+void load(const Store& store, bool neverSaved)
 {
     // The parts hold to MY_TOTAL_VOICES from Synth 1 on: Synth::setVoiceCount asserts on more.
     int voices = 0;
@@ -59,11 +59,9 @@ int load(const Store& store, bool neverSaved)
         mine.voiceCount = voicesLeft(mine.voiceCount, voices, kSynthMaxVoices, kSynthMaxPartVoices);
         voices += mine.voiceCount;
     }
-    return kFirstPart + found;
 #else
     (void)store;
     (void)neverSaved;
-    return kFirstPart;
 #endif
 }
 

@@ -1,6 +1,6 @@
 # Modular-Trackular mods. SPDX-License-Identifier: MIT
 """my-settings.h's values, as the firmware builds with them: the voice total, the most for one synth, and a new
-project's synths (MY_SYNTH_n: engine, voices), and the KiB of sample memory the mods and Live mode take. The firmware has as many synth parts as MY_SYNTH_ lines
+project's synths (MY_SYNTH_n: the engine's place in the Model list, from 1, or its name; then its voices), and the KiB of sample memory the mods and Live mode take. The firmware has as many synth parts as MY_SYNTH_ lines
 (core/mods/mySynthsCount.h counts them). MT_MY_SETTINGS names another copy, for an image built with it."""
 import os
 import re
@@ -18,7 +18,9 @@ TOTAL_VOICES = _number("MY_TOTAL_VOICES")
 VOICES_PER_SYNTH = _number("MY_VOICES_PER_SYNTH")
 MODS_MEMORY_KIB = _number("MY_MODS_MEMORY_KIB")
 LIVE_MEMORY_KIB = _number("MY_LIVE_MEMORY_KIB")
-START = tuple((name, int(voices)) for _, name, voices in
-              sorted(re.findall(r'#define\s+MY_SYNTH_(\d+)\s+"([^"]*)"\s*,\s*(\d+)', _TEXT), key=lambda m: int(m[0])))
+# (engine, voices): engine is a place in the Model list (int, 1 = the first) or a name (str)
+START = tuple((name if quoted else int(place), int(voices)) for _, quoted, name, place, voices in
+              sorted(re.findall(r'#define\s+MY_SYNTH_(\d+)\s+(?:(")([^"]*)"|(\d+))\s*,\s*(\d+)', _TEXT),
+                     key=lambda m: int(m[0])))
 SYNTHS = len(START)
 

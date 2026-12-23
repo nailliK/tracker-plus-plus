@@ -31,9 +31,14 @@ constexpr uint8_t kRecord = 239; // past the mods' records (id + 1), before proj
 constexpr uint8_t kRecordVersion = 2; // the settings of the parts from Synth 4 on
 constexpr int kFirstPart = 3;
 
+// A MY_SYNTH_n line: its engine by place in the Model list (1 = the first), as CE's defaults pick theirs, or by the
+// name the Tracker shows; then its voices.
 struct Start
 {
-    const char* engine;
+    constexpr Start(int modelPlace, int voiceCount) : engine(nullptr), place(modelPlace), voices(voiceCount) {}
+    constexpr Start(const char* name, int voiceCount) : engine(name), place(0), voices(voiceCount) {}
+    const char* engine; // nullptr: by place
+    int place;
     int voices;
 };
 constexpr Start kStart[MT_SYNTH_PARTS] = {
@@ -44,7 +49,7 @@ constexpr bool startFits()
     int total = 0;
     for (const Start& start : kStart)
     {
-        if (start.voices < 0 || start.voices > MY_VOICES_PER_SYNTH)
+        if (start.voices < 0 || start.voices > MY_VOICES_PER_SYNTH || (start.engine == nullptr && start.place < 1))
         {
             return false;
         }
@@ -52,8 +57,8 @@ constexpr bool startFits()
     }
     return total <= MY_TOTAL_VOICES;
 }
-static_assert(startFits(), "my-settings.h: a starting synth has more voices than MY_VOICES_PER_SYNTH, or "
-                           "together they have more than MY_TOTAL_VOICES");
+static_assert(startFits(), "my-settings.h: a starting synth's place in the Model list is below 1, or it has more voices "
+                           "than MY_VOICES_PER_SYNTH, or together they have more than MY_TOTAL_VOICES");
 
 // "Synth 1" on, as CE's Sidechain list names its three
 struct Name
@@ -94,9 +99,8 @@ constexpr int voicesLeft(int wanted, int others, int max, int perPart)
     return wanted < 0 || left <= 0 ? 0 : (wanted < left ? wanted : left);
 }
 
-// Workspace loaded, before CE hands the settings to the synth. neverSaved: New Project. Returns the
-// first part the project has no settings for: any Workspace patch from there on is another project's.
-int load(const Store& store, bool neverSaved);
+// Workspace loaded, before CE hands the settings to the synth. neverSaved: New Project.
+void load(const Store& store, bool neverSaved);
 
 // The settings into the record, if they differ from it. True if it changed.
 bool storeIfEdited(Store& store);
