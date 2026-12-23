@@ -105,6 +105,9 @@ void Host::init()
     memset(sampleTracks, 0, sizeof(sampleTracks));
     memset(synthNotes, 0, sizeof(synthNotes));
     memset(controlled, 0, sizeof(controlled));
+    memset(songValues, 0, sizeof(songValues));
+    memset(songHeld, 0, sizeof(songHeld));
+    sending = false;
     synthNotesOn = 0;
     starting = nullptr;
     memset(ignored, 0, sizeof(ignored));
@@ -278,6 +281,43 @@ const SampleControls* startingNote()
     return memory::parts()->host.startingControls();
 }
 
+SampleTrack* sampleTrack(int track)
+{
+    return state() == State::on ? memory::parts()->host.sampleTrack(track) : nullptr;
+}
+
+bool synthNote(int part, uint8_t note, bool on)
+{
+    if (state() != State::on || part < 0 || part >= kSynthInstrumentsCount || note > 127)
+    {
+        return true;
+    }
+    disableAudioInterrupt();
+    const bool send = memory::parts()->host.otherSynthNote(part, note, on);
+    enableAudioInterrupt();
+    return send;
+}
+
+void synthAllOff(int part)
+{
+    if (state() != State::on || part < 0 || part >= kSynthInstrumentsCount)
+    {
+        return;
+    }
+    disableAudioInterrupt();
+    memory::parts()->host.otherSynthAllOff(part);
+    enableAudioInterrupt();
+}
+
+void synthParam(int param, int part, int source, const float* value)
+{
+    if (state() != State::on || part < 0 || part >= kSynthInstrumentsCount)
+    {
+        return;
+    }
+    memory::parts()->host.otherSynthParam(param, part, source, value); // CE's own masks the interrupt around it
+}
+
 void Host::start(const tl::NoteStart& n)
 {
     sources[n.slot] = static_cast<uint8_t>(n.synth ? kFirstSynth + n.target : kFirstSample + n.e->chan);
@@ -381,6 +421,7 @@ constexpr audioEngine::SynthParam kLiveParams[] = {
     audioEngine::SynthParam::kMacro1,  audioEngine::SynthParam::kMacro2,     audioEngine::SynthParam::kMacro3,
     audioEngine::SynthParam::kMacro4,  audioEngine::SynthParam::kMacro5,     audioEngine::SynthParam::kMacro6,
 };
+static_assert(sizeof(kLiveParams) / sizeof(kLiveParams[0]) == Host::kSynthControls, "Host keeps the song's value of each");
 static_assert(static_cast<int>(tc::TMod::Macro6) - static_cast<int>(tc::TMod::Macro1) == 5 &&
                 audioEngine::SynthParam::kMacro6 - audioEngine::SynthParam::kMacro1 == 5,
               "six macros in order on both sides");
@@ -436,7 +477,9 @@ void Host::startSynth(const tl::NoteStart& n)
             setSynthControls(n.target, n.slot, e);
             place = { n.id, e.note, static_cast<uint8_t>(n.slot), true };
             synthNotesOn++;
+            sending = true;
             sendMidiNoteOn(e.note, e.vel, n.target + 1, true);
+            sending = false;
             return;
         }
     }
@@ -444,9 +487,15 @@ void Host::startSynth(const tl::NoteStart& n)
 
 void Host::setSynthControls(int part, int slot, const tc::Entry& e)
 {
-    for (const audioEngine::SynthParam param : kLiveParams)
+    sending = true;
+    for (int i = 0; i < kSynthControls; i++)
     {
-        engine.cleanSynthParam(param, part, kLiveSource);
+        if (!controlled[part]) // the song's, given back at its next note on the part
+        {
+            const std::optional<float> v = engine.modsSynthParam(kLiveParams[i], part, kLiveSource);
+            songValues[part][i] = { v.value_or(0.0f), v.has_value() };
+        }
+        engine.cleanSynthParam(kLiveParams[i], part, kLiveSource);
     }
     for (int i = 0; i < e.nmods; i++)
     {
@@ -462,9 +511,113 @@ void Host::setSynthControls(int part, int slot, const tc::Entry& e)
         }
     }
     controlled[part] = true;
+    sending = false;
 }
 
-// A part has one note-off for a pitch: while another live note holds it, that one's end is the end of both.
+void Host::giveBackControls(int part)
+{
+    sending = true;
+    for (int i = 0; i < kSynthControls; i++)
+    {
+        const SongValue& v = songValues[part][i];
+        if (v.set)
+        {
+            engine.setSynthParam(kLiveParams[i], part, v.value, kLiveSource);
+        }
+        else
+        {
+            engine.cleanSynthParam(kLiveParams[i], part, kLiveSource);
+        }
+    }
+    controlled[part] = false;
+    sending = false;
+}
+
+bool Host::liveHolds(int part, uint8_t note) const
+{
+    for (const SynthNote& n : synthNotes[part])
+    {
+        if (n.on && n.note == note)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Host::otherSynthNote(int part, uint8_t note, bool on)
+{
+    if (sending)
+    {
+        return true;
+    }
+    uint32_t& word = songHeld[part][note >> 5];
+    const uint32_t bit = 1u << (note & 31);
+    if (on)
+    {
+        word |= bit;
+        if (controlled[part]) // the song's note: the part's controls are the song's again
+        {
+            giveBackControls(part);
+        }
+        return true;
+    }
+    word &= ~bit;
+    return !liveHolds(part, note);
+}
+
+void Host::otherSynthAllOff(int part)
+{
+    if (!sending)
+    {
+        memset(songHeld[part], 0, sizeof(songHeld[part]));
+    }
+}
+
+void Host::otherSynthParam(int param, int part, int source, const float* value)
+{
+    if (sending || !controlled[part] || source != static_cast<int>(kLiveSource))
+    {
+        return;
+    }
+    for (int i = 0; i < kSynthControls; i++)
+    {
+        if (static_cast<int>(kLiveParams[i]) == param) // the song's step: on the part now, and kept for later
+        {
+            songValues[part][i] = { value != nullptr ? *value : 0.0f, value != nullptr };
+        }
+    }
+}
+
+void Host::releaseControls(const tl::Runtime& rt)
+{
+    for (int part = 0; part < kSynthInstrumentsCount; part++)
+    {
+        if (!controlled[part])
+        {
+            continue;
+        }
+        bool live = false;
+        for (int slot = 0; slot < tc::kSlots && !live; slot++)
+        {
+            live = sources[slot] == kFirstSynth + part && rt.status(slot).state != tl::SlotStatus::Stopped;
+        }
+        disableAudioInterrupt();
+        bool sounding = false;
+        for (const SynthNote& n : synthNotes[part])
+        {
+            sounding = sounding || n.on;
+        }
+        if (!live && !sounding)
+        {
+            giveBackControls(part);
+        }
+        enableAudioInterrupt();
+    }
+}
+
+// A part has one note-off for a pitch: while another note holds it, Live's or the song's, that one's end is the end
+// of both. Live's last note on a part that the song still plays gives the part the song's controls back.
 void Host::endSynthNote(int part, SynthNote& n)
 {
     if (!n.on)
@@ -473,14 +626,26 @@ void Host::endSynthNote(int part, SynthNote& n)
     }
     n.on = false;
     synthNotesOn--;
-    for (const SynthNote& other : synthNotes[part])
+    const uint32_t* song = songHeld[part];
+    if (controlled[part] && (song[0] | song[1] | song[2] | song[3]) != 0)
     {
-        if (other.on && other.note == n.note)
+        bool live = false;
+        for (const SynthNote& other : synthNotes[part])
         {
-            return;
+            live = live || other.on;
+        }
+        if (!live)
+        {
+            giveBackControls(part);
         }
     }
+    if (liveHolds(part, n.note) || (song[n.note >> 5] >> (n.note & 31) & 1) != 0)
+    {
+        return;
+    }
+    sending = true;
     sendMidiNoteOff(n.note, 0, part + 1, true);
+    sending = false;
 }
 
 void Host::stop(bool synth, int target, uint32_t id)
@@ -504,7 +669,8 @@ void Host::stop(bool synth, int target, uint32_t id)
     else if (target >= 0 && target < kSampleTracks && sampleId[target] == id)
     {
         sampleId[target] = 0;
-        if (!sampleRefused[target] && !padHolds(target)) // a pad that took the player since has its own note-off
+        // a note that took the player since (the song's, a pad's) has its own end
+        if (!sampleRefused[target] && sampleTracks[target].used && !padHolds(target))
         {
             instrumentPlayer[target].noteOff();
         }
@@ -546,15 +712,12 @@ void Host::allNotesOff(bool silence)
             endSynthNote(part, n);
             n.id = 0;
         }
-        if (controlled[part]) // the part's own settings again
+        if (controlled[part]) // the song's values again
         {
-            for (const audioEngine::SynthParam param : kLiveParams)
-            {
-                engine.cleanSynthParam(param, part, kLiveSource);
-            }
-            controlled[part] = false;
+            giveBackControls(part);
         }
     }
+    memset(songHeld, 0, sizeof(songHeld)); // not followed while Live is off
     enableAudioInterrupt();
     if (silence)
     {
@@ -574,7 +737,8 @@ void Host::pollFinished(tl::Runtime& rt)
     {
         uint32_t id = 0;
         disableAudioInterrupt(); // a start in between would give this note's end to the next one
-        if (sampleId[t] != 0 && (sampleRefused[t] || padHolds(t) || !instrumentPlayer[t].modsLiveSounds()))
+        if (sampleId[t] != 0 && (sampleRefused[t] || padHolds(t) || !sampleTracks[t].used ||
+                                !instrumentPlayer[t].modsLiveSounds()))
         {
             id = sampleId[t];
             sampleId[t] = 0;

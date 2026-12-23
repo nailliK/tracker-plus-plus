@@ -1,4 +1,7 @@
 #include "mtAudioEngine.h"
+#if MT_HAS_LIVE
+#include "live/live.h" // MT: Live mode keeps the song's synth values
+#endif
 #include "Platform.h"
 #include "VoiceStreamManager.h"
 #ifdef FEATURE_SYNTH
@@ -1169,6 +1172,9 @@ void audioEngine::setSynthParam(SynthParam param,
     DISABLE_AUDIO_INTERRUPTS();
     synthParams[synthIdx][(int)param][(int)source] = value;
     isSynthParamDirty[synthIdx][(int)param] = true;
+#if MT_HAS_LIVE // MT: the song's value of a part, kept by Live mode for the song's next note
+    mods::live::synthParam((int)param, synthIdx, (int)source, &value);
+#endif
     ENABLE_AUDIO_INTERRUPTS();
 }
 
@@ -1187,6 +1193,9 @@ void audioEngine::cleanSynthParam(SynthParam param, int synthIdx, SynthValuesSou
     DISABLE_AUDIO_INTERRUPTS();
     synthParams[synthIdx][(int)param][(int)source] = std::nullopt;
     isSynthParamDirty[synthIdx][(int)param] = true;
+#if MT_HAS_LIVE // MT: the song's value of a part, kept by Live mode for the song's next note
+    mods::live::synthParam((int)param, synthIdx, (int)source, nullptr);
+#endif
     ENABLE_AUDIO_INTERRUPTS();
 }
 

@@ -15,8 +15,10 @@ source's with a name that a pattern can give, the shortest first; the synths pas
 - "LV3 synth chords at the total": 16 tracks; LV1's samples; every synth on, sharing the voice total (what `hello`
   reports as voicetotal).
 - "LV4 8 tracks": LV1 with the project's track mode at 8 tracks.
+- "LV5 song and Live": LV1 with a song of its own beside Live: on track 1 at step 3 the loop (instrument 3), and on
+  track 10 synth 1's C5 from step 1, with a Panning effect to the right, and its D5 at step 13.
 
-and "<out folder>/patterns/LV1.tidal" to "LV4.tidal": what the person evaluates in the editor at each rung, with the
+and "<out folder>/patterns/LV1.tidal" to "LV5.tidal": what the person evaluates in the editor at each rung, with the
 names of that project's samples, and what to listen for in comments.
 """
 from __future__ import annotations
@@ -46,6 +48,9 @@ LV1 = "LV1 one pattern"
 LV2 = "LV2 sixteen patterns"
 LV3 = "LV3 synth chords at the total"
 LV4 = "LV4 8 tracks"
+LV5 = "LV5 song and Live"
+SYNTH1 = 64                                     # SYNTH_INSTRUMENTS_START_IDX: synth 1 in a step
+FX_PANNING, RIGHT = 31, 90                      # Sequencer FX_TYPE_PANNING, and a value to the right
 
 
 def shared(synths: int) -> tuple[int, ...]:
@@ -59,6 +64,7 @@ PROJECTS = {  # name: (each synth's voices, track mode, samples)
     LV2: (shared(3), TRACKS_16, 8),
     LV3: (shared(SYNTHS), TRACKS_16, 4),
     LV4: (shared(3), TRACKS_8, 4),
+    LV5: (shared(3), TRACKS_16, 4),
 }
 CHORDS = {1: "c", 2: "c'five", 3: "c'maj", 4: "c'maj7"}  # LV3's chord for a synth's voices
 
@@ -131,6 +137,19 @@ def make(source: Path, parent: Path, name: str) -> Path:
     return out
 
 
+def song_and_live_pattern() -> bytes:
+    """LV5's pattern: the loop on track 1 at step 3; synth 1's C5 on track 10 at step 1, panned right, D5 at step 13."""
+    data = bytearray(mfx.pattern((0, 0, 0)))
+
+    def put(track: int, step: int, note: int, instrument: int, fx=(0, 0)) -> None:
+        at = ce.PATTERN_HEADER + track * (1 + ce.STEPS * ce.STEP_V6) + 1 + step * ce.STEP_V6
+        data[at:at + 4] = bytes((note, instrument, *fx))
+    put(0, 2, 48, 2)
+    put(9, 0, 60, SYNTH1, (FX_PANNING, RIGHT))
+    put(9, 12, 62, SYNTH1)
+    return bytes(data)
+
+
 def make_lv1(source: Path, parent: Path) -> Path:
     return make(Path(source), Path(parent), LV1)
 
@@ -201,12 +220,27 @@ d5 $ n "0 3 7 10" # s "syn1"
 
 d9 $ s "syn1*4"
 """
+    if name == LV5:
+        return f"""-- LV5 song and Live: the song plays {s[2]} on track 1 at step 3, and synth 1 on track 10 from the right.
+-- Press Play, then evaluate each block (Ctrl+E).
+-- d1: Live's {s[2]} on track 1, with pan and a filter. Listen for: the song's {s[2]} at step 3 takes the track and
+-- plays on with its own pan and filter after Live's note ends; Ctrl+K and Live Off leave it playing.
+
+d1 $ s "{s[2]} ~ ~ ~" # pan 0.1 # lpf 800
+
+-- d9: Live's C5 on synth 1 from the left, at steps 5 to 8. Listen for: the song's C5 from the right again once
+-- Live's ends, and it sounds on until its own end at step 13; the song's D5 from the right too.
+
+d9 $ n "~ 0 ~ ~" # s "syn1" # pan 0
+"""
     raise KeyError(name)
 
 
 def make_all(source: Path, parent: Path) -> dict[str, Path]:
     source, parent = Path(source), Path(parent)
     out = {name: make(source, parent, name) for name in PROJECTS}
+    for f in (out[LV5] / "patterns").glob("pattern_*.mtp"):
+        f.write_bytes(song_and_live_pattern())
     (parent / "patterns").mkdir(exist_ok=True)
     for name, folder in out.items():
         (parent / "patterns" / f"{name.split()[0]}.tidal").write_text(tidal(name, sample_words(folder)))

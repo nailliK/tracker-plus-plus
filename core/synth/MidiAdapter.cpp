@@ -1,5 +1,9 @@
 #include "MidiAdapter.h"
 #include "config.h"
+#include "modsBuild.h" // MT:
+#if MT_HAS_LIVE
+#include "live/live.h" // MT: the song's synth notes beside Live's
+#endif
 
 #ifdef FEATURE_SYNTH
 
@@ -32,6 +36,12 @@ void MidiAdapter::sendRealTime(MessageType messageType)
 void MidiAdapter::sendControlChange(uint8_t index, uint8_t value, uint8_t channel)
 {
     translateChannel(channel);
+#if MT_HAS_LIVE // MT: the song's held pitches end with it
+    if (index == polysynth::MidiEvent::Data::ControlChange::kAllNotesOffCC)
+    {
+        mods::live::synthAllOff(channel);
+    }
+#endif
     if (index >= kTrackCCRange.first && index < kTrackCCRange.second)
     {
         trackedCCValues[channel][index - kTrackCCRange.first] = value;
@@ -114,6 +124,12 @@ void MidiAdapter::sendPitchBend(int value, uint8_t channel)
 void MidiAdapter::sendNoteOn(uint8_t note, uint8_t velocity, uint8_t channel)
 {
     translateChannel(channel);
+#if MT_HAS_LIVE // MT: one note-off for a pitch on the part, the last holder's, whether Live's or the song's
+    if (!mods::live::synthNote(channel, note, true))
+    {
+        return;
+    }
+#endif
     using MidiEvent = polysynth::MidiEvent;
     MidiEvent eventOut = { .type = MidiEvent::Type::kNoteOn,
                            .channel = static_cast<uint8_t>(channel % MidiEvent::kChannelsPerPort),
@@ -130,6 +146,12 @@ void MidiAdapter::sendNoteOn(uint8_t note, uint8_t velocity, uint8_t channel)
 void MidiAdapter::sendNoteOff(uint8_t note, uint8_t velocity, uint8_t channel)
 {
     translateChannel(channel);
+#if MT_HAS_LIVE // MT: one note-off for a pitch on the part, the last holder's, whether Live's or the song's
+    if (!mods::live::synthNote(channel, note, false))
+    {
+        return;
+    }
+#endif
     using MidiEvent = polysynth::MidiEvent;
     MidiEvent eventOut = { .type = MidiEvent::Type::kNoteOff,
                            .channel = static_cast<uint8_t>(channel % MidiEvent::kChannelsPerPort),

@@ -1862,6 +1862,113 @@ def synths(axf: Path, project: Path) -> None:
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
 
 
+SYNTH_INSTRUMENT = 64                                   # SYNTH_INSTRUMENTS_START_IDX: synth 1 in a song step
+
+
+def fx1(q, part: int, param: int):
+    """audioEngine::synthParams[part][param][kFx1]: the value a step's first effect holds on the part, or None."""
+    at = q.m.addr("engine") + gdb_int_once(q, "&((audioEngine*)0)->synthParams")
+    params = gdb_int_once(q, "sizeof(((audioEngine*)0)->synthParams[0])") // 8
+    sources = gdb_int_once(q, "sizeof(((audioEngine*)0)->synthParams[0][0])") // 8
+    value, has = struct.unpack("<f?3x", q.m.read(at + ((part * params + param) * sources + FX1) * 8, 8))
+    return round(value, 2) if has else None
+
+
+def damp(q, track: int) -> int:
+    """The track's filter's damp (AudioFilterStateVariable::setting_damp, from its resonance)."""
+    y = q.m.sym("instrumentPlayer")
+    vector = y.addr + track * y.size // 8 + gdb_int_once(q, "&((playerEngine*)0)->filterPtr")
+    first = struct.unpack("<I", q.m.read(struct.unpack("<I", q.m.read(vector, 4))[0], 4))[0]
+    return struct.unpack("<i", q.m.read(first + gdb_int_once(q, "&((AudioFilterStateVariable*)0)->setting_damp"), 4))[0]
+
+
+def until_step(q, step: float) -> None:
+    """On from where the song is, to the block where it is at that step."""
+    while (q.transport_now()[1] - 1) / STEP < step:
+        q.step()
+
+
+def shared(axf: Path, project: Path) -> None:
+    """The song and Live on one sample track and on one synth part, each with its own notes and controls, as two
+    sources play beside each other in SuperDirt: the newest note takes the track's one player, as in CE, and nothing
+    of one changes the other's. Each is checked against the song alone, played the same way."""
+    q, p = lv1_rig(axf, project)
+    check(q.set_live(True), "Live on")
+    evaluate(q, 'd1 $ s "strings-1"')
+    fresh_play(q, p, 20)
+    strings = p.on[0][2]                                    # its instrument, for the song's note
+
+    def sample(live: bool, off_at: float | None = None) -> dict:
+        q, p = lv1_rig(axf, project)
+        if live:
+            check(q.set_live(True), "Live on")
+            evaluate(q, 'd1 $ s "strings-1 ~ ~ ~" # pan 0.1 # lpf 800 # resonance 0.6')
+        put(q, 0, 2, 48, instrument=strings)                # the song's note on track 1 while Live's sounds
+        fresh_play(q, p, 0)
+        until_step(q, 2.5)
+        out = {"song_on": len([n for n in p.on if n[1] == 1 and n[3] == 48]), "held": held(q, 0), "damp": damp(q, 0)}
+        p.off.clear()
+        if off_at is not None:
+            until_step(q, off_at)
+            check(q.set_live(False), f"Live off at step {off_at}")
+        until_step(q, 15.5)
+        out.update(offs=[t for _b, t in p.off if t == 1], playing=playing(q, 0), held_late=held(q, 0),
+                   damp_late=damp(q, 0))
+        check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+        return out
+
+    alone = sample(False)
+    check(alone["song_on"] == 1 and alone["playing"], f"the song alone: its note on track 1 plays on ({alone})")
+    both = sample(True)
+    check(both["song_on"] == 1 and both["held"] == alone["held"] and both["damp"] == alone["damp"],
+          f"the song's note takes track 1 from Live's: none of Live's pan, lpf and resonance stays on it "
+          f"({both['held']}, damp {both['damp']}; alone {alone['held']}, {alone['damp']})")
+    check(both["offs"] == alone["offs"] and both["playing"],
+          f"Live's note ending at step 4 doesn't end the song's that took its track ({both['offs']}, alone {alone['offs']})")
+    off = sample(True, off_at=3.0)
+    check(off["offs"] == alone["offs"] and off["playing"] and off["held_late"] == alone["held_late"] and
+          off["damp_late"] == alone["damp_late"], f"Live off after it: the song's note plays on, as it was "
+          f"({off['offs']}, playing {off['playing']}, {off['held_late']}; alone {alone['offs']}, {alone['held_late']})")
+
+    def synth(live: bool) -> dict:
+        q, p = lv1_rig(axf, project)
+        if live:
+            check(q.set_live(True), "Live on")
+            evaluate(q, 'd9 $ n "~ 0 ~ ~" # s "syn1" # pan 0')     # pitch 60 on synth 1, steps 4 to 8, hard left
+        put(q, 9, 0, 60, instrument=SYNTH_INSTRUMENT, fx=(FX_PAN, 90))  # the song's 60 on synth 1, panned right
+        put(q, 9, 12, 62, instrument=SYNTH_INSTRUMENT)                   # and its next note, without an effect
+        fresh_play(q, p, 0)
+        out = {}
+        for name, step in (("song", 2.5), ("live", 6.0), ("live ended", 10.0), ("next", 13.0)):
+            until_step(q, step)
+            out[name] = fx1(q, 0, PANNING)
+        until_step(q, 15.5)
+        out["offs"] = [(n, c) for _b, n, c in p.synth_off]
+        check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+        return out
+
+    alone = synth(False)
+    check(alone["song"] is not None, f"the song alone: its step's pan on synth 1 ({alone})")
+    both = synth(True)
+    check(both["live"] == -100.0, f"Live's note on synth 1: its pan 0 on the part ({both['live']})")
+    check(both["live ended"] == alone["live ended"] and both["next"] == alone["next"],
+          f"after it, the song's own pan as alone ({both}, alone {alone})")
+    check(both["offs"].count((60, 1)) == alone["offs"].count((60, 1)),
+          f"Live's 60 ending sends no note-off while the song holds 60 ({both['offs']}, alone {alone['offs']})")
+
+    # hush: Live's controls go with its patterns
+    q, p = lv1_rig(axf, project)
+    check(q.set_live(True), "Live on")
+    evaluate(q, 'd9 $ s "syn1*4" # pan 0 # room 0.5')
+    fresh_play(q, p, 100)
+    check(fx1(q, 0, PANNING) == -100.0, "Live's pan on synth 1")
+    q.ask("hush")
+    q.step(172)
+    check(fx1(q, 0, PANNING) is None and fx1(q, 0, REVERB) is None, f"after hush: synth 1's own again "
+          f"({fx1(q, 0, PANNING)}, {fx1(q, 0, REVERB)})")
+    check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
+
+
 def mute(axf: Path, project: Path) -> None:
     q, p = lv1_rig(axf, project)
     m = q.m
@@ -2864,7 +2971,8 @@ def projects(axf: Path, project: Path) -> None:
         lines = q.received()
         played = after["starts"] - before["starts"]
         print(f"{name}: {len(blocks)} blocks, {cycles} cycles, {played} notes, counts {after}")
-        check(played >= cycles * len([b for b in blocks if not b.startswith("d9 ") or name != mk.LV4]),
+        # each pattern has a note in every cycle, from the first bar line after its eval, up to a cycle in
+        check(played >= (cycles - 1) * len([b for b in blocks if not b.startswith("d9 ") or name != mk.LV4]),
               f"{name}: the patterns play ({played} notes)")
         check(after["drops"] == before["drops"], f"{name}: no note dropped ({after['drops'] - before['drops']})")
         check(not loads(lines), f"{name}: no load warning ({loads(lines)[:2]})")
@@ -3012,7 +3120,7 @@ SECTIONS = ("memory", "stack", "console", "fault", "switch", "silence", "open_wh
             "new_while_on", "update_time", "overflow", "clock", "clock_play", "midi_start", "ext_clock", "ext_slower", "ext_faster", "ext_ramp", "ext_stall",
             "overload", "interrupt_cost", "preempt",
             "export", "export_stopped", "pads", "pads_midi", "notes", "fine_tune", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
-            "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
+            "shared", "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
             "carried_roll", "tempo_effect", "library_once", "port", "port_off", "port_reset", "port_failed", "screen",
             "screen_states", "screen_leave", "screen_failed", "screen_full", "projects", "cost16", "downbeat")
 

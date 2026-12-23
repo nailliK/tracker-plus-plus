@@ -14,6 +14,9 @@ uint8_t playerEngine ::noteOn(uint8_t instr_idx, int8_t note, int8_t _velocity)
     if (isBlockedNoteOn[instr_idx])
         return 0;
     //	engine.clearDelay();
+#if MT_HAS_LIVE // MT: a note of the song or a pad takes the track from Live's (livePlayer.cpp)
+    modsLiveTaken();
+#endif
 
     endFx(lastSeqFx[0], 0);
     endFx(lastSeqFx[1], 1);
@@ -106,6 +109,9 @@ AUDIO_CORE_RAM uint8_t playerEngine ::noteOn(uint8_t instr_idx,
         return 0;
     if (isBlockedNoteOn[instr_idx])
         return 0;
+#if MT_HAS_LIVE // MT: a note of the song or a pad takes the track from Live's (livePlayer.cpp)
+    modsLiveTaken();
+#endif
     //	__disable_irq();
     AudioNoInterrupts();
     uint8_t status;

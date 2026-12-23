@@ -95,9 +95,10 @@ If Live can't be turned on, a message says so:
 - A synth note is as loud as TidalCycles makes a MIDI note: 50 of 127, louder or softer with `amp`,
   `gain` and `velocity`.
 - `pan`, `room`, `delay` and `macro1` to `macro6` on a synth note set that synth's Panning, Reverb
-  Send, Delay Send and Macros while it plays, as a step's effects do. They aren't saved: a note
-  without them, and Live Off, give the synth its own settings back. Other controls do nothing on
-  synths, and the editor tells you when a pattern uses one.
+  Send, Delay Send and Macros while it plays, as a step's effects do. They aren't saved: a Live note
+  without them gives the synth its own settings back, and so do Live Off, `hush` and closing the
+  editor. A note of your song on that synth gets the song's own effects back. Other controls do
+  nothing on synths, and the editor tells you when a pattern uses one.
 - **Chords** play on synths, on any track, with as many notes as the synth has voices. A sample track
   plays one note at a time.
 
@@ -106,8 +107,10 @@ If Live can't be turned on, a message says so:
 - **Play in Pattern mode**, which loops. In Song mode the Tracker stops at the song's end, and Live
   mode with it.
 - **Your song plays on** while Live is On, as a sequencer plays on next to TidalCycles. Where the song
-  and a Live pattern use the same sample track, the newest note takes it. To hear Live alone, mute
-  the song's tracks or play an empty pattern. The song's Tempo steps still change the tempo.
+  and a Live pattern use the same sample track, the newest note takes it, with its own controls:
+  when Live's note ends, or Live goes Off, the song's note that took the track plays on. On a synth
+  the song and Live share, a pitch both play ends when the last of them ends it. To hear Live alone,
+  mute the song's tracks or play an empty pattern. The song's Tempo steps still change the tempo.
 - **Exports play the song, never Live.**
 - **Nothing is saved but the tempo.** `setcps` in the editor changes the project's tempo, as if you
   had turned it on the Tracker, within the Tracker's own 40 to 800 BPM; outside it the editor says so

@@ -196,6 +196,12 @@ class audioEngine
 #if MT_HAS_MASTERFX && defined(FEATURE_SYNTH) // MT: masterfx ducks synth parts at their amplifiers
     SynthVoice* modsSynthVoice() { return &synthVoice; }
 #endif
+#if MT_HAS_LIVE && defined(FEATURE_SYNTH) // MT: Live mode gives a part back the song's values (liveHost.cpp)
+    std::optional<float> modsSynthParam(SynthParam param, int synthIdx, SynthValuesSource source) const
+    {
+        return synthParams[synthIdx][(int)param][(int)source];
+    }
+#endif
 
     friend class playerEngine;
 
@@ -292,6 +298,12 @@ class playerEngine
     void modsLiveRestore(mods::live::SampleTrack& track);
     void modsLiveClear();
     void modsLiveAmpEnvelope();
+    void modsLiveTaken();
+
+  private:
+    void modsLiveEnd(mods::live::SampleTrack& track);
+
+  public:
 #endif
     void noteOff(int8_t option = -4);
     void setStepVelocity(int8_t velocity);

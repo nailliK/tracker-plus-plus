@@ -5,8 +5,11 @@
 // sequencer holds a step's effects, so CE's code applies them at the note and at every refresh after it. (Its
 // mod*() calls alone don't last: update() writes pan, the sends, volume and cutoff again in the same block.)
 //
-// Before a note, and when Live goes off, modsLiveClear() takes back the controls and the effects that the song's
-// last step left on the track, modsLiveRestore() the filter's resonance too: neither colours the other.
+// Before Live's note, modsLiveClear() takes back the controls and the effects that the song's last step left on the
+// track, as CE's own note-on ends the effects before it. When the song's note (or a pad's) takes the player from
+// Live's, modsLiveTaken() takes back Live's controls and the filter's resonance, and when Live goes off
+// modsLiveRestore() does it and ends Live's note, on the tracks where Live's note is still the last: neither colours
+// the other.
 
 #ifndef MODS_LIVE_LIVEPLAYER_H_
 #define MODS_LIVE_LIVEPLAYER_H_
@@ -59,9 +62,14 @@ struct SampleControls
 // What Live keeps of a sample track's player.
 struct SampleTrack
 {
-    bool used;         // a note of Live's played here
-    int32_t resonance; // if so: the filter's before it. CE sets it only for an instrument with its filter on
+    bool used;         // Live's note is the player's last: no other note has taken it since
+    uint16_t controls; // if so: SampleControls bits, the controls that Live's note holds on the player
+    int32_t resonance; // and the filter's before Live's first note. CE sets it only for an instrument with its filter on
 };
+
+// The track's state while Live's note is its player's last; nullptr while Live is off. Audio interrupt, or with it
+// masked.
+SampleTrack* sampleTrack(int track);
 
 // A Live note's fraction of a semitone (SampleControls::kFineTune, cents) goes on top of the instrument's own Fine Tune,
 // as CE's player takes one fine tune for both: whole semitones past CE's +-100 cents go into the note (0 to 120). Not

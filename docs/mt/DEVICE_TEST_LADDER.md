@@ -274,6 +274,7 @@ dropped). Figures from the emulator are in [LIVE_PLAN.md](LIVE_PLAN.md), "Cost".
 | `LV4 8 tracks` | 8 | 4 | as LV1 | A project of 8 tracks: d9 is refused |
 | `LV2 sixteen patterns` | 16 | 8 | as LV1 | Every track playing; 16 notes starting at once on the bar line |
 | `LV3 synth chords at the total` | 16 | 4 | every synth, sharing the voice total | Every voice of the build held at once |
+| `LV5 song and Live` | 16 | 4 | as LV1 | The song and Live on one sample track and one synth |
 
 **Firmware.** Two files, made from the same code:
 - `build/device/live/TrackerPlus_MT_live.ptf`, the normal firmware: every step below. The editor needs it: the
@@ -314,6 +315,12 @@ saw and the figures, and send them.
    Then the `d9` block (synth 1's controls): `^E`. Listen: synth 1 from the left for a bar, then from the right with
    reverb, in turn. `^K`, then play synth 1 from the song or a pad: it sounds where its own Panning and Reverb Send
    put it. Stop if: the pan doesn't move, or synth 1 stays moved after `^K`.
+   Then open `LV5 song and Live` (its song plays the loop on track 1 at step 3, and synth 1 on track 10 from the
+   right), Play, Live On, open `LV5.tidal` and `^E` each block. Listen: on track 1 the song's loop takes over from
+   Live's note at step 3 and plays on, with the instrument's own pan and filter, also after `^K` and Live Off. On
+   synth 1 Live's note comes from the left; the song's C5 is on the right again once Live's note ends and sounds to
+   its own end, and its D5 is on the right. Stop if: the song's note stops when Live's ends or at Live Off, or a
+   song note plays with Live's pan or filter.
 3. **LV1, with pads held.** `^E` on `d1` again. Hold pad 1 on track 1 for two bars, then let go. Listen: the pad's
    note sounds the whole time you hold it, and Live's notes on track 1 go on after you let go. Do the same with a note
    from a MIDI keyboard if you have one. Stop if: the pad's note is cut by Live, or stays on after you let go.

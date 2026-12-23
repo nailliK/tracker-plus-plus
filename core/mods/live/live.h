@@ -55,6 +55,14 @@ bool wantsUpdate();
 bool setLive(bool on);
 
 State state();
+
+// -- CE's hooks: the song and the pads beside Live (audio interrupt, or main loop with it masked) --
+// A note to a synth part (MidiAdapter, once its channel is the part), Live's own included. False: don't send it, as a
+// note of Live's holds that pitch on the part and the part's one note-off for it is the last holder's.
+bool synthNote(int part, uint8_t note, bool on);
+void synthAllOff(int part); // All Notes Off to the part
+// audioEngine::setSynthParam and cleanSynthParam (value nullptr), as they store a part's value from a source.
+void synthParam(int param, int part, int source, const float* value);
 #endif
 
 } // namespace live

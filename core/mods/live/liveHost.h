@@ -73,6 +73,19 @@ class Host final : public tl::LiveHost, public tl::VoiceSink
     uint8_t lastSource(int slot) const { return sources[slot]; }
     void forgetSources(); // main loop, while no note can start
 
+    static constexpr int kSynthControls = 9; // pan, reverb, delay and the six macros (liveHost.cpp's kLiveParams)
+
+    // -- the song beside Live (audio interrupt, or with it masked) --
+    SampleTrack* sampleTrack(int track) { return &sampleTracks[track]; }
+    // A note-on or note-off to a synth part that isn't Live's: the song's, a pad's. False: not sent, as a note of
+    // Live's holds that pitch, and the part's one note-off for it is the last holder's.
+    bool otherSynthNote(int part, uint8_t note, bool on);
+    void otherSynthAllOff(int part); // All Notes Off to the part
+    // CE's setSynthParam or cleanSynthParam (value nullptr) of a part's value, outside Live's own calls.
+    void otherSynthParam(int param, int part, int source, const float* value);
+    // Main loop: a part whose Live patterns have all stopped (hush, the editor gone) gets the song's controls back.
+    void releaseControls(const tl::Runtime& rt);
+
 
   private:
     struct Instrument
@@ -102,6 +115,8 @@ class Host final : public tl::LiveHost, public tl::VoiceSink
     void startSynth(const tl::NoteStart& n);
     void endSynthNote(int part, SynthNote& n);
     void setSynthControls(int part, int slot, const tc::Entry& e); // the audio interrupt
+    void giveBackControls(int part);                                // the song's values, with the interrupt masked
+    bool liveHolds(int part, uint8_t note) const;
 
     bool readInstruments(); // true if one changed
     bool readSynths();
@@ -117,7 +132,17 @@ class Host final : public tl::LiveHost, public tl::VoiceSink
     const SampleControls* starting;
     SynthNote synthNotes[kSynthInstrumentsCount][kVoices];
     int synthNotesOn;                    // of them, those with `on`
-    bool controlled[kSynthInstrumentsCount]; // a Live note set the part's controls (kFx1)
+    // The synth controls a Live note sets on its part, in the first effect's place (kFx1), as a song step's synth
+    // effects do; the song's own values there are kept, for the song's next note on the part.
+    struct SongValue
+    {
+        float value;
+        bool set;
+    };
+    bool controlled[kSynthInstrumentsCount]; // Live's note set the part's controls, and no other note came since
+    SongValue songValues[kSynthInstrumentsCount][kSynthControls];
+    uint32_t songHeld[kSynthInstrumentsCount][4]; // bits: the pitches the song (or a pad) holds on the part
+    bool sending;                                  // Live's own note or control is on its way to a part
     volatile uint8_t sources[tc::kSlots]; // written by the interrupt, a byte a note
     uint32_t ignored[tc::kSlots];        // bits: tc::TMod, since the last warnIgnored()
 };

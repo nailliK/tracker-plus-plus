@@ -156,6 +156,7 @@ void pass(void* arg)
     p.host.pollFinished(p.runtime);
     p.host.warnIgnored(p.server);
     p.runtime.update();
+    p.host.releaseControls(p.runtime);
     port::send();
 #if defined(MT_LIVE_TEST_HOOKS)
     if (const uint8_t depth = testDeepUpdate)

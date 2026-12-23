@@ -64,18 +64,85 @@ void playerEngine::modsLiveClear()
     }
 }
 
+// Live's controls off the player, and the filter's resonance as it was: the player is no longer Live's.
+void playerEngine::modsLiveEnd(SampleTrack& track)
+{
+    const auto had = [&track](SampleControls::Control c) { return (track.controls >> c & 1) != 0; };
+    if (had(SampleControls::kFilter))
+    {
+        endFxFilter(MOST_SIGNIFICANT_FX);
+    }
+    if (had(SampleControls::kFineTune))
+    {
+        endFxFinetune(MOST_SIGNIFICANT_FX);
+    }
+    if (had(SampleControls::kPan))
+    {
+        endFxPanning(MOST_SIGNIFICANT_FX);
+    }
+    if (had(SampleControls::kBitDepth))
+    {
+        endFxBitDepth(MOST_SIGNIFICANT_FX);
+    }
+    if (had(SampleControls::kOverdrive))
+    {
+        endFxOverdrive(MOST_SIGNIFICANT_FX);
+    }
+    if (had(SampleControls::kDelaySend))
+    {
+        endFxDelaySend(MOST_SIGNIFICANT_FX);
+    }
+    if (had(SampleControls::kReverbSend))
+    {
+        endFxReverbSend(MOST_SIGNIFICANT_FX);
+    }
+    if (had(SampleControls::kReverse))
+    {
+        endFxReversePlayback(MOST_SIGNIFICANT_FX);
+    }
+    if (had(SampleControls::kSlice))
+    {
+        endFxSlice(MOST_SIGNIFICANT_FX);
+    }
+    if (had(SampleControls::kBegin) || had(SampleControls::kEnd))
+    {
+        endFxPositionStartPoint(MOST_SIGNIFICANT_FX);
+    }
+    for (AudioFilterStateVariable* filter : filterPtr)
+    {
+        filter->modsSetDamp(track.resonance);
+    }
+    track.controls = 0;
+    track.used = false;
+}
+
 void playerEngine::modsLiveRestore(SampleTrack& track)
 {
     AudioNoInterrupts();
     if (track.used)
     {
         noteOffCut(); // its release too: nothing of Live is left to be heard
-        modsLiveClear();
-        for (AudioFilterStateVariable* filter : filterPtr)
-        {
-            filter->modsSetDamp(track.resonance);
-        }
-        track.used = false;
+        modsLiveEnd(track);
+    }
+    AudioInterrupts();
+}
+
+void playerEngine::modsLiveTaken()
+{
+    if (mods::live::state() != mods::live::State::on || mods::live::startingNote() != nullptr)
+    {
+        return; // Live's own note
+    }
+    const int index = static_cast<int>(this - instrumentPlayer);
+    if (index < 0 || index >= kSampleTracks)
+    {
+        return;
+    }
+    AudioNoInterrupts();
+    SampleTrack* track = mods::live::sampleTrack(index);
+    if (track != nullptr && track->used)
+    {
+        modsLiveEnd(*track);
     }
     AudioInterrupts();
 }
@@ -204,6 +271,7 @@ bool playerEngine::modsLiveNoteOn(uint8_t instrument, int8_t note, int8_t volume
         track.resonance = filterPtr[0]->modsDamp();
         track.used = true;
     }
+    track.controls = c.set;
     const bool started = noteOn(instrument, note, volume, 0, 0, 0, 0) != 0;
 
     if (c.has(SampleControls::kFilter) || c.has(SampleControls::kResonance))
