@@ -40,7 +40,9 @@ class Host final : public tl::LiveHost, public tl::VoiceSink
     const tl::SynthState& synth(int slot) const override;
     int patchCount() const override { return 0; }
     bool patch(int, const char*&, const char*&, int&) const override { return false; }
-    void startLoad(int, int, int) override {} // never called: Profile::loadSynths is false
+    void startLoad(int, int, int) override {} // never called: loadsSynths() is false
+    bool loadsSynths() const override { return false; }
+    int voicesPerSynth() const override { return kSynthMaxPartVoices; } // my-settings.h's MY_VOICES_PER_SYNTH
     // The project's tempo, within CE's 40 to 800 BPM. Returns the tempo in force.
     float setTempo(float bpm) override;
     bool externalClock() const override;
@@ -55,13 +57,12 @@ class Host final : public tl::LiveHost, public tl::VoiceSink
     // pattern N on track N: a sample on instrumentPlayer, a synth note as the sequencer sends it
     void start(const tl::NoteStart& n) override;
     void stop(bool synth, int target, uint32_t id) override;
-    void dropped(int slot, char reason) override;
     void muteBlock();   // before the engine's block: ends the synth notes of tracks that are muted now
     // Ends every live note at once, a sample's release too, and gives the sample tracks back as the song had
     // them. silence: the synths' release too (main loop only). Main loop, once the interrupt starts no more.
     void allNotesOff(bool silence = false);
     void pollFinished(tl::Runtime& rt); // main loop: the samples that played to their end by themselves
-    void warnIgnored(tl::Server& server, uint32_t nowMs); // main loop: the controls that did nothing
+    void warnIgnored(tl::Server& server); // main loop: the controls that did nothing
     const SampleControls* startingControls() const { return starting; }
 
     // What pattern `slot` played last, for the screen (main loop): kNoSource, kFirstSample + the instrument, or
@@ -100,6 +101,7 @@ class Host final : public tl::LiveHost, public tl::VoiceSink
     void startSample(const tl::NoteStart& n);
     void startSynth(const tl::NoteStart& n);
     void endSynthNote(int part, SynthNote& n);
+    void setSynthControls(int part, int slot, const tc::Entry& e); // the audio interrupt
 
     bool readInstruments(); // true if one changed
     bool readSynths();
@@ -115,10 +117,9 @@ class Host final : public tl::LiveHost, public tl::VoiceSink
     const SampleControls* starting;
     SynthNote synthNotes[kSynthInstrumentsCount][kVoices];
     int synthNotesOn;                    // of them, those with `on`
+    bool controlled[kSynthInstrumentsCount]; // a Live note set the part's controls (kFx1)
     volatile uint8_t sources[tc::kSlots]; // written by the interrupt, a byte a note
     uint32_t ignored[tc::kSlots];        // bits: tc::TMod, since the last warnIgnored()
-    uint32_t ignoredToldMs[tc::kSlots];
-    bool ignoredTold[tc::kSlots];
 };
 
 } // namespace live

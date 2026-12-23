@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The live runtime: takes the text of one block, checks it, plays it, loads synths, and reports
-// status, errors, warnings and lit steps. It joins the Tidal engine (engine/core) to the voice pool;
-// the serial protocol (docs/protocol.md) goes on top. Portable (host simulator and firmware): no
-// heap, no OS, no exceptions.
+// The live runtime: takes the text of one block, checks it, plays it on the project's tracks and
+// synths in time with the host's sequencer, and reports status, errors, warnings and lit steps. It
+// joins the Tidal engine (engine/core) to the voice pool; the serial protocol (docs/protocol.md) goes
+// on top. Portable (host simulator and firmware): no heap, no OS, no exceptions.
 //
 // Two sides, as in the scheduler:
-//   audio interrupt: tick(), once per block of tc::kBlockSamples at the profile's rate
+//   audio interrupt: tick(), once per block of tc::kBlockSamples at kSampleRate
 //   main loop:       everything else. Not reentrant: a LiveHost, VoiceSink or RuntimeEvents callback
 //                    may read (status(), cps(), nowMs()) but not change anything.
 //
@@ -15,12 +15,21 @@
 #include <stdint.h>
 
 #include "mapping.h"
-#include "profile.h"
 #include "scheduler.h"
 #include "tree.h"
 #include "voices.h"
 
 namespace tl {
+
+// The error codes of protocol section 4.7 and the warning codes of section 5.
+namespace code {
+constexpr char kSyntax[] = "syntax", kCheck[] = "check", kPlay[] = "play", kRange[] = "range", kBusy[] = "busy",
+               kTimeout[] = "timeout", kTooLong[] = "toolong", kOff[] = "off",
+               kUnsupported[] = "unsupported", kUnknown[] = "unknown";
+constexpr char kName[] = "name", kNoPatch[] = "nopatch", kIgnored[] = "ignored", kVoices[] = "voices";
+}  // namespace code
+
+constexpr int kSampleRate = 44100;  // the Tracker+'s
 
 // The patch in a synth slot. `name` as tc::patchToken makes it.
 struct SynthState {
@@ -32,18 +41,23 @@ struct SynthState {
 // The project and the synths. At most VoicePool::kMaxSynths synth slots are used.
 class LiveHost : public tc::TrackerHost {
 public:
-    // Every patch on the card; false = none at `i`. maxVoices: the most its engine allows.
+    virtual const SynthState& synth(int slot) const = 0;  // 0 <= slot < synthSlots()
+    // The most voices one synth can have, 1..VoicePool::kMaxPerTarget.
+    virtual int voicesPerSynth() const = 0;
+    // `setcps`: sets the project's tempo, and returns the tempo in force.
+    virtual float setTempo(float bpm) = 0;
+    virtual bool externalClock() const = 0;  // the tempo isn't the device's to set
+    // Off: the server answers nothing but `hello`.
+    virtual bool liveOn() const = 0;
+    // Patterns can load patches into the synths (`synth`); else the project's synths play as they are.
+    virtual bool loadsSynths() const = 0;
+    // Only with loadsSynths(). Every patch on the card; false = none at `i`. maxVoices: the most its
+    // engine allows.
     virtual int patchCount() const = 0;
     virtual bool patch(int i, const char*& engine, const char*& patch, int& maxVoices) const = 0;
-    virtual const SynthState& synth(int slot) const = 0;  // 0 <= slot < synthSlots()
-    // Returns at once; Runtime::loadDone() follows later from the main loop, not from inside this
-    // call. Until then synth(slot) may say anything.
+    // Only with loadsSynths(). Returns at once; Runtime::loadDone() follows later from the main loop,
+    // not from inside this call. Until then synth(slot) may say anything.
     virtual void startLoad(int slot, int patch, int voices) = 0;
-    // Follow mode (`setcps`): sets the project's tempo, and returns the tempo in force.
-    virtual float setTempo(float bpm) { return bpm; }
-    virtual bool externalClock() const { return false; }  // the tempo isn't the device's to set
-    // Off: the server answers nothing but `hello`.
-    virtual bool liveOn() const { return true; }
     const char* synthName(int slot) const override {
         const SynthState& s = synth(slot);
         return s.loaded ? s.name : nullptr;
@@ -63,7 +77,7 @@ struct EvalResult {
 };
 
 struct LoadResult {
-    const char* code;  // nullptr = the load started; else "range", "check" or "busy"
+    const char* code;  // nullptr = the load started; else "unsupported", "range", "check" or "busy"
     char msg[96];
 };
 
@@ -81,28 +95,38 @@ struct SlotStatus {
 class RuntimeEvents {
 public:
     virtual void slotChanged(int slot, const SlotStatus&) = 0;
-    virtual void synthChanged(int slot, bool ok, const char* err) = 0;
+    virtual void synthChanged(int slot, bool ok, const char* err) = 0;  // a load ended
     // `code`: protocol section 5. `slot`: the pattern slot; for "voices" the synth slot. `synth`: for "nopatch",
     // the synth slot without one; else -1.
     virtual void warn(const char* code, int slot, const char* msg, int synth) = 0;
-    // One step that sounded. A sample that plays to its end has no known length: kPlayOutMs.
+    // One step that sounded, for as long as its note; a sample that plays to its end, for its event's whole.
     virtual void lit(int slot, uint32_t hash, tc::SrcRange r, uint32_t atMs, uint32_t durMs) = 0;
 };
 
-// About 1 MB (1,005,480 bytes on a 64-bit host; see the assert below): too big for a device's fast
-// memory. Most of it is read on the main loop only, but tick() works in sched_ and pool_ (12 KB)
-// in every audio block, and those should be in fast memory; the entries and lit steps it reads once
-// per note may be slow. They are members here, so a device that places the whole object in slow
-// memory (placement new once that memory is up, then init()) pays for it in tick().
+// The engine's pools (pools.h): caller storage that Runtime::init() hands out.
+struct PoolStorage {
+    void* engine;              // tc::engineMemoryBytes(events, ctls, params), 8-byte aligned
+    tc::Node *live, *edit;     // `nodes` each
+    tc::SrcRange* ranges;      // `nodes`
+    uint16_t* terms;           // `nodes`: the checker's
+    void* checker;             // tc::kCheckerBytes, 8-byte aligned
+    void* fnInfo;              // tc::kFnInfoBytes, 8-byte aligned: the function table
+    int nodes, events, ctls, params;
+};
+
+// Too big for a device's fast memory. Most of it is read on the main loop only, but tick() works in
+// sched_ and pool_ in every audio block; the entries and lit steps it reads once per note may be in
+// slow memory, and so may the whole object, at a cost in tick().
 class Runtime {
 public:
-    static constexpr int kMaxBody = 4096;        // bytes eval() accepts
-    static constexpr uint32_t kPlayOutMs = 125;
+    static constexpr int kMaxBody = 65535;       // bytes eval() accepts: what NodeRange's 16 bits can point into
+    static constexpr float kMinBpm = 40, kMaxBpm = 800;  // `setcps`: CE's Sequencer::MIN_TEMPO and MAX_TEMPO
 
-    // `hooks` keep the interrupt out (device: disable / enable IRQs; they are never nested).
+    // `hooks` keep the interrupt out (device: disable / enable IRQs; they are never nested), and give the
+    // host's clock. The pools are the engine's from now on (one Runtime at a time).
     // tick() may run once this has returned. Synths the host has loaded already are used as they are.
-    void init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int tracks,
-              const Profile& profile = kSimProfile, tc::SchedulerHooks hooks = tc::SchedulerHooks{nullptr, nullptr});
+    void init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int tracks, tc::SchedulerHooks hooks,
+              const PoolStorage& pools);
 
     // Exactly one statement. A rejected one changes nothing.
     EvalResult eval(const char* text, int len);
@@ -115,9 +139,8 @@ public:
     // `name`: a patch name, or engine/name, shortened or not.
     LoadResult loadSynth(int slot, int voices, const char* name, int len);
     void loadDone(int slot, bool ok, const char* err);
-    void setSynthBudget(int notes);  // VoicePool::setSynthBudget; nothing if the profile has no budget
-    // The project's track count changed. With direct tracks, the slots without a track stop at once,
-    // with an error in their status.
+    // The project's track count changed. The slots without a track stop at once, with an error in
+    // their status.
     void setTracks(int tracks);
     // The host's synths changed by themselves (not by a load): other voices, or one is there or gone.
     // Notes above the new voices stop, and those of a synth that is gone.
@@ -130,24 +153,20 @@ public:
     float cps() const;
     uint32_t nowMs() const { return blockMs(sched_.block()); }  // wraps at 2^32
 
-    // Audio block: the first one, or with Profile::follow the second.
-    void tick();
+    // Audio block, with the host's transport as it is now.
     void tick(const tc::Transport& t);
     // Main loop, every pass: queues notes, then delivers what happened. With a clock, no new query
     // starts after budgetUs: the rest waits for the next pass.
     void update(uint32_t (*clockUs)() = nullptr, uint32_t budgetUs = 0);
-    // Main loop. Follow mode: the transport as the last tick() saw it, and cycles since the first bar
-    // line, 0 while stopped. Else it always plays.
-    bool playing() const { return !profile_.follow || sched_.transportPlaying(); }
-    float cyclePos() const;
-    bool follows() const { return profile_.follow; }  // the host gives the tempo
-    bool loadsSynths() const { return profile_.loadSynths; }
+    bool playing() const { return sched_.transportPlaying(); }  // main loop: as the last tick() saw it
+    int synths() const;  // the host's synth slots, at most VoicePool::kMaxSynths
 
 private:
-    static constexpr int kVersions = 8;  // per slot; TrackerMapper takes numbers below 8
-    static constexpr int kStarts = 8;
+    static constexpr int kVersions = tc::TrackerMapper::kVersions;  // per slot
+    static constexpr int kStarts = kVersions;  // each is a switch to one of the slot's versions
     static constexpr int kQueryEvents = 256;
-    static constexpr int kWarnings = 64;
+    // What one pass can queue: the six kinds Mapper::map() says, for each slot, and each synth's voices.
+    static constexpr int kWarnings = tc::kSlots * 6 + VoicePool::kMaxSynths;
 
     struct NodeRange {
         uint16_t node;        // in live_
@@ -190,8 +209,6 @@ private:
         const char* code;       // nullptr = free
         int slot;
         int synth;              // without a patch; -1 = it isn't about that
-        bool pending;           // else sent at sentMs, and kept for a second
-        uint32_t sentMs;
         char msg[96];
     };
 
@@ -212,24 +229,8 @@ private:
         void begin(int slot, uint8_t version) override;
         bool map(const tc::Program& p, int slot, const tc::Event& e, float samplesPerCycle, float lenSamples,
                  tc::Entry& out) override;
-        void commit(int slot, tc::Entry* e, int n) override;
+        int commit(int slot, tc::Entry* e, int n) override;
         void restarted(int64_t at) override;
-    };
-    // Scheduler -> pool, without the notes of synths that can't play.
-    struct Gate : tc::Voice {
-        Runtime* r;
-        uint16_t noteOn(int slot, const tc::Entry& e, uint32_t late) override;
-        void noteOff(int slot, uint8_t chan, uint8_t note, uint8_t offset, uint16_t tag) override;
-        void allOff() override;
-    };
-    // Pool -> the owner's sink, noting the dropped notes for update().
-    struct Drops : VoiceSink {
-        Runtime* r;
-        int lastTarget;                                // of the last stop()
-        volatile uint32_t tracks, voices, load;        // bits: pattern slots; synth slots for `voices`
-        void start(const NoteStart& n) override;
-        void stop(bool synth, int target, uint32_t id) override;
-        void dropped(int slot, char reason) override;
     };
     struct Lock {
         tc::SchedulerHooks hooks;
@@ -239,8 +240,7 @@ private:
         Lock& operator=(const Lock&) = delete;
     };
 
-    uint32_t blockMs(uint32_t block) const;
-    int synths() const;
+    static uint32_t blockMs(uint32_t block);
 
     // eval
     EvalResult reject(const char* code, tc::SrcRange pos, const char* msg) const;
@@ -265,12 +265,9 @@ private:
     void reportLit();
 
     LiveHost* host_ = nullptr;
-    VoiceSink* sink_ = nullptr;
     RuntimeEvents* events_ = nullptr;
     tc::SchedulerHooks hooks_{nullptr, nullptr};
-    Profile profile_ = kSimProfile;
     int tracks_ = 0;
-    int32_t settledBlocks_ = 0;  // a version whose last note was due longer ago has none left in the rings
     bool lit_ = false;
     uint32_t lastSerial_ = 0;
 
@@ -278,11 +275,8 @@ private:
     VoicePool pool_;
     Names names_;
     Mapper mapper_;
-    Gate gate_;
-    Drops drops_;
 
-    uint32_t loading_ = 0;                // bits: synth slots
-    volatile uint32_t silentSynths_ = 0;  // loading or empty; read by tick()
+    bool loading_[VoicePool::kMaxSynths] = {};
     char loadName_[VoicePool::kMaxSynths][16] = {};
     int loadVoices_[VoicePool::kMaxSynths] = {};
 
@@ -290,12 +284,10 @@ private:
     Warning warn_[kWarnings];
 
     tc::Program live_, edit_;
-    tc::SrcRange editRanges_[tc::kMaxNodes];
     tc::Event queryBuf_[kQueryEvents];
     tc::Entry entries_[tc::Scheduler::kStorageEntries];
     uint16_t litSrc_[tc::Scheduler::kLitSrcWords];
     tc::LitRecord litRing_[tc::kLitRing];
 };
-static_assert(sizeof(Runtime) <= 1024 * 1024, "keep the size in the comment above right");
 
 }  // namespace tl

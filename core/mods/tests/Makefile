@@ -119,4 +119,4 @@ $(BUILD)/test_live: test_live.cpp ../live/liveClock.h ../live/livePlayer.h ../mo
 
 $(BUILD)/test_live_port: test_live_port.cpp ../live/livePort.cpp ../live/livePort.h ../modsBuild.h
 	@mkdir -p $(BUILD)
-	$(CXX) $(CXXFLAGS) -o $@ $(filter %.cpp,$^)
+	$(CXX) $(CXXFLAGS) -I../live/engine/live -I../live/engine/core -I../../.. -o $@ $(filter %.cpp,$^)

@@ -18,24 +18,8 @@ struct Num {
     explicit Num(float v) { tc::formatG(s, (int)sizeof s, v, 6); }
 };
 
-constexpr uint32_t kBodyMs = 1000;   // a body may stop for this long
-constexpr uint32_t kQuietMs = 200;   // silence that ends SkipAll; a host waits for 250
 constexpr uint32_t kHeldUpMs = 10;   // since the last poll(): longer, and input may have waited meanwhile
-constexpr uint32_t kLitEveryMs = 52; // 18 blocks of audio: just under 20 lines a second
-constexpr uint32_t kLitLateMs = 1000;  // a step that is over, and older than this, isn't sent any more
-constexpr int64_t kMaxId = 2147483647;
 constexpr int kListText = 440;       // longest name in a list item, as sent: two fit in a line with the rest
-
-const char* kindName(tc::InstrKind k) {
-    switch (k) {
-        case tc::InstrKind::OneShot: return "oneshot";
-        case tc::InstrKind::Loop: return "loop";
-        case tc::InstrKind::Slice: return "slice";
-        case tc::InstrKind::Granular: return "granular";
-        case tc::InstrKind::Wavetable: return "wavetable";
-    }
-    return "oneshot";
-}
 
 // Bytes of the UTF-8 character at `s`; 1 for a byte that isn't part of one, 0 if the text ends inside it.
 int characterSize(const uint8_t* s) {
@@ -48,11 +32,6 @@ int characterSize(const uint8_t* s) {
 }
 
 const char kBye[] = "@! bye\n";
-
-float cycle(const Runtime& r) {  // before the first bar line it is 0
-    const float c = r.cyclePos();
-    return c > 0 ? c : 0;
-}
 
 bool isEmpty(const SlotStatus& s) { return s.state == SlotStatus::Stopped && !s.hash && !s.next && !s.muted && !s.err[0]; }
 
@@ -129,12 +108,9 @@ void Server::init(Runtime* runtime, LiveHost* host, const DeviceInfo& info) {
     runtime_ = runtime;
     host_ = host;
     info_ = info;
-    load_ = 0;
     lastPollMs_ = 0;
-    lastTempoMs_ = runtime_->nowMs() - kTempoEveryMs;
     lit_ = false;
     nsteps_ = firstStep_ = 0;
-    lastLitMs_ = runtime_->nowMs() - kLitEveryMs;
     connected();
 }
 
@@ -150,11 +126,17 @@ void Server::connected() {
     startSession();
 }
 
-// No events from before, but the line being sent goes out whole.
+void Server::hangup() { connected(); }
+
+// No events from before, but the line being sent goes out whole. The patterns of the session before stop.
 void Server::startSession() {
+    runtime_->hush();
     if (sending_ == Sending::Event) events_.keepFirstLine();
     else events_.clear();
-    missedSlots_ = missedSynths_ = failedSynths_ = 0;
+    missedSlots_ = 0;
+    memset(missedSynths_, 0, sizeof missedSynths_);
+    memset(failedSynths_, 0, sizeof failedSynths_);
+    nMissedSynths_ = 0;
     missedLibrary_ = missedTracks_ = missedTransport_ = missedLive_ = false;
     toldCps_ = runtime_->cps();
     setLit(false);
@@ -164,11 +146,6 @@ void Server::setLit(bool on) {
     if (on != lit_) nsteps_ = firstStep_ = 0;
     lit_ = on;
     runtime_->setLit(on);
-}
-
-int Server::synths() const {
-    const int n = host_->synthSlots();
-    return n < VoicePool::kMaxSynths ? n : VoicePool::kMaxSynths;
 }
 
 // ---- input -------------------------------------------------------------------------------------
@@ -210,10 +187,10 @@ void Server::endQuiet(uint32_t nowMs) {
 // doesn't take the time until now for quiet or for a body that stopped.
 void Server::poll(uint32_t nowMs) {
     lastPollMs_ = nowMs;
-    checkTempo(nowMs);
+    checkTempo();
     endQuiet(nowMs);
     if (input_ == Input::Body && nowMs - lastInputMs_ >= kBodyMs) {
-        error("timeout", "the rest of the text didn't arrive");
+        error(code::kTimeout, "the rest of the text didn't arrive");
         discardInput();
         lastInputMs_ = nowMs;
     }
@@ -260,7 +237,7 @@ void Server::lineTooLong() {
         input_ = Input::SkipLine;
         return;
     }
-    error("toolong", "the line is too long");
+    error(code::kTooLong, "the line is too long");
     discardInput();
 }
 
@@ -288,7 +265,7 @@ void Server::takeRequest(const Word* w, int n) {
         voicesArg_ = number(w[2]);
         return startBody(w[3]);
     }
-    if (!host_->liveOn()) return error("off", "Live mode is off on the Tracker");
+    if (!host_->liveOn()) return error(code::kOff, "Live mode is off on the Tracker");
     if (is("silence", 1)) {
         if (!patternSlot(w[1], slot)) return;
         runtime_->silence(slot);
@@ -318,24 +295,23 @@ void Server::takeRequest(const Word* w, int n) {
         if (w[1].is("patches")) return startList(List::Patches);
         if (w[1].is("functions")) return startList(List::Functions);
     }
-    error("unknown", "unknown command, or not its arguments");
+    error(code::kUnknown, "unknown command, or not its arguments");
 }
 
 void Server::hello(const Word& version) {
     const int64_t v = number(version);
-    if (v < 0) return error("range", "the version isn't a number");
-    if (v != info_.proto) {
+    if (v < 0) return error(code::kRange, "the version isn't a number");
+    if (v != kProtocol) {
         line_.start();
-        line_.add("@%u err code=version proto=%d msg=\"protocol %d only\"", (unsigned)id_, info_.proto, info_.proto);
+        line_.add("@%u err code=version proto=%d msg=\"protocol %d only\"", (unsigned)id_, kProtocol, kProtocol);
         return reply();
     }
     startSession();
     line_.start();
-    line_.add("@%u ok proto=%d", (unsigned)id_, info_.proto);
+    line_.add("@%u ok proto=%d", (unsigned)id_, kProtocol);
     line_.text("device", info_.device, kListText);
-    line_.text("firmware", info_.firmware, kListText);
-    line_.add(" patterns=%d tracks=%d synths=%d voices=%d body=%d voicetotal=%d live=%s", tc::kSlots, info_.tracks, synths(),
-              VoicePool::kMaxPerTarget, Runtime::kMaxBody, info_.voiceTotal, host_->liveOn() ? "on" : "off");
+    line_.add(" patterns=%d tracks=%d synths=%d voices=%d body=%d voicetotal=%d live=%s", tc::kSlots, info_.tracks, runtime_->synths(),
+              host_->voicesPerSynth(), Runtime::kMaxBody, info_.voiceTotal, host_->liveOn() ? "on" : "off");
     reply();
 }
 
@@ -344,7 +320,7 @@ bool Server::patternSlot(const Word& w, int& slot) {
     if (n < 1 || n > tc::kSlots) {
         char msg[48];
         snprintf(msg, sizeof msg, "a pattern is a number from 1 to %d", tc::kSlots);
-        error("range", msg);
+        error(code::kRange, msg);
         return false;
     }
     slot = (int)n - 1;
@@ -354,8 +330,7 @@ bool Server::patternSlot(const Word& w, int& slot) {
 void Server::startBody(const Word& length) {
     const int64_t n = number(length);
     if (n < 0 || n > Runtime::kMaxBody) {
-        if (n < 0) error("range", "the length isn't a number");
-        else error("toolong", "the text is too long");
+        error(code::kTooLong, n < 0 ? "the length isn't a number" : "the text is too long");
         return discardInput();
     }
     bodyLen_ = 0;
@@ -366,7 +341,7 @@ void Server::startBody(const Word& length) {
 
 void Server::takeBody() {
     input_ = Input::Request;
-    if (!host_->liveOn()) return error("off", "Live mode is off on the Tracker");
+    if (!host_->liveOn()) return error(code::kOff, "Live mode is off on the Tracker");
     if (!bodyIsSynth_) {
         const EvalResult r = runtime_->eval(body_, bodyWanted_);
         if (!r.ok) return error(r.code, r.msg, r.pos);
@@ -376,18 +351,8 @@ void Server::takeBody() {
         else line_.add(" cps=%s", Num(r.cps).s);
         return reply();
     }
-    if (!runtime_->loadsSynths()) return error("unsupported", "the project's synths play: none can be loaded");
-    if (synthArg_ < 1 || synthArg_ > synths()) {
-        char msg[48];
-        snprintf(msg, sizeof msg, "a synth is a number from 1 to %d", synths());
-        return error("range", msg);
-    }
-    if (voicesArg_ < 0 || voicesArg_ > VoicePool::kMaxPerTarget) {
-        char msg[48];
-        snprintf(msg, sizeof msg, "voices is a number up to %d", VoicePool::kMaxPerTarget);
-        return error("range", msg);
-    }
-    const LoadResult r = runtime_->loadSynth((int)synthArg_ - 1, (int)voicesArg_, body_, bodyWanted_);
+    const auto arg = [](int64_t n) { return n <= kMaxId ? (int)n : -1; };  // -1 is no number too
+    const LoadResult r = runtime_->loadSynth(arg(synthArg_) - 1, arg(voicesArg_), body_, bodyWanted_);
     if (r.code) return error(r.code, r.msg);
     ok();
 }
@@ -409,7 +374,7 @@ void Server::ok() {
 void Server::error(const char* code, const char* msg, tc::SrcRange pos) {
     line_.start();
     line_.add("@%u err code=%s", (unsigned)id_, code);
-    if (pos.start >= 0) line_.add(" pos=%d:%d", pos.start, pos.end);
+    if (pos.start >= 0) line_.add(" pos=%d:%d", (int)pos.start, (int)pos.end);
     line_.text("msg", msg);
     reply();
 }
@@ -432,8 +397,7 @@ void Server::fillReplies() {
         line_.start();
         line_.add("@%u ok", (unsigned)id_);
         if (list_ == List::Status)
-            line_.add(" cps=%s load=%d now=%u play=%d cycle=%s", Num(runtime_->cps()).s, load_, (unsigned)runtime_->nowMs(),
-                      runtime_->playing(), Num(cycle(*runtime_)).s);
+            line_.add(" cps=%s now=%u play=%d", Num(runtime_->cps()).s, (unsigned)runtime_->nowMs(), runtime_->playing());
         list_ = List::None;
         reply();
     }
@@ -443,7 +407,7 @@ int Server::listSize() const {
     switch (list_) {
         case List::None: break;
         case List::Instruments: return host_->instrumentCount();
-        case List::Synths: return synths();
+        case List::Synths: return runtime_->synths();
         case List::Patches: return host_->patchCount();
         case List::Functions: return tc::libCount();
         case List::Status: return tc::kSlots;
@@ -459,7 +423,6 @@ bool Server::listItem(int i) {
             const tc::InstrumentInfo info = host_->instrument(i);
             if (!info.active) return false;
             tc::sampleToken(info.name, name, sizeof name);
-            line_.add(" i=%d kind=%s slices=%d", i, kindName(info.kind), info.kind == tc::InstrKind::Slice ? info.slices : 0);
             line_.text("name", name);
             return true;
         }
@@ -478,7 +441,7 @@ bool Server::listItem(int i) {
             line_.text("engine", engine, kListText);
             line_.text("patch", patch, kListText);
             line_.text("name", name);
-            line_.add(" voices=%d", voices < VoicePool::kMaxPerTarget ? voices : VoicePool::kMaxPerTarget);
+            line_.add(" voices=%d", voices < host_->voicesPerSynth() ? voices : host_->voicesPerSynth());
             return true;
         }
         case List::Functions: {
@@ -505,7 +468,7 @@ void Server::slotFields(int slot, const SlotStatus& s) {
     if (!s.err[0]) return;
     line_.text("err", s.err);
     line_.add(" errhash=%08x", (unsigned)s.errHash);
-    if (s.errPos.start >= 0) line_.add(" pos=%d:%d", s.errPos.start, s.errPos.end);
+    if (s.errPos.start >= 0) line_.add(" pos=%d:%d", (int)s.errPos.start, (int)s.errPos.end);
 }
 
 void Server::synthFields(const SynthState& s) {
@@ -554,16 +517,14 @@ bool Server::pushTracks() {
 bool Server::pushTransport() {
     line_.start();
     toldCps_ = runtime_->cps();
-    line_.add("@! transport play=%d cycle=%s cps=%s", playing_, Num(playing_ ? cycle(*runtime_) : 0.0f).s, Num(toldCps_).s);
+    line_.add("@! transport play=%d cps=%s", playing_, Num(toldCps_).s);
     return pushEvent();
 }
 
-// Follow mode: the tempo is turned on the device, or comes from its clock input.
-void Server::checkTempo(uint32_t nowMs) {
-    if (!runtime_->follows() || !host_->liveOn() || missedTransport_ || nowMs - lastTempoMs_ < kTempoEveryMs) return;
-    const float off = runtime_->cps() - toldCps_;
-    if (off < kLeastCps && off > -kLeastCps) return;
-    lastTempoMs_ = nowMs;
+// The tempo is turned on the device, or comes from its clock input.
+void Server::checkTempo() {
+    if (!host_->liveOn() || missedTransport_) return;
+    if (!strcmp(Num(runtime_->cps()).s, Num(toldCps_).s)) return;  // as the event would show it: no change
     if (!pushTransport()) missedTransport_ = true;
 }
 
@@ -589,6 +550,7 @@ void Server::transportChanged(bool playing) {
 }
 
 void Server::liveChanged(bool on) {
+    if (!on) runtime_->hush();
     liveOn_ = on;
     if (missedLive_ || !pushLive()) missedLive_ = true;
 }
@@ -600,12 +562,12 @@ void Server::slotChanged(int slot, const SlotStatus& s) {
 }
 
 void Server::synthChanged(int slot, bool loaded, const char* err) {
-    const uint32_t bit = 1u << slot;
-    if ((missedSynths_ & bit) || !pushSynth(slot, loaded, err)) {
-        missedSynths_ |= bit;
-        failedSynths_ = loaded ? failedSynths_ & ~bit : failedSynths_ | bit;
+    if (missedSynths_[slot] || !pushSynth(slot, loaded, err)) {
+        if (!missedSynths_[slot]) nMissedSynths_++;
+        missedSynths_[slot] = true;
+        failedSynths_[slot] = !loaded;
     }
-    if (loaded && (missedSynths_ || missedLibrary_ || !pushLibrary())) missedLibrary_ = true;
+    if (loaded && (nMissedSynths_ || missedLibrary_ || !pushLibrary())) missedLibrary_ = true;
 }
 
 void Server::warn(const char* code, int slot, const char* msg, int synth) {
@@ -620,9 +582,9 @@ void Server::warn(const char* code, int slot, const char* msg, int synth) {
 void Server::fillEvents() {
     for (int i = 0; i < tc::kSlots && missedSlots_; i++)
         if ((missedSlots_ >> i & 1) && pushSlot(i, runtime_->status(i))) missedSlots_ &= ~(1u << i);
-    for (int i = 0; i < VoicePool::kMaxSynths && missedSynths_; i++)
-        if ((missedSynths_ >> i & 1) && pushSynth(i, !(failedSynths_ >> i & 1), "the patch didn't load")) missedSynths_ &= ~(1u << i);
-    if (missedLibrary_ && !missedSynths_ && pushLibrary()) missedLibrary_ = false;
+    for (int i = 0; i < VoicePool::kMaxSynths && nMissedSynths_; i++)
+        if (missedSynths_[i] && pushSynth(i, !failedSynths_[i], "the patch didn't load")) missedSynths_[i] = false, nMissedSynths_--;
+    if (missedLibrary_ && !nMissedSynths_ && pushLibrary()) missedLibrary_ = false;
     if (missedTracks_ && pushTracks()) missedTracks_ = false;
     if (missedTransport_ && pushTransport()) missedTransport_ = false;
     if (missedLive_ && pushLive()) missedLive_ = false;
@@ -637,20 +599,20 @@ void Server::lit(int slot, uint32_t hash, tc::SrcRange r, uint32_t atMs, uint32_
     steps_[(firstStep_ + nsteps_++) % kSteps] = Step{slot, hash, r, atMs, durMs};
 }
 
-// One line with the steps that wait, if it is time. Only when nothing else does, so `now` is right.
+// One line with the steps that wait. Only when nothing else does, so `now` is right.
 void Server::pushLit() {
     const uint32_t now = runtime_->nowMs();
-    if (!nsteps_ || now - lastLitMs_ < kLitEveryMs) return;
+    if (!nsteps_) return;
     line_.start();
     line_.add("@! lit now=%u steps=", (unsigned)now);
     bool any = false;
     while (nsteps_) {
         const Step& s = steps_[firstStep_];
         const int32_t age = (int32_t)(now - s.at);
-        if (age <= (int32_t)kLitLateMs || (uint32_t)age < s.dur) {
+        if (age < (int32_t)s.dur) {  // a step that is over lights nothing
             char text[64];
             const int n = snprintf(text, sizeof text, "%s%d:%08x:%d-%d:%u:%u", any ? "," : "", s.slot + 1, (unsigned)s.hash,
-                                   s.range.start, s.range.end, (unsigned)s.at, (unsigned)s.dur);
+                                   (int)s.range.start, (int)s.range.end, (unsigned)s.at, (unsigned)s.dur);
             if (n > line_.room()) break;
             line_.add("%s", text);
             any = true;
@@ -658,9 +620,7 @@ void Server::pushLit() {
         firstStep_ = (firstStep_ + 1) % kSteps;
         nsteps_--;
     }
-    if (!any) return;
-    lastLitMs_ = now;
-    pushEvent();
+    if (any) pushEvent();
 }
 
 // ---- sending ------------------------------------------------------------------------------------------

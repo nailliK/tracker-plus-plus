@@ -14,23 +14,10 @@ namespace tl {
 
 namespace {
 
-constexpr uint32_t kWarnEveryMs = 1000;
-// Faster than this is a mistake (beats per minute, say), and would take all the processor has.
-constexpr float kMaxCps = 50.0f;
-// Slower than this, the scheduler's shortest window (1/1024 cycle) takes so long that the next setcps would wait for it.
-constexpr float kMinCps = 0.01f;
 constexpr tc::SrcRange kNowhere{-1, -1};
 
-static_assert(VoicePool::kTrackNotes == tc::kMaxVoices && VoicePool::kTrackNotes <= tc::kMaxSampleOffs,
-              "samples a pattern lets ring: the pool, the mapper and the scheduler have to agree");
-static_assert(VoicePool::kMaxSynths <= 32 && tc::kSlots <= 32, "bit masks");
+static_assert(tc::kSlots <= 32, "bit masks");
 static_assert(Runtime::kMaxBody <= 65535, "NodeRange has 16 bits");
-
-uint32_t hashBody(const char* text, int len) {
-    uint32_t h = 2166136261u;
-    for (int i = 0; i < len; i++) h = (h ^ (uint8_t)text[i]) * 16777619u;
-    return h;
-}
 
 // An error position of the parser as a range: the word there, or else one character.
 tc::SrcRange wordAt(const char* text, int len, int pos) {
@@ -46,18 +33,6 @@ tc::SrcRange wordAt(const char* text, int len, int pos) {
         while (b < len && inside(b)) b++;
     }
     return tc::SrcRange{a, b};
-}
-
-// Parser errors that are about a name, not the syntax.
-bool isUnknownName(const tc::Error& e) {
-    static const char kStart[] = "unknown or unsupported";
-    return !strncmp(e.msg, kStart, sizeof kStart - 1);
-}
-
-void lowerCase(const char* s, char* out, int cap) {
-    int n = 0;
-    for (; s[n] && n < cap - 1; n++) out[n] = (char)(s[n] >= 'A' && s[n] <= 'Z' ? s[n] + 32 : s[n]);
-    out[n] = 0;
 }
 
 bool sameStatus(const SlotStatus& a, const SlotStatus& b) {
@@ -78,43 +53,36 @@ __attribute__((format(printf, 2, 3))) LoadResult refuse(const char* code, const 
 
 // ---- set up ----------------------------------------------------------------------------
 
-void Runtime::init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int tracks, const Profile& profile,
-                   tc::SchedulerHooks hooks) {
+void Runtime::init(LiveHost* host, VoiceSink* sink, RuntimeEvents* events, int tracks, tc::SchedulerHooks hooks,
+                   const PoolStorage& pools) {
     host_ = host;
-    sink_ = sink;
     events_ = events;
     hooks_ = hooks;
-    profile_ = profile;
     tracks_ = tracks;
-    settledBlocks_ = (int32_t)(profile.rateNum / profile.rateDen / 2 / tc::kBlockSamples);  // 500 ms
     lit_ = false;
     lastSerial_ = 0;
-    names_.r = mapper_.r = gate_.r = drops_.r = this;
+    names_.r = mapper_.r = this;
     mapper_.version = 0;
-    drops_.lastTarget = 0;
-    drops_.tracks = 0;
-    drops_.voices = 0;
-    drops_.load = 0;
-    live_.clear();
-    edit_.clear();
-    edit_.setRanges(editRanges_);
+    live_.setNodes(pools.live, pools.nodes);
+    edit_.setNodes(pools.edit, pools.nodes);
+    edit_.setRanges(pools.ranges);
+    tc::checkUseMemory(pools.checker, pools.terms, pools.nodes);
+    tc::engineUseMemory(pools.engine, pools.events, pools.ctls, pools.params, pools.fnInfo);
 
-    mapper_.init(&names_, (float)profile.rateNum / (float)profile.rateDen);
+    mapper_.init(&names_, (float)kSampleRate);
     sched_.init(&live_, queryBuf_, kQueryEvents, &mapper_, entries_, hooks);
-    sched_.setSampleRate(profile.rateNum, profile.rateDen);
-    if (profile.follow) sched_.setFollow();
-    sched_.setSlotPlayers(profile.trackNotes);
+    sched_.setSampleRate(kSampleRate, 1);
+    sched_.setFollow();
+    sched_.setSlotPlayers(1);
     sched_.setLitStorage(litSrc_, litRing_);
 
-    pool_.init(tracks, synths(), &drops_, profile.directTracks, profile.trackNotes);
-    loading_ = 0;
-    uint32_t silent = 0;
+    pool_.init(tracks, synths(), host_->voicesPerSynth(), sink);
+    memset(loading_, 0, sizeof loading_);
     for (int s = 0; s < synths(); s++) {
         const SynthState& state = host_->synth(s);
         if (state.loaded) pool_.setSynthVoices(s, state.voices);
-        else silent |= 1u << s;
+        else pool_.setSilent(s, true);
     }
-    silentSynths_ = silent;
 
     memset(slot_, 0, sizeof slot_);
     for (int i = 0; i < tc::kSlots; i++) slot_[i].reported = status(i);
@@ -126,21 +94,10 @@ int Runtime::synths() const {
     return n < VoicePool::kMaxSynths ? n : VoicePool::kMaxSynths;
 }
 
-uint32_t Runtime::blockMs(uint32_t block) const {
-    return (uint32_t)((uint64_t)block * (uint64_t)(tc::kBlockSamples * 1000 * profile_.rateDen) / (uint64_t)profile_.rateNum);
-}
+uint32_t Runtime::blockMs(uint32_t block) { return (uint32_t)((uint64_t)block * (tc::kBlockSamples * 1000) / kSampleRate); }
 
-float Runtime::cps() const {
-    if (profile_.follow) return sched_.followCps();
-    const tc::Q c = sched_.cps();
-    return (float)c.n / (float)c.d;
-}
+float Runtime::cps() const { return sched_.followCps(); }
 
-float Runtime::cyclePos() const {
-    if (profile_.follow) return (float)sched_.tick() / (float)tc::kTicksPerCycle;
-    const tc::Q c = sched_.cycleAt(sched_.now());
-    return (float)c.n / (float)c.d;
-}
 
 void Runtime::instrumentsChanged() { mapper_.instrumentsChanged(); }
 
@@ -162,19 +119,19 @@ EvalResult Runtime::rejectNode(const char* code, const tc::Error& err, tc::SrcRa
 }
 
 EvalResult Runtime::eval(const char* text, int len) {
-    if (len > kMaxBody) return reject("toolong", kNowhere, "the block is too long");
+    if (len > kMaxBody) return reject(code::kTooLong, kNowhere, "the block is too long");
     tc::BlockSpan span[2];
     const int blocks = tc::splitBlocks(text, len, span, 2);
-    if (blocks == 0) return reject("syntax", kNowhere, "nothing to evaluate");
-    if (blocks != 1) return reject("syntax", tc::SrcRange{span[1].start, span[1].end}, "one statement at a time");
+    if (blocks == 0) return reject(code::kSyntax, kNowhere, "nothing to evaluate");
+    if (blocks != 1) return reject(code::kSyntax, tc::SrcRange{span[1].start, span[1].end}, "one statement at a time");
     const tc::SrcRange statement{span[0].start, span[0].end};
 
     tc::Error err;
     if (!tc::parseFile(edit_, text, len, err))
-        return reject(isUnknownName(err) ? "check" : "syntax", wordAt(text, len, err.pos), err.msg);
+        return reject(err.unknownName ? code::kCheck : code::kSyntax, wordAt(text, len, err.pos), err.msg);
     if (!edit_.cpsExpr && edit_.blockCount() == 0)  // the parser skips it
-        return reject("syntax", statement, "hush isn't a pattern: expected d1 to d16, jumpMod, jumpIn or setcps");
-    if (!tc::checkProgram(edit_, err)) return rejectNode("check", err, statement);
+        return reject(code::kSyntax, statement, "hush isn't a pattern: expected d1 to d16, jumpMod, jumpIn or setcps");
+    if (!tc::checkProgram(edit_, err)) return rejectNode(code::kCheck, err, statement);
     return edit_.cpsExpr ? evalCps(statement) : evalPattern(text, len, statement);
 }
 
@@ -182,43 +139,45 @@ EvalResult Runtime::evalCps(tc::SrcRange statement) {
     tc::SrcRange pos = edit_.range(edit_.cpsExpr);
     if (pos.start < 0) pos = statement;
     tc::Error err;
+    if (hooks_.clockUs) tc::setQueryDeadline(hooks_.clockUs, hooks_.clockUs() + tc::kLookaheadUs);
     const int n = tc::queryPattern(edit_, edit_.cpsExpr, tc::Arc{tc::Q{0, 1}, tc::Q{1, 1}}, queryBuf_, kQueryEvents, err);
-    if (n < 0) return rejectNode("play", err, pos);
-    if (n == 0 || queryBuf_[0].v.t != tc::VT::Num) return reject("check", pos, "setcps needs a number");
+    tc::setQueryDeadline(nullptr, 0);
+    if (n < 0) return rejectNode(code::kPlay, err, pos);
+    if (n == 0 || queryBuf_[0].v.t != tc::VT::Num) return reject(code::kCheck, pos, "setcps needs a number");
     const tc::Val& v = queryBuf_[0].v;
-    const float f = tc::num(v);
-    const tc::Q q = !(f >= kMinCps && f <= kMaxCps) ? tc::Q{0, 1} : v.exact ? v.q : tc::qmake(llroundf(f * 100000.0f), 100000);
-    if (q.n <= 0) return reject("check", pos, "setcps takes 0.01 to 50 cycles per second");
-    if (profile_.follow && host_->externalClock()) return reject("unsupported", pos, "the tempo comes from an external clock");
-    if (profile_.follow) {
-        sched_.expectTempo(host_->setTempo((float)q.n / (float)q.d * 240.0f));
-        return EvalResult{true, -1, 0, cps(), nullptr, kNowhere, {0}};
-    }
-    sched_.setCps(q);
+    const float bpm = tc::num(v) * 240.0f;  // a cycle is 4 beats
+    if (!(bpm >= kMinBpm && bpm <= kMaxBpm))
+        return reject(code::kCheck, pos, "setcps takes 0.1667 to 3.3333 cycles per second (40 to 800 BPM)");
+    if (host_->externalClock()) return reject(code::kUnsupported, pos, "the tempo comes from an external clock");
+    sched_.expectTempo(host_->setTempo(bpm));
     return EvalResult{true, -1, 0, cps(), nullptr, kNowhere, {0}};
 }
 
 EvalResult Runtime::evalPattern(const char* text, int len, tc::SrcRange statement) {
     const int slot = edit_.blockSlot(edit_.blockAt(0));
-    if (profile_.directTracks && slot >= tracks_) {
+    if (slot >= tracks_) {
         char msg[64];
         snprintf(msg, sizeof msg, "the project has %d tracks: d%d can't play", tracks_, slot + 1);
-        return reject("range", statement, msg);
+        return reject(code::kRange, statement, msg);
     }
     tc::Error err;
-    if (!tc::trackerCheck(edit_, slot, err, profile_.globalFx)) return rejectNode("check", err, statement);
-    queue();  // a trial takes a while: what plays needs its notes first
-    if (!sched_.trial(edit_, slot, err)) return rejectNode("play", err, statement);
+    if (!tc::trackerCheck(edit_, slot, err)) return rejectNode(code::kCheck, err, statement);
+    for (int n = 1; n < edit_.nodeEnd(); n++)  // as GHC refuses a typed hole
+        if (edit_.at((uint16_t)n).kind == tc::Kind::Hole) {
+            err.node = (uint16_t)n;
+            snprintf(err.msg, sizeof err.msg, "a ?? hole: put a pattern in its place");
+            return rejectNode(code::kCheck, err, statement);
+        }
 
     const int number = freeVersion(slot);
     uint16_t liveRoot = 0;
-    if (!sched_.evaluate(edit_, slot, err, &liveRoot, (uint8_t)number)) return reject("busy", kNowhere, err.msg);
+    if (!sched_.evaluate(edit_, slot, err, &liveRoot, (uint8_t)number)) return reject(code::kBusy, kNowhere, err.msg);
 
     // before the next queue(): a tree that fails is freed there
     Slot& s = slot_[slot];
     Version& v = s.versions[number];
     v.serial = ++lastSerial_;
-    v.hash = hashBody(text, len);
+    v.hash = tc::fnv1a(text, len);
     v.litAfter = v.lastOnset;
     v.nnodes = 0;
     pairNodes(v, edit_.at(edit_.block[slot]).first, liveRoot, statement);
@@ -229,18 +188,18 @@ EvalResult Runtime::evalPattern(const char* text, int len, tc::SrcRange statemen
     return EvalResult{true, slot, v.hash, cps(), nullptr, kNowhere, {0}};
 }
 
-// The number for a new text: the oldest one the scheduler is done with, if possible one whose notes
-// have all been played. The scheduler uses at most three, so there always is one.
+// The number for a new text: the oldest one the scheduler is done with, if possible one with no notes
+// queued. The scheduler uses at most three, so there always is one.
 int Runtime::freeVersion(int slot) const {
     const Version* v = slot_[slot].versions;
-    int settled = -1, unused = -1;
+    int played = -1, unused = -1;
     for (int i = 0; i < kVersions; i++) {
         if (sched_.usesVersion(slot, (uint8_t)i)) continue;
         if (unused < 0 || v[i].serial < v[unused].serial) unused = i;
-        if ((int32_t)(sched_.block() - v[i].lastOnset) <= settledBlocks_ || (profile_.follow && sched_.queued(slot, (uint8_t)i))) continue;
-        if (settled < 0 || v[i].serial < v[settled].serial) settled = i;
+        if (sched_.queued(slot, (uint8_t)i)) continue;
+        if (played < 0 || v[i].serial < v[played].serial) played = i;
     }
-    return settled >= 0 ? settled : unused;
+    return played >= 0 ? played : unused;
 }
 
 // The text of every node of the live copy. Nodes without one get that of the node around them.
@@ -265,9 +224,7 @@ void Runtime::bindSounds(tc::SoundBindings& b) {
         for (int n = 1; n < edit_.nodeEnd() && !wanted; n++) {
             const tc::Node& node = edit_.at((uint16_t)n);
             if (node.kind != tc::Kind::MWord) continue;
-            char word[tc::kMaxStringLen + 1];
-            lowerCase(edit_.str((int)node.a), word, sizeof word);
-            wanted = !strcmp(word, patch);
+            wanted = tc::nameIs(edit_.str((int)node.a), patch);
         }
         for (int k = 0; k < b.count; k++) taken = taken || !strcmp(b.item[k].name, patch);  // the first slot with it
         if (!wanted || taken) continue;
@@ -382,28 +339,27 @@ void Runtime::Mapper::begin(int slot, uint8_t number) {
     if (v.serial != lastSerial(s)) r->addStart(slot, at, v.serial, v.hash, fail);
 }
 
-void Runtime::Mapper::commit(int slot, tc::Entry* e, int n) {
-    if (r->profile_.trackNotes == 1) {  // of samples that start together the first one plays
-        const tc::Entry* last = nullptr;
-        for (int i = 0; i < n; i++) {
-            if (e[i].kind != tc::EntryKind::Note) continue;
-            if (last && last->block == e[i].block && last->offset == e[i].offset) {
-                e[i].kind = tc::EntryKind::Control;
-                r->note("ignored", slot, "a sample track plays one note at a time");
-            } else {
-                last = &e[i];
-            }
+// Of samples that start together the first one plays.
+int Runtime::Mapper::commit(int slot, tc::Entry* e, int n) {
+    int kept = 0;
+    const tc::Entry* sample = nullptr;  // the last one kept
+    for (int i = 0; i < n; i++) {
+        if (e[i].kind == tc::EntryKind::Note && sample && sample->block == e[i].block && sample->offset == e[i].offset) {
+            r->note(code::kIgnored, slot, "a sample track plays one note at a time");
+            continue;
         }
+        e[kept] = e[i];
+        if (e[kept].kind == tc::EntryKind::Note) sample = &e[kept];
+        kept++;
     }
+    if (kept == 0) return 0;
+    // the block of the last onset, at the tempo now: its entry's time is a tick
     Version& v = r->slot_[slot].versions[version];
-    if (n == 0) return;
-    uint32_t last = e[n - 1].block;
-    if (r->profile_.follow) {  // a tick
-        const float ahead = (float)((int32_t)last - r->sched_.now()) / r->sched_.unitsPerSecond();
-        const float blocks = ahead * (float)r->profile_.rateNum / (float)r->profile_.rateDen / tc::kBlockSamples;
-        last = r->sched_.block() + (blocks > 0 ? (uint32_t)blocks + 1 : 0);
-    }
+    const float ahead = (float)((int32_t)e[kept - 1].block - r->sched_.now()) / r->sched_.unitsPerSecond();
+    const float blocks = ahead * kSampleRate / tc::kBlockSamples;
+    const uint32_t last = r->sched_.block() + (blocks > 0 ? (uint32_t)blocks + 1 : 0);
     if ((int32_t)(last - v.lastOnset) > 0) v.lastOnset = last;
+    return kept;
 }
 
 // What was to be heard later never is; begin() notes the new starts. A slot without a pattern is silent now.
@@ -419,7 +375,7 @@ void Runtime::Mapper::restarted(int64_t at) {
 }
 
 void Runtime::queue(uint32_t (*clockUs)(), uint32_t budgetUs) {
-    if (profile_.follow) mapper_.setRate(sched_.unitsPerSecond());
+    mapper_.setRate(sched_.unitsPerSecond());
     sched_.update(clockUs, budgetUs);
     for (int i = 0; i < tc::kSlots; i++) {
         Slot& s = slot_[i];
@@ -438,14 +394,13 @@ void Runtime::queue(uint32_t (*clockUs)(), uint32_t budgetUs) {
 // ---- synths ------------------------------------------------------------------------------------
 
 LoadResult Runtime::loadSynth(int slot, int voices, const char* name, int len) {
-    if (!profile_.loadSynths) return refuse("unsupported", "the project's synths play: none can be loaded");
-    if (slot < 0 || slot >= synths()) return refuse("range", "there is no synth %d", slot + 1);
-    if (voices < 0 || voices > VoicePool::kMaxPerTarget)
-        return refuse("range", "a synth has 1 to %d voices", VoicePool::kMaxPerTarget);
-    if (loading_ >> slot & 1) return refuse("busy", "synth %d is still loading", slot + 1);
+    if (!host_->loadsSynths()) return refuse(code::kUnsupported, "this Tracker loads no patches: set its synths in the project");
+    if (slot < 0 || slot >= synths()) return refuse(code::kRange, "there is no synth %d", slot + 1);
+    if (voices < 0 || voices > pool_.voicesPerSynth()) return refuse(code::kRange, "a synth has 1 to %d voices", pool_.voicesPerSynth());
+    if (loading_[slot]) return refuse(code::kBusy, "synth %d is still loading", slot + 1);
 
     char text[96], engine[16] = "", patch[16];
-    if (len < 0 || len >= (int)sizeof text) return refuse("check", "no patch has such a long name");
+    if (len < 0 || len >= (int)sizeof text) return refuse(code::kCheck, "no patch has such a long name");
     memcpy(text, name, (size_t)len);
     text[len] = 0;
     char* slash = strchr(text, '/');
@@ -467,46 +422,45 @@ LoadResult Runtime::loadSynth(int slot, int voices, const char* name, int len) {
         if (strcmp(patchName, patch) || (slash && strcmp(engineName, engine))) continue;
         if (found < 0) {
             found = i;
-            most = max < 1 ? 1 : max > VoicePool::kMaxPerTarget ? VoicePool::kMaxPerTarget : max;
+            most = max < 1 ? 1 : max > pool_.voicesPerSynth() ? pool_.voicesPerSynth() : max;
             memcpy(foundEngine, engineName, sizeof foundEngine);
         } else if (strcmp(foundEngine, engineName)) {
-            return refuse("check", "two engines have it: use %s/%s or %s/%s", foundEngine, patch, engineName, patch);
+            return refuse(code::kCheck, "two engines have it: use %s/%s or %s/%s", foundEngine, patch, engineName, patch);
         }
     }
-    if (found < 0) return refuse("check", "no patch '%s%s%s'", engine, slash ? "/" : "", patch);
-    if (voices > most) return refuse("range", "'%s' has at most %d voices", patch, most);
-    if (voices == 0) {
+    if (found < 0) return refuse(code::kCheck, "no patch '%s%s%s'", engine, slash ? "/" : "", patch);
+    if (voices > most) return refuse(code::kRange, "'%s' has at most %d voices", patch, most);
+    if (voices == 0) {  // the synth keeps its voices
         const SynthState& now = host_->synth(slot);
-        voices = now.loaded && now.voices > 0 ? now.voices : VoicePool::kDefaultSynthVoices;
-        if (voices > most) voices = most;
+        if (!now.loaded || now.voices < 1) return refuse(code::kRange, "synth %d has no voices: say how many it gets", slot + 1);
+        voices = now.voices > most ? most : now.voices;
     }
 
-    loading_ |= 1u << slot;
+    loading_[slot] = true;
     memcpy(loadName_[slot], patch, sizeof patch);
     loadVoices_[slot] = voices;
     {
         Lock lock(hooks_);
-        silentSynths_ = silentSynths_ | 1u << slot;
-        pool_.silenceSynth(slot);
+        pool_.setSilent(slot, true);
     }
     host_->startLoad(slot, found, voices);
     return LoadResult{nullptr, {0}};
 }
 
 void Runtime::loadDone(int slot, bool ok, const char* err) {
-    if (slot < 0 || slot >= synths() || !(loading_ >> slot & 1)) return;
-    loading_ &= ~(1u << slot);
+    if (slot < 0 || slot >= synths() || !loading_[slot]) return;
+    loading_[slot] = false;
     if (ok || host_->synth(slot).loaded) {  // the new patch, or the one before
         Lock lock(hooks_);
         if (ok) pool_.setSynthVoices(slot, loadVoices_[slot]);
-        silentSynths_ = silentSynths_ & ~(1u << slot);
+        pool_.setSilent(slot, false);
     }
     events_->synthChanged(slot, ok, ok ? nullptr : err ? err : "the patch didn't load");
 }
 
 void Runtime::setTracks(int tracks) {
     tracks_ = tracks;
-    for (int i = tracks < 0 ? 0 : tracks; profile_.directTracks && i < tc::kSlots; i++) {
+    for (int i = tracks < 0 ? 0 : tracks; i < tc::kSlots; i++) {
         const SlotStatus was = status(i);
         if (was.state == SlotStatus::Stopped) continue;
         sched_.stop(i);
@@ -524,24 +478,12 @@ void Runtime::setTracks(int tracks) {
 
 void Runtime::synthsChanged() {
     for (int s = 0; s < synths(); s++) {
-        if (loading_ >> s & 1) continue;
+        if (loading_[s]) continue;
         const SynthState& state = host_->synth(s);
-        const uint32_t bit = 1u << s;
         Lock lock(hooks_);
-        if (state.loaded) {
-            pool_.setSynthVoices(s, state.voices);
-            silentSynths_ = silentSynths_ & ~bit;
-        } else {
-            silentSynths_ = silentSynths_ | bit;
-            pool_.silenceSynth(s);
-        }
+        if (state.loaded) pool_.setSynthVoices(s, state.voices);
+        pool_.setSilent(s, !state.loaded);
     }
-}
-
-void Runtime::setSynthBudget(int notes) {
-    if (!profile_.synthBudget) return;
-    Lock lock(hooks_);
-    pool_.setSynthBudget(notes);
 }
 
 void Runtime::finished(uint32_t id) {
@@ -554,35 +496,13 @@ tc::InstrumentInfo Runtime::Names::instrument(int i) const { return r->host_->in
 uint8_t Runtime::Names::volumeStep(int i, float ratio) const { return r->host_->volumeStep(i, ratio); }
 int Runtime::Names::synthSlots() const { return r->synths(); }
 const char* Runtime::Names::synthName(int slot) const {
-    return r->loading_ >> slot & 1 ? r->loadName_[slot] : r->host_->synthName(slot);
+    return r->loading_[slot] ? r->loadName_[slot] : r->host_->synthName(slot);
 }
 int Runtime::Names::fallbackInstrument(const char* name) const { return r->host_->fallbackInstrument(name); }
 
 // ---- audio interrupt ---------------------------------------------------------------------------
 
-void Runtime::tick() { sched_.tick(gate_); }
-void Runtime::tick(const tc::Transport& t) { sched_.tickFollow(gate_, t); }
-
-uint16_t Runtime::Gate::noteOn(int slot, const tc::Entry& e, uint32_t late) {
-    if (e.kind == tc::EntryKind::Synth && e.chan < VoicePool::kMaxSynths && (r->silentSynths_ >> e.chan & 1)) return 0;
-    return r->pool_.noteOn(slot, e, late);
-}
-void Runtime::Gate::noteOff(int slot, uint8_t chan, uint8_t note, uint8_t offset, uint16_t tag) {
-    r->pool_.noteOff(slot, chan, note, offset, tag);
-}
-void Runtime::Gate::allOff() { r->pool_.allOff(); }
-
-void Runtime::Drops::start(const NoteStart& n) { r->sink_->start(n); }
-void Runtime::Drops::stop(bool synth, int target, uint32_t id) {
-    lastTarget = target;
-    r->sink_->stop(synth, target, id);
-}
-void Runtime::Drops::dropped(int slot, char reason) {
-    if (reason == 't') tracks = tracks | 1u << slot;
-    if (reason == 'v') voices = voices | 1u << lastTarget;  // the pool has just stopped the note
-    if (reason == 'l') load = load | 1u << slot;
-    r->sink_->dropped(slot, reason);
-}
+void Runtime::tick(const tc::Transport& t) { sched_.tickFollow(pool_, t); }
 
 // ---- delivery ----------------------------------------------------------------------------------
 
@@ -616,30 +536,32 @@ bool Runtime::Mapper::map(const tc::Program& p, int slot, const tc::Event& e, fl
                           tc::Entry& out) {
     const tc::MapWarnings& w = warnings(slot);  // it only keeps the last name: look after every note
     const uint32_t unknown = w.unknownName, noSound = w.noSound, mods = w.droppedMods, filters = w.filterClash,
-                   ignored = w.ignored, clash = w.clash;
+                   ignored = w.ignored;
     const bool plays = tc::TrackerMapper::map(p, slot, e, samplesPerCycle, lenSamples, out);
     if (w.unknownName != unknown) {
         const int n = tc::synthNumber(w.lastUnknown);
         if (n && n <= r->synths()) {
-            Warning* place = r->note("nopatch", slot, "synth %d has no patch loaded: evaluate synth %d \"\u2026\"", n, n);
+            Warning* place = r->host_->loadsSynths()
+                                 ? r->note(code::kNoPatch, slot, "synth %d has no patch loaded: evaluate synth %d \"\u2026\"", n, n)
+                                 : r->note(code::kNoPatch, slot, "synth %d is off: give it voices in the project", n);
             if (place) place->synth = n - 1;
         } else {
-            r->note("name", slot, "no instrument or synth named '%s'", w.lastUnknown);
+            r->note(code::kName, slot, "no instrument or synth named '%s'", w.lastUnknown);
         }
     }
-    if (w.clash != clash) r->note("name", slot, "'%s' is an instrument and a synth: playing the instrument", w.lastClash);
-    if (w.ignored != ignored) r->note("ignored", slot, "'%s' does nothing on this sound", w.lastIgnored);
-    if (w.noSound != noSound) r->note("ignored", slot, "a note without a sound: add s");
-    if (w.droppedMods != mods) r->note("ignored", slot, "too many controls on one note");
-    if (w.filterClash != filters) r->note("ignored", slot, "more than one filter on a note");
-    if (plays && out.kind == tc::EntryKind::Note && r->profile_.directTracks && slot >= r->profile_.sampleTracks) {
-        r->note("ignored", slot, "track %d is a MIDI track: it can't play samples", slot + 1);
+    if (w.ignored != ignored) r->note(code::kIgnored, slot, "'%s' does nothing on this sound", w.lastIgnored);
+    if (w.noSound != noSound) r->note(code::kIgnored, slot, "a note without a sound: add s");
+    if (w.droppedMods != mods) r->note(code::kIgnored, slot, "too many controls on one note");
+    if (w.filterClash != filters) r->note(code::kIgnored, slot, "more than one filter on a note");
+    if (plays && out.kind == tc::EntryKind::Note && slot >= VoicePool::kSampleTracks) {
+        r->note(code::kIgnored, slot, "track %d can't play samples: tracks 1 to %d can", slot + 1, VoicePool::kSampleTracks);
         return false;
     }
     return plays;
 }
 
-// Queues a warning, unless it waits already or was sent less than a second ago: then nullptr.
+// Queues a warning, unless the same one waits already: then nullptr. Sent at the end of the pass, as SuperDirt
+// says it for every event.
 Runtime::Warning* Runtime::note(const char* code, int slot, const char* fmt, ...) {
     char msg[sizeof warn_[0].msg];
     va_list ap;
@@ -654,38 +576,28 @@ Runtime::Warning* Runtime::note(const char* code, int slot, const char* fmt, ...
             return nullptr;
         }
     }
-    if (!place) return nullptr;  // over kWarnings different ones in a second
+    if (!place) return nullptr;
     place->code = code;
     place->slot = slot;
     place->synth = -1;
-    place->pending = true;
     memcpy(place->msg, msg, sizeof msg);
     return place;
 }
 
 void Runtime::reportWarnings() {
-    uint32_t tracks, voices, load;
+    bool voices[VoicePool::kMaxSynths];
     {
         Lock lock(hooks_);
-        tracks = drops_.tracks, voices = drops_.voices, load = drops_.load;
-        drops_.tracks = 0;
-        drops_.voices = 0;
-        drops_.load = 0;
+        pool_.takeOutOfVoices(voices);
     }
-    const uint32_t now = nowMs();
-    for (Warning& w : warn_)
-        if (w.code && !w.pending && now - w.sentMs >= kWarnEveryMs) w.code = nullptr;
-    for (int i = 0; i < 32 && (tracks | voices | load) >> i; i++) {
-        if (tracks >> i & 1) note("tracks", i, "no free sample track: another pattern took its track");
-        if (voices >> i & 1) note("voices", i, "synth %d ran out of voices (%d), so older notes were cut off", i + 1, pool_.synthVoices(i));
-        if (load >> i & 1) note("load", i, "too many synth notes: dropped oldest note");
-    }
+    for (int i = 0; i < VoicePool::kMaxSynths; i++)
+        if (voices[i]) note(code::kVoices, i, "synth %d ran out of voices (%d), so older notes were cut off", i + 1, pool_.synthVoices(i));
     for (Warning& w : warn_) {
-        if (!w.code || !w.pending) continue;
-        w.pending = false;
-        w.sentMs = now;
+        if (!w.code) continue;
+        const char* code = w.code;
+        w.code = nullptr;
         if (w.synth >= 0 && names_.synthName(w.synth)) continue;  // it has got one since
-        events_->warn(w.code, w.slot, w.msg, w.synth);
+        events_->warn(code, w.slot, w.msg, w.synth);
     }
 }
 
@@ -701,8 +613,7 @@ void Runtime::reportLit() {
             for (int j = 0; j < steps; j++)
                 for (int i = 0; i < v.nnodes; i++)
                     if (v.nodes[i].node == l.src[j]) {
-                        events_->lit(slot, v.hash, tc::SrcRange{v.nodes[i].start, v.nodes[i].end}, blockMs(l.block),
-                                     l.durBlocks ? ms : kPlayOutMs);
+                        events_->lit(slot, v.hash, tc::SrcRange{v.nodes[i].start, v.nodes[i].end}, blockMs(l.block), ms);
                         break;
                     }
         }

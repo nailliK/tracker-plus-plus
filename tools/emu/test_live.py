@@ -6,11 +6,10 @@ Sections, each on its own boots (--only runs some; without it, all; each prints 
 memory (Task 5): the engine's memory is one raw block in SDRAM, taken from sample memory.
   - mods::live::memory::block is in SDRAM, in the .noinit region (EXTERNAL_RAM), not in a data or bss
     section, and nothing before main touches SDRAM (the boot rig's power-on mode stops a run that does).
-  - The block is sizeof(Parts) + the 4 KB guard + the 32 KB stack.
-  - The engine's own buffers (arena, control pool, parameter stack, checker, function table) are in SDRAM's
-    .noinit too.
-  - SAMPLE_MEMORY_SIZE is the baseline's minus my-settings.h's MY_LIVE_MEMORY_KIB, and the block and those
-    buffers fit in it. The baseline is the mods build's formula without Live mode, ((60 * 1024 - 64 - 96 - 32 -
+  - The block is the 4 KB guard + the 32 KB stack + sizeof(Parts) + the engine's pools (tl::Pools: its checker,
+    function table, nodes, events and controls), which fill the rest of MY_LIVE_MEMORY_KIB; the engine has no
+    buffer of its own outside it.
+  - SAMPLE_MEMORY_SIZE is the baseline's minus my-settings.h's MY_LIVE_MEMORY_KIB, and the block fits in it. The baseline is the mods build's formula without Live mode, ((60 * 1024 - 64 - 96 - 32 -
     MY_MODS_MEMORY_KIB) * 1024) - 6 MiB, which is what the build without MT_HAS_LIVE has (core/source/mtStructs.h).
   - Live mode Off in Mods/mods.cfg: after boot and 300 blocks not one byte of the block was written, and
     its switch (what mods::liveOn() reads, an inline read) is Off. With it On, it reads On.
@@ -37,17 +36,18 @@ The sections of Task 16 (Live on and off) open the project given with --project,
 testReceive and testSend hooks stand for the serial port. The rig calls tl::Runtime::tick itself, as the audio
 interrupt will from Task 17 on: until then the engine's notes reach the host (mods::live::Host::counts), not the ear.
 
-switch: setLive(true) and (false) from the main loop: the state, gSilenceSong, `@! live on=` events, hello with Live
+switch: setLive(true) and (false) from the main loop: the state, `@! live on=` events, hello with Live
   off, err code=off; the transport (isPlay, getSeqTimer) and the project's bytes and files untouched; Live off after a
   power-on; the switch turned Off in Config while Live is on turns Live off; refused with the switch Off and during a
   project open and an export; the synths and instruments as the project has them; a change of a synth's voices or an
   instrument's name reaches the engine; setcps sets the project's tempo.
-silence: the song's open notes stop as Live goes on, no step of the song starts one while it is on (the transport
-  runs on), and they do again after it goes off. An export (render mode) plays the song all the same.
+silence: the song plays on with Live, as a sequencer does next to Tidal: Live on and off stop none of its notes, and its
+  steps play while Live is on.
 open_while_on, new_while_on: File > Open, and New Project, with Live on and a pattern playing: Live is off and its notes stopped
   before the first byte of mtProject changes, no live note starts after, and the project in RAM and in the Workspace is
   the same as when it is opened without Live.
-update_budget: 16 dense patterns, a clock that runs with the instructions: update()'s longest pass.
+update_time: 16 dense patterns, a clock that runs with the instructions: update()'s longest pass, against the
+  engine's lookahead.
 The sections of Task 18, the host's notes, on LV1 (make_live_test_projects.py), made afresh from --project:
 
 notes: which player plays which instrument and note, in the engine's block; Stop; the controls, held for one note.
@@ -88,11 +88,11 @@ projects (Task 21): the device ladder's projects (make_live_test_projects.py) op
   samples and synth voices as written; each one's pattern file evaluated (LV4's d9 refused) and played, LV2's 16 patterns
   for 20 cycles, with no note dropped and no load warning.
 cost16 (Task 21): LV2's 16 patterns: the longest main-loop pass, Live's part of an audio block, update()'s longest call,
-  eval and trial of two heavy patterns, the queue of eval() and silence(), the PSP and main stack's high-water
+  eval of two heavy patterns, the queue of eval() and silence(), the PSP and main stack's high-water
   (LIVE_PLAN.md's Cost).
 downbeat (Task 21): LV2's 16 patterns, Stop and Play with the main loop's next pass up to 58 ms late: what becomes of the
   first bar's notes.
-overflow: a stack overflow inside update(): State::failed, every note stopped, the song heard again, one log line,
+overflow: a stack overflow inside update(): State::failed, every Live note stopped, the song plays on, one log line,
   no hang, and Live can't be turned on again.
 
     python tools/emu/test_live.py <mods.axf> [livetest.axf] [--ref reference.axf] [--project folder] [--only section[,section]]
@@ -100,6 +100,7 @@ overflow: a stack overflow inside update(): State::failed, every note stopped, t
 from __future__ import annotations
 
 import argparse
+import math
 import re
 import struct
 import subprocess
@@ -193,26 +194,20 @@ def memory(axf: Path) -> None:
     # (a data or bss section in SDRAM, and a constructor touching it, are test_static_init.py's)
 
     parts, block, sample = gdb_int(axf, "sizeof(mods::live::Parts)"), sym.size, m.sym("externalRamSampleMemory").size
-    kib = block // 1024
-    print(f"sizeof(Parts) {parts} B, block {block} B = {kib} KiB, needs {parts + GUARD + STACK} B")
-    check(parts + GUARD + STACK == block, "the block is guard + stack + Parts")
-
-    # the engine's own buffers (core/makefile's TC_ENGINE_ARENA_ATTR, TC_CHECKER_ATTR, TC_FNINFO_ATTR): SDRAM's .noinit
-    engine = [y for n, y in m.elf.symbols.items()
-              if (n.startswith("_ZN2tc") or n.startswith("_ZZN2tc")) and y.size and SDRAM[0] <= y.addr < SDRAM[1]]
-    buffers = sum(y.size for y in engine)
-    print(f"engine buffers in SDRAM: {buffers} B ({', '.join(sorted(y.name for y in engine))})")
-    check(len(engine) == 5, f"the arena, control pool, parameter stack, checker and function table are in SDRAM "
-          f"({len(engine)})")
-    for y in engine:
-        sec = next((n for n, (a, z) in m.elf.sections.items() if a <= y.addr < a + z), "")
-        check(sec.startswith(".noinit") and "RAM4" in sec, f"{y.name} is in the .noinit SDRAM region ({sec!r})")
-    dtcm = [n for n, y in m.elf.symbols.items() if n in ("_ZN2tcL9gArenaRawE", "_ZN2tcL8gCtlPoolE") and y.addr < SDRAM[0]]
-    check(not dtcm, f"none of them in DTCM ({dtcm})")
+    pools = gdb_int(axf, "sizeof(mods::live::memory::Pools)")
+    pools_at = (GUARD + STACK + parts + 7) // 8 * 8
     taken = baseline_sample_memory_size() - sample
+    print(f"sizeof(Parts) {parts} B, the engine's pools {pools} B, block {block} B of MY_LIVE_MEMORY_KIB's {taken} B")
+    check(block == pools_at + pools, "the block is guard + stack + Parts + the engine's pools")
     check(taken == LIVE_MEMORY_KIB * 1024, f"SAMPLE_MEMORY_SIZE is the baseline's {baseline_sample_memory_size()} minus "
           f"my-settings.h's MY_LIVE_MEMORY_KIB ({sample}: {taken // 1024} KiB taken)")
-    check(block + buffers <= taken, f"the block and the engine's buffers fit in it ({block + buffers} of {taken})")
+    check(block <= taken, f"the block fits in it ({block} of {taken})")
+
+    # all of the engine's memory is in the block: no buffer of its own elsewhere
+    engine = [y for n, y in m.elf.symbols.items()
+              if (n.startswith("_ZN2tc") or n.startswith("_ZZN2tc")) and y.size > 8 and not y.is_func  # not a pointer or count
+              and next((s for s, (a, z) in m.elf.sections.items() if a <= y.addr < a + z), "").startswith((".bss", ".data", ".noinit"))]
+    check(not engine, f"the engine has no buffer outside the block ({[(y.name, y.size) for y in engine][:4]})")
 
     live = m.r8(m.addr("_ZN4mods8defaultsE") + LIVE)
     check(live == 0, "Live mode Off in mods.cfg: its switch reads Off")
@@ -438,7 +433,7 @@ class LiveRig:
         self.starts.append(Start(self.block, slot + 1, bool(synth), target, ident, dur, offset, chan, note, vel, nmods))
 
     def _on_tick(self, mm) -> None:
-        self.ticks.append((self.block, *struct.unpack("<B3xifi", mm.read(mm.arg(1), 16))))
+        self.ticks.append((self.block, *struct.unpack("<B7xqfi", mm.read(mm.arg(1), 24))))  # tc::Transport
 
     # the unit's loop and interrupt
     def step(self, blocks: int = 1) -> None:
@@ -472,9 +467,6 @@ class LiveRig:
 
     def state(self) -> int:
         return self.m.call(self.m.addr("_ZN4mods4live5stateEv")) & 0xFF
-
-    def silent(self) -> bool:
-        return self.m.r8(self.m.addr("_ZN4mods4live12gSilenceSongE")) != 0
 
     def transport_now(self) -> tuple[int, int]:
         seq = self.m.addr("sequencer")
@@ -582,8 +574,8 @@ class Start(NamedTuple):
 def switch(axf: Path, project: Path) -> None:
     q = LiveRig(axf, project)
     m = q.m
-    check(q.state() == OFF and not q.silent(), "after a power-on with the switch On: Live is off, the song isn't silent")
-    hello = q.ask("hello 2")
+    check(q.state() == OFF, "after a power-on with the switch On: Live is off")
+    hello = q.ask("hello 3")
     print("hello:", hello)
     check(" live=off" in hello and f" voicetotal={TOTAL_VOICES}" in hello and f" synths={SYNTHS}" in hello,
           "hello is answered with Live off")
@@ -595,10 +587,10 @@ def switch(axf: Path, project: Path) -> None:
     where = q.transport_now()
     check(where[0] == 1, "the song plays")
     q.received()
-    check(q.set_live(True) and q.state() == ON and q.silent(), "setLive(true): on, the song silent")
+    check(q.set_live(True) and q.state() == ON, "setLive(true): on")
     check(q.transport_now() == where, f"the transport untouched ({where} -> {q.transport_now()})")
     check("@! live on=1" in q.received(), "the event live on=1")
-    check(" live=on" in q.ask("hello 2"), "hello says live=on")
+    check(" live=on" in q.ask("hello 3"), "hello says live=on")
     check(q.set_live(True) and q.state() == ON, "setLive(true) again: still on")
     synths, instruments = q.ask("list synths"), q.ask("list instruments")
     print("list synths:", synths, "\nlist instruments:", instruments)
@@ -612,7 +604,7 @@ def switch(axf: Path, project: Path) -> None:
     running = q.transport_now()
     check(running[0] == 1 and running[1] != where[1], "the transport ran on")
     offs = q.counts()["allOffs"]
-    check(q.set_live(False) and q.state() == OFF and not q.silent(), "setLive(false): off, the song heard again")
+    check(q.set_live(False) and q.state() == OFF, "setLive(false): off")
     check(q.transport_now() == running, "the transport untouched")
     check(q.counts()["allOffs"] == offs + 1, "every live note was stopped")
     check("@! live on=0" in q.received(), "the event live on=0")
@@ -670,18 +662,19 @@ def switch(axf: Path, project: Path) -> None:
     check(" cps=1" in reply and tempo == 240.0, f"setcps 1 sets the project's tempo to 240 BPM ({reply}, {tempo})")
     reply = q.ask("eval", "setcps 9")
     print("setcps 9:", reply)
-    check(" ok cps=3.3333" in reply and q.bpm() == 800.0, f"a tempo over 800 BPM is held to it ({q.bpm()})")
+    check(" err code=check" in reply and q.bpm() == 240.0, f"a tempo over CE's 800 BPM is refused, and the tempo stays "
+          f"({q.bpm()})")
 
     # refusals
     check(q.set_live(False), "off")
     render = m.addr("_ZN9Sequencer15detachFromTimerEv"), m.addr("_ZN9Sequencer13attachToTimerEv")
     m.call(render[0], m.addr("sequencer"))
-    check(not q.set_live(True) and q.state() == OFF and not q.silent(), "refused during an export")
+    check(not q.set_live(True) and q.state() == OFF, "refused during an export")
     m.call(render[1], m.addr("sequencer"))
     check(q.set_live(True), "on once it is over")
     cfg = bytes(q.r.sd.files["Mods/mods.cfg"])
     q.switch(False)
-    check(q.state() == OFF and not q.silent(), "the switch turned Off in Config while on: Live is off")
+    check(q.state() == OFF, "the switch turned Off in Config while on: Live is off")
     check(bytes(q.r.sd.files["Mods/mods.cfg"]) != cfg, "and mods.cfg is saved")
     check(not q.set_live(True) and q.state() == OFF, "with the switch Off it can't be turned on")
     q.step(5)
@@ -705,9 +698,8 @@ def switch(axf: Path, project: Path) -> None:
 
 
 def silence(axf: Path, project: Path) -> None:
+    """The song plays on with Live, as a sequencer does next to Tidal: Live on and off stop none of its notes."""
     q = LiveRig(axf, project)
-    m = q.m
-    stop_all = m.addr("_ZN9Sequencer16stopAllOpenNotesEv")
     q.play()
     for _ in range(3000):                                   # to a block that leaves one of the song's notes open
         q.step()
@@ -716,29 +708,17 @@ def silence(axf: Path, project: Path) -> None:
     check(any(k == "on" for k, _ in q.notes), f"the song plays notes ({len(q.notes)})")
     q.notes.clear()
     check(q.set_live(True), "Live on")
-    offs = [t for k, t in q.notes if k == "off"]
-    check(len(offs) > 0, f"the song's open notes stopped at once (tracks {offs})")
-    q.notes.clear()
-    m.call(stop_all, m.addr("sequencer"), max_insns=20_000_000)
-    check(not q.notes, "none is left open")
+    check(not [t for k, t in q.notes if k == "off"], f"Live on stops none of the song's notes ({q.notes[:4]})")
     q.step(600)
-    check(not [n for n in q.notes if n[0] == "on"], f"600 blocks with Live on: no note of the song ({q.notes[:4]})")
+    check(any(k == "on" for k, _ in q.notes), f"600 blocks with Live on: the song plays ({len(q.notes)} notes)")
     check(q.transport_now()[0] == 1, "the song's transport still plays")
     check(q.r.max_stack() <= STACK_CEILING, f"main stack {q.r.max_stack()} B <= {STACK_CEILING} B")
 
-    # an export while Live is on (CE's render mode: the sequencer ticked from the main loop) plays the song
     q.notes.clear()
-    seq = m.addr("sequencer")
-    m.call(m.addr("_ZN9Sequencer13attachToTimerEv"), seq)
-    m.call(m.addr("_ZN9Sequencer15detachFromTimerEv"), seq)
-    q.step(600)
-    check(any(k == "on" for k, _ in q.notes), f"an export's song isn't silent ({len(q.notes)} notes)")
-    m.call(m.addr("_ZN9Sequencer13attachToTimerEv"), seq)
-
     check(q.set_live(False), "Live off")
-    q.notes.clear()
+    check(not [t for k, t in q.notes if k == "off"], f"Live off stops none of the song's notes ({q.notes[:4]})")
     q.step(600)
-    check(any(k == "on" for k, _ in q.notes), f"after Live off the song plays again ({len(q.notes)} notes)")
+    check(any(k == "on" for k, _ in q.notes), f"after Live off the song plays on ({len(q.notes)} notes)")
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
 
 
@@ -790,7 +770,7 @@ def replaced_while_on(axf: Path, project: Path, new: bool) -> None:
         else:
             check(q.r.open_project(PROJECT) != 0, "File > Open starts")
         if live:
-            check(q.state() == OFF and not q.silent(), "Live is off as soon as it starts")
+            check(q.state() == OFF, "Live is off as soon as it starts")
             check(not q.set_live(True) and q.state() == OFF, "and can't be turned on during it")
         q.quiet()
         if live:
@@ -802,7 +782,7 @@ def replaced_while_on(axf: Path, project: Path, new: bool) -> None:
             q.step(50)
             q.stop()
             check(q.counts()["starts"] == seen["starts"], f"no live note after the open ({q.counts()})")
-            check(q.state() == OFF and not q.silent(), "after it: off")
+            check(q.state() == OFF, "after it: off")
             check(q.set_live(True), "and it can be turned on again")
             q.set_live(False)
         check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
@@ -816,12 +796,12 @@ def replaced_while_on(axf: Path, project: Path, new: bool) -> None:
     check(not names, f"{what}: so are the card's files ({names[:4]})")
 
 
-def update_budget(axf: Path, project: Path) -> None:
+def update_time(axf: Path, project: Path) -> None:
     q = LiveRig(axf, project)
     m = q.m
     cache: dict = {}
     n = [0]
-    # a clock that runs with the instructions, one a cycle at 528 MHz: update()'s budget works as on the unit
+    # a clock that runs with the instructions, one a cycle at 528 MHz: a query's deadline works as on the unit
     per_us = [CLOCK_MHZ]
     vtable = m.r32(q.r.timer)
     m.w32(vtable + 4, m.add_stub(lambda mm: (int(q.r.now * 1000) + n[0] // per_us[0]) & 0xFFFFFFFF))
@@ -840,7 +820,7 @@ def update_budget(axf: Path, project: Path) -> None:
         n[0] += thumb_count(m, address, size, cache)
 
     check(q.set_live(True), "Live on")
-    q.ask("hello 2")
+    q.ask("hello 3")
     m.uc.hook_add(UC_HOOK_CODE, enter, begin=entry, end=entry)
     hook_open_blocks(q.r, block)
     q.step(3)
@@ -855,25 +835,13 @@ def update_budget(axf: Path, project: Path) -> None:
     q.step(700)                                             # over a bar at 138 BPM (1.74 s = 599 blocks)
     longest = max(spent)
     late = q.counts()
-    budget = 2000 * CLOCK_MHZ
+    limit = LOOKAHEAD_US * CLOCK_MHZ
     order = sorted(spent)
     print(f"update() with the patterns: longest {longest:,} instructions, median {order[len(order) // 2]:,}, "
-          f"99th percentile {order[len(order) * 99 // 100]:,}, budget {budget:,}; notes {late}")
+          f"99th percentile {order[len(order) * 99 // 100]:,}; notes {late}")
     check(late["starts"] > 16 * 16, f"the patterns played ({late})")
-    check(longest <= budget, f"the longest update() {longest:,} <= {budget:,} instructions "
-          f"(2,000 us at {CLOCK_MHZ} MHz and one a cycle)")
-    load = [int(n) for n in re.findall(r" load=(\d+)", q.ask("status"))]
-    check(len(load) == 1 and 0 < load[0] < 100, f"status gives the load, a share of the time ({load})")
-    # The same patterns on a slower chip (8 cycles an instruction): the budget now ends passes early, a pass can go
-    # over by the one query it had begun and what it delivers, and the notes still come.
-    per_us[0] = CLOCK_MHZ // 8
-    spent.clear()
-    before = q.counts()
-    q.step(700)
-    slow = max(spent)
-    print(f"at 8 cycles an instruction: longest {slow:,} instructions = {slow // per_us[0]:,} us, notes {q.counts()}")
-    check(slow < longest, f"the budget cuts the long passes ({longest:,} -> {slow:,} instructions)")
-    check(q.counts()["starts"] - before["starts"] >= late["starts"] * 9 // 10, "and the notes still come")
+    check(longest <= limit, f"the longest update() {longest:,} <= the engine's lookahead, {limit:,.0f} instructions "
+          f"({LOOKAHEAD_US / 1000:g} ms at {CLOCK_MHZ} MHz and one a cycle)")
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
     check(q.r.max_stack() <= STACK_CEILING, f"main stack {q.r.max_stack()} B <= {STACK_CEILING} B")
 
@@ -891,14 +859,13 @@ def overflow(axf: Path, project: Path) -> None:
     q.r.loop()                                              # returns: no hang
     check(q.state() == FAILED, "a stack overflow inside update(): State::failed")
     check(q.counts()["allOffs"] == before["allOffs"] + 1, "every live note was stopped, by the host itself")
-    check(not q.silent(), "the song isn't silent any more")
     log = live_lines(console_text(m))[lines:]
     check(log == ["live: stopped: its stack overflowed"], f"one log line ({log})")
     q.notes.clear()
     q.step(600)
     check(any(k == "on" for k, _ in q.notes), f"the firmware runs on and the song plays ({len(q.notes)} notes)")
     check(q.counts()["starts"] == before["starts"], "no live note after it")
-    check(not q.set_live(True) and q.state() == FAILED and not q.silent(), "Live can't be turned on again")
+    check(not q.set_live(True) and q.state() == FAILED, "Live can't be turned on again")
     check(q.set_live(False) and q.state() == FAILED, "turning it off leaves it failed")
     check(live_lines(console_text(m))[lines:] == log, "nothing more on the console")
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
@@ -911,6 +878,9 @@ STEP = 576                      # ticks of the sequencer's timer
 NOTE_AT = 13                    # the timer when CE plays step 0's notes (tick_uStep: timerTicks % 12 == 1)
 BAR = 16 * STEP
 BLOCK_CYCLES = 128 / 44100 * CLOCK_MHZ * 1e6
+# the engine's lookahead (scheduler.h): notes are queued this far ahead, so a main-loop pass longer than it makes them late
+LOOKAHEAD_US = float(re.search(r"kLookaheadS = ([\d.]+)f", (Path(__file__).resolve().parents[2] / "core" / "mods" / "live" /
+                                                          "engine" / "core" / "scheduler.h").read_text())[1]) * 1e6
 CYCLES_PER_INSTRUCTION = 15300 / 3800   # test_bundle_cost.py's rule, from device readings
 
 
@@ -1317,11 +1287,11 @@ def overload(axf: Path, project: Path) -> None:
         q.step(32)
         over()
     q.step(1)
-    check(overloads(q.received()) == 0, "ten more within the second: none")
-    q.step(30)
+    check(overloads(q.received()) == 10, "ten more: ten warnings, one for each pass that has one (protocol section 5)")
+    over()
     over()
     q.step(1)
-    check(overloads(q.received()) == 1, "after a second: one again")
+    check(overloads(q.received()) == 1, "two in one pass: one")
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
 
 
@@ -1346,6 +1316,8 @@ class Cost:
         self.all, self.own = [], []
         self.cache: dict = {}
         self.entry = m.addr(name) & ~1
+        self.end = self.entry + m.sym(name).size
+        self.outside: set[int] = set()                      # the blocks of other functions it called
         self.notes = {m.addr(n) & ~1 for n in CE_NOTES}
         m.uc.hook_add(UC_HOOK_CODE, self._enter, begin=self.entry, end=self.entry)
         hook_open_blocks(q.r, self._block)
@@ -1368,6 +1340,8 @@ class Cost:
         n = thumb_count(self.q.m, address, size, self.cache)
         self.n += n
         self.ce += n if self.inner else 0
+        if not self.entry <= address < self.end:
+            self.outside.add(address)
 
     def text(self) -> str:
         out = []
@@ -1390,10 +1364,20 @@ def interrupt_cost(axf: Path, project: Path) -> None:
     q.set_bpm(276.0)                                        # a bar in 300 blocks
     q.play_from(0)
     q.step(20)
-    # 6 instructions on 2026-12-22 (the switch's read and the return); 12 leaves room for a compiler's choices, and
-    # anything that does real work with Live Off is well over it
-    check(max(live.all) <= 12, f"Live off: next to nothing ({max(live.all)} instructions)")
-    limit = 0.05 * BLOCK_CYCLES / CYCLES_PER_INSTRUCTION
+    state = q.m.sym("_ZN4mods4live5stateEv")
+    others = sorted(a for a in live.outside if not state.addr & ~1 <= a < (state.addr & ~1) + state.size)
+    check(live.all and not others, f"Live off: audioBlock reads the state and returns, with no other call "
+          f"({max(live.all)} instructions; elsewhere: {[hex(a) for a in others][:4]})")
+    # the reference: the song's own sequencer, 16 tracks with a note on every step, as many notes at once as Live's 16
+    empty_song(q)
+    for track in range(16):
+        for step in range(16):
+            put(q, track, step, 60, 5 if track < 8 else SYNTH1 + (1, 2, 4)[track % 3] - 1)
+    q.step(20)
+    song.clear()
+    q.step(320)
+    empty_song(q)
+    q.step(20)
     check(q.set_live(True), "Live on")
     for patterns in (0, 1, 16):
         if patterns:
@@ -1403,25 +1387,19 @@ def interrupt_cost(axf: Path, project: Path) -> None:
         q.starts.clear()
         q.step(320)                                         # over a bar
         print(f"{patterns} patterns, {len(q.starts)} notes, {live.text()}")
-        check(max(live.own) <= limit, f"{patterns} patterns: Live's own longest {max(live.own):,} <= {limit:,.0f} instructions, "
-              f"5 % of a block at {CYCLES_PER_INSTRUCTION:.1f} cycles each")
     most = max(live.all)
+    check(most <= max(song.all), f"16 patterns: Live's longest block {most:,} instructions <= the song's own with 16 "
+          f"notes at once, {max(song.all):,} (CE's note-ons in both)")
     check(q.set_live(False), "Live off")
-    empty_song(q)
-    for track in range(16):
-        for step in range(16):
-            put(q, track, step, 60, 5 if track < 8 else SYNTH1 + (1, 2, 4)[track % 3] - 1)
-    q.step(20)
-    song.clear()
-    q.step(320)
     print(f"the song, 16 tracks with a note on every step: {song.text()}")
     print(f"16 of Live's notes at once: {most:,} instructions, the song's {max(song.all):,}")
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
 
 
 def preempt(axf: Path, project: Path) -> None:
-    """The audio interrupt inside the main loop's work, 16 patterns playing."""
+    """The audio interrupt inside the main loop's work, 16 patterns playing, without the song's notes."""
     q = LiveRig(axf, project)
+    empty_song(q)
     check(q.set_live(True), "Live on")
     sixteen(q)
     q.play_from(0)
@@ -1496,7 +1474,7 @@ def export(axf: Path, project: Path) -> None:
     q.play_from(0)
     q.notes.clear()
     q.step(20)
-    check(len(q.starts) > 0 and not q.notes, "after it Live plays again, and the song doesn't")
+    check(len(q.starts) > 0 and any(kind == "on" for kind, _t in q.notes), "after it Live plays again, with the song")
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
 
 
@@ -1695,7 +1673,9 @@ def lv1(project: Path) -> Path:
 
 
 def lv1_rig(axf: Path, project: Path):
+    """LV1 with an empty pattern in play: the song plays on with Live, and these sections count Live's notes alone."""
     q = LiveRig(axf, lv1(project))
+    empty_song(q)
     return q, Players(q)
 
 
@@ -1821,6 +1801,10 @@ def gdb_int(q, expression: str) -> int:
     return int(re.findall(r"= (-?\d+)", out.stdout)[0])
 
 
+PANNING, DELAY, REVERB, MACRO1 = 0, 1, 2, 4             # audioEngine::SynthParam
+FX1 = 1                                                 # audioEngine::SynthValuesSource::kFx1
+
+
 def synths(axf: Path, project: Path) -> None:
     q, p = lv1_rig(axf, project)
     check(q.set_live(True), "Live on")
@@ -1828,7 +1812,7 @@ def synths(axf: Path, project: Path) -> None:
     fresh_play(q, p, 172 * 2 + 20)
     first = [(note, channel) for block, note, _v, channel in p.synth_on if block == p.synth_on[0][0]]
     check(sorted(first) == [(60, 1), (64, 1), (67, 1)], f"d9 c'maj: a chord on synth 1 ({first})")
-    check({v for _b, _n, v, _c in p.synth_on} == {100}, f"at velocity 100, as a step of the song ({p.synth_on[:3]})")
+    check({v for _b, _n, v, _c in p.synth_on} == {50}, f"at velocity 50, SuperDirt's for a MIDI note ({p.synth_on[:3]})")
     check(len(p.synth_on) == 9 and len(p.synth_off) == 6, f"three bars: 9 note-ons, 6 note-offs ({len(p.synth_on)}, {len(p.synth_off)})")
     check(not p.on, "no sample track is told")
     q.stop()
@@ -1850,15 +1834,31 @@ def synths(axf: Path, project: Path) -> None:
     q.step(200)
     check(len(p.synth_off) == 1, f"both have: one note-off ({p.synth_off})")
 
-    # controls that a synth doesn't take
+    # a synth note's pan, room, delay and macros on its part, as a step's synth effects set them (kFx1), and given
+    # back to the part's own at the next note without them and at Live off
+    params: list[tuple] = []
+    set_at, clean_at = q.m.addr("_ZN11audioEngine13setSynthParamENS_10SynthParamEifNS_17SynthValuesSourceE"), \
+        q.m.addr("_ZN11audioEngine15cleanSynthParamENS_10SynthParamEiNS_17SynthValuesSourceE")
+    q.r.watch(set_at, lambda mm: params.append(("set", mm.arg(1), mm.arg(2), round(struct.unpack("<f", struct.pack("<I", mm.uc.reg_read(UC_ARM_REG_S0)))[0], 2), mm.arg(3))))
+    q.r.watch(clean_at, lambda mm: params.append(("clean", mm.arg(1), mm.arg(2), mm.arg(3))))
+    q.m.uc.ctl_flush_tb()
+    q.ask("hush")
     q.received()
-    evaluate(q, 'd9 $ s "syn1*8" # macro1 0.5 # pan 0.2')
-    fresh_play(q, p, 172 * 5)
+    evaluate(q, 'd9 $ s "syn1*8" # macro1 0.5 # pan 0.2 # room 0.3 # delay 0.4')
+    fresh_play(q, p, 172 * 2)
     told = [ln for ln in q.received() if "code=ignored" in ln]
-    print(told)
-    check(len(p.synth_on) >= 40, f"it plays ({len(p.synth_on)})")
-    check(told and "macro1" in told[0] and "pan" in told[0], "and the editor is told that macro1 and pan do nothing")
-    check(len(told) <= 3, f"once a second at most ({len(told)} in 2.5 s)")
+    sets = {(kind, param, part, value, source) for kind, param, part, value, source in
+            [x for x in params if x[0] == "set"]}
+    check(len(p.synth_on) >= 8, f"it plays ({len(p.synth_on)})")
+    want = {("set", PANNING, 0, -60.0, FX1), ("set", REVERB, 0, 30.0, FX1), ("set", DELAY, 0, 40.0, FX1)}
+    macro = [x for x in sets if x[1:3] == (MACRO1, 0) and x[4] == FX1]
+    check(want <= sets and macro and abs(macro[0][3] - 63.5) <= 0.01, f"synth 1's Panning -60, Reverb Send 30, Delay "
+          f"Send 40 and Macro 1 at half of 0 to 127, as the first effect ({sorted(sets)[:6]})")
+    check(not told, f"none of them is ignored ({told[:1]})")
+    params.clear()
+    check(q.set_live(False), "Live off")
+    cleaned = {(param, part) for kind, param, part, *_ in params if kind == "clean"}
+    check({(x, 0) for x in (PANNING, REVERB, DELAY, MACRO1)} <= cleaned, f"Live off: synth 1's own settings back ({cleaned})")
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
 
 
@@ -2094,8 +2094,10 @@ def lit(axf: Path, project: Path) -> None:
     check(not [ln for ln in q.received() if ln.startswith("@! lit ")], "no lit events unasked")
     check(" ok" in q.ask("lit on"), "lit on")
     q.starts.clear()
-    q.step(172 * 2)
-    got = [ln for ln in q.received() if ln.startswith("@! lit ")]
+    got = []
+    for _ in range(172 * 2):                                # read every pass, as the editor does: a step that is
+        q.step()                                            # over by the time it would go out is dropped
+        got += [ln for ln in q.received() if ln.startswith("@! lit ")]
     check(len(got) > 0, f"lit events ({len(got)}; {got[:1]})")
     steps = []
     for ln in got:
@@ -2293,16 +2295,19 @@ def carried(axf: Path, project: Path, name: str) -> None:
         q.play_from(0)
         todo = [(on_at, True), (off_at, False)] if live else []
         began = False
-        while where[0] < off_at + 30:
+        bars = 0        # the song plays on through setLive: the whole bars it went past its place while the interrupt fired inside
+        while where[0] < off_at + 30 + 16 * bars:
             where[0] = place()
-            if todo and where[0] > todo[0][0]:
+            if todo and where[0] > todo[0][0] + 16 * bars:
                 switch_live(todo[0][1], preempted)
                 todo = todo[1:]
-            if not began and where[0] > afresh:
+                late = place() - (on_at if todo else off_at) - 16 * bars
+                bars += max(0, math.ceil(late / 16 - 0.1))
+            if not began and where[0] > afresh + 16 * bars:
                 told.clear()                                # what was under way, a roll or an arp, the song alone plays on
                 began = True
             q.step()
-        after = told[[n[1] for n in told].index("on"):]
+        after = [(n[0] - 16 * bars, *n[1:]) for n in told[[n[1] for n in told].index("on"):]]
         q.stop()
         q.step(4)
         told.clear()
@@ -2348,9 +2353,16 @@ def tempo_effect(axf: Path, project: Path) -> None:
     reply = q.ask("eval", "setcps 1")
     check(" ok" in reply and " cps=1" in reply and q.bpm() == 240.0, f"setcps 1: 240 BPM in force ({reply}, {q.bpm()})")
     q.step(200)
-    check(q.bpm() == 240.0, "and stays: the song's steps are silent, their Tempo effects too")
+    check(q.bpm() == 240.0, "and stays")
+    bar = (q.transport_now()[1] - 1) // (16 * STEP)
+    for _ in range(3000):                                   # to the next bar: the song's step 0 with its Tempo effect
+        q.step()
+        if (q.transport_now()[1] - 1) // (16 * STEP) > bar:
+            break
+    q.step(20)
+    check(q.bpm() == fx, f"until the song plays its Tempo effect again, as CE's Tempo effect does ({q.bpm()} BPM)")
     q.stop()
-    check(q.bpm() == 240.0, "after a Stop too: it is the project's")
+    check(q.bpm() == 240.0, "after a Stop: the project's, as setcps set it")
 
     # an export renders the song with its own tempo, whatever the editor asks for meanwhile
     seq = m.addr("sequencer")
@@ -2405,7 +2417,7 @@ def library_once(axf: Path, project: Path) -> None:
         q.received()
     check(q.set_live(False), "off")
     m.write(at, bytes([gdb_int(q, "fmImportModFile")]))
-    check(not q.set_live(True) and not q.silent(), "refused while a module is imported")
+    check(not q.set_live(True), "refused while a module is imported")
     m.write(at, bytes([0]))
     check(q.set_live(True), "on once it is over")
 
@@ -2553,8 +2565,8 @@ def port(axf: Path, project: Path) -> None:
                   "@err unknown command: what", "@err line too long"], f"the console's other answers ({got})")
     connected = m.addr("_ZN4mods4live4port13hostConnectedEv")
     check(m.call(connected) & 0xFF == 0, "a terminal isn't an editor")
-    got = pc.ask("hello 2")
-    check(len(got) == 1 and " ok proto=2 " in got[0] and "live=off" in got[0], f"hello ({got})")
+    got = pc.ask("hello 3")
+    check(len(got) == 1 and " ok proto=3 " in got[0] and "live=off" in got[0], f"hello ({got})")
     check(m.call(connected) & 0xFF == 1, "now an editor is connected")
     got = pc.ask("eval", 'd1 $ s "syn1*4"')
     check(got == [f'@{q.id} err code=off msg="Live mode is off on the Tracker"'], f"an eval with Live off ({got})")
@@ -2629,10 +2641,12 @@ def port(axf: Path, project: Path) -> None:
     check(got == [pc.pong], f"half a body, then a terminal: ping goes to the console ({got})")
     pc.close()
     pc.open()
-    got = pc.ask("hello 2")
+    got = pc.ask("hello 3")
     check(len(got) == 1 and "live=on" in got[0], f"and the next editor's hello is answered ({got})")
     got = pc.ask("status")
-    check(any(ln.startswith(f"@{q.id} item slot=1 ") for ln in got), "with the patterns still there")
+    slots = [ln for ln in got if " item slot=" in ln]
+    check(not slots, f"the patterns ended with the editor that went, as Tidal's end with its process: status lists "
+          f"none ({slots[:1]})")
 
     # bye, before the reset that waits for the port to be closed
     lines = len(pc.text)
@@ -2659,7 +2673,7 @@ def port_reset(axf: Path, project: Path) -> None:
     q = LiveRig(axf, project)
     pc = Computer(q)
     pc.open()
-    check(any(" ok" in ln for ln in pc.ask("hello 2")), "an editor")
+    check(any(" ok" in ln for ln in pc.ask("hello 3")), "an editor")
     pc.reading = False                                      # it stops reading: the replies fill the port, then its input
     pc.write("".join(f"{q.id + i} list instruments\n" for i in range(1, 200)))
     q.id += 199
@@ -2673,7 +2687,7 @@ def port_reset(axf: Path, project: Path) -> None:
     pc.connect()                                            # a bus reset: configured afresh
     pc.reading = True
     pc.open()
-    got = pc.ask("hello 2", passes=20)
+    got = pc.ask("hello 3", passes=20)
     check(any(ln.startswith(f"@{q.id} ok") for ln in got), f"the new program's hello is answered ({[ln for ln in got if ln.startswith('@')][-3:]})")
     check(not q.r.failures, f"no rig failures ({q.r.failures[:1]})")
 
@@ -2690,7 +2704,7 @@ def port_off(axf: Path, project: Path) -> None:
     check(not [ln for ln in first if ln.startswith("@") or "live" in ln], f"Off: nothing of Live mode's ({first[-2:]})")
     pc.write("ping\n")
     check(pc.lines(2) == [pc.pong], "ping")
-    check(pc.ask("hello 2", passes=2) == [f"@{q.id} {CONFIG_OFF}"], "hello: err code=off")
+    check(pc.ask("hello 3", passes=2) == [f"@{q.id} {CONFIG_OFF}"], "hello: err code=off")
     q.id += 1
     pc.write(f"{q.id} ev")
     pc.step()
@@ -2710,7 +2724,7 @@ def port_off(axf: Path, project: Path) -> None:
     # On, Live on, a pattern; then Off in Config, half a request under way
     q.switch(True)
     pc.open()
-    pc.ask("hello 2", passes=8)
+    pc.ask("hello 3", passes=8)
     check(q.set_live(True) and "@! live on=1" in pc.lines(), "switched On, Live on")
     check(" ok slot=1" in "".join(pc.ask("eval", 'd1 $ s "syn1*4"')), "a pattern")
     pc.lines()
@@ -2729,7 +2743,7 @@ def port_off(axf: Path, project: Path) -> None:
     check(pc.ask("status") == [f"@{q.id} {CONFIG_OFF}"], "a request: err code=off")
     q.switch(True)
     pc.step(3)
-    got = pc.ask("hello 2")
+    got = pc.ask("hello 3")
     check(any("live=off" in ln for ln in answered(got, q.id)), f"On again: the server answers ({got})")
     check(q.set_live(True) and "@! live on=1" in pc.lines(), "and Live on is told")
     check("slot=1" not in " ".join(pc.ask("status")), "no pattern of before")
@@ -2754,7 +2768,7 @@ def port_failed(axf: Path, project: Path) -> None:
     m = q.m
     pc = Computer(q)
     pc.open()
-    pc.ask("hello 2")
+    pc.ask("hello 3")
     check(q.set_live(True), "Live on")
     pc.ask("eval", 'd1 $ s "syn1*8"')
     pc.lines()
@@ -2762,14 +2776,14 @@ def port_failed(axf: Path, project: Path) -> None:
     got = pc.lines()
     check(q.state() == FAILED, "a stack overflow")
     check("@! live on=0" in got and "live: stopped: its stack overflowed" in got, f"the editor is told, and the log ({got})")
-    for words, body in (("status", None), ("eval", "d1 $ silence"), ("hello 2", None)):
+    for words, body in (("status", None), ("eval", "d1 $ silence"), ("hello 3", None)):
         got = pc.ask(words, body, passes=2)
         check(got == [f"@{q.id} {STOPPED}"], f"{words}: answered at once ({got})")
     pc.write("ping\n")
     check(pc.lines() == [pc.pong], "the console too")
 
     # a fault: the console's report, polled from its handler, also with a line of Live mode's cut
-    pc.write("5 hello 2\n")
+    pc.write("5 hello 3\n")
     m.write(m.addr("_ZN12_GLOBAL__N_17faultedE"), b"\x01")
     pc.write("ping\n")
     got = pc.lines(3)
@@ -2819,7 +2833,7 @@ def projects(axf: Path, project: Path) -> None:
         check(q.r.open_project(PROJECT) != 0, f"{name}: File > Open starts")
         q.quiet()
         check(q.set_live(True), f"{name}: Live on")
-        hello = q.ask("hello 2")
+        hello = q.ask("hello 3")
         check(f" tracks={tracks} " in hello + " " and f" voicetotal={mk.TOTAL_VOICES}" in hello,
               f"{name}: {tracks} tracks, voicetotal {mk.TOTAL_VOICES} ({hello})")
         listed = q.ask("list synths")
@@ -2868,12 +2882,12 @@ def cost16(axf: Path, project: Path) -> None:
     m = q.m
     blocks = tidal_blocks((patterns / "LV2.tidal").read_text())
     check(q.set_live(True), "Live on")
-    q.ask("hello 2")
+    q.ask("hello 3")
     total = [0]
     cache: dict = {}
     hook_open_blocks(q.r, lambda uc, address, size, user: total.__setitem__(0, total[0] + thumb_count(m, address, size, cache)))
     live, update = Cost(q, "_ZN4mods4live10audioBlockEv"), Cost(q, "_ZN4mods4live6updateEv")
-    ev, trial = Cost(q, "_ZN2tl7Runtime4evalEPKci"), Cost(q, "_ZN2tc9Scheduler5trialERKNS_7ProgramEiRNS_5ErrorE")
+    ev = Cost(q, "_ZN2tl7Runtime4evalEPKci")
     queue, silence = Cost(q, "_ZN2tl7Runtime5queueEPFmvEm"), Cost(q, "_ZN2tl7Runtime7silenceEi")
     passes: list[int] = []
 
@@ -2902,17 +2916,16 @@ def cost16(axf: Path, project: Path) -> None:
     print(f"  live::update(): longest {n(update):,}, median {sorted(update.all)[len(update.all) // 2]:,}")
     print(f"  Runtime::queue in update(): longest {n(queue):,}")
     longest_pass, block_all, block_own, longest_update = max(passes), max(live.all), max(live.own), n(update)
-    check(block_own <= 0.05 * BLOCK_CYCLES / CYCLES_PER_INSTRUCTION, f"Live's own part of a block {block_own:,} <= 5 %")
-    check(longest_update <= 2000 * CLOCK_MHZ, f"update() {longest_update:,} <= its 2 ms budget at {CLOCK_MHZ} MHz")
+    check(longest_update <= LOOKAHEAD_US * CLOCK_MHZ, f"update() {longest_update:,} <= the engine's lookahead, "
+          f"{LOOKAHEAD_US / 1000:g} ms at {CLOCK_MHZ} MHz")
 
-    # eval and trial of each heavy pattern while the 16 play, and the queue of eval() and silence(), which has no
+    # eval of each heavy pattern while the 16 play, and the queue of eval() and silence(), which has no
     # time limit: steady, and right after a Stop and Play (every ring empty, so the most it queues at once)
     for i, text in enumerate(HEAVY_PATTERNS):
-        for c in (ev, trial):
-            c.clear()
+        ev.clear()
         reply = q.ask("eval", text.replace("d1 $", "d16 $", 1))
         check(" ok" in reply, f"heavy pattern {i} on d16 ({reply})")
-        print(f"  heavy pattern {i}: Runtime::eval {max(ev.all):,} instructions, Scheduler::trial {max(trial.all):,}")
+        print(f"  heavy pattern {i}: Runtime::eval {max(ev.all):,} instructions")
         step(20)
     check(" ok" in q.ask("eval", blocks[-1]), "d16 back")
     step(20)
@@ -2946,7 +2959,7 @@ def downbeat(axf: Path, project: Path) -> None:
     made, patterns = ladder(project)
     q = LiveRig(axf, made[mk.LV2])
     check(q.set_live(True), "Live on")
-    q.ask("hello 2")
+    q.ask("hello 3")
     q.set_bpm(276.0)
     q.play_from(0)
     q.step(5)
@@ -2996,7 +3009,7 @@ HEAVY_PATTERNS = (
 
 
 SECTIONS = ("memory", "stack", "console", "fault", "switch", "silence", "open_while_on",
-            "new_while_on", "update_budget", "overflow", "clock", "clock_play", "midi_start", "ext_clock", "ext_slower", "ext_faster", "ext_ramp", "ext_stall",
+            "new_while_on", "update_time", "overflow", "clock", "clock_play", "midi_start", "ext_clock", "ext_slower", "ext_faster", "ext_ramp", "ext_stall",
             "overload", "interrupt_cost", "preempt",
             "export", "export_stopped", "pads", "pads_midi", "notes", "fine_tune", "synths", "mute", "finished", "instrument_replaced", "track_mode_lowered", "synth_off",
             "lit", "colours_live", "colours_song", "carried_nudge", "carried_arp",
@@ -3083,7 +3096,7 @@ class Screen:
     def editor(self) -> Computer:
         pc = Computer(self.q)
         pc.open()
-        pc.ask("hello 2")
+        pc.ask("hello 3")
         return pc
 
     def evaluate(self, pc: Computer, *lines: str) -> None:
@@ -3169,7 +3182,7 @@ def screen_states(axf: Path, project: Path) -> None:
     check(len(names) >= 4, f"LV1's instruments ({names})")
     q.set_bpm(FAST)
     q.play_from(0)
-    late = 'd5 $ n "<0 0 0 0 0 c\'mni7>" # s "%s"' % names[3]     # its sixth cycle fails: later than the trial looks
+    late = 'd5 $ n "<0 0 0 0 0 c\'mni7>" # s "%s"' % names[3]     # its sixth cycle fails, while it plays
     s.evaluate(pc, *(f'd{i} $ s "{names[i - 1]}*2"' for i in (1, 2, 3, 4)), late)
     q.stop()
     f = s.shot()

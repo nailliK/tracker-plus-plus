@@ -23,7 +23,7 @@ namespace {
 constexpr int kSampleNote0 = 60;   // Tracker C5 = the sample's own pitch
 constexpr int kMaxSampleNote = 120;
 constexpr float kDefaultAmp = 0.4f;
-constexpr float kSynthVelocity = 100;  // of a synth note without gain or velocity: that of a step in the Tracker's own song
+constexpr float kMaxVelocity = 127;  // SuperDirt sends a MIDI note's velocity as asInteger((amp * 127).clip(0, 127))
 constexpr int kMinBits = 4;        // Tracker BIT_DEPTH_MIN
 constexpr int kMaxBits = 16;
 constexpr int kMaxEnvMs = 10000;   // Tracker ATTACK_MAX / RELEASE_MAX
@@ -38,14 +38,6 @@ inline uint16_t unit16(float v) { return (uint16_t)lroundf(clampf(v, 0.0f, 1.0f)
 inline uint16_t percent(float v) { return (uint16_t)lroundf(clampf(v, 0.0f, 1.0f) * 100.0f); }
 
 int lowerc(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
-
-// `name` equals the sound name `tok`, ignoring the case of `name`.
-bool nameIs(const char* name, const char* tok) {
-    int i = 0;
-    for (; name[i]; i++)
-        if (lowerc((unsigned char)name[i]) != tok[i]) return false;
-    return tok[i] == 0 && i > 0;
-}
 
 // `name` equals the file name without its extension, ignoring case.
 bool stemMatches(const char* name, const char* file) {
@@ -69,6 +61,19 @@ int tokenOf(const char* s, const char* end, char* out, int cap) {
 }
 
 }  // namespace
+
+bool nameIs(const char* name, const char* tok) {
+    int i = 0;
+    for (; name[i]; i++)
+        if (lowerc((unsigned char)name[i]) != tok[i]) return false;
+    return tok[i] == 0 && i > 0;
+}
+
+uint32_t fnv1a(const char* s, int len) {
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < len; i++) h = (h ^ (uint8_t)s[i]) * 16777619u;
+    return h;
+}
 
 int synthNumber(const char* name) {
     if (lowerc(name[0]) != 's' || lowerc(name[1]) != 'y' || lowerc(name[2]) != 'n' || name[3] == '0') return 0;
@@ -97,11 +102,7 @@ int patchToken(const char* patch, char* out, int cap) {
 
 namespace {
 
-uint32_t hashName(const char* s) {
-    uint32_t h = 2166136261u;
-    for (; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
-    return h;
-}
+uint32_t hashName(const char* s) { return fnv1a(s, (int)strlen(s)); }
 
 struct ModList {
     uint16_t val[(int)TMod::Count];
@@ -119,7 +120,6 @@ struct CtlRule {
     Where where;
     const char* why;  // kNowhere: the reason
 };
-const char kNoMidi[] = "isn't available: tracker-live has no MIDI output";
 const CtlRule kCtlRules[] = {
     {"s", kBoth, nullptr},          {"sound", kBoth, nullptr},      {"n", kBoth, nullptr},
     {"note", kBoth, nullptr},       {"up", kBoth, nullptr},         {"gain", kBoth, nullptr},
@@ -132,11 +132,11 @@ const CtlRule kCtlRules[] = {
     {"shape", kSample, nullptr},    {"distort", kSample, nullptr},  {"begin", kSample, nullptr},
     {"end", kSample, nullptr},      {"speed", kSample, nullptr},    {"attack", kSample, nullptr},
     {"att", kSample, nullptr},      {"release", kSample, nullptr},  {"rel", kSample, nullptr},
-    {"cut", kSample, nullptr},      {"midichan", kNowhere, kNoMidi}, {"ccn", kNowhere, kNoMidi},
-    {"ccv", kNowhere, kNoMidi},     {"midibend", kNowhere, kNoMidi}, {"voices", kSample, nullptr},
+    {"cut", kSample, nullptr},
+    {"voices", kNowhere, "isn't available on the Tracker (a sample track plays one note at a time)"},
     {"size", kSample, nullptr},     {"sz", kSample, nullptr},       {"delaytime", kSample, nullptr},
     {"delayt", kSample, nullptr},   {"delayfeedback", kSample, nullptr}, {"delayfb", kSample, nullptr},
-    {"djf", kSample, nullptr},      {"progNum", kNowhere, kNoMidi}, {"miditouch", kNowhere, kNoMidi},
+    {"djf", kSample, nullptr},
     {"hcutoff", kSample, nullptr},  // what hpf sets
     {"macro1", kSynth, nullptr},    {"macro2", kSynth, nullptr},    {"macro3", kSynth, nullptr},
     {"macro4", kSynth, nullptr},    {"macro5", kSynth, nullptr},    {"macro6", kSynth, nullptr},
@@ -169,7 +169,7 @@ bool isGlobalFx(int libId) {
 
 // Depth-first; depth is bounded by the tree's nesting (the parser and the
 // editor cap it far below this), width by nothing.
-bool checkNode(const Program& p, uint16_t x, int depth, bool globalFx, Error& err) {
+bool checkNode(const Program& p, uint16_t x, int depth, Error& err) {
     if (depth > 200) {
         err = Error();
         err.set(-1, "tracker mode: expression too deep to check");
@@ -183,22 +183,22 @@ bool checkNode(const Program& p, uint16_t x, int depth, bool globalFx, Error& er
             err.node = x;
             return false;
         }
-        if (!globalFx && isGlobalFx((int)n.a)) {
+        if (isGlobalFx((int)n.a)) {
             err = Error();
-            err.set(-1, "%s changes the project's reverb or delay: not from patterns", lib((int)n.a).name);
+            err.set(-1, "'%s' changes the project's reverb or delay: not from patterns", lib((int)n.a).name);
             err.node = x;
             return false;
         }
     }
     for (uint16_t c = n.first; c; c = p.at(c).next)
-        if (!checkNode(p, c, depth + 1, globalFx, err)) return false;
+        if (!checkNode(p, c, depth + 1, err)) return false;
     return true;
 }
 }  // namespace
 
-bool trackerCheck(const Program& p, int slot, Error& err, bool globalFx) {
+bool trackerCheck(const Program& p, int slot, Error& err) {
     const uint16_t b = p.block[slot];
-    return !b || checkNode(p, b, 0, globalFx, err);
+    return !b || checkNode(p, b, 0, err);
 }
 
 void TrackerMapper::init(const TrackerHost* host, float sampleRate) {
@@ -253,8 +253,6 @@ void TrackerMapper::instrumentsChanged() {
 
 void TrackerMapper::resetWarnings() {
     memset(warn_, 0, sizeof warn_);
-    memset(clashes_, 0, sizeof clashes_);
-    nextClash_ = 0;
 }
 
 void TrackerMapper::setBindings(int slot, uint8_t version, const SoundBindings* b) {
@@ -324,31 +322,12 @@ TrackerMapper::Sound TrackerMapper::findSound(int slot, const char* name) {
     if (synth >= 0) return Sound{true, synth};
     if (const int number = synthNumber(name))
         return Sound{true, number <= host_->synthSlots() && host_->synthName(number - 1) ? number - 1 : -1};
-    synth = loadedSynth(name);
+    // an instrument before a patch of the same name, as SuperDirt plays a sample bank before a synth
     const int instr = findInstrument(name);
-    if (instr >= 0) {
-        if (synth >= 0) countClash(slot, host_->synthName(synth));
-        return Sound{false, instr};
-    }
+    if (instr >= 0) return Sound{false, instr};
+    synth = loadedSynth(name);
     if (synth >= 0) return Sound{true, synth};
     return Sound{false, host_->fallbackInstrument(name)};
-}
-
-void TrackerMapper::countClash(int slot, const char* name) {
-    const uint16_t bit = (uint16_t)(1u << slot);
-    Clash* c = nullptr;
-    for (Clash& k : clashes_)
-        if (!strcmp(k.name, name)) c = &k;
-    if (!c) {
-        c = &clashes_[nextClash_];
-        nextClash_ = (nextClash_ + 1) % kClashes;
-        snprintf(c->name, sizeof c->name, "%s", name);
-        c->slots = 0;
-    }
-    if (c->slots & bit) return;
-    c->slots |= bit;
-    warn_[slot].clash++;
-    snprintf(warn_[slot].lastClash, sizeof warn_[slot].lastClash, "%s", name);
 }
 
 bool TrackerMapper::map(const Program& p, int slot, const Event& e, float, float lenSamples, Entry& out) {
@@ -467,14 +446,16 @@ bool TrackerMapper::map(const Program& p, int slot, const Event& e, float, float
         out.kind = EntryKind::Synth;
         out.chan = (uint8_t)sound.index;
         out.note = (uint8_t)clampi(60 + (int)lroundf(note + n), 0, 127);
-        out.vel = (uint8_t)(hasVolume ? clampi((int)lroundf(kSynthVelocity * ratio), 0, 127) : (int)kSynthVelocity);
+        // amp x min(gain, 2)^4 as SuperDirt's MIDI event has it (DirtEventTypes.sc), then SuperCollider's
+        // noteOn (Event.sc): 50 for the default amp of 0.4
+        out.vel = (uint8_t)(int)fminf(fmaxf(kMaxVelocity * kDefaultAmp * ratio, 0.0f), kMaxVelocity);
         float len = hasLegato ? lenSamples * legato : hasSustain ? sustain * fs_ : lenSamples;
         out.dur = len > 1.0f ? (uint32_t)len : 1;
         if (hasPan) m.set(TMod::Pan, percent(pan));
         if (hasRoom) m.set(TMod::Reverb, percent(room));
         if (hasDelay) m.set(TMod::Delay, percent(delay));
         for (int i = 0; i < 6; i++)
-            if (hasMacro[i]) m.set((TMod)((int)TMod::Macro1 + i), unit16(macro[i]));
+            if (hasMacro[i]) m.set((TMod)((int)TMod::Macro1 + i), unit16(clampf(macro[i], 0.0f, 1.0f)));
     } else {  // ---- sample track
         const int instr = sound.index;
         if (speed == 0.0f) return false;  // rate 0: nothing plays

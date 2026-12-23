@@ -30,9 +30,6 @@ enum class State : uint8_t
     failed, // until the next power-on: its stack overflowed
 };
 
-// The longest a main-loop pass may start new engine work for (tl::Runtime::update's budget).
-constexpr uint32_t kUpdateBudgetUs = 2000;
-
 #if defined(MT_HOST_TEST)
 inline void init() {} // the host tests have no engine
 inline void update() {}
@@ -51,20 +48,13 @@ void init();
 void update();
 bool wantsUpdate();
 
-// Main loop. On: the song's notes stop and its steps stay silent until Live is off again; the engine starts
-// empty. Off: every live note stops, and the song plays again. The transport and the project aren't touched.
+// Main loop. On: the engine starts empty, and the song plays on with it. Off: every live note stops, as `hush`
+// does. The transport and the project aren't touched.
 // Returns false, and changes nothing, if it can't be turned on: the switch Off, State::failed, a project
 // being opened, or an export running.
 bool setLive(bool on);
 
 State state();
-
-// Read by the song's steps in the audio interrupt (mtSequencer.cpp), set by setLive() only. DTCM.
-extern volatile bool gSilenceSong;
-inline bool silencesSong()
-{
-    return gSilenceSong;
-}
 #endif
 
 } // namespace live

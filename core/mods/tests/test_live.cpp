@@ -101,11 +101,11 @@ void sameBlockAsTheSong()
             const double step = ticksPerBlock(bpm);
             const int bar = (16 - from % 16) % 16; // steps before the first bar line
             int steps = 0, wrong = 0, off = 0;
-            int32_t before = -1000000;
+            int64_t before = -1000000;
             while (steps < 40)
             {
                 s.block(step);
-                const int32_t t = c.block(s.now());
+                const int64_t t = c.block(s.now());
                 off += t < before;
                 before = t;
                 if (s.stepPlayed >= 0)
@@ -175,12 +175,12 @@ void joins()
         for (int b = 0; b < 2000; b++)
         {
             s.block(15.37);
-            const int32_t a = all.block(s.now());
+            const int64_t a = all.block(s.now());
             if (b < 1234)
             {
                 continue;
             }
-            const int32_t l = late.block(s.now());
+            const int64_t l = late.block(s.now());
             check(b == 1234 ? l - a >= 0 && l - a <= 17 : l == a || b == 1235, "joined at block 1234: the same bars");
         }
         CHECK(late.takeEvents() == Clock::kPlayed);
@@ -203,11 +203,11 @@ void externalClock()
         check(c.block(s.now()) == -kPulseTicks, "external clock, before the first pulse: a pulse before the bar line");
         check(c.pulse() == kPulseTicks, "external clock: pulses of 96 ticks");
     }
-    int32_t before = -1000;
+    int64_t before = -1000;
     for (int b = 0; b < 7 * 400; b++)
     {
         s.count(b % 7 == 0 ? 96 : 0);
-        const int32_t t = c.block(s.now());
+        const int64_t t = c.block(s.now());
         check(t == (b / 7) * 96, "external clock: the pulse's own tick, held until the next");
         check(t >= before, "external clock: never steps back");
         before = t;
@@ -244,7 +244,7 @@ void externalClock()
     CHECK(c.block(s.now()) == -12 && c.pulse() == 0);
 }
 
-// A song that plays for days without a Stop: the ticks never run over, and the sequencer's timer running over is no Play.
+// A song that plays for days without a Stop: the ticks never step back, and the sequencer's timer running over is no Play.
 void longPlay()
 {
     for (const bool external : { false, true })
@@ -256,27 +256,28 @@ void longPlay()
         s.play(0);
         c.block(s.now());
         c.takeEvents();
-        int32_t before = c.block(s.now());
+        int64_t before = c.block(s.now());
         int backs = 0, wrong = 0;
-        // 2^32 + 10^7 ticks in blocks of about a million, of 89 where the timer runs over as CE's does
+        // 2^33 + 10^7 ticks in blocks of about a million, of 89 where the timer runs over as CE's does
         uint64_t total = 1; // the timer, not run over
-        while (total < (1ull << 32) + 10000000)
+        while (total < (1ull << 33) + 10000000)
         {
             const uint64_t was = total;
-            const bool nearOver = total + 3000000 > (1ull << 32) && total < (1ull << 32) + 3000000;
+            const uint64_t over = total >> 32 << 32;
+            const bool nearOver = total + 3000000 > over + (1ull << 32) || (over && total < over + 3000000);
             total += nearOver ? 89 : 1000003; // a block at 800 BPM where the timer runs over
             s.timer = static_cast<uint32_t>(total);
-            const int32_t t = c.block(s.now());
-            // where the block (internal) or the pulse (external) began, from the first bar line, as int64
+            const int64_t t = c.block(s.now());
+            // where the block (internal) or the pulse (external) began, from the first bar line
             const int64_t want = external ? static_cast<int64_t>(total) - kPulseTicks - 1 : static_cast<int64_t>(was) - 13;
             backs += t < before;
-            wrong += (t < 0 && want >= 0) || t > want || (want - t) % kBarTicks != 0;
+            wrong += t != want;
             before = t;
         }
         const std::string what = external ? "external clock" : "internal clock";
-        check(c.takeEvents() == 0, what + ": 2^32 ticks without a Stop, no Play");
-        check(wrong == 0, what + ": the ticks stay positive, and a step back keeps the place in the bar");
-        check(backs >= 1 && backs <= 6, what + ": they step back only past 2^30 (" + std::to_string(backs) + ")");
+        check(c.takeEvents() == 0, what + ": 2^33 ticks without a Stop, no Play");
+        check(wrong == 0, what + ": the ticks count on past each time CE's timer runs over");
+        check(backs == 0, what + ": they never step back (" + std::to_string(backs) + ")");
     }
 }
 

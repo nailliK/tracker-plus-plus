@@ -47,14 +47,16 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
 * Live on and off (Task 16, `live.cpp`, `liveHost.*`), against the build before it: DTCM and ITCM free unchanged
   (4,224 B and about 31.5 KB: its three bytes, `gSilenceSong`, `gState` and `checked`, fit in padding); flash
   4,136 B; `sizeof(Parts)` 1,020,640 B to 1,024,280 B (the host's copy of the project's names, 3.6 KB), in the
-  same block. With the switch Off: one flag read for each track and tick of the song (after CE's mute test). The song hook is in ITCM.
-  * `live::update()` a pass, in instructions (rig, test-project, `update budget` in test_live.py): 16,662 with
+  same block. The song's sequencer has no Live hook (phase 2 cleanup: the song plays on with Live, as a sequencer
+  beside Tidal does).
+  * `live::update()` a pass, in instructions (rig, test-project, `update_time` in test_live.py): 18,879 with
     nothing to play (the guard's scan and the project's poll included); with 16 patterns of 32 notes a bar at
-    156 BPM median 15,389, longest 711,642 (1.35 ms at 528 MHz and one instruction a cycle; budget 2 ms). On a
-    clock 8 times slower the budget cuts passes: longest 2.97 ms, as a pass ends after the query it has begun.
-    (Task 16's figures, 8,172 and 7,448, missed code the emulator had translated before the count began.)
-  * An `eval` isn't in that budget: it runs whole when its body has arrived (14.75M instructions for the deepest
-    start-up pattern, about 28 ms or more).
+    156 BPM median 16,574, longest 729,302 (1.38 ms at 528 MHz and one instruction a cycle). A pass has no time
+    limit of its own: the gate is the engine's lookahead (scheduler.h `kLookaheadS`, 250 ms), the time a note is
+    queued ahead of its block. (Task 16's figures, 8,172 and 7,448, missed code the emulator had translated before
+    the count began.)
+  * An `eval` runs whole when its body has arrived (14.75M instructions for the deepest start-up pattern, about
+    28 ms or more).
 * The clock (Task 17, `liveClock.*`, called after `sequencer.tick()` in each audio interrupt), in instructions
   (rig, `interrupt_cost` in test_live.py; the host only counts notes): Live off a flag read; on with nothing to
   play 648 a block; 1 pattern of 32 notes a bar longest 1,190; 16 patterns median 2,584, longest 9,159, 2.4 % of
@@ -104,16 +106,15 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
   synth engines are left out, as everywhere here. Times are at 528 MHz and one instruction a cycle; shares of a block
   at 4.0 cycles an instruction (test_bundle_cost.py's rule from device readings), as in Task 17's figures.
   * The longest main-loop pass (`TrackerImpl::update`, all of it, Live's pass inside): 331,391 (0.63 ms); median 16,490.
-  * `live::update()`, Live's pass: longest 308,877 (0.58 ms, budget 2 ms), median 15,284; its `Runtime::queue`
-    longest 294,166.
+  * `live::update()`, Live's pass: longest 312,359 (0.59 ms), median 15,685; its `Runtime::queue`
+    longest 287,757 (phase 2 cleanup, engine tracker-live cf768e7).
   * Live's part of an audio block (`audioBlock`: the clock and the notes): with CE's own note-ons median 3,536,
     longest 68,231 = 17.9 % of a block (the bar line's 19 notes), average 0.99 %; Live's own work without CE's note-ons
     longest 17,047 = 4.5 % (the gate is 5 %), average 0.82 %. Task 17's 11.4 % was 16 single notes; 19 notes with
     chords on synths cost more than the song's own 16 notes at once (15.6 %). The device's Profiler decides
     (DEVICE_TEST_LADDER.md, the Live mode set, step 8).
-  * `eval` of those two patterns as `d16`, while the 16 play: pattern 0 `Runtime::eval` 407,309,
-    `Scheduler::trial` 355,378; pattern 1 (the deepest) `Runtime::eval` 7,655,999 (about 14.5 ms, in the main loop),
-    `Scheduler::trial` 7,430,126 of it. (The 14.35M above is the same pattern with its first cycles queued.)
+  * `eval` of those two patterns as `d16`, while the 16 play, with the engine of tracker-live cf768e7 (no trial
+    run of a pattern before it plays): pattern 0 `Runtime::eval` 49,556, pattern 1 (the deepest) 222,393.
   * The queue that `eval()` and `silence()` run with no time limit (the review's deferred minor (9)): `Runtime::queue`
     inside `eval` 10,016 instructions, `Runtime::silence` whole 10,588; right after a Stop and Play, when every ring
     is empty, 10,030 and 10,796. So it stays near 10,000 instructions (19 us): the rings hold a short window, and the
@@ -128,16 +129,17 @@ tracker-live's `scripts/refresh-firmware-engine.sh`; `SOURCE` there names the co
     allows, so never queued). So Task 11's ruling holds: one main-loop pass of silence, and past 20 ms the first beat
     is gone. A pass that long comes with an `eval` of a deep pattern (14.5 ms above, 28 ms at start-up) or a card load.
     Not changed here; the ladder's step 8 presses Stop and Play quickly on the unit.
-  * Live's stack (PSP) high-water: 21,928 B of 32,768; the main stack
-    8,124 B (ceiling 12,288 B), as without Live.
-  * The playing of LV2 for 20 cycles at 480 BPM (`projects`): 1,577 notes, none dropped, no load warning.
-* Live mode Off, in the song's sequencer (the release tier's `cost`, test_bundle_cost.py, the worst-case project):
-  the mods' extra in the worst block is 14,464 instructions, against 14,048 on the image before Live mode (9f01f95,
-  built and run the same way here), so Live adds 416 to the worst block and 362 on average (1,859 against 1,497):
-  `silencesSong()`, read for each track at each tick of the song. About 0.1 % of a block. The job fails either way
-  (its limit is 3,800; the 14,048 is the other mods').
-* Memory of the final image (mem_budget.py, `TrackerPlus_MT_full`): flash 14,801,712 B free, ITCM 31,552, OCRAM 2,940,
-  SDRAM 347,728 (floor 262,144), DTCM 4,192 (floor 4,096); sample pool 54,067,200 B.
+  * Live's stack (PSP) high-water: 8,480 B of 32,768 (engine cf768e7; 21,928 B before it); the main stack
+    8,052 B (ceiling 12,288 B), as without Live.
+  * The playing of LV2 for 20 cycles at 480 BPM (`projects`): 1,327 notes, none dropped.
+* Live mode Off: `audioBlock` reads the state and returns, 6 instructions (`interrupt_cost`), and the song's
+  sequencer has no Live hook since the phase 2 cleanup.
+* Phase 2 cleanup figures (`interrupt_cost`, engine cf768e7): Live on with nothing to play 791 instructions a block
+  at most; 16 patterns longest 33,687 (8.85 %) with CE's note-ons, 11,768 without; the song's own 16 tracks with a
+  note every step longest 47,674 (12.53 %), the gate Live's 16 notes are held to.
+* Memory of the phase 2 image (mem_budget.py, `TrackerPlus_MT_full`, Polyend's 3 synths): ITCM 31,872 B free,
+  OCRAM 2,940, SDRAM 340,904 (floor 262,144), DTCM 13,872 (floor 4,096); the Live block 1,309,568 B of
+  MY_LIVE_MEMORY_KIB's 1,310,720 (sizeof(Parts) 531,072, the engine's pools 741,632).
 
 ## The stack on the PSP
 

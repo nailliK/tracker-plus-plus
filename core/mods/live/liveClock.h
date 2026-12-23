@@ -36,11 +36,6 @@ constexpr int32_t kPulseTicks = 96;
 
 // A bar: 16 steps.
 constexpr uint32_t kBarTicks = 16 * kStepTicks;
-// The engine's ticks are an int32_t. Past this many since the first bar line the clock moves its bar on by
-// kRebaseTicks, a whole number of bars: the engine sees a jump back to the same place in a bar, and starts its
-// patterns again there (every 64 h at 120 BPM, every 9.7 h at 800, without a Stop).
-constexpr uint32_t kRebaseAt = 1u << 30;
-constexpr uint32_t kRebaseTicks = kRebaseAt / kBarTicks * kBarTicks;
 
 // The sequencer after its work for a block.
 struct Sequence
@@ -66,10 +61,10 @@ class Clock
     void reset() { *this = Clock(); }
 
     // The ticks since the first bar line at the block's start, before it negative; 0 while stopped. Every Play
-    // starts again from there. They step back at a Play only (and by kRebaseTicks past kRebaseAt).
+    // starts again from there. They step back at a Play only: CE's timer running over counts on in a high word.
     // With an external clock: where its last pulse began (the sequencer counts a pulse's 96 ticks at once, as it
     // arrives), the same until the next one; before the first, a pulse before the first bar line.
-    int32_t block(const Sequence& s)
+    int64_t block(const Sequence& s)
     {
         const bool first = !seen;
         seen = true;
@@ -85,10 +80,11 @@ class Clock
         }
         pulseTicks = s.external ? kPulseTicks : 0;
         const uint32_t steps = (s.timer - 1) / kStepTicks; // since Play
+        const uint32_t last = static_cast<uint32_t>(timer);
         // CE's timer runs over after 2^32 ticks (258 h at 120 BPM): that is no Play
-        const bool wrapped = timer >= 0xFFFF0000u && s.timer < 0x10000u;
+        const bool wrapped = last >= 0xFFFF0000u && s.timer < 0x10000u;
         // Play while playing: the timer went down, or it is still in its first step, but from another one.
-        if (!playing || (s.timer < timer && !wrapped) || (steps == 0 && s.pos != from))
+        if (!playing || (s.timer < last && !wrapped) || (steps == 0 && s.pos != from))
         {
             events |= kPlayed;
             playing = true;
@@ -98,7 +94,7 @@ class Clock
             {
                 // no pulse yet (or Live came on mid-song): the last pulse's start; pulses already counted at this
                 // Play: from the first one, the rest come with the next pulse
-                at = first || s.timer == 1 ? s.timer - kPulseTicks : 1;
+                at = first || s.timer == 1 ? int64_t{ s.timer } - kPulseTicks : 1;
             }
             else
             {
@@ -106,16 +102,13 @@ class Clock
             }
             timer = s.timer;
         }
-        else if (s.timer != timer)
+        else if (s.timer != last)
         {
-            at = s.external ? s.timer - kPulseTicks : timer; // where this pulse, or this block, started
-            timer = s.timer;
+            const int64_t now = (timer - last) + (wrapped ? int64_t{ 1 } << 32 : 0) + s.timer;
+            at = s.external ? now - kPulseTicks : timer; // where this pulse, or this block, started
+            timer = now;
         }
-        if (static_cast<int32_t>(at - bar) >= static_cast<int32_t>(kRebaseAt))
-        {
-            bar += kRebaseTicks;
-        }
-        return static_cast<int32_t>(at - bar);
+        return at - bar;
     }
 
     // The ticks of a pulse after the last block(): kPulseTicks with an external clock, 0 with the internal one.
@@ -131,9 +124,9 @@ class Clock
     }
 
   private:
-    uint32_t timer = 0; // after the last block
-    uint32_t at = 0;    // the timer where the ticks of this block (or of the last pulse) begin
-    uint32_t bar = 0;   // the timer at the first bar line (later ones: kRebaseAt)
+    int64_t timer = 0; // after the last block, with the times CE's timer ran over in the high word
+    int64_t at = 0;    // the timer where the ticks of this block (or of the last pulse) begin
+    int64_t bar = 0;   // the timer at the first bar line
     int32_t pulseTicks = 0;
     uint8_t from = 0; // the step Play started from
     uint8_t events = 0;

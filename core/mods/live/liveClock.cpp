@@ -18,7 +18,7 @@ namespace live
 namespace
 {
 
-// DTCM: 21 bytes.
+// DTCM: the clock (32 bytes) and a flag.
 Clock gClock;
 volatile bool gOverload;
 
@@ -28,7 +28,7 @@ void play(bool stopped)
     const Sequence now = { !stopped && sequencer.isPlay(),
                            !sequencer.isSetInternalClock() && !sequencer.isPlayingSelection(),
                            sequencer.getSeqTimer(), static_cast<uint8_t>(sequencer.ptrPlayer->globalPos) };
-    const int32_t ticks = gClock.block(now);
+    const int64_t ticks = gClock.block(now);
     parts->host.muteBlock();
     // With an external clock the tempo reads 0 until its second pulse, and after a second without one: the engine
     // keeps the last one it had.

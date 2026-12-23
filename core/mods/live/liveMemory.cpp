@@ -19,17 +19,21 @@ namespace live
 namespace memory
 {
 
-static_assert(kGuardBytes + kStackBytes + sizeof(Parts) <= MY_LIVE_MEMORY_KIB * 1024u,
+constexpr size_t kPoolsAt = (kGuardBytes + kStackBytes + sizeof(Parts) + alignof(Pools) - 1) / alignof(Pools) *
+                           alignof(Pools);
+constexpr size_t kBlockBytes = kPoolsAt + sizeof(Pools);
+static_assert(kBlockBytes <= MY_LIVE_MEMORY_KIB * size_t{ 1024 },
               "my-settings.h: MY_LIVE_MEMORY_KIB is less than Live mode's engine takes");
 static_assert((kGuardBytes + kStackBytes) % 32 == 0, "Parts must start 32-byte aligned");
 
 // Raw bytes: the type has no constructor, so nothing runs before main sets SDRAM up. Not zeroed at
 // start either: construct() makes everything it uses.
-MT_SDRAM_ALIGNED(32, uint8_t) block[kGuardBytes + kStackBytes + sizeof(Parts)];
+MT_SDRAM_ALIGNED(32, uint8_t) block[kBlockBytes];
 
 namespace
 {
 Parts* made; // DTCM (zero-initialised .bss); set by construct() only
+Pools* madePools;
 }
 
 Parts* construct()
@@ -37,6 +41,7 @@ Parts* construct()
     if (made == nullptr)
     {
         made = new (block + kGuardBytes + kStackBytes) Parts;
+        madePools = new (block + kPoolsAt) Pools; // raw bytes: Runtime::init() gives them to the engine
         memset(&made->usage, 0, sizeof(made->usage));
         made->exportStopped = false;
     }
@@ -48,9 +53,15 @@ Parts* parts()
     return made;
 }
 
+tl::PoolStorage pools()
+{
+    return madePools->storage();
+}
+
 void reset()
 {
     made = nullptr;
+    madePools = nullptr;
 }
 
 uint8_t* stackBase()

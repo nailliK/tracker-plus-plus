@@ -13,7 +13,7 @@ struct Span {
 class Renderer {
 public:
     // Output buffer and optional per-node spans (indexed by node id,
-    // kMaxNodes entries).
+    // the program's nodeCapacity() entries).
     Renderer(char* out, int cap, Span* spans = nullptr) : out_(out), cap_(cap), spans_(spans) {}
 
     int expr(const Program& p, uint16_t root);   // expression only

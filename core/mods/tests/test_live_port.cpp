@@ -44,9 +44,10 @@ std::string off(int id)
 struct FakeServer
 {
     std::string line, output, got;
-    int body = 0, connectedCalls = 0;
+    int body = 0, connectedCalls = 0, hangups = 0;
     int room = 100; // replies it can still take
     bool midRequest() const { return body > 0 || !line.empty(); }
+    void hangup() { hangups++; }
     void connected()
     {
         connectedCalls++;
@@ -149,9 +150,9 @@ struct Rig
             port.rx(reinterpret_cast<const uint8_t*>(packet.data()), packet.size(), now, alone);
         }
     }
-    void pass(bool (*enough)() = [] { return false; })
+    void pass()
     {
-        port.receive(server, now, enough);
+        port.receive(server, now);
         port.send(server);
         port.consoleInput();
     }
@@ -308,13 +309,11 @@ void testShared()
     same(f.server.got, "1 a\n2 b\n", "the next when there is room");
     check(consoleGot.substr(0, 5) == "ping\n" && f.port.rxReady(), "and what follows");
 
-    // a pass that has taken long enough ends between two requests
+    // every request that came in, in one pass
     Rig b;
     b.rx("1 a\n2 b\n");
-    b.pass([] { return true; });
-    same(b.server.got, "1 a\n", "one request in a pass that took long");
-    b.pass([] { return true; });
-    same(b.server.got, "1 a\n2 b\n", "the next in the next");
+    b.pass();
+    same(b.server.got, "1 a\n2 b\n", "both requests in one pass");
 
     // 6,000 bytes of replies through the 2 KB queue
     Rig q;
@@ -351,6 +350,7 @@ void testReopened()
     r.pass();
     same(consoleGot, "ping\n", "half a body, then the port opened again: a line for the console");
     check(r.server.connectedCalls == before + 1, "and the server knows of the new program");
+    check(r.server.hangups == 1, "and that the one before has gone (tl::Server::hangup: its patterns stop)");
     r.rx("1 hello 2\n");
     r.pass();
     same(r.all(), "\n@1 ok\n", "whose hello is answered, on a line of its own");
@@ -405,8 +405,8 @@ void testAlone()
     same(answer("7 synth 1 4 7\n8 hush\n9 hush\n"), off(7) + off(9), "synth's neither");
     same(answer("7 eval 0\n8 hush\n"), off(7) + off(8), "an empty body");
     same(answer("7 eval\n8 mute 2 on\n"), off(7) + off(8), "eval without a length has no body");
-    same(answer("7 eval x\n8 hush\n"), "@7 err code=range msg=\"the length isn't a number\"\n", "a bad length: input is skipped");
-    same(answer("7 eval 5000\nd1 $ silence\n"), "@7 err code=toolong msg=\"the text is too long\"\n", "a body over the limit");
+    same(answer("7 eval x\n8 hush\n"), "@7 err code=toolong msg=\"the length isn't a number\"\n", "a bad length: input is skipped");
+    same(answer("7 eval 65536\nd1 $ silence\n"), "@7 err code=toolong msg=\"the text is too long\"\n", "a body over the limit");
     same(answer("0 hush\n12x hush\n2147483648 hush\n5 hush\n"), off(5), "lines without a valid id aren't answered");
     same(answer("6 " + std::string(1100, 'x')), "@6 err code=toolong msg=\"the line is too long\"\n", "a long line");
     same(answer("6x " + std::string(1100, 'x') + "\n7 hush\n"), off(7), "a long line without an id");
@@ -554,8 +554,13 @@ void testReview()
     p.server.room = 0;
     p.rx("1 a\n" + std::string(600, '9'));
     check(!p.port.rxReady(), "a packet waits");
+    p.port.hostOpen(true);
+    p.pass();
+    const int hangups = p.server.hangups;
     p.port.busReset();
     check(!p.port.hostConnected(), "after a bus reset nobody has the port");
+    p.pass();
+    check(p.server.hangups == hangups + 1, "and the server knows that the editor has gone");
     p.port.hostOpen(true);
     p.server.room = 5;
     p.rx("2 hello 2\n");
@@ -570,13 +575,13 @@ void testReview()
     };
     same(answer("7 eval 3 4\n8 hush\n"), off(7) + off(8), "eval with 4 words has no body");
     same(answer("7 synth 1 4 7 2\n8 hush\n"), off(7) + off(8), "synth with 6 words has no body");
-    // the limits: a line of 1,024 bytes with its LF, a body of 4,096
+    // tl::Server's limits: a line of 1,024 bytes with its LF, a body of 65,535
     same(answer("6 " + std::string(1021, 'x') + "\n7 hush\n"), off(6) + off(7), "a line of 1,024 bytes");
     same(answer("6 " + std::string(1022, 'x') + "\n7 hush\n"), "@6 err code=toolong msg=\"the line is too long\"\n",
          "a line of 1,025 bytes");
-    same(answer("7 eval 4096\n" + std::string(4096, 'x') + "8 hush\n"), off(7) + off(8), "a body of 4,096 bytes");
-    same(answer("7 eval 4097\n" + std::string(4097, 'x') + "8 hush\n"), "@7 err code=toolong msg=\"the text is too long\"\n",
-         "a body of 4,097 bytes");
+    same(answer("7 eval 65535\n" + std::string(65535, 'x') + "8 hush\n"), off(7) + off(8), "a body of 65,535 bytes");
+    same(answer("7 eval 65536\n" + std::string(65536, 'x') + "8 hush\n"), "@7 err code=toolong msg=\"the text is too long\"\n",
+         "a body of 65,536 bytes");
 
     // a refusal waits for the end of a line that the server has begun
     Rig h(kOff);

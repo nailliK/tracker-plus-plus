@@ -477,10 +477,6 @@ AUDIO_CORE_RAM void Sequencer::play_microStep(int row)
         return;
     if (isTrackEngineMuted(row))
         return;
-#if MT_HAS_LIVE // MT: Live mode: the song's steps are silent while Live is on, but not in an export
-    if (mods::live::silencesSong() && !renderMode)
-        return;
-#endif
 
     // ************************************
     // 		 PRE EFEKTY i operacje na uStep == 1

@@ -238,15 +238,20 @@ class Port
     bool hostConnected() const { return isOpen && opens == seenOpens && spoke; }
 
     // -- live.cpp's pass, on Live mode's stack --
-    // What came in, until a pass has taken long enough (enough(), asked between two requests).
+    // Everything that came in, as long as the server has room for its replies.
     template <class Server>
-    void receive(Server& server, uint32_t nowMs, bool (*enough)())
+    void receive(Server& server, uint32_t nowMs)
     {
         syncOpened();
         if (!serving)
         {
             serving = true;
             refusing = refuser.midRequest();
+        }
+        if (seenCloses != closes) // the editor has gone: its patterns stop (tl::Server::hangup)
+        {
+            seenCloses = closes;
+            server.hangup();
         }
         if (forget)
         {
@@ -293,10 +298,6 @@ class Port
             if (id != 0)
             {
                 spoke = true;
-                if (enough())
-                {
-                    return;
-                }
             }
         }
         // all of it read first, as tl::Server does (server.poll() after this): a body that stopped
@@ -370,9 +371,10 @@ class Port
 
     volatile bool isOpen;
     volatile uint32_t opens; // so far
+    volatile uint32_t closes;
     volatile bool dropNext;  // the packet that waits came from the program before
     volatile bool held;      // a packet waits for room
-    uint32_t seenOpens;
+    uint32_t seenOpens, seenCloses;
     bool spoke;    // a whole request came since the port was opened
     bool forget;   // the server has to
     bool serving;  // the server has the port, not the port alone

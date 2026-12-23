@@ -81,7 +81,7 @@ static const ControlDef kControls[] = {
     // filter, MIDI program / aftertouch; coarse for the host (no decimator)
     {"size", 'f'},    {"delaytime", 'f'}, {"delayfeedback", 'f'}, {"djf", 'f'}, {"coarse", 'f'},
     {"progNum", 'f'}, {"miditouch", 'f'},
-    // tracker-live: a synth's six macros, 0..1
+    // a synth's six macros, 0..1
     {"macro1", 'f'},  {"macro2", 'f'},  {"macro3", 'f'},  {"macro4", 'f'},  {"macro5", 'f'},  {"macro6", 'f'},
 };
 int controlCount() { return (int)(sizeof kControls / sizeof kControls[0]); }
@@ -222,121 +222,105 @@ enum class Fn : uint8_t {
 };
 enum class Side : uint8_t { Left, Both, Right };
 
-struct FnInfo {
-    Fn fn = Fn::None;
-    NumOp nop = NumOp::Add;
-    Side side = Side::Left;
-    int8_t key = -1;  // Control: output key
-    float prob = 0;  // Sometimes: fixed probability
-};
+// The function table, one entry per library id, in the host's memory (engineUseMemory), which builds it there
+// from the library: written before it is read, so it may be raw storage.
+static FnInfo* gFnInfo = nullptr;
+static const FnInfo& fnInfo(int id) { return gFnInfo[id]; }
 
-// TC_FNINFO_ATTR places the function table (256 * sizeof(FnInfo) = 2 KB, built on first use from the library),
-// e.g. in SDRAM (__NOINIT(EXTERNAL_RAM)) on the device. Default: empty. It is always written before being read:
-// raw storage, so no static constructor and no .data image; fnInfo() sets every entry on first use. Only the
-// flag below needs zeroed memory (plain .bss).
-#ifndef TC_FNINFO_ATTR
-#define TC_FNINFO_ATTR
-#endif
-static const FnInfo& fnInfo(int id) {
-    TC_FNINFO_ATTR static unsigned char tableRaw[256 * sizeof(FnInfo)] __attribute__((aligned(8)));
-    FnInfo* const table = reinterpret_cast<FnInfo*>(tableRaw);
-    static bool init = false;
-    if (!init) {
-        for (int i = 0; i < 256; i++) new (&table[i]) FnInfo();
-        static const struct { const char* n; Fn f; } names[] = {
-            {"silence", Fn::Silence},   {"fast", Fn::Fast},           {"slow", Fn::Slow},
-            {"hurry", Fn::Hurry},       {"rev", Fn::Rev},             {"palindrome", Fn::Palindrome},
-            {"brak", Fn::Brak},         {"iter", Fn::Iter},           {"ply", Fn::Ply},
-            {"linger", Fn::Linger},     {"segment", Fn::Segment},     {"stack", Fn::Stack},
-            {"cat", Fn::Cat},           {"fastcat", Fn::Fastcat},     {"slowcat", Fn::Slowcat},
-            {"overlay", Fn::Overlay},   {"every", Fn::Every},         {"whenmod", Fn::Whenmod},
-            {"range", Fn::Range},       {"struct", Fn::Struct},       {"mask", Fn::Mask},
-            {"euclid", Fn::Euclid},     {"euclidInv", Fn::EuclidInv}, {"euclidFull", Fn::EuclidFull},
-            {"degradeBy", Fn::DegradeBy}, {"sometimesBy", Fn::SometimesBy}, {"sometimes", Fn::Sometimes},
-            {"often", Fn::Sometimes},   {"rarely", Fn::Sometimes},    {"almostNever", Fn::Sometimes},
-            {"almostAlways", Fn::Sometimes}, {"someCyclesBy", Fn::SomeCyclesBy}, {"rand", Fn::Rand},
-            {"irand", Fn::Irand},      {"sine", Fn::Sine},           {"cosine", Fn::Cosine},
-            {"saw", Fn::Saw},           {"tri", Fn::Tri},             {"square", Fn::Square},
-            {"superimpose", Fn::Superimpose}, {"off", Fn::Off},       {"jux", Fn::Jux},
-            {"stut", Fn::Stut},         {"echo", Fn::Echo},           {"chunk", Fn::Chunk},
-            {"chop", Fn::Chop},         {"striate", Fn::Striate},     {"loopAt", Fn::LoopAt},
-            {"splice", Fn::Splice},     {"slice", Fn::Slice},     {"scale", Fn::Scale},         {"arp", Fn::Arp},
-            {"#", Fn::OpUnionR},        {"|>", Fn::OpUnionR},         {"|<", Fn::OpUnionL},
-            {">|", Fn::OpUnionR},       {"<|", Fn::OpUnionL},
-            {"every'", Fn::EveryP},     {"inside", Fn::Inside},       {"outside", Fn::Outside},
-            {"trunc", Fn::Trunc},       {"discretise", Fn::Segment},  {"fastGap", Fn::FastGap},
-            {"wedge", Fn::Wedge},       {"chunk'", Fn::ChunkR},       {"run", Fn::Run},
-            {"scan", Fn::Scan},         {"inv", Fn::Inv},             {"sew", Fn::Sew},
-            {"stitch", Fn::Stitch},     {"while", Fn::While},         {"euclidOff", Fn::EuclidOff},
-            {"eoff", Fn::EuclidOff},    {"press", Fn::Press},         {"pressBy", Fn::PressBy},
-            {"swingBy", Fn::SwingBy},   {"swing", Fn::Swing},         {"rot", Fn::Rot},
-            {"bite", Fn::Bite},         {"squeeze", Fn::Squeeze},     {"select", Fn::Select},
-            {"pickF", Fn::PickF},       {"selectF", Fn::SelectF},     {"layer", Fn::Layer},
-            {"juxBy", Fn::JuxBy},       {"echoWith", Fn::EchoWith},   {"stutWith", Fn::EchoWith},
-            {"plyWith", Fn::PlyWith},   {"rolled", Fn::Rolled},       {"rolledBy", Fn::RolledBy},
-            {"toScale", Fn::ToScale},   {"toScale'", Fn::ToScaleP},
-            {"degrade", Fn::Degrade},   {"unDegradeBy", Fn::UnDegradeBy}, {"sometimesBy'", Fn::SometimesByP},
-            {"someCycles", Fn::SomeCycles}, {"somecycles", Fn::SomeCycles}, {"shuffle", Fn::Shuffle},
-            {"scramble", Fn::Scramble}, {"perlin", Fn::Perlin},       {"randcat", Fn::Randcat},
-            {"choose", Fn::Choose},     {"chooseBy", Fn::ChooseBy},   {"cycleChoose", Fn::CycleChoose},
-            {"within", Fn::Within},     {"within'", Fn::WithinP},     {"zoom", Fn::Zoom},
-            {"compress", Fn::Compress}, {"wchoose", Fn::WChoose},     {"wrandcat", Fn::WRandcat},
-            {"|>|", Fn::OpUnionR},      {"|<|", Fn::OpUnionL},
-            {"stutter", Fn::Stutter},   {"ghost", Fn::Ghost},         {"ghost'", Fn::GhostP},
-            {"iter'", Fn::IterR},       {"rangex", Fn::Rangex},       {"quantise", Fn::Quantise},
-            {"isaw", Fn::Isaw},         {"envL", Fn::EnvL},           {"envLR", Fn::EnvLR},
-            {"envEq", Fn::EnvEq},       {"envEqR", Fn::EnvEqR},       {"brand", Fn::Brand},
-            {"brandBy", Fn::BrandBy},   {"append", Fn::Append},       {"slowAppend", Fn::Append},
-            {"fastAppend", Fn::FastAppend}, {"repeatCycles", Fn::RepeatCycles}, {"foldEvery", Fn::FoldEvery},
-            {"fix", Fn::Fix},           {"unfix", Fn::Unfix},         {"contrast", Fn::Contrast},
-            {"randslice", Fn::Randslice}, {"chew", Fn::Chew},         {"qtrigger", Fn::QTrigger},
-            {"trigger", Fn::Trigger},
-            {"<~", Fn::ShiftL},         {"~>", Fn::ShiftR},
-        };
-        for (int id = 0; id < libCount() && id < 256; id++) {
-            const LibEntry& e = lib(id);
-            FnInfo& fi = table[id];
-            for (auto& n : names)
-                if (!strcmp(n.n, e.name)) fi.fn = n.f;
-            static const struct { const char* n; float p; } odds[] = {
-                {"sometimes", 0.5f}, {"often", 0.75f}, {"rarely", 0.25f}, {"almostNever", 0.1f}, {"almostAlways", 0.9f}};
-            for (auto& o : odds)
-                if (!strcmp(o.n, e.name)) fi.prob = o.p;
-            if (e.cat == Cat::Control) {
-                fi.fn = Fn::Control;
-                fi.key = (int8_t)controlKey(controlFor(e.name));
-            }
-            // numeric operators: |op, |op|, op|, and Haskell + - * /
-            const char* n = e.name;
-            size_t len = strlen(n);
-            // the bars say where the structure comes from: |op left, op| right,
-            // |op| and bare Haskell + - * / both; # keeps the left (as |>)
-            const bool lb = n[0] == '|', rb = len > 1 && n[len - 1] == '|';
-            Side side = Side::Both;
-            if (lb && !rb) side = Side::Left;
-            if (!lb && rb) side = Side::Right;
-            if (e.assoc != Assoc::None && (fi.fn == Fn::OpUnionR || fi.fn == Fn::OpUnionL) && (lb || rb))
+static void buildFnInfo(FnInfo* table) {
+    constexpr int kIds = (int)(kFnInfoBytes / sizeof(FnInfo));
+    for (int i = 0; i < kIds; i++) new (&table[i]) FnInfo{Fn::None, NumOp::Add, Side::Left, -1, 0};
+    static const struct { const char* n; Fn f; } names[] = {
+        {"silence", Fn::Silence},   {"fast", Fn::Fast},           {"slow", Fn::Slow},
+        {"hurry", Fn::Hurry},       {"rev", Fn::Rev},             {"palindrome", Fn::Palindrome},
+        {"brak", Fn::Brak},         {"iter", Fn::Iter},           {"ply", Fn::Ply},
+        {"linger", Fn::Linger},     {"segment", Fn::Segment},     {"stack", Fn::Stack},
+        {"cat", Fn::Cat},           {"fastcat", Fn::Fastcat},     {"slowcat", Fn::Slowcat},
+        {"overlay", Fn::Overlay},   {"every", Fn::Every},         {"whenmod", Fn::Whenmod},
+        {"range", Fn::Range},       {"struct", Fn::Struct},       {"mask", Fn::Mask},
+        {"euclid", Fn::Euclid},     {"euclidInv", Fn::EuclidInv}, {"euclidFull", Fn::EuclidFull},
+        {"degradeBy", Fn::DegradeBy}, {"sometimesBy", Fn::SometimesBy}, {"sometimes", Fn::Sometimes},
+        {"often", Fn::Sometimes},   {"rarely", Fn::Sometimes},    {"almostNever", Fn::Sometimes},
+        {"almostAlways", Fn::Sometimes}, {"someCyclesBy", Fn::SomeCyclesBy}, {"rand", Fn::Rand},
+        {"irand", Fn::Irand},      {"sine", Fn::Sine},           {"cosine", Fn::Cosine},
+        {"saw", Fn::Saw},           {"tri", Fn::Tri},             {"square", Fn::Square},
+        {"superimpose", Fn::Superimpose}, {"off", Fn::Off},       {"jux", Fn::Jux},
+        {"stut", Fn::Stut},         {"echo", Fn::Echo},           {"chunk", Fn::Chunk},
+        {"chop", Fn::Chop},         {"striate", Fn::Striate},     {"loopAt", Fn::LoopAt},
+        {"splice", Fn::Splice},     {"slice", Fn::Slice},     {"scale", Fn::Scale},         {"arp", Fn::Arp},
+        {"#", Fn::OpUnionR},        {"|>", Fn::OpUnionR},         {"|<", Fn::OpUnionL},
+        {">|", Fn::OpUnionR},       {"<|", Fn::OpUnionL},
+        {"every'", Fn::EveryP},     {"inside", Fn::Inside},       {"outside", Fn::Outside},
+        {"trunc", Fn::Trunc},       {"discretise", Fn::Segment},  {"fastGap", Fn::FastGap},
+        {"wedge", Fn::Wedge},       {"chunk'", Fn::ChunkR},       {"run", Fn::Run},
+        {"scan", Fn::Scan},         {"inv", Fn::Inv},             {"sew", Fn::Sew},
+        {"stitch", Fn::Stitch},     {"while", Fn::While},         {"euclidOff", Fn::EuclidOff},
+        {"eoff", Fn::EuclidOff},    {"press", Fn::Press},         {"pressBy", Fn::PressBy},
+        {"swingBy", Fn::SwingBy},   {"swing", Fn::Swing},         {"rot", Fn::Rot},
+        {"bite", Fn::Bite},         {"squeeze", Fn::Squeeze},     {"select", Fn::Select},
+        {"pickF", Fn::PickF},       {"selectF", Fn::SelectF},     {"layer", Fn::Layer},
+        {"juxBy", Fn::JuxBy},       {"echoWith", Fn::EchoWith},   {"stutWith", Fn::EchoWith},
+        {"plyWith", Fn::PlyWith},   {"rolled", Fn::Rolled},       {"rolledBy", Fn::RolledBy},
+        {"toScale", Fn::ToScale},   {"toScale'", Fn::ToScaleP},
+        {"degrade", Fn::Degrade},   {"unDegradeBy", Fn::UnDegradeBy}, {"sometimesBy'", Fn::SometimesByP},
+        {"someCycles", Fn::SomeCycles}, {"somecycles", Fn::SomeCycles}, {"shuffle", Fn::Shuffle},
+        {"scramble", Fn::Scramble}, {"perlin", Fn::Perlin},       {"randcat", Fn::Randcat},
+        {"choose", Fn::Choose},     {"chooseBy", Fn::ChooseBy},   {"cycleChoose", Fn::CycleChoose},
+        {"within", Fn::Within},     {"within'", Fn::WithinP},     {"zoom", Fn::Zoom},
+        {"compress", Fn::Compress}, {"wchoose", Fn::WChoose},     {"wrandcat", Fn::WRandcat},
+        {"|>|", Fn::OpUnionR},      {"|<|", Fn::OpUnionL},
+        {"stutter", Fn::Stutter},   {"ghost", Fn::Ghost},         {"ghost'", Fn::GhostP},
+        {"iter'", Fn::IterR},       {"rangex", Fn::Rangex},       {"quantise", Fn::Quantise},
+        {"isaw", Fn::Isaw},         {"envL", Fn::EnvL},           {"envLR", Fn::EnvLR},
+        {"envEq", Fn::EnvEq},       {"envEqR", Fn::EnvEqR},       {"brand", Fn::Brand},
+        {"brandBy", Fn::BrandBy},   {"append", Fn::Append},       {"slowAppend", Fn::Append},
+        {"fastAppend", Fn::FastAppend}, {"repeatCycles", Fn::RepeatCycles}, {"foldEvery", Fn::FoldEvery},
+        {"fix", Fn::Fix},           {"unfix", Fn::Unfix},         {"contrast", Fn::Contrast},
+        {"randslice", Fn::Randslice}, {"chew", Fn::Chew},         {"qtrigger", Fn::QTrigger},
+        {"trigger", Fn::Trigger},
+        {"<~", Fn::ShiftL},         {"~>", Fn::ShiftR},
+    };
+    for (int id = 0; id < libCount() && id < kIds; id++) {
+        const LibEntry& e = lib(id);
+        FnInfo& fi = table[id];
+        for (auto& n : names)
+            if (!strcmp(n.n, e.name)) fi.fn = n.f;
+        static const struct { const char* n; float p; } odds[] = {
+            {"sometimes", 0.5f}, {"often", 0.75f}, {"rarely", 0.25f}, {"almostNever", 0.1f}, {"almostAlways", 0.9f}};
+        for (auto& o : odds)
+            if (!strcmp(o.n, e.name)) fi.prob = o.p;
+        if (e.cat == Cat::Control) {
+            fi.fn = Fn::Control;
+            fi.key = (int8_t)controlKey(controlFor(e.name));
+        }
+        // numeric operators: |op, |op|, op|, and Haskell + - * /
+        const char* n = e.name;
+        size_t len = strlen(n);
+        // the bars say where the structure comes from: |op left, op| right,
+        // |op| and bare Haskell + - * / both; # keeps the left (as |>)
+        const bool lb = n[0] == '|', rb = len > 1 && n[len - 1] == '|';
+        Side side = Side::Both;
+        if (lb && !rb) side = Side::Left;
+        if (!lb && rb) side = Side::Right;
+        if (e.assoc != Assoc::None && (fi.fn == Fn::OpUnionR || fi.fn == Fn::OpUnionL) && (lb || rb))
+            fi.side = side;
+        if (e.assoc != Assoc::None && fi.fn == Fn::None) {
+            const char* core = n;
+            size_t cl = len;
+            if (lb) core++, cl--;
+            if (rb) cl--;
+            if (cl == 1 && strchr("+-*/%", core[0])) {
+                fi.fn = Fn::OpNum;
                 fi.side = side;
-            if (e.assoc != Assoc::None && fi.fn == Fn::None) {
-                const char* core = n;
-                size_t cl = len;
-                if (lb) core++, cl--;
-                if (rb) cl--;
-                if (cl == 1 && strchr("+-*/%", core[0])) {
-                    fi.fn = Fn::OpNum;
-                    fi.side = side;
-                    fi.nop = core[0] == '+' ? NumOp::Add : core[0] == '-' ? NumOp::Sub
-                           : core[0] == '*' ? NumOp::Mul : core[0] == '/' ? NumOp::Div : NumOp::Mod;
-                } else if (cl == 2 && core[0] == '*' && core[1] == '*') {
-                    fi.fn = Fn::OpNum;
-                    fi.side = side;
-                    fi.nop = NumOp::Pow;
-                }
+                fi.nop = core[0] == '+' ? NumOp::Add : core[0] == '-' ? NumOp::Sub
+                       : core[0] == '*' ? NumOp::Mul : core[0] == '/' ? NumOp::Div : NumOp::Mod;
+            } else if (cl == 2 && core[0] == '*' && core[1] == '*') {
+                fi.fn = Fn::OpNum;
+                fi.side = side;
+                fi.nop = NumOp::Pow;
             }
         }
-        init = true;
     }
-    return table[id];
 }
 
 // ---- tables: chords and scales ---------------------------------------------------------
@@ -524,24 +508,6 @@ static Pat pWrap(Pat::K k, const Pat* x) {
 // ---- evaluator ---------------------------------------------------------------------
 // Raw storage, so nothing runs at static-init time (the firmware may place
 // it in NOLOAD SDRAM); events are constructed in push().
-// Internal event: control maps live out of line in gCtl (copy on write,
-// bump-allocated, reset per query), so moving and copying events is cheap
-// (~52 B instead of the 212 B public Event).
-struct Ev {
-    Arc whole;  // valid if hasWhole
-    Arc part;
-    bool hasWhole = true;
-    bool isMap = false;
-    uint8_t nctl = 0;    // isMap: entries at gCtl[ctlAt]
-#if TC_EVENT_SRC
-    uint8_t nsrc = 0;    // source atoms (engine.h)
-#endif
-    uint16_t ctlAt = 0;
-#if TC_EVENT_SRC
-    uint16_t src[kMaxSrc];
-#endif
-    Val v;               // !isMap
-};
 #if TC_EVENT_SRC
 static inline void addSrc(Ev& o, uint16_t id) {
     for (int k = 0; k < o.nsrc; k++)
@@ -563,27 +529,19 @@ static inline void joinSrc(Ev& o, const Ev& l, const Ev& r) {
 #define TC_JOIN_SRC(o, l, r) ((void)0)
 #define TC_TAG_SRC(from, id) ((void)0)
 #endif
-TC_ENGINE_ARENA_ATTR static unsigned char gArenaRaw[sizeof(Ev) * kEventArena] __attribute__((aligned(8)));
-static Ev* gArena = reinterpret_cast<Ev*>(gArenaRaw);
-TC_ENGINE_ARENA_ATTR static Ctl gCtlPool[kCtlPool];
-static Ctl* gCtl = gCtlPool;
-static int gCtlCap = kCtlPool;
+// The arena and pools: engineUseMemory()
+static Ev* gArena = nullptr;
+static Ctl* gCtl = nullptr;
+static int gCtlCap = 0;
 static int gCtlTop = 0, gCtlHighWater = 0;
-// withParam's values, moved out of the arena so results land in place
-struct ParamVal {
-    Val v;
-    Arc part;
-    bool isMap;
-};
-// raw storage: with TC_ENGINE_ARENA_ATTR in SDRAM (NOLOAD) there must be
-// no static constructor (it would run before SDRAM is set up); entries
-// are assigned before they are read
-TC_ENGINE_ARENA_ATTR static unsigned char gParamsRaw[sizeof(ParamVal) * kParamStack] __attribute__((aligned(8)));
-static ParamVal* gParams = reinterpret_cast<ParamVal*>(gParamsRaw);
-static int gParamCap = kParamStack;
+static ParamVal* gParams = nullptr;
+static int gParamCap = 0;
 static int gParamTop = 0;
-static int gArenaCap = kEventArena;
+static int gArenaCap = 0;
 static int gHighWater = 0;
+// setQueryDeadline()
+static uint32_t (*gClockUs)() = nullptr;
+static uint32_t gDeadlineUs = 0;
 // Lowest stack address seen in the recursive evaluator (TC_TRACK_STACK).
 static uintptr_t gMinSp = UINTPTR_MAX;
 #ifdef TC_TRACK_STACK
@@ -638,33 +596,22 @@ void engineResetStats() {
     gCtlHighWater = 0;
 }
 void engineResetMinStack() { gMinSp = UINTPTR_MAX; }
-void* engineDefaultArena() { return gArenaRaw; }
-void engineUseArena(void* storage, int bytes) {
-    gArena = storage ? reinterpret_cast<Ev*>(storage) : reinterpret_cast<Ev*>(gArenaRaw);
-    gArenaCap = storage ? bytes / (int)sizeof(Ev) : kEventArena;
-}
-int engineMemoryBytes(int events, int ctls, int params) {
-    return events * (int)sizeof(Ev) + ctls * (int)sizeof(Ctl) + params * (int)sizeof(ParamVal) + 16;
-}
-void engineUseMemory(void* storage, int events, int ctls, int params) {
-    if (!storage) {
-        engineUseArena(nullptr, 0);
-        gCtl = gCtlPool;
-        gCtlCap = kCtlPool;
-        gParams = reinterpret_cast<ParamVal*>(gParamsRaw);
-        gParamCap = kParamStack;
-        return;
-    }
-    uintptr_t p = ((uintptr_t)storage + 7) & ~(uintptr_t)7;
-    engineUseArena((void*)p, events * (int)sizeof(Ev));
-    p += events * sizeof(Ev);
+void engineUseMemory(void* storage, int events, int ctls, int params, void* fnInfo) {
+    uint8_t* p = static_cast<uint8_t*>(storage);
+    const bool given = p != nullptr && fnInfo != nullptr;
+    gFnInfo = given ? static_cast<FnInfo*>(fnInfo) : nullptr;
+    if (given) buildFnInfo(gFnInfo);
+    gArena = reinterpret_cast<Ev*>(p);
+    gArenaCap = given ? events : 0;
+    if (given) p += engineMemoryBytes(events, 0, 0);
     gCtl = reinterpret_cast<Ctl*>(p);
-    gCtlCap = ctls;
-    p += ctls * sizeof(Ctl);
+    gCtlCap = given ? ctls : 0;
+    if (given) p += engineMemoryBytes(0, ctls, 0);
     gParams = reinterpret_cast<ParamVal*>(p);
-    gParamCap = params;
+    gParamCap = given ? params : 0;
 }
-int engineEventBytes() { return (int)sizeof(Ev); }
+int engineEventCapacity() { return gArenaCap; }
+int engineCtlCapacity() { return gCtlCap; }
 int engineCtlHighWater() { return gCtlHighWater; }
 
 enum class ArpMode : uint8_t;
@@ -680,7 +627,6 @@ private:
     const Program& P;
     Error& err;
     int depth = 0;
-    int steps = 0;
 
     bool bad() const { return err.failed; }
     void fail(const char* msg, uint16_t node = 0) {
@@ -689,8 +635,8 @@ private:
             err.node = node;
         }
     }
-    bool step() {  // false if it is one too many, or there is an error
-        if (++steps > kMaxEvalSteps) fail("the pattern takes too much work");
+    bool step() {  // false if the deadline has passed, or there is an error
+        if (gClockUs && (int32_t)(gClockUs() - gDeadlineUs) > 0) fail("the pattern takes too much work");
         return !bad();
     }
     Ev* push() {
@@ -2844,7 +2790,7 @@ void Eval::callLib(int id, const Pat* args, int nargs, const Pat* extra, uint16_
         const Pat* p[9];
         const Pat& operator[](int i) const { return *p[i]; }
     } all;
-    static const Pat kNone;  // unused slots read as silence, as before
+    static constexpr Pat kNone{};  // unused slots read as silence: constant, so in flash with no guard
     for (const Pat*& q : all.p) q = &kNone;
     int n = 0;
     for (int i = 0; i < nargs && n < 8; i++) all.p[n++] = &args[i];
@@ -3317,6 +3263,10 @@ void Eval::callLib(int id, const Pat* args, int nargs, const Pat* extra, uint16_
 
 static Q gTrigger{0, 1};
 void setQueryTrigger(Q cycle) { gTrigger = cycle; }
+void setQueryDeadline(uint32_t (*clockUs)(), uint32_t deadlineUs) {
+    gClockUs = clockUs;
+    gDeadlineUs = deadlineUs;
+}
 
 // ---- batch 3 (2026-11-12): stutter, ghost, fix, chew ... ---------------------------
 // Semantics from Tidal's documentation, checked against GHCi (golden/cases.txt,
@@ -3661,6 +3611,10 @@ void Eval::qChew(const Pat& x, int64_t n, const Pat& idx, Arc a) {
 }
 
 int queryPattern(const Program& p, uint16_t expr, Arc arc, Event* out, int cap, Error& err) {
+    if (!gFnInfo) {
+        err.set(-1, "too many events in one query");  // no memory: as the arena of none says
+        return -1;
+    }
     qOverflowFlag() = false;
     gCtlTop = 0;
     gParamTop = 0;

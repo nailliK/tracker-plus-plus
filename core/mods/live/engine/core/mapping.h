@@ -5,8 +5,7 @@
 // Mapper: resolves `s` to an instrument or a synth, `n` to a slice or pitch, and
 // converts every control to Tracker units, so the interrupt only copies
 // values. Portable (host-tested); the device describes its instruments and
-// synths through TrackerHost. Any slot plays samples, synths or a mix; there
-// is no MIDI output.
+// synths through TrackerHost. Any slot plays samples, synths or a mix.
 #pragma once
 #include <stdint.h>
 
@@ -33,15 +32,15 @@ enum class TMod : uint8_t {
     BitDepth,   // 4..16
     Reverb,     // send 0..100
     Delay,      // send 0..100
-    Cc,         // unused, as are Bend, Program and Touch (upstream: MIDI);
-    Bend,       // they stay so that the numbers match upstream's
+    Cc,         // MIDI, as are Bend, Program and Touch: map() sets none of them
+    Bend,
     // batch 3 (2026-11-12)
     RevSize,    // global reverb size 0..65535 = 0..1 (the Tracker has one reverb: the last event's wins)
     DelayTime,  // global delay time, ms
     DelayFb,    // global delay feedback 0..99 %
     Program,
     Touch,
-    // synths: 0..65535 = 0..1
+    // synths: CE's part macros, 0..65535 = 0..1
     Macro1,
     Macro2,
     Macro3,
@@ -51,9 +50,6 @@ enum class TMod : uint8_t {
     Count
 };
 
-// `voices` (Tracker Cycles' own control): notes one sample track lets ring,
-// the new one included; the device has 3 players per track.
-constexpr int kMaxVoices = 3;
 
 enum class InstrKind : uint8_t { OneShot, Loop, Slice, Granular, Wavetable };
 
@@ -97,8 +93,6 @@ struct MapWarnings {
     char lastUnknown[24];   // the last unknown `s` name
     uint32_t ignored;       // controls without effect on the sound that played: per note and control
     char lastIgnored[16];   // the last one's name
-    uint32_t clash;         // names of both an instrument (played) and a loaded patch: once per name
-    char lastClash[16];     // the last one
 };
 
 // The synth slots the patch names of a block stood for when it was evaluated.
@@ -113,15 +107,15 @@ struct SoundBindings {
 // ---- Tracker mode (design section 5) ------------------------------------------
 // Can the device play library entry `libId` (a function or control)?
 // nullptr if yes, else why not, e.g. "isn't available on the Tracker".
-// Host-only functions, controls the Tracker doesn't map, and MIDI controls
-// are refused; unknown controls are refused by default. A control that only
-// works on the other kind of sound is fine here: map() counts it as ignored.
+// Host-only functions and controls the Tracker doesn't map (MIDI's among
+// them) are refused. A control that only works on the other kind of sound
+// is fine here: map() counts it as ignored.
 const char* trackerLibIssue(int libId);
 // First issue in block `slot` of `p`: false with err.msg ("tracker mode:
-// 'chop' isn't available on the Tracker") and err.node.
-// globalFx false: the controls of the one reverb and delay (size, delaytime,
-// delayfeedback) are refused too.
-bool trackerCheck(const Program& p, int slot, Error& err, bool globalFx = true);
+// 'chop' isn't available on the Tracker") and err.node. The controls of the
+// project's one reverb and delay (size, delaytime, delayfeedback) are refused
+// too.
+bool trackerCheck(const Program& p, int slot, Error& err);
 
 // The `s` name of a sample file: the name without its extension, lower
 // case, characters other than letters, digits and - _ . as _ ("BD 01" -> "bd_01")
@@ -134,9 +128,16 @@ int patchToken(const char* patch, char* out, int cap);
 // The N of `synN` (no leading zero; a large number comes out as some large
 // number), or 0 for any other name.
 int synthNumber(const char* name);
+// `name` equals the sound name `tok`, ignoring the case of `name`.
+bool nameIs(const char* name, const char* tok);
+// FNV-1a, 32 bits (protocol section 4.3: a pattern's hash).
+uint32_t fnv1a(const char* s, int len);
 
 class TrackerMapper : public Mapper {
 public:
+    // Of a slot's pattern: begin() takes numbers below it. The scheduler keeps three (playing, queued and the
+    // one to go back to) and an evaluation makes a fourth.
+    static constexpr int kVersions = 4;
     void init(const TrackerHost* host, float sampleRate);
     // Units of `lenSamples` a second, for lengths in seconds (follow mode: ticks).
     void setRate(float perSecond) { fs_ = perSecond; }
@@ -172,27 +173,16 @@ private:
     };
     static constexpr int kCache = 64;
     static constexpr int kCacheProbe = 8;  // places a name can be in; the one unused for longest goes
-    static constexpr int kVersions = 8;
-    // Clashing names already counted; a full list forgets the oldest, so more
-    // than this many at once would be counted again.
-    static constexpr int kClashes = 32;
-    struct Clash {
-        char name[16];
-        uint16_t slots;  // bit per pattern slot that counted it
-    };
 
     int boundSynth(int slot, const char* name) const;
     int loadedSynth(const char* name) const;
     Sound findSound(int slot, const char* name);
-    void countClash(int slot, const char* name);
 
     const TrackerHost* host_ = nullptr;
     float fs_ = 44100.0f;
     CacheSlot cache_[kCache] = {};
     uint32_t cacheClock_ = 0;
     MapWarnings warn_[kSlots] = {};
-    Clash clashes_[kClashes] = {};
-    int nextClash_ = 0;
     const SoundBindings* bindings_[kSlots][kVersions] = {};
     uint8_t version_ = 0;  // from begin()
     // controls (bit = key) that do something on one kind of sound only

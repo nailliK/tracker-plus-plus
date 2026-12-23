@@ -87,24 +87,8 @@ bool parseNoteName(const char* s, int len, int& v) {
 
 namespace {
 
-struct MiniRec {
-    uint16_t node;
-    uint16_t elem;
-};
-
-struct Checker {
-    Program& p;
-    Error& err;
-    TypePool pool;
-    uint16_t termOf[kMaxNodes];
-    uint16_t visited[kMaxBlockNodes * 2];
-    int nvisited = 0;
-    MiniRec minis[256];
-    int nminis = 0;
-    int holes = 0;
-    char msg[96];
-
-    Checker(Program& prog, Error& e) : p(prog), err(e) { pool.clear(); }
+struct Checker : CheckerState {
+    Checker(Program& prog, Error& e, uint16_t* terms) : CheckerState(prog, e, terms) { pool.clear(); }
 
     uint16_t fail(uint16_t node, const char* m) {
         if (!err.failed) {
@@ -468,29 +452,39 @@ struct Checker {
     }
 };
 
-// TC_CHECKER_ATTR places the checker (~35 KB), e.g. in SDRAM on the device
-// (core/tidal/tidal_config.h): it runs on evaluate / edits only, never in
-// the audio path. Raw storage + placement-new, so no static constructor.
-#ifndef TC_CHECKER_ATTR
-#define TC_CHECKER_ATTR
-#endif
-Checker* gChecker = nullptr;
-TC_CHECKER_ATTR alignas(Checker) unsigned char gCheckerStorage[sizeof(Checker)];
+static_assert(sizeof(Checker) <= kCheckerBytes && alignof(Checker) <= 8, "the caller's storage holds the checker");
 
-Checker& freshChecker(Program& p, Error& e) {
-    // Fixed storage, no heap: the checker is large (type pool + per-node map).
-    gChecker = new (gCheckerStorage) Checker(p, e);
-    return *gChecker;
+// The host's memory (checkUseMemory): it runs on evaluate / edits only, never in the audio path. Placement-new, so
+// no static constructor.
+void* gCheckerStorage = nullptr;
+uint16_t* gTermOf = nullptr;
+int gTerms = 0;
+
+// Null if the program has more nodes than the table of terms, or there is no memory: then `e` says so.
+Checker* freshChecker(Program& p, Error& e) {
+    if (!gCheckerStorage || p.nodeEnd() > gTerms) {
+        e.set(-1, "the program has more nodes than the checker has room for");
+        return nullptr;
+    }
+    return new (gCheckerStorage) Checker(p, e, gTermOf);
 }
 
 }  // namespace
+
+void checkUseMemory(void* checker, uint16_t* terms, int count) {
+    gCheckerStorage = checker;
+    gTermOf = terms;
+    gTerms = checker && terms ? count : 0;
+}
 
 bool checkBlock(Program& p, int slot, Error& err, int* holes) { return checkBlockNode(p, p.block[slot], err, holes); }
 
 bool checkBlockNode(Program& p, uint16_t b, Error& err, int* holes) {
     if (holes) *holes = 0;
     if (!b || !p.at(b).first) return true;
-    Checker& c = freshChecker(p, err);
+    Checker* made = freshChecker(p, err);
+    if (!made) return false;
+    Checker& c = *made;
     uint16_t e = p.at(b).first;
     uint16_t t = c.infer(e);
     if (!err.failed &&
@@ -504,7 +498,9 @@ bool checkBlockNode(Program& p, uint16_t b, Error& err, int* holes) {
 
 bool checkCps(Program& p, Error& err) {
     if (!p.cpsExpr) return true;
-    Checker& c = freshChecker(p, err);
+    Checker* made = freshChecker(p, err);
+    if (!made) return false;
+    Checker& c = *made;
     uint16_t t = c.infer(p.cpsExpr);
     if (!err.failed &&
         !c.unifyAt(p.cpsExpr, t, c.pool.pat(c.pool.base(Base::Double)), "setcps needs a number"))

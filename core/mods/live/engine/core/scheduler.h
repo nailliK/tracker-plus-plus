@@ -25,21 +25,28 @@
 namespace tc {
 
 constexpr int kBlockSamples = 128;
+// Upstream's (Tracker Cycles): notes are queued this far ahead, and a sample later than kLateS is left out.
+constexpr float kLookaheadS = 0.25f, kLateS = 0.02f;
+// A query has until its notes are due: the lookahead, from when it starts.
+constexpr uint32_t kLookaheadUs = (uint32_t)(kLookaheadS * 1000000);
 constexpr int kRingSize = 128;           // entries per slot (power of two)
 constexpr int kMaxMods = 10;
 constexpr int kMaxPendingOffs = 16;      // synth notes per slot (chords)
 static_assert(kMaxChordNotes <= kMaxPendingOffs, "the largest chord has room");
-constexpr int kMaxSampleOffs = 4;        // samples per slot, apart from those: at least its players
+// `voices` (Tracker Cycles' own control): notes one sample track lets ring, the new one included; upstream's 3.
+constexpr int kMaxVoices = 3;
+constexpr int kMaxSampleOffs = kMaxVoices;  // samples per slot, apart from those
 
-// Note: a sample; Synth: a synth note. Any slot can hold both. Control:
-// ignored, plays nothing and cuts nothing (a mapper's commit() makes them to
-// take a note out; upstream: MIDI messages without a note).
-enum class EntryKind : uint8_t { Note = 0, Control = 1, Synth = 2 };
+// Note: a sample; Synth: a synth note. Any slot can hold both.
+enum class EntryKind : uint8_t { Note, Synth };
 
-constexpr int32_t kTicksPerCycle = 9216;  // the Tracker's sequencer: 576 a step, 16 steps a bar
+// The Tracker's sequencer, CE's Sequencer (mtSequencer.h): kTicksInStep and kStepsPerBeat. A cycle is
+// Tidal's four beats (bpm = cps * 240).
+constexpr int32_t kTicksInStep = 576, kStepsPerBeat = 4, kBeatsPerCycle = 4;
+constexpr int32_t kTicksPerCycle = kTicksInStep * kStepsPerBeat * kBeatsPerCycle;
 struct Transport {
     bool playing;
-    int32_t ticks;  // since the first bar line after Play; negative before it
+    int64_t ticks;  // since the first bar line after Play; negative before it
     float bpm;      // the project's tempo; cps = bpm / 240. Up to 1: not known, the last one stays
     // With an external clock: the ticks of one of its pulses. `ticks` is then where the last pulse began,
     // and stands still until the next one. 0: the ticks run evenly.
@@ -62,6 +69,8 @@ struct Entry {
     uint8_t voices;      // Note: samples the slot lets ring, this one included (1-3; `voices`, default 1)
     uint8_t pad[1];      // pad[0]: the scheduler's own: the version passed to evaluate()
                          // (while queueing, the entry's index before the sort)
+    uint16_t whole;      // the scheduler's own: the event's whole in blocks (follow mode: ticks), at most 65535;
+                         // what a note that plays out is lit for, as Tidal sends it as `delta`
 };
 static_assert(sizeof(Entry) == 48, "Entry must stay 48 bytes");
 
@@ -78,9 +87,10 @@ public:
     // begin() before each query attempt's map() calls, with the version (as
     // passed to evaluate()) of the pattern queried, also when that is the one
     // the slot went back to; commit() with the sorted entries just before they
-    // are queued (may rewrite them).
+    // are queued (may rewrite them, or take some out by moving the rest up).
+    // Returns how many of them are queued.
     virtual void begin(int slot, uint8_t version) { (void)slot, (void)version; }
-    virtual void commit(int slot, Entry* e, int n) { (void)slot, (void)e, (void)n; }
+    virtual int commit(int slot, Entry* e, int n) { return (void)slot, (void)e, n; }
     // Follow mode, from update(): Stop, or a jump of the song, emptied the
     // rings; every pattern starts again at tick `at`.
     virtual void restarted(int64_t at) { (void)at; }
@@ -135,7 +145,7 @@ constexpr int kLitSrc = 4;     // steps kept per entry
 constexpr int kLitRing = 256;  // records between two takeLit() calls
 struct LitRecord {
     uint32_t block;   // onset block
-    uint16_t durBlocks;    // rounded up, at most 65535 (0 = plays out)
+    uint16_t durBlocks;    // the note's, or for one that plays out its event's whole: rounded up, at most 65535
     uint8_t slotAndCount;  // slot << 4 | src used
     uint8_t version;       // of the slot's text, as passed to evaluate()
     uint16_t src[kLitSrc];  // live program node ids
@@ -155,6 +165,9 @@ struct SlotVersions {
 struct SchedulerHooks {
     void (*lock)();
     void (*unlock)();
+    // The host's clock in microseconds (wrapping): a query ends kLookaheadUs after it started (setQueryDeadline).
+    // nullptr: it has no end.
+    uint32_t (*clockUs)() = nullptr;
 };
 
 class Scheduler {
@@ -234,15 +247,6 @@ public:
     // one fails in a query, the old one goes on from that window, in its own
     // cycles. That works once; a slot with nothing to go back to stops.
     bool evaluate(const Program& edit, int slot, Error& err, uint16_t* liveRoot = nullptr, uint8_t version = 0);
-    // Try a block of a checked program before evaluating it: queries the 4
-    // cycles it would play first. False (and `err`) if a query fails;
-    // `err.node` is a node of `edit` (the whole expression if the error has no
-    // place). Changes nothing that plays. Main loop only, like evaluate():
-    // it uses the query output buffer. Costs about 4 cycles of queries.
-    // It doesn't call the mapper, so it counts onsets before mapping: more
-    // than kRingSize (128) in the smallest window are too many, even if most
-    // have unknown sounds and the pattern could play.
-    bool trial(const Program& edit, int slot, Error& err);
     // After silence (or evaluating an empty block) and hush nothing from
     // before comes back, whatever fails later.
     void silence(int slot);           // `dN silence`, switching like evaluate
@@ -284,8 +288,8 @@ public:
 
     // Follow mode: as the last tickFollow() saw them.
     bool transportPlaying() const { return tick_ != kStopped; }
-    int32_t tick() const {
-        const int32_t t = tick_;  // once: the interrupt may stop in between
+    int64_t tick() const {
+        const int64_t t = tickNow();
         return t != kStopped ? t : 0;
     }
     float followCps() const { return followCps_; }
@@ -296,7 +300,7 @@ public:
     // The main loop's clock: samples since the start (follow mode: ticks; just before 0 while stopped).
     int64_t now() const {
         if (!follow_) return (int64_t)block_ * kBlockSamples;
-        const int32_t t = tick_;  // once, as in tick()
+        const int64_t t = tickNow();
         return t != kStopped ? t : -1;
     }
     float unitsPerSecond() const { return follow_ ? followCps_ * (float)kTicksPerCycle : (float)fsNum_ / (float)fsDen_; }
@@ -360,13 +364,20 @@ private:
     // The time of one audio block, for play().
     struct Now {
         uint32_t block;
-        int32_t tick;       // follow mode: the position at its start
+        int64_t tick;       // follow mode: the position at its start
         float frac, step;   // of `tick`; ticks in a block at this tempo
         float span;         // ticks that this block plays: `step`, but with an external clock other ones
     };
-    static constexpr int32_t kStopped = INT32_MIN;
-    // The host's position only goes back when it starts again. Less than this (5 ms at 120 bpm) is no start.
-    static constexpr int32_t kBackTicks = 24;
+    static constexpr int64_t kStopped = INT64_MIN;
+    // Main loop: a 64-bit value the interrupt writes, as one. It is two words, which the interrupt can write
+    // between; the interrupt itself runs to its end, so two reads that agree are one value.
+    static int64_t readWhole(const volatile int64_t& v) {
+        int64_t a, b;
+        do a = v, b = v;
+        while (a != b);
+        return a;
+    }
+    int64_t tickNow() const { return readWhole(tick_); }
 
     void play(Voice& v, const Now& n);
     int32_t lateBy(const Now& n, uint32_t at) const;
@@ -421,12 +432,12 @@ private:
     volatile uint32_t block_;
     bool follow_;
     float frac_;                  // of tick_
-    int32_t bar_, host_;          // the host's last position, and its bar
+    int64_t bar_, host_;          // the host's last position, and the tick its bar starts at
     float stepPerBpm_;            // ticks a block at 1 bpm
-    volatile int32_t tick_;       // follow mode: the position, kStopped while stopped
+    volatile int64_t tick_;       // follow mode: the position, kStopped while stopped
     volatile float followCps_;
-    volatile int32_t startTick_;  // where the patterns start in this epoch: a multiple of kTicksPerCycle
-    volatile int32_t endTick_;    // the position that the last epoch ended at
+    volatile int64_t startTick_;  // where the patterns start in this epoch: a multiple of kTicksPerCycle
+    volatile int64_t endTick_;    // the position that the last epoch ended at
     volatile uint32_t epoch_;     // counts Stops and jumps (interrupt)
     volatile uint32_t ready_;     // the epoch the rings are for (main loop): no other one plays them
     volatile uint32_t hushReq_;   // incremented by hush()

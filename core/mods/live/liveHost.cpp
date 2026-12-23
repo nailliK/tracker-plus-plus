@@ -29,19 +29,16 @@ namespace
 {
 
 constexpr int kMaxVolumeStep = 100; // ampLogValues[0..100], rising
-constexpr uint32_t kWarnEveryMs = 1000;
 
-// Tidal's names of the controls that a note may ask for in vain: all of a synth's, a looping envelope's.
+// Tidal's names of the controls that a note may ask for in vain: a looping envelope's.
 struct Name
 {
     tc::TMod control;
     const char* name;
 };
 constexpr Name kNames[] = {
-    { tc::TMod::Pan, "pan" },         { tc::TMod::Reverb, "room" },     { tc::TMod::Delay, "delay" },
-    { tc::TMod::Attack, "attack" },   { tc::TMod::Release, "release" }, { tc::TMod::Macro1, "macro1" },
-    { tc::TMod::Macro2, "macro2" },   { tc::TMod::Macro3, "macro3" },   { tc::TMod::Macro4, "macro4" },
-    { tc::TMod::Macro5, "macro5" },   { tc::TMod::Macro6, "macro6" },
+    { tc::TMod::Attack, "attack" },
+    { tc::TMod::Release, "release" },
 };
 static_assert(static_cast<int>(tc::TMod::Count) <= 32, "Host::ignored holds a bit for each");
 constexpr const char* kNothingOne = " does nothing on this sound";
@@ -107,10 +104,10 @@ void Host::init()
     memset(sampleId, 0, sizeof(sampleId));
     memset(sampleTracks, 0, sizeof(sampleTracks));
     memset(synthNotes, 0, sizeof(synthNotes));
+    memset(controlled, 0, sizeof(controlled));
     synthNotesOn = 0;
     starting = nullptr;
     memset(ignored, 0, sizeof(ignored));
-    memset(ignoredTold, 0, sizeof(ignoredTold));
     for (SynthPart& p : parts)
     {
         p.voices = -1; // unlike any project's: every one is read
@@ -371,7 +368,56 @@ void Host::startSample(const tl::NoteStart& n)
     starting = nullptr;
 }
 
-// As Sequencer::sendNoteOn sends a step's note.
+namespace
+{
+
+// A synth note's controls on its part, as a step's synth effects set them (audioEngine::seqSynthFx), in the first
+// effect's place, as a Live sample note takes the first effect's place on its track (playerEngine::modsLiveClear).
+// The part's own settings (gain too) stay as they are, and nothing is saved.
+constexpr audioEngine::SynthValuesSource kLiveSource = audioEngine::SynthValuesSource::kFx1;
+static_assert(mtAudioEngineConstans::MOST_SIGNIFICANT_FX == 0, "the first effect's place is kFx1 (audioEngine::fxNumberToSynthValuesSource)");
+constexpr audioEngine::SynthParam kLiveParams[] = {
+    audioEngine::SynthParam::kPanning, audioEngine::SynthParam::kReverbSend, audioEngine::SynthParam::kDelaySend,
+    audioEngine::SynthParam::kMacro1,  audioEngine::SynthParam::kMacro2,     audioEngine::SynthParam::kMacro3,
+    audioEngine::SynthParam::kMacro4,  audioEngine::SynthParam::kMacro5,     audioEngine::SynthParam::kMacro6,
+};
+static_assert(static_cast<int>(tc::TMod::Macro6) - static_cast<int>(tc::TMod::Macro1) == 5 &&
+                audioEngine::SynthParam::kMacro6 - audioEngine::SynthParam::kMacro1 == 5,
+              "six macros in order on both sides");
+
+// The Tracker's value for a control (tc::TMod's units: Pan, Reverb and Delay 0..100, a macro 0..65535 of its range).
+bool synthParam(tc::TMod control, uint16_t v, audioEngine::SynthParam& param, float& value)
+{
+    switch (control)
+    {
+    case tc::TMod::Pan: // 50: the centre, CE's 0 of -100..100
+        param = audioEngine::SynthParam::kPanning;
+        value = static_cast<float>(2 * (static_cast<int>(v) - 50));
+        return true;
+    case tc::TMod::Reverb:
+        param = audioEngine::SynthParam::kReverbSend;
+        value = static_cast<float>(v);
+        return true;
+    case tc::TMod::Delay:
+        param = audioEngine::SynthParam::kDelaySend;
+        value = static_cast<float>(v);
+        return true;
+    default:
+        if (control >= tc::TMod::Macro1 && control <= tc::TMod::Macro6)
+        {
+            param = static_cast<audioEngine::SynthParam>(audioEngine::SynthParam::kMacro1 +
+                                                         (static_cast<int>(control) - static_cast<int>(tc::TMod::Macro1)));
+            value = static_cast<float>(v) * (static_cast<float>(kCCMaxValue - kCCMinValue) / 65535.0f) + kCCMinValue;
+            return true;
+        }
+        return false;
+    }
+}
+
+} // namespace
+
+// As Sequencer::sendNoteOn sends a step's note: first the note's controls on the part, the last note's in place of
+// any before.
 void Host::startSynth(const tl::NoteStart& n)
 {
     if (n.target < 0 || n.target >= kSynthInstrumentsCount)
@@ -379,10 +425,6 @@ void Host::startSynth(const tl::NoteStart& n)
         return;
     }
     const tc::Entry& e = *n.e;
-    for (int i = 0; i < e.nmods; i++)
-    {
-        ignored[n.slot] |= 1u << e.modId[i];
-    }
     if (e.vel == 0 || sequencer.synthsMutedForMods() || sequencer.trackMutedForMods(n.slot))
     {
         return;
@@ -391,12 +433,35 @@ void Host::startSynth(const tl::NoteStart& n)
     {
         if (place.id == 0)
         {
+            setSynthControls(n.target, n.slot, e);
             place = { n.id, e.note, static_cast<uint8_t>(n.slot), true };
             synthNotesOn++;
             sendMidiNoteOn(e.note, e.vel, n.target + 1, true);
             return;
         }
     }
+}
+
+void Host::setSynthControls(int part, int slot, const tc::Entry& e)
+{
+    for (const audioEngine::SynthParam param : kLiveParams)
+    {
+        engine.cleanSynthParam(param, part, kLiveSource);
+    }
+    for (int i = 0; i < e.nmods; i++)
+    {
+        audioEngine::SynthParam param;
+        float value;
+        if (synthParam(static_cast<tc::TMod>(e.modId[i]), e.modVal[i], param, value))
+        {
+            engine.setSynthParam(param, part, value, kLiveSource);
+        }
+        else
+        {
+            ignored[slot] |= 1u << e.modId[i];
+        }
+    }
+    controlled[part] = true;
 }
 
 // A part has one note-off for a pitch: while another live note holds it, that one's end is the end of both.
@@ -446,10 +511,6 @@ void Host::stop(bool synth, int target, uint32_t id)
     }
 }
 
-void Host::dropped(int, char)
-{
-}
-
 // A sample's player fades with CE's own mute; a synth part doesn't know the track its note is from.
 void Host::muteBlock()
 {
@@ -485,6 +546,14 @@ void Host::allNotesOff(bool silence)
             endSynthNote(part, n);
             n.id = 0;
         }
+        if (controlled[part]) // the part's own settings again
+        {
+            for (const audioEngine::SynthParam param : kLiveParams)
+            {
+                engine.cleanSynthParam(param, part, kLiveSource);
+            }
+            controlled[part] = false;
+        }
     }
     enableAudioInterrupt();
     if (silence)
@@ -518,12 +587,13 @@ void Host::pollFinished(tl::Runtime& rt)
     }
 }
 
-// A pattern's controls that the Tracker doesn't play, all in one line, at most once a second.
-void Host::warnIgnored(tl::Server& server, uint32_t nowMs)
+// A pattern's controls that the Tracker doesn't play, all in one line, once for each pass that has them (protocol
+// section 5).
+void Host::warnIgnored(tl::Server& server)
 {
     for (int slot = 0; slot < tc::kSlots; slot++)
     {
-        if (ignored[slot] == 0 || (ignoredTold[slot] && nowMs - ignoredToldMs[slot] < kWarnEveryMs))
+        if (ignored[slot] == 0)
         {
             continue;
         }
@@ -531,8 +601,6 @@ void Host::warnIgnored(tl::Server& server, uint32_t nowMs)
         const uint32_t which = ignored[slot];
         ignored[slot] = 0;
         enableAudioInterrupt();
-        ignoredTold[slot] = true;
-        ignoredToldMs[slot] = nowMs;
 
         char msg[kWarningBytes];
         int used = 0;

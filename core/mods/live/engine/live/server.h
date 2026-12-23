@@ -18,21 +18,25 @@ namespace tl {
 
 struct DeviceInfo {
     const char* device;    // product name
-    const char* firmware;  // version
     int tracks;            // as given to Runtime::init(); later ones come with tracksChanged()
-    int voiceTotal = 0;    // synth voices that can sound at once over all synths, 0 = no fixed total
-    int proto = 2;         // the version to speak; anything but 2 is for testing a host
+    int voiceTotal;        // synth voices that can sound at once over all synths
 };
 
 class Server : public RuntimeEvents {
 public:
+    static constexpr int kProtocol = 3;    // docs/protocol.md's version
     static constexpr int kMaxLine = 1024;  // bytes, LF included
+    static constexpr uint32_t kBodyMs = 1000;  // a body may stop for this long
+    static constexpr uint32_t kQuietMs = 200;  // silence that ends SkipAll; a host waits for 250
+    static constexpr int64_t kMaxId = 2147483647;
 
     // After Runtime::init(). Keeps the pointers.
     void init(Runtime* runtime, LiveHost* host, const DeviceInfo& info);
-    // Another host is on the line now: forgets requests and output meant for the one before, and
-    // turns lit steps off. What plays isn't touched.
+    // Another host is on the line now: forgets requests and output meant for the one before, turns
+    // lit steps off, and stops the patterns of the host before (Runtime::hush).
     void connected();
+    // The host has gone (the port was closed): its patterns stop, as Tidal's do when its process ends.
+    void hangup();
 
     // Returns how many bytes it took: fewer than `len` while there is no room for another reply.
     int receive(const uint8_t* data, int len, uint32_t nowMs);
@@ -51,8 +55,6 @@ public:
     bool midRequest() const { return input_ != Input::Request || requestLen_ > 0; }
     bool midLine() const { return sending_ != Sending::None; }  // a line is partly sent
 
-    void setLoad(int percent) { load_ = percent; }  // the processor load `status` reports
-
     void slotChanged(int slot, const SlotStatus& s) override;
     void synthChanged(int slot, bool loaded, const char* err) override;
     void warn(const char* code, int slot, const char* msg, int synth = -1) override;
@@ -63,8 +65,6 @@ private:
     static constexpr int kEventBytes = 4 * kMaxLine;
     static constexpr int kSteps = 64;  // two lines full
     static constexpr int kMaxWords = 6;
-    static constexpr uint32_t kTempoEveryMs = 250;
-    static constexpr float kLeastCps = 0.0002f;  // 0.05 bpm
 
     // One line being made. Fields that don't fit are cut, never the end of the line.
     class Line {
@@ -135,7 +135,6 @@ private:
     // output
     void startSession();
     void setLit(bool on);
-    int synths() const;
     void reply();
     void ok();
     void error(const char* code, const char* msg, tc::SrcRange pos = tc::SrcRange{-1, -1});
@@ -151,7 +150,7 @@ private:
     bool pushLibrary();
     bool pushTracks();
     bool pushTransport();
-    void checkTempo(uint32_t nowMs);
+    void checkTempo();
     bool pushLive();
     void fillEvents();
     void pushLit();
@@ -159,11 +158,9 @@ private:
     Runtime* runtime_ = nullptr;
     LiveHost* host_ = nullptr;
     DeviceInfo info_{};
-    int load_ = 0;
 
     Input input_ = Input::Request;
     uint32_t lastInputMs_ = 0, lastPollMs_ = 0;
-    uint32_t lastTempoMs_ = 0;
     float toldCps_ = 0;  // in the last `transport` event, or at the start of the session
     char request_[kMaxLine];
     int requestLen_ = 0;
@@ -181,8 +178,10 @@ private:
     int listIndex_ = 0;
 
     // Events there was no room for: sent later, as things are then.
-    uint32_t missedSlots_ = 0, missedSynths_ = 0;  // bits
-    uint32_t failedSynths_ = 0;                    // those of missedSynths_ that failed
+    uint32_t missedSlots_ = 0;                     // bits
+    bool missedSynths_[VoicePool::kMaxSynths] = {};
+    bool failedSynths_[VoicePool::kMaxSynths] = {};  // of those missed, the ones that failed
+    int nMissedSynths_ = 0;
     bool missedLibrary_ = false;
     bool missedTracks_ = false, missedTransport_ = false, missedLive_ = false;
     bool playing_ = false, liveOn_ = false;        // as last told
@@ -192,7 +191,6 @@ private:
     bool lit_ = false;
     Step steps_[kSteps];  // oldest first, from firstStep_ on
     int firstStep_ = 0, nsteps_ = 0;
-    uint32_t lastLitMs_ = 0;
 };
 
 }  // namespace tl

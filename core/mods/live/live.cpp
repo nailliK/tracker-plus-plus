@@ -8,7 +8,6 @@
 #include "live.h"
 
 #include "fileManager.h"
-#include "core/interfaceDefs.h"
 #include "interruptsControl.h"
 #include "liveClock.h"
 #include "liveMemory.h"
@@ -30,10 +29,9 @@ namespace mods
 namespace live
 {
 
-volatile bool gSilenceSong; // DTCM (.bss), as the two below: 3 bytes in all
-
 namespace
 {
+// DTCM (.bss)
 volatile State gState; // Live on: the audio interrupt may play the engine
 bool prepared;         // the engine has been made since boot
 } // namespace
@@ -44,7 +42,6 @@ void init()
     resetStack();
     prepared = false;
     gState = State::off;
-    gSilenceSong = false;
     resetClock();
     port::init();
 #if defined(MT_LIVE_TEST_HOOKS)
@@ -59,21 +56,8 @@ namespace
 
 // The interrupt that plays the engine, held off while the main loop changes what both use. CE's own mask of
 // the audio interrupt only: it nests, and MIDI and USB are not delayed.
-const tc::SchedulerHooks kHooks = { disableAudioInterrupt, enableAudioInterrupt };
-
-// A nudged note that waits, an arp and a roll: with the song silent their timers run past their notes, and the song
-// would come back with a track that waits for ever, or that plays its first note as the old arp or roll. An export
-// plays the song all along (silencesSong's caller): its steps are left alone.
-void resetSongSteps()
-{
-    if (sequencer.isRenderMode())
-    {
-        return;
-    }
-    disableAudioInterrupt();
-    sequencer.resetStepFxForMods();
-    enableAudioInterrupt();
-}
+// The clock ends a query that takes longer than the engine's lookahead.
+const tc::SchedulerHooks kHooks = { disableAudioInterrupt, enableAudioInterrupt, nowUs };
 
 // Live mode stops until the next power-on. The engine's state can't be trusted: the host stops the notes.
 void fail()
@@ -84,8 +68,6 @@ void fail()
     {
         parts->host.allNotesOff();
     }
-    resetSongSteps();
-    gSilenceSong = false;
 #if defined(ENABLE_DEV_CONSOLE)
     DevConsole_Printf("live: stopped: its stack overflowed\n");
 #endif
@@ -101,13 +83,11 @@ bool run(void (*fn)(void*), void* arg)
     return false;
 }
 
-constexpr uint32_t kOverloadEveryMs = 1000; // the editor is told of a synth overload no more often
-
 // -- on Live mode's stack (arg: Parts) --
 
 void startRuntime(Parts& p)
 {
-    p.runtime.init(&p.host, &p.host, &p.server, getProjectMaxTracks(), tl::kTrackerPlusProfile, kHooks);
+    p.runtime.init(&p.host, &p.host, &p.server, getProjectMaxTracks(), kHooks, memory::pools());
 }
 
 void prepareEngine(void* arg)
@@ -115,8 +95,7 @@ void prepareEngine(void* arg)
     Parts& p = *static_cast<Parts*>(arg);
     startRuntime(p);
     p.server.init(&p.runtime, &p.host,
-                  tl::DeviceInfo{ "Polyend Tracker+", interfaceGlobals.currentFirmwareVersion,
-                                  getProjectMaxTracks(), p.host.voiceTotal() });
+                  tl::DeviceInfo{ "Polyend Tracker+", getProjectMaxTracks(), p.host.voiceTotal() });
 }
 
 void turnOn(void* arg)
@@ -124,7 +103,6 @@ void turnOn(void* arg)
     Parts& p = *static_cast<Parts*>(arg);
     startRuntime(p); // empty: no pattern of the last time
     p.host.forgetSources();
-    p.overloadToldMs = p.runtime.nowMs() - kOverloadEveryMs;
     p.exportStopped = false; // Live goes on outside an export only
     p.server.liveChanged(true);
 }
@@ -171,14 +149,13 @@ void pass(void* arg)
     }
     port::receive(); // first: a reply goes out before its events
     tellTransport(p.server, job.clock);
-    if (job.clock.overload && p.runtime.nowMs() - p.overloadToldMs >= kOverloadEveryMs)
+    if (job.clock.overload)
     {
-        p.overloadToldMs = p.runtime.nowMs();
         p.server.warn("overload", -1, "the Tracker silenced its synths for a moment: they took too long");
     }
     p.host.pollFinished(p.runtime);
-    p.host.warnIgnored(p.server, p.runtime.nowMs());
-    p.runtime.update(nowUs, kUpdateBudgetUs);
+    p.host.warnIgnored(p.server);
+    p.runtime.update();
     port::send();
 #if defined(MT_LIVE_TEST_HOOKS)
     if (const uint8_t depth = testDeepUpdate)
@@ -236,28 +213,24 @@ uint8_t percent(int used, int all)
     return static_cast<uint8_t>(used >= all ? 100 : (used * 100 + all - 1) / all); // rounded up: 0 is nothing at all
 }
 
+// The Live screen's Load and Memory are figures of the last window, as CE's title bar shows the audio CPU's peak
+// since its last refresh, every 300 ms (TitleBar::refresh).
+constexpr uint32_t kUsageWindowUs = 300 * 1000;
+
 void noteUsage(Parts& p, uint32_t now, uint32_t us)
 {
     Usage& u = p.usage;
     u.busyUs += us;
-    const uint32_t loadUs = now - u.loadFromUs;
-    if (loadUs >= 1000000)
-    {
-        const uint32_t load = u.busyUs / (loadUs / 100);
-        u.load = static_cast<uint8_t>(load < 100 ? load : 100);
-        u.loadFromUs = now;
-        u.busyUs = 0;
-        p.server.setLoad(u.load);
-    }
-    const uint8_t events = percent(tc::engineHighWater(), tc::kEventArena);
-    const uint8_t controls = percent(tc::engineCtlHighWater(), tc::kCtlPool);
+    const uint32_t windowUs = now - u.fromUs;
+    if (windowUs < kUsageWindowUs) return;
+    const uint32_t load = u.busyUs / (windowUs / 100);
+    u.load = static_cast<uint8_t>(load < 100 ? load : 100);
+    const uint8_t events = percent(tc::engineHighWater(), tc::engineEventCapacity());
+    const uint8_t controls = percent(tc::engineCtlHighWater(), tc::engineCtlCapacity());
     u.memory = events > controls ? events : controls;
-    if (now - u.memoryFromUs >= 2000000)
-    {
-        u.memoryBefore = u.memory;
-        u.memoryFromUs = now;
-        tc::engineResetStats();
-    }
+    u.fromUs = now;
+    u.busyUs = 0;
+    tc::engineResetStats();
 }
 
 } // namespace
@@ -313,8 +286,6 @@ bool setLive(bool on)
             gState = State::off; // first: the interrupt starts no further note
             parts->host.allNotesOff();
             run(turnOff, parts);
-            resetSongSteps(); // what an export left meanwhile
-            gSilenceSong = false;
         }
         return true;
     }
@@ -326,10 +297,6 @@ bool setLive(bool on)
     {
         return false;
     }
-    // Silent before the open notes stop, so that no step in between leaves one sounding.
-    gSilenceSong = true;
-    resetSongSteps();
-    sequencer.stopAllOpenNotesForMods();
     if (!run(turnOn, memory::parts()))
     {
         return false;

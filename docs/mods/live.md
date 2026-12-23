@@ -40,7 +40,7 @@ marks what the mod adds. The font is close to the unit's, not the same.
 
 *The Live screen, Off. All of it is the mod's.*
 
-4. Press the button under **Live**. It says On, and your song goes silent.
+4. Press the button under **Live**. It says On. Your song plays on, and Live's patterns play with it.
 5. Press **Play**. Patterns wait until the Tracker plays.
 6. In the editor, type `d1 $ sound "kick*4"`, with the name of one of your samples, and press `^E`.
 
@@ -49,7 +49,7 @@ marks what the mod adds. The font is close to the unit's, not the same.
 *The Live screen, On, with an editor connected and the Tracker playing.*
 
 Press the button under **Live** again to turn it Off. Every Live pattern stops and is gone from the
-Tracker, and your song is heard again. The text stays in the editor. Live is also Off after every
+Tracker, as `hush` does, and your song plays on. The text stays in the editor. Live is also Off after every
 power-on, and when you open or start a project.
 
 You can leave the screen with **Back** or any other screen button. Live plays on.
@@ -76,7 +76,8 @@ On the right:
 - **Tempo**, and a triangle while the Tracker plays or a square while it's stopped.
 - **Memory** and **Load**: how full Live mode's working memory gets, and how much of the Tracker's
   time its turns take. Load counts the song's sound work during those turns too, so a busy song
-  makes it read higher. They show `--` while Live is Off. If Load stays high, use fewer or simpler patterns.
+  makes it read higher. Both are of the last 0.3 seconds, as often as the title bar's CPU warning
+  looks. They show `--` while Live is Off. If Load stays high, use fewer or simpler patterns.
 
 If Live can't be turned on, a message says so:
 
@@ -91,20 +92,28 @@ If Live can't be turned on, a message says so:
   characters, with `_` for spaces and signs. The editor lists them all.
 - **Synths** play as `syn1`, `syn2` and so on, or by their patch's name, written the same way as a sample's. Pick their patches and voices on the Tracker, as
   usual: the editor can't change them. A synth without voices is silent.
-- **Chords** need the MIDI tracks, 9 to 16, so a project of 12 or 16 tracks, and a synth with enough
-  voices.
-- Pan, room, delay and macros do nothing on synths. The editor tells you when a pattern uses one.
+- A synth note is as loud as TidalCycles makes a MIDI note: 50 of 127, louder or softer with `amp`,
+  `gain` and `velocity`.
+- `pan`, `room`, `delay` and `macro1` to `macro6` on a synth note set that synth's Panning, Reverb
+  Send, Delay Send and Macros while it plays, as a step's effects do. They aren't saved: a note
+  without them, and Live Off, give the synth its own settings back. Other controls do nothing on
+  synths, and the editor tells you when a pattern uses one.
+- **Chords** play on synths, on any track, with as many notes as the synth has voices. A sample track
+  plays one note at a time.
 
 ## Good to know
 
 - **Play in Pattern mode**, which loops. In Song mode the Tracker stops at the song's end, and Live
   mode with it.
-- **Your song runs on silently** while Live is On. Its Break, Tempo and Swing steps don't act, and
-  you can't hear Fill previews. So the song can be at another place when it comes back.
+- **Your song plays on** while Live is On, as a sequencer plays on next to TidalCycles. Where the song
+  and a Live pattern use the same sample track, the newest note takes it. To hear Live alone, mute
+  the song's tracks or play an empty pattern. The song's Tempo steps still change the tempo.
 - **Exports play the song, never Live.**
 - **Nothing is saved but the tempo.** `setcps` in the editor changes the project's tempo, as if you
-  had turned it on the Tracker. Your patterns are only in the editor: save them there.
+  had turned it on the Tracker, within the Tracker's own 40 to 800 BPM; outside it the editor says so
+  and the tempo stays. Your patterns are only in the editor: save them there.
+- **Closing the editor ends its patterns**, as quitting TidalCycles does.
 - When the Tracker changes its USB mode, for example to use the card on the computer, the editor lets
-  go and connects again by itself afterwards.
+  go, which ends its patterns, and connects again by itself afterwards.
 - **With an external MIDI clock** (Config → MIDI → Clock in), the tempo is the clock's: `setcps` is refused with
   "the tempo comes from an external clock", and the project's tempo stays as it was.

@@ -308,8 +308,12 @@ saw and the figures, and send them.
 2. **LV1, one pattern.** Open `LV1 one pattern`, press Play, open the Live screen (button page 4, `Live`) and turn Live
    On (Live itself is Off after every power-on and every project open). In the editor open `LV1.tidal`, put the
    cursor on `d1` and press `^E`. Listen: two sounds in turn, four notes a bar, in time with the Tracker. Look: Load
-   on the Live screen; Config's free heap, max stack and `max` with Live playing. Then `^K`: the song comes back.
-   Stop if: notes come late or not at all, or the song doesn't come back.
+   on the Live screen; Config's free heap, max stack and `max` with Live playing. The song plays on all the time,
+   before Live On, with Live and after. Then `^K`: Live's pattern stops, the song plays on.
+   Stop if: notes come late or not at all, or the song stops or skips when Live goes on or off.
+   Then the `d9` block (synth 1's controls): `^E`. Listen: synth 1 from the left for a bar, then from the right with
+   reverb, in turn. `^K`, then play synth 1 from the song or a pad: it sounds where its own Panning and Reverb Send
+   put it. Stop if: the pan doesn't move, or synth 1 stays moved after `^K`.
 3. **LV1, with pads held.** `^E` on `d1` again. Hold pad 1 on track 1 for two bars, then let go. Listen: the pad's
    note sounds the whole time you hold it, and Live's notes on track 1 go on after you let go. Do the same with a note
    from a MIDI keyboard if you have one. Stop if: the pad's note is cut by Live, or stays on after you let go.
@@ -331,10 +335,10 @@ saw and the figures, and send them.
    `^A`. All 16 rows play. 19 notes (chords among them) start together on every bar line: the heaviest moment for
    Live mode. The emulator puts that block at 17.9 % of an audio block with CE's own note-ons (16 single notes: 11.4 %),
    above the 15.6 % that the song's own 16 notes at once take; only this step can say what that is on the unit. Look: Config's `max` with the patterns playing for 10 seconds (after Play in
-   Config), then `^K`, the song alone for 10 seconds, and `max` again: the two should be close; write both down. Load
+   Config), with the song playing too, then `^K`, the song alone for 10 seconds, and `max` again; write both down. Load
    on the Live screen; free heap and max stack. Listen: no dropout on the bar lines, no beat missing. Then press Stop
    and Play quickly on the Tracker a few times: the first bar must come in whole each time. Stop if: a dropout, a
-   missing first beat after Stop and Play, a `load` or `overload` warning in the editor, or `max` at 100 %.
+   missing first beat after Stop and Play, an `overload` warning in the editor, or `max` at 100 %.
    Then `^A` again and let the 16 patterns play for 5 minutes, the longest step: afterwards read Config's free heap,
    max stack and audio CPU again (`max` after Play in Config), and compare them with step 1's.
 9. **LV3, synth chords at the total.** Open `LV3 synth chords at the total`, Play, Live On, open `LV3.tidal`, `^A`.

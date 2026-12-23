@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "server.h"
+
 namespace mods
 {
 namespace live
@@ -17,12 +19,13 @@ namespace port
 
 namespace
 {
-// As tl::Server has them.
-constexpr uint32_t kBodyMs = 1000;
-constexpr uint32_t kQuietMs = 200;
-constexpr int kMaxLine = 1024; // LF included
-constexpr uint32_t kMaxBody = 4096;
-constexpr uint32_t kMaxId = 2147483647;
+// tl::Server's
+constexpr uint32_t kBodyMs = tl::Server::kBodyMs;
+constexpr uint32_t kQuietMs = tl::Server::kQuietMs;
+constexpr int kMaxLine = tl::Server::kMaxLine; // LF included
+constexpr uint32_t kMaxBody = tl::Runtime::kMaxBody;
+constexpr uint32_t kMaxId = static_cast<uint32_t>(tl::Server::kMaxId);
+static_assert(tl::Server::kMaxId < 0xFFFFFFFF, "kNotANumber is no id");
 constexpr uint32_t kNotANumber = 0xFFFFFFFF;
 constexpr char kBye[] = "@! bye\n";
 constexpr size_t kByeBytes = sizeof(kBye) - 1;
@@ -206,25 +209,25 @@ uint32_t Refuser::poll(uint32_t nowMs)
 
 void Refuser::reply(char (&out)[kReplyBytes], uint32_t request, const char* reason) const
 {
-    const char* code = "off";
+    const char* code = tl::code::kOff;
     const char* message = reason;
     switch (answer)
     {
     case Answer::off: break;
     case Answer::badLength:
-        code = "range";
+        code = tl::code::kTooLong;
         message = "the length isn't a number";
         break;
     case Answer::tooLongBody:
-        code = "toolong";
+        code = tl::code::kTooLong;
         message = "the text is too long";
         break;
     case Answer::tooLongLine:
-        code = "toolong";
+        code = tl::code::kTooLong;
         message = "the line is too long";
         break;
     case Answer::timeout:
-        code = "timeout";
+        code = tl::code::kTimeout;
         message = "the rest of the text didn't arrive";
         break;
     }
@@ -298,6 +301,8 @@ void Port::init(Console to)
     held = false;
     opens = 0;
     seenOpens = 0;
+    closes = 0;
+    seenCloses = 0;
     spoke = forget = serving = refusing = untoldOff = false;
 }
 
@@ -308,6 +313,10 @@ void Port::hostOpen(bool open)
         dropNext = held; // the computer can't have sent it since
         opens = opens + 1;
     }
+    if (!open && isOpen)
+    {
+        closes = closes + 1;
+    }
     isOpen = open;
 }
 
@@ -315,6 +324,10 @@ void Port::busReset()
 {
     held = false;
     dropNext = false; // the packet it meant is gone already
+    if (isOpen)
+    {
+        closes = closes + 1;
+    }
     isOpen = false;
 }
 
@@ -529,8 +542,6 @@ void onBusReset()
 
 const DevConsoleLivePort kHooks = { onRx, onRxReady, onTx, onTxMidLine, onHostOpen, onBye, onBusReset };
 
-uint32_t passStartedUs; // DTCM, 4 bytes
-
 } // namespace
 
 void init()
@@ -546,8 +557,7 @@ void init()
 void receive()
 {
     tl::Server& server = memory::parts()->server;
-    passStartedUs = nowUs();
-    thePort.receive(server, nowMs(), [] { return nowUs() - passStartedUs >= kUpdateBudgetUs; });
+    thePort.receive(server, nowMs());
     server.poll(nowMs());
 }
 

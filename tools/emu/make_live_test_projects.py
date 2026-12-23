@@ -146,9 +146,14 @@ def tidal(name: str, s: list[str]) -> str:
     if name == LV1:
         return f"""-- LV1 one pattern: one pattern on track 1. Press Play on the Tracker, then evaluate (Ctrl+E).
 -- Listen for: {s[0]} and {s[3]} in turn, four notes a bar, in time with the Tracker's own tempo,
--- from the next bar line on. Ctrl+K stops it; the song comes back.
+-- from the next bar line on, with the song playing on. Ctrl+K stops it; the song plays on.
 
 d1 $ s "{s[0]} {s[3]} {s[0]} {s[3]}"
+
+-- Synth 1's own controls from a pattern: Ctrl+E here. Listen for: its notes from the left, then the right,
+-- one bar each, the second bar with reverb. Ctrl+K: synth 1 is back where its Panning and Reverb Send are.
+
+d9 $ n "0 7 12 7" # s "syn1" # pan "<0 1>" # room "<0 0.6>"
 """
     if name == LV2:
         lines = ["-- LV2 sixteen patterns: every track plays. Press Play, then Ctrl+A (evaluate all).",
