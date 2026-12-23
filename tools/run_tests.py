@@ -39,6 +39,8 @@ LIVETEST = ROOT / "build" / "emu" / "TrackerPlus_MT_livetest.axf"   # MT_LIVE_TE
 sys.path.insert(0, str(EMU))
 import cpu_limit  # noqa: E402
 CACHE = ROOT / "build" / "test_cache.json"
+TIMES = ROOT / "build" / "test_times.json"       # each job's last time in seconds: the longest start first
+SLOW = 600                                      # s: a job over this is named at the end, to be split
 # Built in WSL, not by this runner: the Synth FX plugins' rig (tools/synthfx/rig/build.sh), the pack
 # (tools/synthfx/build_pack.py) and the synths' Level A (tools/synths/level_a/build.sh)
 SYNTHFX_RIG = ROOT / "build" / "emu" / "synthfx_rig.axf"
@@ -266,12 +268,19 @@ def jobs_for(args, projects):
         # every button and three pads on each of Arp Fill's pages, and with a question, the note list or a held
         # list up, tapped, held and with Shift, then MIDI, saves,
         # pattern switches and the card with it open: the diag13 unit run opened CE's Fill over it
-        jobs.append(Job("arpfill keys", e / "test_arpfill_keys.py", mods, args.project, "--pages", "0,1,2,3,11,12,13",
-                        "--states", "stopped", "--events", inputs=[mods, Path(args.project)]))
-        jobs.append(Job("arpfill keys 2", e / "test_arpfill_keys.py", mods, args.project, "--pages", "4,5,6,7,8,9,10,14",
-                        "--states", "stopped", inputs=[mods, Path(args.project)]))
-        jobs.append(Job("arpfill keys playing", e / "test_arpfill_keys.py", mods, args.project, "--states", "playing",
-                        "--how", "hold", inputs=[mods, Path(args.project)]))
+        # Each press starts from the same snapshot, so every page is a job of its own; in one job, the presses
+        # with the pattern playing took an hour
+        def keys_job(name, *what):
+            return Job(f"arpfill keys {name}", e / "test_arpfill_keys.py", mods, args.project, *what,
+                       inputs=[mods, Path(args.project)])
+        jobs.append(keys_job("events", "--events", "only"))
+        places = subprocess.run([sys.executable, str(e / "test_arpfill_keys.py"), "--count"], capture_output=True,
+                                text=True, check=True).stdout
+        for page in range(int(places)):
+            jobs.append(keys_job(f"page {page}", "--pages", page, "--states", "stopped"))
+            for part in ("1/2", "2/2"):
+                jobs.append(keys_job(f"page {page} playing {part[0]}", "--pages", page, "--states", "playing",
+                                     "--how", "hold", "--part", part))
         # Acid Fill's page, saves, Undo and Cancel; Weighted Random's voices and page; my-settings.h's synths.
         # The first two skip when my-settings.h leaves their mod out
         ours = [mods, Path(args.project), ROOT / "my-settings.h"]
@@ -286,8 +295,9 @@ def jobs_for(args, projects):
         # The same for every generator that puts parts on an engine's Init patch without patch files:
         # make_masterfx_test_project.set_engine gives them the Init macros (2026-12-14)
         for label in POWER_ON_SOUND:
-            jobs.append(Job(f"power-on sound {label}", e / "test_power_on_sound.py", mods, *projects[label],
-                            inputs=[mods, *projects[label]]))
+            for folder in projects[label]:
+                jobs.append(Job(f"power-on sound {label} {folder.name}", e / "test_power_on_sound.py", mods, folder,
+                                inputs=[mods, folder]))
         # The simulator (docs/mt/SIMULATOR_STAGE1.md): the whole firmware on a virtual clock, booting as
         # the unit boots with the audio interrupt on; then an 800 BPM song of 48 patterns that must play
         # through its pattern loads, with the card mods at work. Placeholder card timing: this compares
@@ -411,13 +421,21 @@ def main():
             else:
                 to_run.append(job)
         print(f"{len(to_run)} to run of {len(jobs)}, tier {args.tier}", flush=True)
-        failed = []
+        # The longest first, so that no long one is left running alone at the end; one with no time yet before them
+        times = json.loads(TIMES.read_text()) if TIMES.exists() else {}
+        to_run.sort(key=lambda j: -times.get(j.name, float("inf")))
+        failed, slow = [], []
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
             running = {pool.submit(j.run): j for j in to_run}
             for done in concurrent.futures.as_completed(running):
                 job = running[done]
                 code, seconds, log = done.result()
                 print(f"  {'pass' if code == 0 else 'FAIL'}     {job.name} ({seconds:.0f} s)", flush=True)
+                times[job.name] = round(seconds)
+                TIMES.parent.mkdir(parents=True, exist_ok=True)
+                TIMES.write_text(json.dumps(times, indent=0))
+                if seconds > SLOW:
+                    slow.append(f"{job.name} ({seconds / 60:.0f} min)")
                 if code == 0:
                     cache[job.cache_key] = "pass"
                     CACHE.parent.mkdir(parents=True, exist_ok=True)
@@ -431,6 +449,8 @@ def main():
         print(f"\n--- {name}: {log}")
         print("\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-12:]))
     print(f"\n{len(failed)} failed of {len(to_run)} run" if to_run else "\nAll cached.")
+    if slow:
+        print(f"Over {SLOW // 60} min, split them: " + ", ".join(sorted(slow)))
     print("A pass here says nothing about real time. See docs/mt/DEVICE_TEST_LADDER.md.")
     return 1 if failed else 0
 

@@ -643,6 +643,9 @@ def events(k: Keys, base: Snapshot, original: bytes, shots: Path | None) -> None
 
 
 def main() -> int:
+    if sys.argv[1:] == ["--count"]:         # for run_tests.py: how many --pages there are
+        print(len(PAGES) + len(DIALOGS))
+        return 0
     a = argparse.ArgumentParser()
     a.add_argument("axf", type=Path)
     a.add_argument("project", type=Path)
@@ -650,6 +653,7 @@ def main() -> int:
     a.add_argument("--shots", type=Path)
     a.add_argument("--pages", default=",".join(str(i) for i in range(len(PAGES) + len(DIALOGS))))
     a.add_argument("--keys", default=",".join(str(i) for i in KEYS))
+    a.add_argument("--part", default="1/1", help="2/3: the second of three equal parts of the keys, to run side by side")
     a.add_argument("--how", default="tap,hold,shift")
     a.add_argument("--states", default="stopped,playing")
     a.add_argument("--events", nargs="?", const="yes", help="also MIDI, pattern switches, saves and the card; 'only' them")
@@ -674,8 +678,9 @@ def main() -> int:
             return 1 if failures else 0
     rows: dict[tuple, dict] = {}
     count = 0
-    keys = [int(x) for x in args.keys.split(",")]
-    for at in (int(x) for x in args.pages.split(",")):
+    part, parts = (int(x) for x in args.part.split("/"))
+    keys = [int(x) for x in args.keys.split(",")][part - 1::parts]
+    for at in (int(x) for x in args.pages.split(",") if x):
         for state in args.states.split(","):
             base.restore()
             page = at if at < len(PAGES) else DIALOG_PAGE[at - len(PAGES)]
