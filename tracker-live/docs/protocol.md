@@ -539,8 +539,8 @@ How the device plays what `eval` accepts.
 
 **Names**
 - Any of `d1` to `dN` can play synths; `d1` to `d8` samples too (see the tracks below).
-- If a name matches both an instrument and a patch, the instrument wins and the
-  device sends `warn code=name`. `synN` always selects the synth slot.
+- If a name matches both an instrument and a patch, the instrument wins, without a
+  `warn` (section 5). `synN` always selects the synth slot.
 - A patch name is tied to its synth slot when the block is evaluated. If another
   patch is later loaded into that slot, the pattern keeps playing, now with the
   new patch. The old name is unknown the next time the block is evaluated.

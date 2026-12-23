@@ -415,7 +415,7 @@ private:
     int players_;
     volatile uint16_t muted_;  // slot bits; written on the main loop, read by tick()
     bool idleValid_;       // update() may return at once before idleUntil_
-    uint32_t idleUntil_;   // block
+    int64_t idleUntil_;    // block (follow mode: tick)
 
     Anchor cur_;           // valid from cur_.c0 on
     Anchor prev_;          // valid before cur_.c0 while hasPrev_

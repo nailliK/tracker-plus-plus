@@ -122,6 +122,84 @@ async def test_4_names_complete_and_a_synth_loads(desk):
 
 
 # 5. Steps light up within 100 ms of the note log. From the line in the log to the bytes for the terminal.
+LIT_STEP = re.compile(rb"\x1b\[([\d;]*)m|(bd_01|sn_01)")
+LIT = {4, 7, 35}  # underlined, reversed, magenta: a lit step
+
+
+class LitSteps:
+    """The steps of `d1 $ s "bd_01 sn_01"` in the order they light up, from the bytes for the terminal.
+
+    The editor repaints the whole line, and a step it doesn't light has no codes of its own, so this follows the
+    terminal's attributes. A step lights up when it is shown lit and wasn't the last time it was shown: one still lit
+    in the frame where the next one lights (DUR is rounded up to whole blocks) doesn't count again.
+    """
+
+    def __init__(self):
+        self.seen = 0
+        self.attrs = set()
+        self.lit = {"bd_01": False, "sn_01": False}
+
+    def sgr(self, params):
+        codes = [int(c) if c else 0 for c in params.split(b";")]
+        i = 0
+        while i < len(codes):
+            c = codes[i]
+            if c == 0:
+                self.attrs.clear()
+            elif c in (38, 48):  # 256 colours or RGB: their numbers aren't codes
+                i += 2 if i + 1 < len(codes) and codes[i + 1] == 5 else 4
+            elif 30 <= c <= 39 or 90 <= c <= 97:  # one foreground colour
+                self.attrs -= set(range(30, 40)) | set(range(90, 98))
+                self.attrs.add(c)
+            elif c in (22, 23, 24, 25, 27, 28, 29):  # each turns its attribute off
+                self.attrs.discard(c - 20)
+            elif not 40 <= c <= 49 and not 100 <= c <= 107:
+                self.attrs.add(c)
+            i += 1
+
+    def feed(self, output):
+        """The steps that lit up in what came since the last call."""
+        new, found = [], None
+        for found in LIT_STEP.finditer(output[self.seen :]):
+            if found[1] is not None:
+                self.sgr(found[1])
+                continue
+            name, now = found[2].decode(), LIT <= self.attrs
+            if now and not self.lit[name]:
+                new.append(name)
+            self.lit[name] = now
+        if found:
+            self.seen += found.end()
+        return new
+
+
+def frame(lit):
+    """The code line as the editor repaints it, with the steps in `lit` lit."""
+    step = {name: (b"\x1b[0m\x1b[4;7;35;49m" + name.encode() + b"\x1b[0m\x1b[39;49m" if name in lit else name.encode())
+            for name in ("bd_01", "sn_01")}
+    return b'\x1b[3;1H\x1b[49m \x1b[0m\x1b[39;49md1 $ s "' + step["bd_01"] + b" " + step["sn_01"] + b'"\x1b[0m'
+
+
+def test_lit_steps_are_counted_once_when_two_are_lit_in_one_frame():
+    steps, output = LitSteps(), b""
+    order = []
+    # DUR is rounded up to whole blocks, so the next step can light while the last one still is
+    for lit in ({"bd_01"}, {"bd_01"}, {"bd_01", "sn_01"}, {"sn_01"}, {"sn_01", "bd_01"}, {"bd_01"}, set(), {"sn_01"}):
+        output += frame(lit)
+        order += steps.feed(output)
+    assert order == ["bd_01", "sn_01", "bd_01", "sn_01"]
+
+
+def test_lit_steps_show_a_wrong_order_and_a_missing_step():
+    wrong_order = ([{"sn_01"}, {"bd_01"}], ["sn_01", "bd_01"])
+    missing_step = ([{"bd_01"}, set(), {"bd_01"}], ["bd_01", "bd_01"])  # sn_01 never lit between them
+    for frames, want in (wrong_order, missing_step):
+        steps, output, order = LitSteps(), b"", []
+        for lit in frames:
+            output += frame(lit)
+            order += steps.feed(output)
+        assert order == want
+
 @pytest.mark.xdist_group("time")
 def test_5_steps_light_up_in_time(built, terminal, tmp_path):  # noqa: F811
     built("tracker-sim")
@@ -129,9 +207,11 @@ def test_5_steps_light_up_in_time(built, terminal, tmp_path):  # noqa: F811
     file.write_text('d1 $ s "bd_01 sn_01"\n')
     t = terminal("--sim", str(file), code=WITH_NOTES)
     t.wait_for("● tracker-sim")
+    t.wait_for("16·")  # the slots' status is in: the sync is done
     t.read()
     t.type(b"\x05")
-    sounded, lit, seen = [], [], len(t.output)
+    sounded, lit, steps = [], [], LitSteps()
+    steps.seen = len(t.output)
     end = time.monotonic() + 40
     while len(lit) < 24:
         assert time.monotonic() < end, (len(sounded), len(lit), t.output[-1500:])
@@ -139,12 +219,7 @@ def test_5_steps_light_up_in_time(built, terminal, tmp_path):  # noqa: F811
         now = time.monotonic()
         for at, name, _ in logged(tmp_path / "notes", 1)[len(sounded):]:
             sounded.append((now, name))
-        found = None
-        for found in re.finditer(rb"\x1b\[([\d;]*)m(bd_01|sn_01)", t.output[seen:]):
-            if {b"4", b"7", b"35"} <= set(found[1].split(b";")) and (not lit or lit[-1][1] != found[2].decode()):
-                lit.append((now, found[2].decode()))
-        if found:
-            seen += found.end()
+        lit += [(now, name) for name in steps.feed(t.output)]
     assert [name for _, name in lit] == [name for _, name in sounded[: len(lit)]]
     late = [(a - b) * 1000 for (a, _), (b, _) in zip(lit, sounded)]
     print(f"\nnote log to lit: median {median(late):.0f} ms, most {max(late):.0f} ms, of {len(late)}")

@@ -401,10 +401,10 @@ void Scheduler::retireAnchor() {
 // cps anchor retires.
 void Scheduler::setIdle() {
     if (follow_) {  // the tempo can change: keep the horizon, not a time
-        int64_t until = INT32_MAX;
+        int64_t until = INT64_MAX;
         for (const Slot& s : slot_)
             if ((s.expr || s.pending) && sampleAt(s.h) < until) until = sampleAt(s.h);
-        idleUntil_ = (uint32_t)until;
+        idleUntil_ = until;
         idleValid_ = true;
         return;
     }
@@ -418,7 +418,7 @@ void Scheduler::setIdle() {
     }
     if (hasPrev_ && cur_.s0 < until) until = cur_.s0;
     if (until <= now) return;
-    idleUntil_ = (uint32_t)(until / kBlockSamples);
+    idleUntil_ = until / kBlockSamples;
     idleValid_ = true;
 }
 
@@ -577,7 +577,7 @@ int Scheduler::takeLit(LitRecord* out, int cap) {
 
 int Scheduler::update(uint32_t (*clockUs)(), uint32_t budgetUs) {
     if (epoch_ != ready_) restart();
-    if (idleValid_ && (follow_ ? now() + (int64_t)lookahead() <= (int64_t)idleUntil_ : (int32_t)(block_ - idleUntil_) < 0)) {
+    if (idleValid_ && (follow_ ? now() + (int64_t)lookahead() <= idleUntil_ : (int32_t)(block_ - (uint32_t)idleUntil_) < 0)) {
         stats_.idleUpdates++;
         return 0;
     }

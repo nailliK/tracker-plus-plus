@@ -315,6 +315,35 @@ void testIdleUpdates() {
             calls);
 }
 
+// Follow mode, update() every block with the host's ticks from `from` on: most calls return at once, and every
+// onset of bd*4 plays, at any tick count a 64-bit clock can reach.
+void testFollowIdle() {
+    for (int64_t from : {(int64_t)0, ((int64_t)1 << 31) + 9216, ((int64_t)1 << 32) + 9216 * 3}) {
+        reset();
+        gS.setSampleRate(kFsNum, kFsDen);
+        gS.setFollow();
+        if (!load("d1 $ s \"bd*4\"\n")) return;
+        evalSlot(0);
+        const float bpm = 120;
+        const double step = bpm / 240 * kTicksPerCycle * kBlockSamples * kFsDen / kFsNum;
+        const int blocks = (int)(4 * kTicksPerCycle / step);
+        double pos = (double)from;
+        gS.tickFollow(gVoice, Transport{true, from, bpm});
+        gS.resetStats();
+        for (int i = 0; i < blocks; i++) {
+            gS.update();
+            pos += step;
+            gVoice.now = gS.block();
+            gS.tickFollow(gVoice, Transport{true, (int64_t)pos, bpm});
+        }
+        const uint32_t idle = gS.stats().idleUpdates;
+        SEXPECT(idle > (uint32_t)blocks * 9 / 10, "from tick %lld: only %u of %d update() calls returned at once",
+                (long long)from, idle, blocks);
+        SEXPECT(gVoice.on.size() >= 15 && gVoice.on.size() <= 17, "from tick %lld: %zu notes in 4 cycles",
+                (long long)from, gVoice.on.size());
+    }
+}
+
 // 8 slots with samples hitting together: at most 4 starts per block, the rest one
 // block later, fairly; synth notes never wait.
 void testNoteStartCap() {
@@ -787,6 +816,7 @@ void testScheduler(int& pass, int& fail) {
     testPlayers();
     testMute();
     testIdleUpdates();
+    testFollowIdle();
     testHushAndErrors();
     testLit();
     printf("scheduler: %s\n", fail == f0 ? "ok" : "FAILED");

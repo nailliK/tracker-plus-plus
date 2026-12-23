@@ -19,8 +19,9 @@ synths and on the total of voices, which all synths share, and these limits are 
 from any older note, may be used to plan for them.
 
 - `hello` reports the total as `voicetotal` and the most a synth can have as `voices` (`LiveHost::voicesPerSynth`).
-- `VoicePool` (`engine/live/voices.h`) has room for 16 synths and 8 sample tracks, with at most 8 voices for a synth.
-  Synths above 16 are ignored. Its place numbers must stay below 256, as a note's tag holds one in a byte.
+- `VoicePool` (`engine/live/voices.h`) has room for `kMySynthCount` synths (my-settings.h's, up to 99) and CE's 8
+  sample tracks, with at most `MY_VOICES_PER_SYNTH` voices for a synth. A note's tag holds its place + 1 in its low
+  `kPlaceBits` bits and the place's generation in the rest; a static_assert keeps `kPlaceBits` below 16.
 - The engine keeps each synth to its own voices and doesn't enforce the total: the project does, as its synths' voices
   can't add up to more.
 
@@ -77,6 +78,9 @@ These decisions bind the firmware:
   less the rest of `Parts` (Runtime, Server, Host, ...), and hands `pools.storage()` to `Runtime::init`. Raw bytes: nothing
   constructs it. The simulator and the tests use `tl::SimPools`, which keeps no stack or host there, so their pools are a
   little larger than the device's.
+- `Runtime::kQueryEvents` (256) is kept, with no source: it bounds one query's event buffer, a member of the Runtime.
+  It can't come from the pools, which MY_LIVE_MEMORY_KIB sizes after the Runtime's own size is taken out. A query
+  with more events halves its window and asks again (scheduler.cpp, `halveWindow`).
 - The memory figures for the screen: `tc::engineEventCapacity()` and `tc::engineCtlCapacity()` give the pools' sizes.
 - `tick()` works in two members of a `Runtime` in every audio block, the scheduler (7.3 KB, measured on the host) and the
   voice pool (0.8 KB with three synths of 8 voices, 24 bytes a place more: 19.6 KB with 99).

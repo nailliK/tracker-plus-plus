@@ -887,6 +887,31 @@ void testManyEvaluations() {
     checkLit(texts, "update() held up");
 }
 
+// Many requests before the next update(), with the host's clock past 2^31 and past 2^32 ticks: numbers come back
+// before their old steps are delivered, and every lit step still names the text its note came from.
+void testFarTicks() {
+    const char* const names[] = {"kick", "snare", "hat"};
+    for (int64_t from : {((int64_t)1 << 31) + 9216, ((int64_t)1 << 32) + 9216 * 3}) {
+        std::map<uint32_t, std::string> texts;
+        start();
+        gSeq.pos = gSeq.pairs = (double)from;
+        good("setcps 3");
+        gR.setLit(true);
+        runTo(300);
+        for (int i = 0; i < 100; i++) {
+            if (i % 3 == 0) good("jumpIn 1 9 $ s \"kick\"");
+            const std::string t = "d1 $ " + std::string((size_t)(i % 40), ' ') + "s \"" + names[i % 3] + "*16\" # n \"" +
+                                  std::to_string(i % 50) + "\" -- " + std::to_string(i);
+            texts[fnv(t)] = t;
+            good(t);
+            for (int b = 0; b < 18; b++) gSeq.tick(gR);
+            if (i % 12 == 11) gR.update();
+        }
+        REXPECT(gRec.lits.size() > 150, "from tick %lld: %zu lit steps", (long long)from, gRec.lits.size());
+        checkLit(texts, from < ((int64_t)1 << 32) ? "past 2^31 ticks" : "past 2^32 ticks");
+    }
+}
+
 void testInitAgain() {
     startOneHz();
     good("d1 $ s \"kick*8\"");
@@ -959,6 +984,7 @@ void testRuntime(int& pass, int& fail) {
     testLit();
     testManyEvaluations();
     testInitAgain();
+    testFarTicks();
     testCallerStorage();
     REXPECT(fake::gFromTick == 0 && fake::gUnlocked == 0, "events from tick(), or the pool used without the lock");
     REXPECT(fake::gBadLock == 0 && fake::gLocked == 0, "locks nested, left or taken in tick(): %d", fake::gBadLock);

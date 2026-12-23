@@ -21,7 +21,7 @@ from tracker_live.link import Link, LinkDown, LiveOff, RequestTimeout, RequestTo
 from my_settings import SETTINGS
 
 # the patches of the simulator's default project
-PATCHES = len(re.findall(r"^patch ", (Path(__file__).resolve().parents[1] / "sim" / "default.project").read_text(), re.M))
+PATCHES = len(re.findall(r"^patch ", (Path(__file__).parents[1] / "sim" / "default.project").read_text(), re.M))
 
 # Tasks nobody awaited, files left open and exceptions in threads fail the test.
 pytestmark = pytest.mark.filterwarnings("error")
