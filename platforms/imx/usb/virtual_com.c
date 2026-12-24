@@ -28,6 +28,10 @@
 #include "composite.h"
 
 #include "DevConsole.h"
+#include "UsbDebugLog.h" /* MT */
+#ifdef USB_DEBUG_LOG     /* MT */
+#include "fsl_device_registers.h"
+#endif
 /*******************************************************************************
  * Definitions
  ******************************************************************************/
@@ -71,6 +75,10 @@ volatile static uint32_t s_recvSize = 0;
  * send-complete event clears it. */
 volatile static uint8_t s_sendBusy = 0;
 volatile static usb_device_composite_struct_t* g_deviceComposite;
+#ifdef USB_DEBUG_LOG /* MT: what the serial port did, for /usb_debug.log */
+static volatile uint32_t s_received, s_sent, s_readCancelled, s_writeCancelled;
+static uint32_t s_sendFailed;
+#endif
 
 /*******************************************************************************
  * Code
@@ -100,6 +108,14 @@ usb_status_t USB_DeviceCdcVcomCallback(class_handle_t handle, uint32_t event, vo
     {
         case kUSB_DeviceCdcEventSendResponse:
         {
+#ifdef USB_DEBUG_LOG /* MT */
+            s_sent++;
+            if (USB_CANCELLED_TRANSFER_LENGTH == epCbParam->length)
+            {
+                s_writeCancelled++;
+                UsbDebugLog_Printf("CDC write cancelled\n");
+            }
+#endif
             if ((epCbParam->length != 0) &&
                 (!(epCbParam->length % g_cdcVcomDicEndpoints[0].maxPacketSize)))
             {
@@ -124,6 +140,14 @@ usb_status_t USB_DeviceCdcVcomCallback(class_handle_t handle, uint32_t event, vo
             if ((1 == g_deviceComposite->cdcVcom.attach))
             {
                 s_recvSize = epCbParam->length;
+#ifdef USB_DEBUG_LOG /* MT */
+                s_received++;
+                if (USB_CANCELLED_TRANSFER_LENGTH == epCbParam->length)
+                {
+                    s_readCancelled++;
+                    UsbDebugLog_Printf("CDC read cancelled\n");
+                }
+#endif
 
                 if (!s_recvSize)
                 {
@@ -322,9 +346,52 @@ usb_status_t USB_DeviceCdcVcomCallback(class_handle_t handle, uint32_t event, vo
  * @return None.
  */
 
+#ifdef USB_DEBUG_LOG /* MT */
+/* Once a second. A bit in EPNAK's lower half while outBusy=1 and rx stands still: the controller turns the computer's
+ * data away though a read is armed, as in erratum ERR050101. */
+static void logSerialState(void)
+{
+    usb_device_cdc_acm_struct_t* cdc =
+      (usb_device_cdc_acm_struct_t*)g_deviceComposite->cdcVcom.cdcAcmHandle;
+    if ((1 != g_deviceComposite->cdcVcom.attach) || (NULL == cdc))
+    {
+        return;
+    }
+    static uint32_t last;
+    extern volatile uint32_t msTicks;
+    if (msTicks - last >= 1000U)
+    {
+        last = msTicks;
+        UsbDebugLog_Printf("CDC open=%u rx=%lu tx=%lu cancelled=%lu/%lu sendFail=%lu "
+                           "sendBusy=%u inBusy=%u outBusy=%u waiting=%ld stall=%u/%u\n",
+                           (unsigned)g_deviceComposite->cdcVcom.startTransactions,
+                           (unsigned long)s_received,
+                           (unsigned long)s_sent,
+                           (unsigned long)s_readCancelled,
+                           (unsigned long)s_writeCancelled,
+                           (unsigned long)s_sendFailed,
+                           (unsigned)s_sendBusy,
+                           (unsigned)cdc->bulkIn.isBusy,
+                           (unsigned)cdc->bulkOut.isBusy,
+                           (long)s_recvSize,
+                           (unsigned)cdc->bulkIn.pipeStall,
+                           (unsigned)cdc->bulkOut.pipeStall);
+        UsbDebugLog_Printf("CDC EPCR6=%08lx EPSR=%08lx EPPRIME=%08lx EPCOMPLETE=%08lx EPNAK=%08lx\n",
+                           (unsigned long)USB1->ENDPTCTRL[5],
+                           (unsigned long)USB1->ENDPTSTAT,
+                           (unsigned long)USB1->ENDPTPRIME,
+                           (unsigned long)USB1->ENDPTCOMPLETE,
+                           (unsigned long)USB1->ENDPTNAK);
+    }
+}
+#endif
+
 void USB_DeviceCdcVcomTask(void)
 {
     usb_status_t error = kStatus_USB_Error;
+#ifdef USB_DEBUG_LOG /* MT */
+    logSerialState();
+#endif
     if ((1 == g_deviceComposite->cdcVcom.attach))
     {
         /* User Code */
@@ -370,6 +437,12 @@ void USB_DeviceCdcVcomTask(void)
             if (error != kStatus_USB_Success)
             {
                 s_sendBusy = 0;
+#ifdef USB_DEBUG_LOG
+                if (0U == (s_sendFailed++ & 0x3FFU))
+                {
+                    UsbDebugLog_Printf("CDC send refused: %d\n", (int)error);
+                }
+#endif
             }
         }
     }

@@ -137,6 +137,8 @@ def jobs_for(args, projects):
         Job("step0", e / "test_step0.py", mods, inputs=[mods]),
         # no static constructor may touch SDRAM, and no data or bss section may be in it
         Job("static init", e / "test_static_init.py", mods, inputs=[mods]),
+        # the audio endpoints' numbers: other devices on the hub mustn't have them (NXP's erratum ERR050101)
+        Job("usb endpoints", e / "test_usb_endpoints.py", mods, inputs=[mods]),
         # Live mode's sections that need no project, each a job of its own: its memory, its stack, the console
         # and a fault (the rest play the project, below)
         *[live_job(section) for section, needs in live_sections if needs != "project"],

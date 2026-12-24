@@ -464,7 +464,7 @@ typedef struct _usb_msc_interface_descriptor
 #define USB_CDC_VCOM_CIC_INTERFACE_ALTERNATE_0     (0)
 #define USB_CDC_VCOM_DIC_INTERFACE_ALTERNATE_0     (0)
 #define USB_CDC_VCOM_CIC_ENDPOINT_COUNT            (1)
-#define USB_CDC_VCOM_CIC_INTERRUPT_IN_ENDPOINT     (5)
+#define USB_CDC_VCOM_CIC_INTERRUPT_IN_ENDPOINT     (2) /* MT: 5 is the recorder's, below */
 #define USB_CDC_VCOM_DIC_ENDPOINT_COUNT            (2)
 #define USB_CDC_VCOM_DIC_BULK_IN_ENDPOINT          (6)
 #define USB_CDC_VCOM_DIC_BULK_OUT_ENDPOINT         (6)
@@ -584,10 +584,14 @@ typedef struct _usb_msc_interface_descriptor
 #define USB_AUDIO_RECORDER_STREAM_ENDPOINT_COUNT (1)
 #define USB_AUDIO_PLAYER_STREAM_ENDPOINT_COUNT   (2)
 
-#define USB_AUDIO_RECORDER_STREAM_ENDPOINT (2)
-#define USB_AUDIO_PLAYER_STREAM_ENDPOINT   (3)
+/* MT: 5 and 7, not 2 and 3. NXP's erratum ERR050101 (RT1050, no fix in the chip): when the computer polls an IN
+ * endpoint of another device on the hub that has the number of one of our isochronous IN endpoints, any of our OUT
+ * endpoints can stop answering, and the driver can't tell. Live mode's serial port went deaf like that. Keyboards,
+ * mice and audio interfaces use 1 to 4, and webcams often 6. tools/emu/test_usb_endpoints.py checks these numbers. */
+#define USB_AUDIO_RECORDER_STREAM_ENDPOINT (5)
+#define USB_AUDIO_PLAYER_STREAM_ENDPOINT   (7)
 /* the same number as IN endpoint which it synchronizes */
-#define USB_AUDIO_PLAYER_FEEDBACK_ENDPOINT (3)
+#define USB_AUDIO_PLAYER_FEEDBACK_ENDPOINT (7)
 
 #define USB_AUDIO_COMPOSITE_INTERFACE_COUNT                                                        \
     (USB_AUDIO_RECORDER_CONTROL_INTERFACE_COUNT + USB_AUDIO_RECORDER_STREAM_INTERFACE_COUNT +      \
