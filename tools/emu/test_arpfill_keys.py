@@ -265,12 +265,18 @@ def ask(k: Keys, dialog: int) -> None:
     check(got == (1, 3)[dialog - 1], f"{DIALOGS[dialog - 1]} is up", f"dialog {got}")     # dialogName, dialogDelete
 
 
-def scrolling(frame) -> set[tuple[int, int]]:
-    """Where CE scrolls a selected name too long for its list: drawn twice, one after the other"""
+def scrolling(frame) -> set[tuple[int, int, int]]:
+    """Where CE scrolls a selected name too long for its list: drawn twice, one after the other. From, to and y
+    of both, as far as the next text in the row: at some moments most of what shows is the second one"""
     at: dict[tuple, list[int]] = {}
     for x, y, _, text, _ in frame.texts:
         at.setdefault((y, text), []).append(int(x))
-    return {(min(xs), int(y)) for (y, _), xs in at.items() if len(xs) == 2 and 60 < max(xs) - min(xs) < 250}
+    found = set()
+    for (y, text), xs in at.items():
+        if len(xs) == 2 and 60 < max(xs) - min(xs) < 250:
+            others = [min(o) for (oy, other), o in at.items() if oy == y and other != text and min(o) > min(xs)]
+            found.add((max(0, min(xs) - 100), min([800, 2 * max(xs) - min(xs), *others]), int(y)))
+    return found
 
 
 def same_picture(a, b) -> bool:
@@ -279,9 +285,8 @@ def same_picture(a, b) -> bool:
     places = scrolling(a) | scrolling(b)
     for f in (a, b):
         p = bytearray(f.pixels[:])
-        for x, y in places:
+        for left, right, y in places:
             for row in range(y, min(y + 20, 480)):
-                left, right = max(0, x - 100), min(800, x + 120)
                 p[(row * 800 + left) * 3:(row * 800 + right) * 3] = bytes((right - left) * 3)
         pictures.append(bytes(p[28 * 800 * 3:]))
     return pictures[0] == pictures[1]
