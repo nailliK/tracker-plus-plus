@@ -25,8 +25,7 @@ It gets the Arm compiler into `toolchain/` and Python for the tests into `venv/`
     ./build.sh
 
 The synths, their voices and what a new project starts with are set in `my-settings.h`. As it comes, it has
-Polyend's values: three synths, the 4th, 1st and 3rd engines in the Model list as Polyend's firmware picks
-them, at one voice each, and 8 voices in all. A saved project
+Polyend's values: three synths, WTFM, ACD and VAP, at one voice each, and 8 voices in all. A saved project
 keeps its own. The build's last lines say
 where the `.ptf` is.
 

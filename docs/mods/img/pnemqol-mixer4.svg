@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="800" height="480" viewBox="0 0 800 480" font-family="'Roboto Mono', 'DejaVu Sans Mono', Consolas, monospace">
-<title>PNEM QoL: Synth Mute, page 4</title><desc>The Synth Mixer's fourth page with six synths: Synths 4 to 6 with their headers OXIDE, PERC 2 and ACD 2, PERC 2 muted (Unmute, its level, fader and meter gray); the other five columns covered</desc>
+<title>PNEM QoL: Synth Mute, page 4</title><desc>The Synth Mixer's fourth page with six synths: Synths 4 to 6 with their headers OXIDE, PERC and ACD 2, PERC muted (Unmute, its level, fader and meter gray); the other five columns covered</desc>
 <defs><linearGradient id="shadow" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0A0A0A"/><stop offset="1" stop-color="#000000"/></linearGradient><linearGradient id="barShade" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000000"/><stop offset="1" stop-color="#080808"/></linearGradient></defs>
 <rect x="0" y="0" width="800" height="480" fill="#000000"/>
 <rect x="0" y="0" width="800" height="28" fill="#080808"/>
@@ -38,7 +38,7 @@
 <rect x="162" y="75" width="8" height="334" fill="url(#barShade)"/>
 <rect x="163" y="248" width="25" height="160" fill="#222222"/>
 <rect x="102" y="32" width="96" height="26" fill="#080808"/>
-<text class="val" x="150" y="45" font-size="17" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central" xml:space="preserve">PERC 2</text>
+<text class="val" x="150" y="45" font-size="17" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central" xml:space="preserve">PERC</text>
 <text class="val" x="150" y="441" font-size="14" font-weight="400" fill="#333333" text-anchor="middle" dominant-baseline="central" xml:space="preserve">-9.00 dB</text>
 <text class="lbl" x="150" y="461" font-size="14" font-weight="400" fill="#575757" text-anchor="middle" dominant-baseline="central" xml:space="preserve">Unmute</text>
 <rect x="202" y="64" width="47" height="359" fill="#0A0A0A"/>

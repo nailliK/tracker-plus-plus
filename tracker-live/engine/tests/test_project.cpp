@@ -54,7 +54,7 @@ void testModels() {
                 c.line.engine ? c.line.engine : "-", tl::startEngine(c.line, p).c_str(), c.engine);
 }
 
-// The default project is the Tracker's card: its factory engines. Polyend's lines name PERC, ACD and FAT.
+// The default project is the Tracker's card: its factory engines. Polyend's lines name WTFM, ACD and VAP.
 void testFactory() {
     tl::Project p;
     std::string error;
@@ -62,8 +62,8 @@ void testFactory() {
     std::string all;
     for (const std::string& m : tl::synthModels(p)) all += m + " ";
     PEXPECT(all == "ACD DIRT FAT PERC PHZ VAP WTFM ", "models: %s", all.c_str());
-    const tl::MySynth polyend[] = {{4, 1}, {1, 1}, {3, 1}};
-    const char* const want[] = {"PERC", "ACD", "FAT"};
+    const tl::MySynth polyend[] = {{"WTFM", 1}, {"ACD", 1}, {"VAP", 1}};
+    const char* const want[] = {"WTFM", "ACD", "VAP"};
     for (int i = 0; i < 3; i++)
         PEXPECT(tl::startEngine(polyend[i], p) == want[i], "synth %d: %s, want %s", i + 1,
                 tl::startEngine(polyend[i], p).c_str(), want[i]);

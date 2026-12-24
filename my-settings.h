@@ -25,13 +25,15 @@
 // a page after it. USB audio carries Synths 1 to 3; the others are in the master mix.
 // Each line: the synth, then its voices. 0 voices = the synth is there but starts Off. A project saved
 // before keeps its own.
-// The synth is its place in the Model list (1 = the first), as Polyend's firmware picks its own, or its
-// name as the Tracker shows it, in quotes and capitals, such as "ACD". A place past the end of the list,
-// or a name that isn't on your card, gets the first synth in the list. PERC can have only 1 voice.
-// Polyend's firmware: 3 synths, the 4th, 1st and 3rd in the Model list, at 1 voice each.
-#define MY_SYNTH_1  4, 1
-#define MY_SYNTH_2  1, 1
-#define MY_SYNTH_3  3, 1
+// The synth is its name as the Tracker shows it, in quotes and capitals, such as "ACD", or its place in the
+// Model list (1 = the first). A place gives another synth when engines are added to the card or taken off it.
+// A place past the end of the list, or a name that isn't on your card, gets the first synth in the list.
+// PERC can have only 1 voice.
+// Polyend's firmware: 3 synths, WTFM, ACD and VAP, at 1 voice each. It has them as places 4, 1 and 3 of a list
+// that has since been sorted by name, so its own places now give other synths.
+#define MY_SYNTH_1  "WTFM", 1
+#define MY_SYNTH_2  "ACD", 1
+#define MY_SYNTH_3  "VAP", 1
 
 // ---- Memory ------------------------------------------------------------------------------------------
 

@@ -46,12 +46,12 @@ On the **Global Mixer**'s third page (**Global Mixer 3/3**), Synths 1 to 3 are i
 3. Turning the encoder while you hold a synth's button changes its gain as in CE, and doesn't mute it
    when you let go.
 
-![The Global Mixer's third page: the synths' headers PERC, ACD and FAT, ACD muted (Unmute, its level, fader and meter gray), Mute under the other two](img/pnemqol-mixer.svg)
+![The Global Mixer's third page: the synths' headers WTFM, ACD and VAP, ACD muted (Unmute, its level, fader and meter gray), Mute under the other two](img/pnemqol-mixer.svg)
 
 *Synth 2 muted. Marked: the synths' headers, their Mute and Unmute labels, and the muted synth's
 grayed column.*
 
-![The Global Mixer's third page with Shift held: PERC soloed (Unsolo), ACD and FAT muted by the solo (Solo, gray)](img/pnemqol-mixer-solo.svg)
+![The Global Mixer's third page with Shift held: WTFM soloed (Unsolo), ACD and VAP muted by the solo (Solo, gray)](img/pnemqol-mixer-solo.svg)
 
 *Shift held, Synth 1 soloed. Marked: the same.*
 
@@ -59,7 +59,7 @@ With more synths in `my-settings.h`, the Global Mixer has a page more for each e
 third (**Synth Mixer 4/4** with six synths). The same works there, a synth under each button; a button
 with no synth above it does nothing.
 
-![The Synth Mixer's fourth page with six synths: Synths 4 to 6 with their headers OXIDE, PERC 2 and ACD 2, PERC 2 muted (Unmute, its level, fader and meter gray); the other five columns covered](img/pnemqol-mixer4.svg)
+![The Synth Mixer's fourth page with six synths: Synths 4 to 6 with their headers OXIDE, PERC and ACD 2, PERC muted (Unmute, its level, fader and meter gray); the other five columns covered](img/pnemqol-mixer4.svg)
 
 *Six synths, Synth 5 muted. Marked: the synths' headers, their Mute and Unmute labels, and the muted
 synth's grayed column.*

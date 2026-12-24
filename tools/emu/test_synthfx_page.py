@@ -59,6 +59,7 @@ from test_synthfx import (FILE_SIZE, INSTANCE_BYTES, INSTANCE_STATE, KNOBS, MARK
 from test_synths import PHASE  # noqa: E402
 
 SYNTH0 = 64                 # SYNTH_INSTRUMENTS_START_IDX
+SYNTH_TYPE_AT = 0x4D08      # in mtProject: values.synthPart[0].synthType
 RECORD = SYNTHFX_MOD + 1
 SLOTS = "_ZN4mods7synthfx5slotsE"
 SWITCHES = "_ZN4mods8switchesE"
@@ -145,6 +146,10 @@ class EditorPage(MasterPage):
         r.call("_ZN5Synth21initSynthPartSettingsEiR17SynthPartSettings", r.synth, 0, settings)
         r.call("_ZN11audioEngine28refreshSynthInstrumentParamsER17SynthPartSettingsi", r.engine, settings, 0)
         m.write(m.addr("mtProject") + self._last_used(), bytes([SYNTH0]))
+        # A new project's engine is my-settings.h's here and a place in the Model list in plain CE. The page shows
+        # the project's: the part's own in both builds, as after a pick from the list
+        m.write(m.addr("mtProject") + SYNTH_TYPE_AT,
+                m.call(m.addr("_ZN5Synth20getInstrumentTypeIdxEi"), r.synth, 0).to_bytes(4, "little"))
         # CE calls a screen's update only while its moduleRefresh is set (Interface::update), and the
         # editor's start sets it; the editor's update clears it
         self.refresh_at = self._refresh_offset()
