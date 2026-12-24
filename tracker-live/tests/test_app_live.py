@@ -42,7 +42,8 @@ async def long_note(d):
 
 @pytest.mark.xdist_group("time")
 async def test_each_word_is_lit_when_it_sounds(desk):
-    async with desk(text="setcps 1\n\n" + TWO) as d:
+    rests = 'd1 $ s "[bd_01 ~] [sn_01 ~]"'  # dark between the words: a note is lit for its whole event
+    async with desk(text="setcps 1\n\n" + rests) as d:
         asked = asyncio.get_running_loop().time() * 1000
         ahead = await d.now() - asked  # the device's clock of ours; if anything, this is too much
         await d.press("ctrl+a")
