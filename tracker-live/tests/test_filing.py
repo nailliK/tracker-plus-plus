@@ -5,6 +5,7 @@ import errno
 import os
 import threading
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 from desk import alone, until
@@ -261,6 +262,13 @@ async def test_a_name_that_does_not_exist_is_a_new_file(tmp_path):
         await d.press("b", "ctrl+o")
         await d.says("Saved new.tidal")
         assert (tmp_path / "a.tidal").read_text() == "a"
+
+
+async def test_a_relative_path_from_the_wrong_folder_is_no_new_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    async with alone(tmp_path, Path("sets/a.tidal")) as d:
+        await d.says(f"a.tidal was not opened: there is no folder {os.path.realpath(tmp_path / 'sets')}")
+        assert d.app.path is None
 
 
 async def test_opening_asks_about_unsaved_text(tmp_path):

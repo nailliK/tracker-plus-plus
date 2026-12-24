@@ -44,6 +44,9 @@ def load(path: Path) -> Opened:
     except (OSError, ValueError) as e:
         raise NotOpened(_reason(e)) from e
     if data is None:
+        folder = os.path.dirname(os.path.realpath(path))
+        if not os.path.isdir(folder):  # a mistake in the path: an empty page would hide it
+            raise NotOpened(f"there is no folder {folder}")
         return Opened("", "\n", None)
     try:
         text = data.decode("utf-8")

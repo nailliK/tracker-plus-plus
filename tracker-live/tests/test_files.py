@@ -57,6 +57,12 @@ def test_a_file_that_is_not_there(tmp_path):
     assert opened.text == "" and opened.data is None
 
 
+def test_a_file_in_a_folder_that_is_not_there(tmp_path):
+    """It is a mistake in the path, or the wrong folder to start in: not a new file, which couldn't be saved."""
+    with pytest.raises(NotOpened, match="there is no folder .*/sets$"):
+        load(tmp_path / "other" / ".." / "sets" / "a.tidal")
+
+
 def test_what_cannot_be_opened(tmp_path):
     latin, fifo, locked = tmp_path / "latin", tmp_path / "fifo", tmp_path / "locked"
     latin.write_bytes(b"\xe9")
