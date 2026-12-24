@@ -80,3 +80,35 @@ def test_loading_a_patch_takes_back_nothing_else(line):
     line.warn("b", slot=2)
     line.event("synth", slot=2, ok=1)
     assert line.text == "b"
+
+
+FEW_VOICES = "synth 3 ran out of voices (3), so older notes were cut off"
+
+
+def test_too_few_voices_is_taken_back_when_the_synths_change(line):
+    line.warn(FEW_VOICES, slot=3, code="voices")
+    line.event("transport", cps=0.5)
+    assert line.text == FEW_VOICES
+    line.event("tracks", n=8)  # sent when Polyphony is turned on the Tracker
+    assert line.text == ""
+    line.warn(FEW_VOICES, slot=3, code="voices")  # still too few: the device repeats it
+    assert line.text == FEW_VOICES
+
+
+def test_too_few_voices_is_taken_back_when_that_synth_is_loaded(line):
+    line.warn(FEW_VOICES, slot=3, code="voices")
+    line.event("synth", slot=2, ok=1)
+    line.event("synth", slot=3, ok=0)
+    assert line.text == FEW_VOICES
+    line.event("synth", slot=3, ok=1)
+    assert line.text == ""
+
+
+def test_changed_synths_take_back_nothing_else(line):
+    line.warn("synth 2 has no patch", code="nopatch", synth=2)
+    line.event("tracks", n=8)
+    assert line.text == "synth 2 has no patch"
+    line.warn(FEW_VOICES, slot=3, code="voices")
+    line.text = "other"
+    line.event("tracks", n=8)
+    assert line.text == "other"
