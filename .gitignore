@@ -10,6 +10,8 @@ platforms/imx/build-*/
 editor-fx-sdk/build/
 synth-plugin-sdk/build/
 core/mods/tests/build/
+/core/mods/tests/test_live
+*.dSYM/
 core/mods/synths/psyn/build/
 *.axf
 *.elf
